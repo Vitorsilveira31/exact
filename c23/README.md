@@ -22,18 +22,24 @@ some examples that the upstream host rejects.
 | Pixel comparison | Original apps | Matching states |
 | --- | ---: | ---: |
 | [Web in Chromium](COVERAGE.md#web-pixel-comparison) | 22 | 138/138 |
-| [Linux opening and resize](COVERAGE.md#linux) | 20 | 160/160 |
+| [Linux opening and resize](COVERAGE.md#linux) | 24 | 192/192 |
+| [Linux Fieldbook workspace](desktop/README.md#fieldbook) | 1 | 16/16 |
+| [Linux Surface Terminal](desktop/README.md#surface-terminal) | 1 | 20/20 |
 | [Android in Robolectric](android/compare/README.md) | 8 | 77/77 |
 
 The separate [Linux interaction checks](desktop/README.md#compare-clicks)
 matched 154 of 160 frames. Six Tier2 Text frames differed on text edges
 after a width change. All 160 matched with full redraw enabled.
-Rust accepts 26 original apps on Linux. The table excludes
-[six that still differ](desktop/README.md#remaining-linux-comparisons).
+The Linux rows in the table cover selected states of all 26 apps that
+Rust accepts on Linux.
+The Shop comparison requires `SAMPLE_DATA=0` and uses the offline failure
+screen. Fieldbook starts after folder selection. Terminal uses one pane.
+See [remaining Linux comparisons](desktop/README.md#remaining-linux-comparisons).
 
 Only the [Sentry example](desktop/README.md#sentry-local) opts into the
 local reporter. A Contract needs both the `local/reporter` package and
-`startReporting()` to enable it. The other 38 originals build without it.
+`startReporting()` to enable it. The C23 adapter sends events only to
+`127.0.0.1:48761`. The other 38 originals build without it.
 
 ### Additional Web sources
 
@@ -411,7 +417,7 @@ numeric summaries fit the C formatter is smaller than in TypeScript.
 
 ## Shop
 
-This build uses the original screens and local JSON catalog. Browse the
+The default build uses the original screens and local JSON catalog. Browse the
 four collections, search for Jacket or enter JKT-12, choose a finish
 and adjust quantities in the basket. Each collection uses the same
 84-item sample. The demo keeps the source order for best sellers.
@@ -419,6 +425,10 @@ Only two products have bundled detail records. The other products
 show the app's error view. Remote image URLs have offline placeholders.
 The in-memory basket holds four lines of up to 99 units each. Checkout
 and live orders are disabled.
+
+For the [Linux Home request](desktop/README.md#shop), set `SAMPLE_DATA=0`.
+The original API URL uses a reserved domain. Run `make -C c23 test-shop-home`
+to test retry, stale responses, invalid JSON shapes and recovery with local data.
 
 ## Caltrain
 

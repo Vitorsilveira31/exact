@@ -288,20 +288,33 @@ leaving sheet gestures and live product data outside these comparisons.
 
 ### Remaining Linux comparisons
 
-Rust accepted 26 of the 39 top-level Contracts on Linux. The opening
-and resize totals include 20 apps. We built the remaining six with
-the original Rust CLI and compared their windows separately. All six
-still differ. The other 13 apps have no accepted Linux build in the
-[host check](../COVERAGE.md#top-level-compiler-comparison).
+All 26 top-level apps accepted by Rust on Linux have at least one
+matching comparison. The other 13 have no accepted Rust Linux build in
+the [host check](../COVERAGE.md#top-level-compiler-comparison).
 
-| Original app | Observed difference and test boundary |
-| --- | --- |
-| Badge | The artwork, window and resize behavior match. At 1×, 438 pixels in light mode and 459 in dark mode still differ on controls and text at each tested size. |
-| Frame | The initial photo area and camera badge fit the original window. Text, icons and button edges differ. Camera tests use the sample image and simulated input. |
-| Stocktake | The QR label is readable, but GTK 3 lays out the input, scanner button and vertical spacing differently in a short window. |
-| Fieldbook | Both versions ask for a folder. The GTK 3 and GTK 4 dialogs differ. The C23 JSON store stays separate from the upstream database. |
-| Shop | Offline, Rust shows a retry screen. C23 uses the original local catalog. The data must agree before a visual comparison of the loaded catalog is meaningful. |
-| Surface Terminal | Rest pauses the generated log at different line numbers. Both clients start with a 540 × 480 window and a 13-point grid. The paused frames still differ. |
+| Window comparison | Apps | Identical RGB pairs | RGB pixels |
+| --- | ---: | ---: | ---: |
+| Standard opening and resize | 24 | 192/192 | 199,648,800 |
+| Fieldbook after opening a new library | 1 | 16/16 | 33,058,400 |
+| Surface Terminal with a single pane | 1 | 20/20 | 16,094,700 |
+| All 26 apps | 26 | 228/228 | 248,801,900 |
+
+Each comparison checks entire client windows in light and dark mode at
+both device scales. The table excludes the ten interaction sequences
+above. A matching view says nothing about other states or native services.
+
+* Badge and Frame include the initial controls and artwork. The crop
+  dialog, camera and post-capture views have separate behavior tests.
+* Stocktake includes the generated QR label. Additional light and dark
+  checks at 1× matched after trying LIME-42 and opening All counts.
+  Returning with Done left two different pixels on the notice in each theme.
+* [Shop](#shop) uses an offline Home request on both hosts. The default
+  local catalog has no paired Linux screenshot here.
+* [Fieldbook](#fieldbook) compares the empty workspace. Its native folder
+  pickers and the two storage formats differ.
+* [Surface Terminal](#surface-terminal) compares the same log history
+  after user input. Unpaused output and simultaneous panes remain outside
+  the totals.
 
 ## Stocktake
 
@@ -310,6 +323,12 @@ On Debian, install `libqrencode4` and the library providing
 at runtime. Install `xdg-desktop-portal`, a matching desktop backend,
 `gstreamer1.0-tools`, `gstreamer1.0-pipewire` and the GStreamer base,
 good and bad plugins to scan from a camera.
+
+The QR encoder chooses the smallest version at level M, then tests
+stronger error correction that fits and selects the lowest-penalty
+mask. The comparison used Debian's `libqrencode.so.4` with the optional
+`QRcode_encodeMask` symbol. Other builds can use the library's default
+encoder, which may choose a different pattern.
 
 Scan label requests camera access through the desktop portal. GTK uses
 the granted PipeWire descriptor for a local GStreamer preview and stops
@@ -420,9 +439,19 @@ starts with the original 13-point grid and uses the system monospace
 font. The grid rounds ascent and descent separately in device pixels.
 Up to four panes run independently without a shell. Rest pauses
 the log, Lines resumes it and Newest follows incoming lines. Drag or use
-the wheel to read older entries. Pinch or hold Control while scrolling
-to zoom. Measure draws the 200 by 60 grid on GTK display frames for a
+the wheel to read older entries. Pinch to zoom.
+Measure draws the 200 by 60 grid on GTK display frames for a
 minute, then shows frame count, missed updates and longest gap.
+
+Use `--offline --reduced-motion --interact surface-terminal` with
+`compare-linux.py` at each scale. The Rust client needs a Vulkan driver.
+The check closes the streaming pane, opens a new one at rest and briefly
+resumes Lines. It pauses the feed and drags the first visible failed
+request to the bottom, scrolls up and resizes. The measured frames are
+closed, reopened, review, wheel and resized. If timing moves the failure
+outside the viewport the check fails. The Rust Linux host rejects a
+second active surface in `host/linux/src/desktop/surface.rs`. C23 still
+implements all four panes from the Contract.
 
 ## Web Fixture
 
@@ -701,11 +730,24 @@ beside it. The warning gives its location. Keep using the window to
 review that separate copy. To reconcile manually, copy the desired
 note text into a new note in the main library.
 
-The Contract's Meta shortcuts also accept Control on Linux. Try
+The File and View menus expose the visible Contract commands.
+Narrow windows reserve 420 logical pixels for the editor when possible.
+The note list shrinks before the sidebar. Widen the window to restore
+the preferred pane widths or use Reset Pane Widths to return to the
+original split. Focus Editor (Control+3)
+becomes available with an editable note. The Contract's Meta shortcuts
+also accept Control on Linux. Try
 Control+N for a new note, Control+S to save and Control+Shift+P to
 toggle preview. Preview applies native text tags for headings, quoted
 text, emphasis and inline or fenced code. The test uses a temporary
 private library, simulates a second writer and intercepts New Window.
+
+Use `--offline --reduced-motion --interact fieldbook` with
+`compare-linux.py`. The test chooses a new folder through GTK 4 on
+Rust and passes a fresh folder via `--library` to C23. The windows open
+at 1160 × 760. The test resizes to 1024 × 810 in light mode and
+1280 × 900 in dark mode, then shrinks each window to its 820 × 540
+minimum and restores its previous size.
 
 ## Files
 
@@ -744,11 +786,29 @@ intercept clipboard, export and window-close requests.
 
 ## Shop
 
-Shop uses the storefront data bundled from `apps/shop/data`. The
+By default, Shop uses the storefront data bundled from `apps/shop/data`. The
 original sample names a reserved domain for product photos. The GTK
 host displays the contract's background colors and image dimensions
 in those slots and makes no external requests. The checkout link stays
 local and cannot submit an order.
+
+To exercise the Home request and compare the offline error screen,
+build the Rust client as above with `apps/shop` and run
+
+```sh
+make -C c23 linux APP=../apps/shop/app.contract SAMPLE_DATA=0
+for scale in 1 2; do
+  python3 c23/desktop/compare-linux.py "$out"/app-*/app c23/build/exact-linux \
+    --offline --reduced-motion --scale "$scale"
+done
+```
+
+This Linux setting enables only the declared Home POST to
+`https://shop.example/api`. The other operations still use local data.
+`make -C c23 test-shop-home` exercises local startup, failure, retry,
+a late reply, an invalid response and recovery with the original JSON.
+It also checks that both lists show all 20 collections allowed by the query.
+For the local catalog, rebuild without `SAMPLE_DATA=0`.
 
 Try Search and enter `  jkt-12  ` in the item code field. Press Enter
 to submit it through the original item-entry interaction. Pick the

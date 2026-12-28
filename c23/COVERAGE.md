@@ -24,19 +24,18 @@ All 290 first frames matched in Chromium. The engine survey also matched
 adds 34 isolated files. Across these three sets, the compilers agreed
 on all 381 decisions and the 311 accepted files gave identical first frames.
 The [native comparisons](#native-comparisons)
-matched 160 GTK window pairs at startup and after resizing. A separate
-Linux interaction test matched 154 of 160 frames with normal redraws.
-Both hosts matched all 160 when asked to repaint the whole window.
+matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
+interaction test matched 154/160 frames by default and 160/160 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
 On Android, 77 states from eight apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
-listed below. [Linux gaps](desktop/README.md#remaining-linux-comparisons) include six differing apps.
+listed below. See the [Linux limits](desktop/README.md#remaining-linux-comparisons) for untested states.
 
 | Platform | Apps checked for behavior | Apps with matching states | Apps outside the comparison totals |
 | --- | ---: | ---: | ---: |
 | Web | 39 | 22 | 17 |
-| Linux | 39 | 20 | 19 |
+| Linux | 39 | 26 | 13 |
 | Android (Robolectric) | 39 | 8 | 31 |
 
 | App | Checks |
@@ -1348,8 +1347,10 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | product-tabs (shared icon, reduced motion) | 4/4 |
 | sdui-demo (local feed) | 4/4 |
 | surface-meter (settled Vulkan surface) | 4/4 |
+| badge, frame, stocktake (4 each) | 12/12 |
+| shop (offline Home request) | 4/4 |
 
-All **80 of 80** pairs matched under the listed conditions.
+All **96 of 96** pairs matched under the listed conditions.
 Apple List and Apple Tabs used `--offline` to block IP sockets in both
 clients. These comparisons cover the failure screens. Loaded data still
 needs a paired check. The Linux host now preserves the initial size of
@@ -1377,8 +1378,8 @@ captures stayed identical across runs. The Rust captures at 190 and
 270 pt changed on a single scan line at y=347.
 These post-click samples are outside the table.
 
-All **80 additional comparisons** at `--scale 2` matched for the same
-20 apps. Together the 160 pairs compare 166,374,000 RGB pixels.
+All **96 additional comparisons** at `--scale 2` matched for the same
+24 apps. Together the 192 pairs compare 199,648,800 RGB pixels.
 [Notes](desktop/README.md#notes) opens the two original local rows.
 Navigation Forms keeps the tabs below the viewport-filling pane. Studio
 uses the intrinsic width of the entry and the block layout of its main
