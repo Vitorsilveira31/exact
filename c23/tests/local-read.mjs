@@ -77,7 +77,7 @@ try {
     await exercise(ref);
   }
   await exercise();
-  if (compare) assert.equal(frames.size,14);
+  if (compare) assert.equal(frames.size,16);
   async function exercise(ref) {
     for (const path of ['/','/cards']) for (const allowed of [false,true])
       await run(ref ? (path==='/'?ref.html:ref.cards) : c,path,async page=>{
@@ -107,7 +107,10 @@ try {
         await shows('screen',allowed?'Cards':'Home');
         assert.equal(new URL(page.url()).pathname,allowed?'/cards':'/');
         await frame('answer');
-        if (!allowed) return;
+        if (!allowed) {
+          await page.waitForFunction(()=>document.activeElement===document.body);
+          return;
+        }
         await page.getByText('Blue',{exact:true}).click();
         await page.getByText('Green',{exact:true}).click();
         await asks(['signedIn','red','blue','green']);
@@ -123,10 +126,29 @@ try {
         await shows('page','new green card');
         await shows('screen','Cards');
         await frame('refresh');
+        if (path!=='/') return;
+        const visit=()=>page.evaluate(()=>navigation.currentEntry.getState().router.stack.at(-1)[0]);
+        const focused=(role,name)=>page.getByRole(role,{name,exact:true}).and(page.locator(':focus')).waitFor();
+        const cards=await visit();
+        assert.ok(Number.isInteger(cards));
+        await page.goBack();
+        await shows('screen','Home');
+        await focused('link','Cards');
+        assert.equal(new URL(page.url()).pathname,'/');
+        assert.notEqual(await visit(),cards);
+        await frame('back');
+        await page.goForward();
+        await shows('screen','Cards');
+        await focused('button','Refresh');
+        assert.equal(new URL(page.url()).pathname,'/cards');
+        assert.equal(await visit(),cards);
+        await shows('page','new green card');
+        await asks(['signedIn','red','blue','green','green']);
+        await frame('forward');
       },ref?.assets);
   }
   if (compare) console.log('PASS local read PNGs',frames.size);
-  console.log('PASS local read guard, out-of-order answers and refresh');
+  console.log('PASS local read guard, out-of-order answers, refresh and history focus');
 } finally {
   await browser.close();
   rmSync(tmp,{recursive:true,force:true});

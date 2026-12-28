@@ -1269,7 +1269,7 @@ EX_API(ex_history_field) const char *ex_history_field(int tab,int i,int field) {
     }
 }
 #endif
-#if defined(__wasm__) && defined(EX_QUERY_ROUTES)
+#if defined(__wasm__) && (defined(EX_QUERY_ROUTES) || defined(EX_ROUTE_GUARD))
 // An initial URL opens its parent chain. A history traversal restores
 // only the destination visit over the matching prefix checked by the host.
 // Neither is an authored link, so neither should run navigate handlers.

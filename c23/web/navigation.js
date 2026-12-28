@@ -5,6 +5,9 @@ import {splitLayout} from './splits.js';
 export function navigation(ex, items, read, write, refresh) {
   const online = /^https?:$/.test(location.protocol);
   const route = () => read(ex.ex_location());
+  // A guarded main can share its parent with controls outside the outlet.
+  const guardRoot=GUARD_PANES ? ex.ex_parent(GUARD_PANES[0][0]) : 0;
+  const guardFocus=guardRoot && new Map();
   let sheet, current, visit, fragment, level;
   function publishRouter() {
     if (!window.navigation?.updateCurrentEntry) return;
@@ -39,7 +42,7 @@ export function navigation(ex, items, read, write, refresh) {
   // no longer belongs to the C stack. Reuse it only in this document and
   // only if its live ancestors are still the ones recorded on arrival.
   function entry(state) {
-    if (!QUERY_ROUTES) return state;
+    if (!QUERY_ROUTES && !guardRoot) return state;
     const tab=ex.ex_history_selected(),stack=[];
     for (let i=0;;++i) {
       const id=ex.ex_history_id(tab,i);
@@ -147,7 +150,7 @@ export function navigation(ex, items, read, write, refresh) {
     addEventListener('popstate', ({ state }) => {
       if (LIVE_PAGES && !state) state=window.navigation?.currentEntry?.getState();
       if (typeof state?.path!=='string' || !state.path) return;
-      if (QUERY_ROUTES && restore(state)) {
+      if ((QUERY_ROUTES || guardRoot) && restore(state)) {
         current=state;
         refresh();
         publishRouter();
@@ -199,9 +202,7 @@ export function navigation(ex, items, read, write, refresh) {
     addEventListener('wheel',()=>cancelAnimationFrame(splitFrame),{passive:true});
     addEventListener('resize',()=>splitView(visit));
   }
-  // A guarded main can share its parent with controls outside the outlet.
-  const guardRoot=GUARD_PANES ? ex.ex_parent(GUARD_PANES[0][0]) : 0;
-  let preparing=false,guardDepth,focusGuard;
+  let preparing=false,guardDepth,focusGuard,restoreFocus;
   function prepare() {
     // Blur is synchronous. A nested blur action must amend the same
     // history transaction, before a new pane or request is published.
@@ -209,23 +210,35 @@ export function navigation(ex, items, read, write, refresh) {
     preparing=true;
     try {
       const root=items[guardRoot].el;
-      focusGuard=visit && visit!==read(ex.ex_nav_key(guardRoot)) && root.contains(document.activeElement);
-      if (focusGuard) document.activeElement.blur();
+      const active=document.activeElement;
+      const key=read(ex.ex_nav_key(guardRoot));
+      const moved=visit && visit!==key;
+      focusGuard=moved && root.contains(active);
+      const traversal=online && current.path===route();
+      if (focusGuard || (moved && !traversal && ex.ex_guard_depth()<guardDepth)) active.blur();
       const depth=ex.ex_guard_depth();
       const reset=ex.ex_guard_reset();
       if (online && (reset || current.path!==route())) {
-        const entry={path:route(),previous:reset?undefined:current.path};
+        const next=entry({path:route(),previous:reset?undefined:current.path});
         try {
-          if (reset || depth<=guardDepth) history.replaceState(entry,'',entry.path);
-          else history.pushState(entry,'',entry.path);
+          if (reset || depth<=guardDepth) history.replaceState(next,'',next.path);
+          else history.pushState(next,'',next.path);
         } catch {
           ex.ex_guard_commit(0);
           return false;
         }
-        current=entry;
+        current=next;
       }
       ex.ex_guard_commit(1);
       if (online) publishRouter();
+      // Only record focus after history accepts the visit. The outer
+      // controls stay mounted across Back and Forward in a nested outlet.
+      restoreFocus=null;
+      if (guardFocus && moved) {
+        guardFocus.set(visit,active);
+        if (guardFocus.size>128) guardFocus.delete(guardFocus.keys().next().value);
+        if (traversal) restoreFocus=guardFocus.get(key);
+      }
       guardDepth=depth;
       return true;
     } finally {
@@ -252,7 +265,8 @@ export function navigation(ex, items, read, write, refresh) {
         for (const i of scrollers) items[i]?.el.scrollTo({left:0,top:0,behavior:'instant'});
       }
       if (GUARD_PANES) {
-        if (focusGuard) {
+        if (restoreFocus?.isConnected && restoreFocus!==document.body) restoreFocus.focus({preventScroll:true});
+        else if (focusGuard) {
           const root=items[guardRoot].el;
           if (!root.hasAttribute('tabindex')) root.tabIndex=-1;
           root.focus({preventScroll:true});
