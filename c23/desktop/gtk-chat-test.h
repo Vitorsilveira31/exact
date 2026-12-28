@@ -57,7 +57,12 @@ static void check_chat(void) {
     CHECK(find(window, "failed"));
     tap("connect");
     drain_requests();
-    modern_idle(140);
+    // The response precedes GTK's list allocation. Wait for the second
+    // label to mount, including on a busy display server.
+    gint64 deadline = g_get_monotonic_time() + 2 * G_TIME_SPAN_SECOND;
+    do {
+        modern_idle(16);
+    } while (!find(window, "name-1") && g_get_monotonic_time() < deadline);
     text("name-0", "sample");
     text("size-0", "3.3 GB");
     text("name-1", "small");
