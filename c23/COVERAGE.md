@@ -15,7 +15,9 @@ app's imports, providers or UI work on its target platform. See
 [Open the list of compiler differences](WEB_FIXTURES.md) for individual files.
 
 **Visual comparisons with Rust.** Chromium matched all 138 pairs across
-22 apps, including the original 84. The [native comparisons](#native-comparisons)
+22 apps, including the original 84. A separate [Web test suite](#standalone-web-sources)
+matched the first frame for all 223 standalone contracts accepted by Rust.
+The [native comparisons](#native-comparisons)
 include GTK windows on Linux and eleven Android views from three apps on
 Robolectric. Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
@@ -111,6 +113,13 @@ state only. It does not ask for coordinates.
   `--release` byte for byte, with zero scripts. This path supports
   flat scalar records from a sibling JSON file, one final path parameter,
   local links and a subset of Markdown.
+* [Products](tests/snapshots.mjs) publishes five HTML documents and a
+  route map identical to the original release, byte for byte. The test
+  follows links and browser history with JavaScript disabled. Web
+  snapshots support explicit sibling JSON files for GET resources
+  on fixed build routes and declared query states. The static host
+  must use `routes.json` to resolve query strings. A separate test runs
+  the same Contract without its snapshot manifest against an intercepted GET.
 * [POST tests](tests/http-post.c) cover the original `requests` app,
   resource and branches contracts. Checks include 15 requests with typed
   JSON bodies. The tests never send data to the example domain. The
@@ -126,6 +135,14 @@ bun tests/static-pages.mjs /absolute/path/to/static-blog
 ~~~
 
 ## Language checks
+
+[Component defaults](tests/prop-defaults.contract) cover inline parameters
+and `props` blocks, including explicit false and zero, a function call,
+an optional value, a no-op action and a supplied callback. The
+[list method checks](tests/list_methods.py) run the same actions and
+assertions with C23 and, when configured, the Rust CLI. They cover
+`append`, bounded `prepend`, `toggle`, `some`, `every`, `find`,
+`isSome` and `isNone` on scalar collections and their results.
 
 Of 294 programs with inline tests under `semantics/corpus`, 257 have
 at least one inline assertion. The [corpus selection](tests/corpus.py)
@@ -220,9 +237,12 @@ formatting, list construction, structural record and option equality,
 component state, persistence and view updates. Formatting covers fixed
 numeric UTC offsets, translated messages and the tested number, date
 and time patterns from the upstream CLDR tables. Set `EXACT_CLDR_FILE`
-when building localized formats outside the checkout. Named time zones,
-arbitrary locales and structured message selectors remain outside this
-coverage. The generic stable sort handles up to 64 elements. A projected
+when building localized formats outside the checkout. Arbitrary locales
+and structured message selectors remain outside this coverage. For
+[Web wall time](tests/clock-integrations.mjs), C23 checks literal and
+dynamic zone names against the 598 names in `tzdb_data` 0.2.7 and uses
+the browser for offsets. The [name table](zone-names.h) must be kept in
+sync with the Rust lockfile. The generic stable sort handles up to 64 elements. A projected
 Web resource list supports up to 1,024 sorted rows. The text checks cover
 UTF-16 positions and substitutions, plus Unicode 17 default case
 conversions including final sigma and uppercase expansions. The [mapping generator](lowercase-data.mjs)
@@ -371,11 +391,20 @@ are absent. Some files are fragments or deliberate refusal cases.
 nonempty tree after `ex_init`. This checks startup before the browser
 delivers events, device readings or network replies.
 
-**First frames.** In batches, 92 distinct files from this set matched
-the Rust initial PNG in Chromium at 390 × 810. Requests were held pending
-for the initial comparison in the network cases. The browser tests also
-exercise the C23 interactions. These files are separate from the 138
-app comparisons. For the 200-row [mail workload](../web/tests/workloads/pressure.contract),
+**First frames.** All **223 of 223** files in the shared set matched
+the Rust initial PNG in Chromium at 390 × 810, byte for byte. We checked
+the file names against the startup audit. The two batches have no overlap.
+
+| Coverage in this set | Matches |
+| --- | ---: |
+| [First frame plus C23 interaction tests](tests/contract-views.mjs) | 93/93 |
+| [First frame only](tests/first-frames.mjs) | 130/130 |
+
+The [capture harness](tests/contract-pixels.mjs) pauses the page clock,
+uses reduced motion and holds external fetches pending. Some interactions
+also have paired captures. The initial results do not establish that every
+later state, data source, theme or screen size agrees. The 138 app
+comparisons are separate. For the 200-row [mail workload](../web/tests/workloads/pressure.contract),
 the [paired test](tests/range-views.mjs) also compares six later frames.
 All seven PNGs matched, including the frame after clearing the filter.
 The list now uses the Rust publisher's relative positioning. That fixed a
@@ -405,7 +434,7 @@ the interactions tested and the limits of that evidence.
 | Cases | Coverage |
 | --- | --- |
 | [Five split layouts](tests/declared-splits.mjs) and [a second branch on one route](../web/tests/route-loading/stack-routes/app.contract) | Live width requests, draggable and keyboard separators, folded displays, visit IDs, route titles, scroll offsets and multiple branches. Both item branches render from one GET. The C23 document does not split those branches into separately fetched modules. |
-| [Query list and long page](tests/query-window.mjs) | Filtered row anchors, redirection, scroll commands, Back, navigating to a popover and closing it. The popover test exercises normal removal and reentry. Failure injected during DOM creation is outside that test. |
+| [Query list and long page](tests/query-window.mjs) | Filtered row anchors, redirection, scroll commands, Back, two Forward steps and retained visit IDs in the same document. The popover test exercises normal removal and reentry. Failure injected during DOM creation is outside that test. |
 | [Guarded route](tests/guarded-turn.mjs) | A blur action resets the session, triggers a pending screen and revalidates one static GET. A refused history update restores the previous view. This path uses a single guard without tabs. |
 | [Link atoms](tests/atom-press.mjs) | Markdown links deliver their payload on click, Space and Enter. The parser implements a subset of Markdown and excludes custom atom faces and editors. |
 | [Clock and platform reads](tests/wall-clock.mjs) | Daylight saving transitions, language, color scheme, refresh, page lifetime, viewport-dependent requests and persisted currency. The clock screenshot fixes the random seed in both pages. Product reads use browser replies and do not test adoption of server-rendered purchase data. |
@@ -423,6 +452,15 @@ variable row heights and a skipped numeric key. Filtered numeric lists
 can share a template with a bound of 256 values by default, up to 1,024
 when the compiler infers a larger literal range. Stateful and
 nested rows remain subject to the compiler's expansion limits.
+
+The [Web layout checks](tests/logical-box.mjs) exercise logical spacing
+in left-to-right and right-to-left text, including layout conflicts with
+physical edges. Native hosts do not yet implement these logical edges.
+The [page background tests](tests/page-ground.mjs) cover the first
+paint before activation, responsive color and scheme changes, and
+conditional root layouts. The compiler checks literal alternatives in
+direct layout conditionals. More complex expressions can require a
+runtime check.
 [Query changes](tests/query-window.mjs) exercise visit identity, remounting,
 fragment focus and scroll.
 
@@ -489,7 +527,7 @@ on a [sibling design](../web/tests/fixtures/mode-viewport/app.forma).
 Both compilers refuse the isolated mode declarations. With that file present,
 the initial Chromium PNG matched Rust. The C23 test also checks the gap
 switching from 4 to 8 pixels and back across viewport changes. This extra
-comparison is outside the 92 standalone matches.
+comparison is outside the 223 standalone matches.
 
 Run from the repository root with Bun and a prebuilt original CLI.
 The first command prints a Markdown table of every discrepancy with links
@@ -502,15 +540,26 @@ make -s -C c23 survey-web RUST_EXACT=/absolute/path/to/exact
 make -s -C c23 audit-web-fixtures RUST_EXACT=/absolute/path/to/exact WASM_OPT=-O0
 ~~~
 
-To rerun one browser comparison, use its path under `web/tests` without
-the extension. Multiple paths are accepted. Running without a path
-selects every registered Web comparison, including the mode example
-with its sibling design.
+Run both comparison groups from the repository root. The first also
+includes the mode example with its sibling design. The commands publish
+new Rust references. The original Exact CLI is only a test dependency.
+
+~~~sh
+export RUST_EXACT=/absolute/path/to/exact CHROMIUM_PATH=/usr/bin/chromium
+make -s -C c23 compare-web-controls WASM_OPT=-O0
+make -s -C c23 compare-web-frames WASM_OPT=-O0
+~~~
+
+To rerun one comparison, use its path under `web/tests` without the
+extension. Multiple paths are accepted. Each command can also print
+the names in its group.
 
 ~~~sh
 cd c23
-RUST_EXACT=/absolute/path/to/exact CHROMIUM_PATH=/usr/bin/chromium \
-  bun tests/contract-views.mjs --compare-controls routes/split-reader
+bun tests/contract-views.mjs --list-controls
+bun tests/first-frames.mjs --list
+bun tests/contract-views.mjs --compare-controls routes/split-reader
+bun tests/first-frames.mjs root-markup dimensions/pattern
 ~~~
 
 ## Build times and output sizes

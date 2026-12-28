@@ -12,6 +12,8 @@ providers into C. Check the [nested entry points](COVERAGE.md#nested-web-entry-p
 and the [Web test sources](COVERAGE.md#standalone-web-sources) for the
 remaining language and provider gaps. The C23 compiler accepts the same
 223 standalone Web sources as Rust in the current 254-file survey.
+All 223 produced identical first frames in the Chromium comparison.
+The tests cover 93 of those files with interactions as well.
 
 Compare [first builds and disk usage](COLD_BUILD.md) on Web, Linux and
 Android. See [C23 builds after edits](COLD_BUILD.md#rebuilding-the-same-c23-app)
@@ -101,6 +103,19 @@ The command stores both PNGs per fixture in `c23/build/contract-screens/`.
 ~~~sh
 CHROMIUM_PATH=/usr/bin/chromium make -C c23 compare-contract-web \
   WASM_OPT=-O0 RUST_EXACT=/absolute/path/to/exact
+~~~
+
+To compare the original `web/tests` programs and the nested examples
+under `apps/`, run the following commands in sequence from the repository
+root. The control group also includes a design-dependent example outside
+the standalone survey. See [the comparison method](COVERAGE.md#standalone-web-sources)
+for the exact coverage and individual commands.
+
+~~~sh
+export RUST_EXACT=/absolute/path/to/exact CHROMIUM_PATH=/usr/bin/chromium
+make -s -C c23 compare-web-controls WASM_OPT=-O0
+make -s -C c23 compare-web-frames WASM_OPT=-O0
+make -s -C c23 compare-nested-web WASM_OPT=-O0
 ~~~
 
 After [setting up Robolectric](android/tests/README.md), run
