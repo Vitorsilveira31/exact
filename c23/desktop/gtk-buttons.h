@@ -371,7 +371,11 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     bool title = GTK_IS_HEADER_BAR(box);
     if (title && (width <= 2 || height <= 2)) return FALSE;
     bool layered = box && g_object_get_data(G_OBJECT(box), "opacity-groups");
-    int extent = height + (full_redraw || layered || full_row || GTK_IS_TOGGLE_BUTTON(w));
+    // GTK 4 culls an opaque radio face when only the row immediately
+    // below it is damaged. A translucent face still blends its shadow.
+    bool opaque_radio = GTK_IS_RADIO_BUTTON(w) && !ex_dark(GPOINTER_TO_INT(data), system_dark);
+    bool shadow = full_redraw || layered || (!opaque_radio && (full_row || GTK_IS_TOGGLE_BUTTON(w)));
+    int extent = height + shadow;
     GdkRectangle face = {0, 0, width, extent};
     if (!gdk_rectangle_intersect(&face, &damage, NULL))
         return FALSE;

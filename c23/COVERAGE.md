@@ -24,7 +24,7 @@ adds 34 isolated files. Across these three sets, the compilers agreed
 on all 381 decisions and the 311 accepted files gave identical first frames.
 The [native comparisons](#native-comparisons)
 matched 112 GTK window pairs at startup and after resizing. A separate
-Linux click test matched 97 of 116 frames with normal redraws. Both
+Linux click test matched 102 of 116 frames with normal redraws. Both
 hosts matched all 116 when asked to repaint the whole window.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
@@ -1294,9 +1294,11 @@ scalable spinner icon in both processes with GTK animations disabled.
 The [Linux setup](desktop/README.md#compare-the-native-windows) shows
 how to make the installed icon available. With only the default GTK 3
 icon, the spinner differed by 876 pixels in each scale 1 capture.
-After selecting Reviews, Open, Sort by price and Upload, six corner
-pixels differed in the light theme before resizing. The resized view
-and both dark captures matched. These interactions are outside the table.
+After selecting Sort by price, GTK 3 repainted a strip of the radio
+button shadow above it. This changed six corner pixels at 1× and twelve
+at 2× in light mode. C23 now skips drawing an opaque radio button if
+only the strip below it needs painting. The 16 post-click frames matched
+with normal redraws. These interactions are outside the table.
 
 The Tier2 Text row covers the initial and resized windows. After selecting
 the 190, 270 and 330 pt widths at 390 × 810 in light mode, **18, 14 and
@@ -1317,13 +1319,17 @@ the system librsvg library for the affected artwork.
 The [click comparisons](desktop/README.md#compare-clicks) keep the
 first paint after each interaction separate from the forced repaint.
 Apple Vectors matched 16/16, Apple Appearance 20/20, Apple Tabs 28/28,
-Apple Navigation 8/8, Product Tabs 12/16, Forma Starter 8/16 and Tier2
-Text 5/12. The two navigation sequences exposed a second Back control,
+Apple Navigation 8/8, Product Tabs 16/16, Forma Starter 8/16 and Tier2
+Text 6/12. The two navigation sequences exposed a second Back control,
 a stretched checkmark and an extra horizontal layout on the detail page.
 The GTK host now keeps a single title-bar Back button and respects the
-declared layout. The direct comparison was **97/116**. The 19 differing
-frames contain 805 differing RGB pixels across 84,572,100 tested pixels,
-at button shadows and text edges.
+declared layout. The direct comparison was **102/116**. The 14 differing
+frames contain 751 differing RGB pixels across 84,572,100 tested pixels.
+The latest run repeated the 44 clicks in Product Tabs, Forma Starter and
+Tier2 Text. Four more frames matched after the radio button change.
+One more Tier2 Text frame matched as the Rust rendering varied between
+runs. The remaining differences cover 626 shadow pixels in Forma Starter
+and 125 pixels on text edges in Tier2 Text.
 With `--full-redraw` on both GTK hosts, all **116/116** matched without
 an intervening resize. That option changes repaint cost. The comparison
 keeps incremental redraws as its default.

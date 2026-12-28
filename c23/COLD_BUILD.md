@@ -329,7 +329,7 @@ an existing generator when only its flags change.
 
 ## Local Notebook on Linux
 
-A later run used the unchanged [local Notebook](../apps/notes/fixtures/local/app.contract)
+A later run at `3704c75415` used the unchanged [local Notebook](../apps/notes/fixtures/local/app.contract)
 with durable storage. Both outputs include the executable and any files
 it needs alongside it. Both rely on system libraries. C23 uses GTK 3 and
 the upstream Rust application uses GTK 4.
