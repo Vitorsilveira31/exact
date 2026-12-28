@@ -502,8 +502,10 @@ final class Svg extends View {
     }
 
     static void pathData(Path path, String d) {
-        Matcher commands = Pattern.compile("([MmLlHhVvCcQqAaZz])([^MmLlHhVvCcQqAaZz]*)").matcher(d);
+        Matcher commands = Pattern.compile("([MmLlHhVvCcSsQqTtAaZz])([^MmLlHhVvCcSsQqTtAaZz]*)").matcher(d);
         float x = 0, y = 0, x0 = 0, y0 = 0;
+        float controlX = 0, controlY = 0;
+        char previousCurve = 0;
         while (commands.find()) {
             char verb = commands.group(1).charAt(0);
             boolean rel = Character.isLowerCase(verb);
@@ -511,13 +513,18 @@ final class Svg extends View {
             float[] v = numbers(commands.group(2));
             if (cmd == 'Z') {
                 path.close();
+                previousCurve = 0;
                 x = x0;
                 y = y0;
                 continue;
             }
-            int stride = cmd == 'H' || cmd == 'V' ? 1 : cmd == 'C' ? 6 : cmd == 'A' ? 7 : cmd == 'Q' ? 4 : 2;
+            int stride = cmd == 'H' || cmd == 'V' ? 1 : cmd == 'C' ? 6 : cmd == 'A' ? 7
+                    : cmd == 'Q' || cmd == 'S' ? 4 : 2;
             for (int i = 0; i + stride <= v.length; i += stride) {
                 float ox = rel ? x : 0, oy = rel ? y : 0;
+                // Each repeated segment reflects only the preceding curve of the same degree.
+                char previous = previousCurve;
+                previousCurve = 0;
                 if (cmd == 'H') { x = ox + v[i]; path.lineTo(x, y); continue; }
                 if (cmd == 'V') { y = oy + v[i]; path.lineTo(x, y); continue; }
                 float endX = ox + v[i + stride - 2], endY = oy + v[i + stride - 1];
@@ -525,12 +532,19 @@ final class Svg extends View {
                     path.moveTo(endX, endY);
                     x0 = endX;
                     y0 = endY;
-                } else if (cmd == 'C') {
-                    path.cubicTo(ox + v[i], oy + v[i + 1], ox + v[i + 2], oy + v[i + 3], endX, endY);
-                } else if (cmd == 'Q') {
-                    float qx = ox + v[i], qy = oy + v[i + 1];
-                    path.cubicTo(cubicControl(x, qx), cubicControl(y, qy),
-                            cubicControl(endX, qx), cubicControl(endY, qy), endX, endY);
+                } else if (cmd == 'C' || cmd == 'S') {
+                    float firstX = cmd == 'C' ? ox + v[i] : previous == 'C' ? 2 * x - controlX : x;
+                    float firstY = cmd == 'C' ? oy + v[i + 1] : previous == 'C' ? 2 * y - controlY : y;
+                    controlX = ox + v[i + stride - 4];
+                    controlY = oy + v[i + stride - 3];
+                    previousCurve = 'C';
+                    path.cubicTo(firstX, firstY, controlX, controlY, endX, endY);
+                } else if (cmd == 'Q' || cmd == 'T') {
+                    controlX = cmd == 'Q' ? ox + v[i] : previous == 'Q' ? 2 * x - controlX : x;
+                    controlY = cmd == 'Q' ? oy + v[i + 1] : previous == 'Q' ? 2 * y - controlY : y;
+                    previousCurve = 'Q';
+                    path.cubicTo(cubicControl(x, controlX), cubicControl(y, controlY),
+                            cubicControl(endX, controlX), cubicControl(endY, controlY), endX, endY);
                 } else if (cmd == 'A') {
                     arc(path, x, y, v, i, endX, endY);
                 } else path.lineTo(endX, endY);

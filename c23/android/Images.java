@@ -5,6 +5,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ShapeDrawable;
@@ -202,11 +203,13 @@ final class Images {
         }
 
         void update(boolean shown) {
+            boolean symbol = shown && !decode(Native.icon(node)).isEmpty();
             if (shown) {
                 String tint = forma.prop(node, "-exact-tint-color");
-                if (!decode(Native.icon(node)).isEmpty()) tint = decode(Native.color(node));
-                setImageTintList(tint.isEmpty() ? null : ColorStateList.valueOf(forma.color(node, tint)));
-                if (!decode(Native.icon(node)).isEmpty()) setScaleType(ScaleType.FIT_CENTER);
+                if (!tint.isEmpty()) setImageTintList(ColorStateList.valueOf(forma.color(node, tint)));
+                else if (symbol) setImageTintList(ColorStateList.valueOf(forma.foregroundColor(node)));
+                else setImageTintList(null);
+                if (symbol) setScaleType(ScaleType.FIT_CENTER);
                 else switch (forma.prop(node, "object-fit")) {
                     case "cover": setScaleType(ScaleType.CENTER_CROP); break;
                     case "contain": setScaleType(ScaleType.FIT_CENTER); break;
@@ -230,14 +233,23 @@ final class Images {
             }
             setImageDrawable(null);
             if (key.isEmpty()) return;
-            if ("symbol:sf/star.fill".equals(key) || "symbol:star-fill".equals(key)) {
-                // The Android canvas scales the Exact symbol in a square view box.
+            if (symbol && key.startsWith("symbol:")) {
+                byte[] glyph = Native.asset(node);
+                if (glyph == null || glyph.length < 2) return;
                 Path path = new Path();
-                Svg.pathData(path, "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z");
-                ShapeDrawable star = new ShapeDrawable(new PathShape(path, 24, 24));
-                star.setIntrinsicWidth(24);
-                star.setIntrinsicHeight(24);
-                setImageDrawable(star);
+                Svg.pathData(path, new String(glyph, 1, glyph.length - 1, StandardCharsets.UTF_8));
+                if (glyph[0] != 0) path.setFillType(Path.FillType.EVEN_ODD);
+                ShapeDrawable shape = new ShapeDrawable(new PathShape(path, 24, 24));
+                shape.setIntrinsicWidth(24);
+                shape.setIntrinsicHeight(24);
+                Paint paint = shape.getPaint();
+                if (glyph[0] == 0) {
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(2);
+                    paint.setStrokeCap(Paint.Cap.ROUND);
+                    paint.setStrokeJoin(Paint.Join.ROUND);
+                }
+                setImageDrawable(shape);
                 return;
             }
             Bitmap cached = decoded.get(key);

@@ -87,10 +87,26 @@ The Make target runs the persistence, input, logical spacing, action,
 worker, surface and Web fixtures followed by all 39 original apps. Koma runs twice to
 cover both entry points. Set `APPS` to select specific examples. The
 fixtures still run, including all five [logical spacing cases](../../README.md#logical-spacing).
-The [action tests](ActionsFixture.java) mount two original Contracts.
+The [action tests](ActionsFixture.java) mount four original Contracts.
 `let` reads the measured height of the parent and exercises child state.
 `insets` checks the editing label while focus moves from the field to the
 dismiss button. This test does not simulate a software keyboard.
+`accessibility` checks the compose outline before and after naming
+and pressing the button. `tabs` checks the home and heart outlines,
+switches tabs and checks the selection on both buttons. The same suite
+compares smooth cubic and quadratic SVG curves with their expanded
+control points. These are Android widget checks outside the Rust
+screenshot totals.
+
+`make test-android-images` runs the [C model](../../tests/android-images.c)
+without Robolectric. Its [symbol test](../../tests/android_symbols.py)
+compares the generated image assets with the original
+[kernel table](../../../kernel/tables/schema.json). The 456 spellings
+cover 99 roles, 67 aliases, Apple names and normalized separators.
+The 15 Material overrides take precedence over the default paths.
+An unknown Apple name has no asset. A second test switches a state
+value from a filled star to a URL and then to an outlined heart.
+Each change replaces both the image source and the attached path.
 
 [WorkerFixture](WorkerFixture.java) supplies data to ten unchanged
 Contracts through an Android Application. It checks arguments and replies

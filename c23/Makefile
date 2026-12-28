@@ -28,7 +28,7 @@ build/contract: compile-ts-worker.h compile-worker-exports.h compile-worker.h co
 RUNTIME += worker.h surfaces.h
 RUNTIME += origin.h origin-events.h identity.h identity-events.h
 RUNTIME += elapsed.h logical-box.h
-build/contract: compile-hints.h compile-dialog-names.h
+build/contract: compile-hints.h compile-dialog-names.h compile-glyphs.h
 build/contract: compile-web-styles.h compile-template.h
 build/contract: compile-pagination.h compile-timeouts.h
 build/contract: compile-structure.h compile-style-check.h compile-worker-check.h
@@ -208,6 +208,7 @@ APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat l
 test-android: build/contract
 	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh \
 		persist editor editor-multiline tap-positions logical-box corpus-let corpus-insets \
+		corpus-accessibility corpus-tabs \
 		worker-use worker-instance worker-instance-args worker-list-construction worker-lists \
 		worker-empty-list worker-records worker-now-screen worker-search worker-routes \
 		surface-empty surface-short surface-named surface canvas \
@@ -216,6 +217,7 @@ test-android: build/contract
 .PHONY: test-android-images
 test-android-images: build/contract
 	mkdir -p build/android-images
+	HOSTCC="$(HOSTCC)" python3 -B tests/android_symbols.py build/contract
 	@set -e; for name in nodes wprops; do \
 		build/contract --target android ../apps/web-fixture/$$name/app.contract > build/android-images/app.h; \
 		$(HOSTCC) $(CFLAGS) -I. -Ibuild/android-images exact.c tests/android-images.c -o build/android-images/check -lm; \

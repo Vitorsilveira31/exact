@@ -310,6 +310,7 @@ static void bind(char *id, Expr value, bool writable) {
 static Binding *resolve(char *id);
 static Expr expression(int prec);
 static Expr atom(void);
+static void collect_glyph(const char *code);
 static int depth;
 static void enter(void) {
     if (++depth > MAX_DEPTH) fail("nesting too deep");
@@ -607,6 +608,7 @@ static Expr primary(void) {
     if (*p == '"') {
         char *value=string();
         if (reading_image) image_symbol(value);
+        if (target && eq(target,"android") && !check_only) collect_glyph(value);
         return (Expr){STRING,value};
     }
     if (digit(*p)) return (Expr){NUMBER, number_literal()};

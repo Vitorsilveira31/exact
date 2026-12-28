@@ -1268,7 +1268,7 @@ public final class Main extends Activity {
             if (!shown && view instanceof History) ((History) view).unmount();
             if (!shown && view instanceof Player) ((Player) view).hide(Native.visible(i) == 0);
             if (!shown && view instanceof CanvasGallery.Tile) ((CanvasGallery.Tile)view).reset();
-            if (view instanceof Images.Photo) ((Images.Photo) view).update(shown);
+            if (!shown && view instanceof Images.Photo) ((Images.Photo) view).update(false);
             if (view instanceof SurfaceCanvas) ((SurfaceCanvas)view).sync(shown);
             if (!shown && reflow != null) reflow.hide(view);
             if (!shown) continue;
@@ -1308,6 +1308,7 @@ public final class Main extends Activity {
             }
             view.setEnabled(Native.disabled(i) == 0);
             forma.apply(i, view);
+            if (view instanceof Images.Photo) ((Images.Photo) view).update(true);
             boolean pressable = view instanceof Material.RichButton
                     || view instanceof android.widget.Button && "none".equals(forma.prop(i, "appearance"));
             if (pressable && forma.simpleColors && !forma.has(i, "opacity")) {
@@ -1341,7 +1342,9 @@ public final class Main extends Activity {
                         forma.color(i, forma.prop(i, "border-color")), false);
             if (view instanceof Viewer) ((Viewer)view).update(forma);
             if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);
-            if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
+            if (view instanceof Material.Tab ||
+                    (view instanceof Material.RichButton && "tab".equals(decode(Native.role(i)))))
+                view.setSelected(Native.selected(i) != 0);
             if (view instanceof Spinner) options((Spinner) view, i);
             if (view instanceof Player) ((Player) view).update(forma);
             if (playlist != null) playlist.layout(i,view);

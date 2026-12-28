@@ -129,6 +129,7 @@ static bool dialog_literal(const char *code,char *text) {
     return true;
 }
 #include "compile-dialog-names.h"
+#include "compile-glyphs.h"
 
 // Only a bound handler makes a showModal target a static requirement.
 // Repeated rows have scoped dialog ids. Mounted references are resolved
@@ -569,6 +570,7 @@ static void generate(void) {
     if (shop_app)emit_shop();
     emit_pages();
     emit_assets();
+    bool changing_glyphs=emit_glyph_choices();
     // On GTK, inline vector widgets share the optional SVG image renderer.
     if (modern && target && eq(target,"linux") && !has_svg_assets)
         for (int i=0;i<count;++i) if (nodes[i].svg && !nodes[i].svg_child && style_value(&nodes[i],"viewBox")) {
@@ -1055,6 +1057,9 @@ static void generate(void) {
         } else if (n.tag && eq(n.tag,"image") && !n.asset) {
             printf("nodes[%d].text=%s;\n",i,n.text);
             attach_image_assets(i);
+            if (modern && target && eq(target,"android") && n.icon)
+                attach_glyph(format("nodes[%d]",i),n.icon,false);
+            else if (changing_glyphs) printf("select_glyph(&nodes[%d]);\n",i);
         } else if (n.text && n.kind==EX_TEXT && !n.tag && location_span(n.text)) {
             printf("{NavText v=%s;nodes[%d].text=v.bytes;nodes[%d].text_size=v.size;}\n",location_span(n.text),i,i);
         } else if (n.text && n.kind == EX_TEXT && lazy_ranges) {

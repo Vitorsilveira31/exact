@@ -120,12 +120,7 @@ static void check_web_fallback(void) {
 // The sf/ namespace requires an exact Apple name with a portable path.
 // Unprefixed aliases have their own lookup in the Web publisher.
 static bool portable_sf_symbol(const char *key) {
-    static Document schema;
-    static const Json *symbols;
-    if (!symbols) symbols=kernel_array(&schema,"symbols");
-    for (const Json *row=symbols->first;row;row=row->next)
-        if (eq(key+3,json_text(json_item(row,1)))) return true;
-    return false;
+    return apple_symbol(key+3)!=NULL;
 }
 
 static void check_web_symbol(const char *key) {

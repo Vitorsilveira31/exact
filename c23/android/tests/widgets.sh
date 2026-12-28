@@ -35,7 +35,7 @@ run_widget_test() {
         suite=SurfaceFixture
         ;;
     esac
-    case "$1" in corpus-let|corpus-insets)
+    case "$1" in corpus-let|corpus-insets|corpus-accessibility|corpus-tabs)
         source="../contract/corpus/${1#corpus-}.contract"
         suite=ActionsFixture
         ;;
@@ -45,6 +45,7 @@ run_widget_test() {
     case "$1" in web-fixture/nodes|web-fixture/wprops) suite=ImageSourcesFixture ;; esac
     dir="$out/$1"
     graphics=LEGACY
+    case "$1" in corpus-accessibility|corpus-tabs) graphics=NATIVE ;; esac
     if [[ "$suite" = SurfaceFixture ]]; then graphics=NATIVE; fi
     extra=
     if test "$1" = stocktake; then

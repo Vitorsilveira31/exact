@@ -102,9 +102,14 @@ button actions reading `frame()`. They do not establish intrinsic size
 measurement or geometry reads from every event source.
 
 The segment tests supply synthetic viewport data. Native adapters still
-need fold sensors and full layout support for segmented screens. The
-Android button tests verify image properties and actions in the C model.
-The native renderer still lacks some of the nested symbol artwork.
+need fold sensors and full layout support for segmented screens.
+The Android button tests exercise the original `accessibility` and `tabs`
+Contracts. They check the dimensions and pixels of three nested symbols,
+the counter and the selected tab. The [image tests](android/tests/README.md)
+also check the generated path and fill mode of all 99 built-in symbol
+roles against the Exact schema. This covers literal image sources and
+a switch between two declared symbols and a URL. A name supplied only
+by a server or assembled at runtime may have no path in the app.
 
 ### Logical spacing
 

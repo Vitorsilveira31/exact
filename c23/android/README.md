@@ -90,14 +90,14 @@ the platform's button colors and icon size through its Forma dials.
 With NDK r28c, `-Oz`, ARM64 and debug signing, the eleven APKs below
 passed signature verification. All use the same application ID, so
 installing another example replaces the current one. The APK size
-includes alignment and signing. The uncompressed DEX is 575,620 bytes
-except in Stocktake, where it is 1,111,932 bytes including ZXing. Only Frame and Stocktake
+includes alignment and signing. The uncompressed DEX is 576,068 bytes
+except in Stocktake, where it is 1,112,372 bytes including ZXing. Only Frame and Stocktake
 declare `CAMERA`. Only Sentry declares `INTERNET` in this set.
 
 | Example | APK bytes | `libexact.so` bytes |
 | --- | ---: | ---: |
 | Product Tabs | 655,882 | 58,928 |
-| Apple Appearance | 672,266 | 72,528 |
+| Apple Appearance | 672,266 | 72,624 |
 | Apple Vectors | 664,074 | 65,280 |
 | Apple Text | 664,074 | 64,128 |
 | Forma Starter | 664,074 | 64,928 |

@@ -38,6 +38,31 @@ int main(int argc,char **argv) {
     CHECK(argc==2);
     ex_init();
     CHECK(ex_ready());
+    if (!strcmp(argv[1],"changes")) {
+        int i=find("photo");
+        CHECK(i>=0 && !strcmp(ex_icon(i),"symbol:sf/star.fill"));
+        CHECK(ex_asset_size(i)>1 && ex_asset_data(i)[0]==1);
+        CHECK(ex_press(find("change")));
+        CHECK(!strcmp(ex_text(i),"/image.png") && !*ex_icon(i));
+        CHECK(!ex_asset_size(i) && !ex_asset_data(i));
+        CHECK(ex_press(find("change")));
+        CHECK(!strcmp(ex_icon(i),"symbol:heart"));
+        CHECK(ex_asset_size(i)>1 && ex_asset_data(i)[0]==0);
+        puts("Android changing symbol and URL passed");
+        return 0;
+    }
+    if (!strcmp(argv[1],"symbols")) {
+        for (int i=0;i<ex_count();++i) {
+            if (!ex_visible(i) || strcmp(ex_tag(i),"image")) continue;
+            const unsigned char *glyph=ex_asset_data(i);
+            int size=ex_asset_size(i);
+            CHECK(size ? glyph && size>1 && glyph[0]<=1 : !glyph);
+            printf("%s\t",ex_icon(i));
+            if (size) printf("%u%.*s",(unsigned)glyph[0],size-1,(const char *)glyph+1);
+            putchar('\n');
+        }
+        return 0;
+    }
     if (!strcmp(argv[1],"nodes")) {
         image("image","/image.svg","An orange square and a blue circle",80,40);
         CHECK(!ex_request_count());
