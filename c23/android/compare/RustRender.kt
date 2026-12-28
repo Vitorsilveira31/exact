@@ -80,6 +80,16 @@ class RustRender {
             }
             if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (APP == "notes") {
+                fun readNotes() = HttpTransport.decodeRequestsFrame(checkNotNull(Native.takeHttpRequests(handle)))
+                    .single().also { check(it.url == "https://notes.example/notes" && it.method == "GET") }
+                val headers = HttpTransport.encodeHeadersFrame(listOf("content-type" to "application/json"))
+                check(Native.completeHttp(handle, readNotes().id, 503, headers, "{}".toByteArray(), SystemClock.uptimeMillis()))
+                capture("failed", "Couldn’t load the notes list. Retry")
+                press("retry-list")
+                val reply = File(checkNotNull(System.getProperty("notes"))).readBytes()
+                check(Native.completeHttp(handle, readNotes().id, 200, headers, reply, SystemClock.uptimeMillis()))
+                capture("loaded", "Groceries")
             } else if (APP == "apple-alerts") {
                 capture("initial", "Open alert")
                 check(scene.nodes.values.single { it.testId == "state" }.text == "none|0")

@@ -61,6 +61,20 @@ public final class C23Render {
             root = page.getChildAt(0);
             if ("hello".equals(APP)) {
                 capture("initial","Hello world");
+            } else if ("notes".equals(APP)) {
+                Reply req = next(requests,"notes.example");
+                assertEquals("/notes",req.getURL().getPath());
+                assertEquals("GET",req.getRequestMethod());
+                req.reply(503,"{}");
+                awaitTag(root,"retry-list");
+                capture("failed","Couldn’t load the notes list. Retry");
+                tap(root,"retry-list");
+                req = next(requests,"notes.example");
+                assertEquals("/notes",req.getURL().getPath());
+                assertEquals("GET",req.getRequestMethod());
+                req.reply(200,java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("notes"))));
+                awaitTag(root,"row-1");
+                capture("loaded","Groceries");
             } else if ("apple-alerts".equals(APP)) {
                 capture("initial","Open alert");
                 assertEquals("none|0",label(root,"state"));

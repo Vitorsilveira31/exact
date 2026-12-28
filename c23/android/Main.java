@@ -836,6 +836,10 @@ public final class Main extends Activity {
                 boolean caption = modern && owner >= 0 && views[owner] instanceof Material.RichButton
                         && "none".equals(forma.prop(owner, "appearance"))
                         && i == owner + 1 && (i + 1 == views.length || Native.parent(i + 1) != owner);
+                // Custom captions use their intrinsic height on the plain
+                // canvas. Preserve any minimum set by the author.
+                if (caption && forma.simpleColors && !forma.has(owner, "min-height"))
+                    views[owner].setMinimumHeight(0);
                 text = caption ? material.new Caption() : new TextView(this);
                 text.setTextColor(forma.ink);
                 if (modern) text.setIncludeFontPadding(false);

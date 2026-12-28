@@ -18,7 +18,7 @@ app's imports, providers or UI work on its target platform. See
 22 apps, including the original 84. A separate [Web test suite](#standalone-web-sources)
 matched the first frame for all 223 standalone contracts accepted by Rust.
 The [native comparisons](#native-comparisons)
-include GTK windows on Linux and 15 Android states from three apps on
+include 80 GTK window pairs on Linux and 17 Android states from four apps on
 Robolectric. Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
 
@@ -840,24 +840,32 @@ These runs are separate from the default scale table.
 The [Android comparison](android/compare/README.md) runs the original
 Kotlin canvas with Rust JNI and the C23 Java activity with C JNI on
 the same Android 15 Robolectric graphics backend. Both use libraries
-compiled for the Linux JVM. The two Rust plans matched the plans in
-the original ARM64 APKs byte for byte.
+compiled for the Linux JVM. The Hello and Apple Tabs Rust plans matched
+the plans in the original ARM64 APKs byte for byte.
 
 | Original app | Identical RGBA pairs | States |
 | --- | ---: | --- |
 | hello | 1/1 | Opening screen |
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
 | apple-alerts | 1/1 | Opening screen with all three dialogs closed |
+| notes | 2/2 | HTTP 503 error and list after Retry with the original notes.json |
 
-All 5,547,600 pixels, visible label counts and test ID counts matched.
+All 6,287,280 pixels, visible label counts and test ID counts matched.
+The Notes check exposed a fixed hexadecimal token that enabled dynamic
+colors and a custom caption that received an extra minimum height.
+Both were corrected in the Java host.
 Four states exercise navigation before the product reply arrives.
 The test opens a detail, covers and uncovers it, then uses system Back
 to return to the pending list. Some states share the same image.
 The viewport was 402 × 920 at mdpi in light mode with font scale 1
-and zero system insets. The test uses a controlled product response.
+and zero system insets. The test controls product and note responses.
 It excludes open dialogs, system bars, hardware, device fonts and other screen sizes.
 The [widget tests](android/tests/README.md) exercise more examples
 with controlled inputs and have no Rust dependency.
+The Rust JNI library used here lacks the head metadata needed by Koma
+and the dynamic colors needed by Product Tabs. Apple Fields needs the
+editable field layer beyond the canvas. These apps are outside the
+Android image count.
 
 ## Remaining Web references
 

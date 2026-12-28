@@ -1,11 +1,12 @@
 # Compare Android rendering with the Rust host
 
-The test uses the repository's Hello, Apple Tabs and Apple Alerts contracts, two native JNI
-libraries built for Linux, and the same API 35 Robolectric native graphics
-backend. The Kotlin host draws Rust scene deltas through ExactCanvasView.
+The test uses the repository's Hello, Apple Tabs, Apple Alerts and Notes
+contracts, two native JNI libraries built for Linux, and the same API 35
+Robolectric native graphics backend. The Kotlin host draws Rust scene
+deltas through ExactCanvasView.
 The Java host opens the C23 Activity and draws its content view.
 No fixture replaces either renderer. The test supplies the same product
-response in memory and disables network access.
+and notes responses in memory and disables network access.
 
 Follow the [widget test setup](../tests/README.md) to prepare JDK 21 and
 the offline Robolectric classpath. Also install Android SDK platform 36 for
@@ -29,7 +30,10 @@ Apple Alerts and thirteen states for Apple Tabs. While the response is
 pending, the test opens a detail from the header, covers and uncovers it,
 then returns to the empty list with system Back. After delivery it checks
 the product list, details, Search, Saved, tab history, system Back, cover
-and uncover.
+and uncover. Notes checks the list error after a 503 response and the
+loaded list after tapping Retry and delivering the original
+`apps/notes/data/notes.json`.
+
 The comparison fails on any differing RGBA pixel, label count or test ID
 count in a state. Each host skips hidden navigation subtrees. The diagnostic
 coordinates are in each host's coordinate system and are excluded from

@@ -60,7 +60,12 @@ final class Forma {
     }
 
     private boolean hasRoles() {
-        if (!tokens.isEmpty()) return true;
+        // A named constant such as a fixed hexadecimal ink is not a
+        // request for Android's dynamic surface and control palette.
+        for (int token : tokens.values()) {
+            String day = decode(Native.tokenValue(0, token, 0));
+            if (!day.startsWith("#") || !day.equals(decode(Native.tokenValue(0, token, 1)))) return true;
+        }
         for (int i = 0; i < foreground.length; i++) {
             if (has(i, "accent-color") || role(decode(Native.color(i)))) return true;
             if (styles.get(i) != null) for (String key : styles.get(i).keySet())

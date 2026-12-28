@@ -58,12 +58,13 @@ done
 render() {
     local impl=$1 classes=$2 libs=$3 entry=$4
     java -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1 -cp "$test:$classes:$deps/*" \
+        -Dnotes="$root/apps/notes/data/notes.json" \
         -Dcontract="$app" -Doutdir="$dir/$impl" -Dplan="$dir/app.plan" -Djava.library.path="$libs" \
         -Drobolectric.graphicsMode=NATIVE -Drobolectric.offline=true -Drobolectric.dependency.dir="$deps" \
         org.junit.runner.JUnitCore "$entry"
 }
 
-for app in hello apple-tabs apple-alerts; do
+for app in hello apple-tabs apple-alerts notes; do
     dir="$out/$app"
     mkdir "$dir"
     source="$root/apps/$app/app.contract"
