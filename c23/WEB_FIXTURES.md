@@ -18,7 +18,7 @@ Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/a
 | Source | Rust error code | C23 diagnostic |
 | --- | --- | --- |
 | [auth-cookie/app.contract](../web/tests/auth-cookie/app.contract) | <code>check.finding</code> | <code>app.contract:37: unsupported data provider 'exactAccount'</code> |
-| [auth-cookie/routed.contract](../web/tests/auth-cookie/routed.contract) | <code>check.finding</code> | <code>app.contract:10: expected 'url' near origin serving</code> |
+| [auth-cookie/routed.contract](../web/tests/auth-cookie/routed.contract) | <code>check.finding</code> | <code>app.contract:23: serving streams require an uncredentialed GET</code> |
 | [caltrain-home/app.contract](../web/tests/caltrain-home/app.contract) | <code>web.static-required</code> | <code>app.contract:53: unsupported data provider 'defaultLocation'</code> |
 | [caltrain-home/drawing-regressions.contract](../web/tests/caltrain-home/drawing-regressions.contract) | <code>web.static-required</code> | <code>app.contract:63: unsupported tag 'canvas'</code> |
 | [caltrain-home/drawing.contract](../web/tests/caltrain-home/drawing.contract) | <code>web.static-required</code> | <code>app.contract:51: unsupported tag 'canvas'</code> |
@@ -32,7 +32,7 @@ Reproduce from the repository root with `make -s -C c23 survey-web RUST_EXACT=/a
 | [fixtures/dialog-conditional-copy.contract](../web/tests/fixtures/dialog-conditional-copy.contract) | <code>web.static-required</code> | <code>app.contract:18: error[web.static-required] browser Command showModal target "shared-confirmation" is shared by more than one dialog copy. Give each copy a distinct id.</code> |
 | [fixtures/live-reads/app.contract](../web/tests/fixtures/live-reads/app.contract) | <code>check.finding</code> | <code>app.contract:1: unknown module near "local/meter"</code> |
 | [fixtures/live-reads/modules/meter/module.contract](../web/tests/fixtures/live-reads/modules/meter/module.contract) | <code>check.finding</code> | <code>app.contract:1: expected 'component' near module:</code> |
-| [fixtures/live-replies/app.contract](../web/tests/fixtures/live-replies/app.contract) | <code>web.static-required</code> | <code>app.contract:3: expected 'url' near origin serving</code> |
+| [fixtures/live-replies/app.contract](../web/tests/fixtures/live-replies/app.contract) | <code>web.static-required</code> | <code>app.contract:10: expected event_streams for a serving source</code> |
 | [fixtures/local-read/app.contract](../web/tests/fixtures/local-read/app.contract) | <code>check.finding</code> | <code>app.contract:1: unknown module near "local/cards"</code> |
 | [fixtures/local-read/modules/cards/module.contract](../web/tests/fixtures/local-read/modules/cards/module.contract) | <code>check.finding</code> | <code>app.contract:1: expected 'component' near module:</code> |
 | [fixtures/media-events.contract](../web/tests/fixtures/media-events.contract) | <code>check.finding</code> | <code>app.contract:21: unknown name 'src'</code> |
