@@ -255,6 +255,12 @@ with `--offline` at both scales and repeat with `--full-redraw`.
   change the indicated direction. The two shorter drags exercise
   recognition before reaching the motion target. Use
   `--offline --reduced-motion` and both scales.
+* `--interact surface-meter` selects Low, taps the bar and selects
+  High. Use `--offline --reduced-motion` at both scales. The Rust app
+  requires a Vulkan driver. The comparison used SwiftShader on Xvfb.
+  During an earlier run GTK displayed an empty surface before the
+  driver initialized. Both clients get 2.25 seconds before the opening
+  stability check. The numbers cover the settled bar and text.
 
 The first Apple Tabs detail frame exposed two Back buttons in C23.
 The extra control and the title-bar styling accounted for 13,830
@@ -272,12 +278,30 @@ at logical size before rasterization at the requested scale.
 | Apple Navigation | 8/8 | 8/8 | 5,184,000 |
 | Notes | 16/16 | 16/16 | 10,368,000 |
 | Apple Gestures | 16/16 | 16/16 | 10,368,000 |
-| All nine examples | 142/148 | 148/148 | 105,308,100 |
+| Surface Meter | 12/12 | 12/12 | 7,776,000 |
+| All ten examples | 154/160 | 160/160 | 113,084,100 |
 
 The 125 differing pixels in the default run were confined to Tier2
 Text. The totals exclude opening and
 resize checks. The navigation sequences cover the indicated pages,
 leaving sheet gestures and live product data outside these comparisons.
+
+### Remaining Linux comparisons
+
+Rust accepted 26 of the 39 top-level Contracts on Linux. The opening
+and resize totals include 20 apps. We built the remaining six with
+the original Rust CLI and compared their windows separately. All six
+still differ. The other 13 apps have no accepted Linux build in the
+[host check](../COVERAGE.md#top-level-compiler-comparison).
+
+| Original app | Observed difference and test boundary |
+| --- | --- |
+| Badge | The artwork, window and resize behavior match. At 1×, 438 pixels in light mode and 459 in dark mode still differ on controls and text at each tested size. |
+| Frame | The initial photo area and camera badge fit the original window. Text, icons and button edges differ. Camera tests use the sample image and simulated input. |
+| Stocktake | The QR label is readable, but GTK 3 lays out the input, scanner button and vertical spacing differently in a short window. |
+| Fieldbook | Both versions ask for a folder. The GTK 3 and GTK 4 dialogs differ. The C23 JSON store stays separate from the upstream database. |
+| Shop | Offline, Rust shows a retry screen. C23 uses the original local catalog. The data must agree before a visual comparison of the loaded catalog is meaningful. |
+| Surface Terminal | Rest pauses the generated log at different line numbers. Both clients start with a 540 × 480 window and a 13-point grid. The paused frames still differ. |
 
 ## Stocktake
 
@@ -391,8 +415,10 @@ Tests supply generated JPEGs through a mock and use no network.
 
 ## Surface Terminal
 
-The canvas draws the app's generated request log in Cairo. No command
-interpreter is started. Up to four panes run independently. Rest pauses
+The canvas draws the generated request log with Pango and Cairo. It
+starts with the original 13-point grid and uses the system monospace
+font. The grid rounds ascent and descent separately in device pixels.
+Up to four panes run independently without a shell. Rest pauses
 the log, Lines resumes it and Newest follows incoming lines. Drag or use
 the wheel to read older entries. Pinch or hold Control while scrolling
 to zoom. Measure draws the 200 by 60 grid on GTK display frames for a
@@ -639,12 +665,14 @@ use a fake audio sink and intercept the open and save dialogs.
 
 ## SDUI Showcase
 
-The bundled sample runs locally. Its feed actions update the revision
-and counter in the C session. The GTK scratchpad keeps its draft and
-local count across those updates. Drag the mortgage sliders and move
-the pointer across the chart to inspect balances. Complete the quiz
-to emit its local score event or restart. GTK renders the sample math
-and diagram from the bundled JSON. The artifact page keeps the
+The local feed increases its revision on load, refresh and section
+changes. A refresh retains local taps. Mounting another section resets
+local taps and preserves the server counter. Ctrl+D on the feed toggles
+frame details and a local draft editor. The draft survives refreshes.
+Drag the mortgage sliders and move the pointer across the chart to
+inspect balances. Finish the quiz to emit its local score event, or
+restart it. GTK renders the sample math and diagram from the bundled
+JSON. The artifact page keeps the
 Contract's preview and closed sandbox state.
 
 This covers the showcase's supplied screens and actions. General X3RS

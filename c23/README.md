@@ -22,14 +22,18 @@ some examples that the upstream host rejects.
 | Pixel comparison | Original apps | Matching states |
 | --- | ---: | ---: |
 | [Web in Chromium](COVERAGE.md#web-pixel-comparison) | 22 | 138/138 |
-| [Linux opening and resize](COVERAGE.md#linux) | 18 | 144/144 |
+| [Linux opening and resize](COVERAGE.md#linux) | 20 | 160/160 |
 | [Android in Robolectric](android/compare/README.md) | 8 | 64/64 |
 
 The separate [Linux interaction checks](desktop/README.md#compare-clicks)
-matched 142 of 148 frames. Six Tier2 Text frames differed on text edges
-after a width change. All 148 matched with full redraw enabled.
-The [Sentry example](desktop/README.md#sentry-local) opts into a local
-reporter. The other 38 original apps build without it.
+matched 154 of 160 frames. Six Tier2 Text frames differed on text edges
+after a width change. All 160 matched with full redraw enabled.
+Rust accepts 26 original apps on Linux. The table excludes
+[six that still differ](desktop/README.md#remaining-linux-comparisons).
+
+Only the [Sentry example](desktop/README.md#sentry-local) opts into the
+local reporter. A Contract needs both the `local/reporter` package and
+`startReporting()` to enable it. The other 38 originals build without it.
 
 ### Additional Web sources
 
