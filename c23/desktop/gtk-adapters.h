@@ -64,6 +64,9 @@ static void module_after_update(void) {
     int target = ex_take_focus_target();
     if (target >= 0) queue_field_aim(target, false);
 #endif
+#ifdef EX_ORIGIN
+    origin_after_update();
+#endif
 }
 
 static GtkWidget *module_position(int i, GtkWidget *w) {
@@ -116,6 +119,9 @@ static bool module_boot(int argc, char **argv) {
 }
 
 static void module_actions(void) {
+#ifdef EX_ORIGIN
+    origin_before_update();
+#endif
 #ifdef EX_DUO_HOST
     duo_begin();
 #endif
@@ -249,7 +255,38 @@ static void initial_editor(GtkWindow *window, gpointer data) {
     }
 }
 
+#ifdef EX_ORIGIN
+// GTK 4 retires the temporary keyboard indicator after the last key.
+// The focused control and the selection itself remain unchanged.
+static guint origin_focus_timer;
+static gboolean origin_hide_indicator(gpointer window) {
+    origin_focus_timer = 0;
+    gtk_window_set_focus_visible(GTK_WINDOW(window), FALSE);
+    // Our Cairo ring is independent of GTK 3's disabled CSS outline.
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(window));
+    if (focus) gtk_widget_queue_draw(focus);
+    return G_SOURCE_REMOVE;
+}
+static gboolean origin_key_activity(GtkWindow *window, GdkEventKey *key, gpointer data) {
+    (void)key;
+    (void)data;
+    g_clear_handle_id(&origin_focus_timer, g_source_remove);
+    origin_focus_timer = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 3, origin_hide_indicator,
+                                                   g_object_ref(window), g_object_unref);
+    return FALSE;
+}
+static void origin_end_indicator(GtkWidget *window, gpointer data) {
+    (void)window;
+    (void)data;
+    g_clear_handle_id(&origin_focus_timer, g_source_remove);
+}
+#endif
 static void configure_window(GtkWindow *window) {
+#ifdef EX_ORIGIN
+    g_signal_connect(window, "key-press-event", G_CALLBACK(origin_key_activity), NULL);
+    g_signal_connect(window, "key-release-event", G_CALLBACK(origin_key_activity), NULL);
+    g_signal_connect(window, "destroy", G_CALLBACK(origin_end_indicator), NULL);
+#endif
     g_signal_connect_after(window, "show", G_CALLBACK(initial_editor), NULL);
 #ifdef EX_NATIVE_INPUT_EVENTS
     g_signal_connect_after(window, "show", G_CALLBACK(listen_for_fields), NULL);

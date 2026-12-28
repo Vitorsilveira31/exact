@@ -55,6 +55,9 @@ static GtkWidget *note(GtkWidget *window, const char *title, int index) {
     }
     g_free(id);
     g_assert_true(GTK_IS_BUTTON(button));
+    int left;
+    g_assert_true(gtk_widget_translate_coordinates(button, port, 0, 0, &left, NULL));
+    g_assert_cmpint(left, ==, 16);
     g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(button)), ==, title);
     g_assert_cmpstr(atk_object_get_name(gtk_widget_get_accessible(button)), ==, title);
     const char *key = ex_list_key(EX_ORIGIN_LIST, index);
@@ -83,6 +86,7 @@ int test_window(GtkWidget *window, const char *step) {
         GtkWidget *birch = g_object_ref(note(window, "Birch", 0));
         note(window, "Olive", 1);
         char *key = g_strdup(ex_list_key(EX_ORIGIN_LIST, 1));
+        edit(window, "draft", "New note", "Café");
         click(window, "open-Olive");
         g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(find(window, "title"))), ==, "Olive");
         edit(window, "title", "Title", "Cedar");
@@ -91,7 +95,17 @@ int test_window(GtkWidget *window, const char *step) {
         g_assert_cmpstr(ex_list_key(EX_ORIGIN_LIST, 0), ==, key);
         g_free(key);
         g_assert_null(find(window, "open-Olive"));
+        // gtk_button_clicked() alone does not simulate GTK's pointer focus.
+        gtk_widget_grab_focus(find(window, "done"));
         click(window, "done");
+        drain();
+        GtkWidget *draft = find(window, "draft");
+        g_assert_true(gtk_window_get_focus(GTK_WINDOW(window)) == draft);
+        g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(draft)), ==, "Café");
+        int start, end;
+        g_assert_true(gtk_editable_get_selection_bounds(GTK_EDITABLE(draft), &start, &end));
+        g_assert_cmpint(start, ==, 0);
+        g_assert_cmpint(end, ==, 4);
         g_assert_true(note(window, "Birch", 1) == birch);
         click(window, "open-Birch");
         g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(find(window, "title"))), ==, "Birch");

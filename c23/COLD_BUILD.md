@@ -1,6 +1,6 @@
 # Exact 3 builds from source
 
-[First build](#first-build-of-hello) · [Switch apps](#switching-to-apple-tabs-after-hello) · [Repeat a C23 build](#rebuilding-the-same-c23-app) · [Disk usage](#disk-accounting)
+[First build](#first-build-of-hello) · [Switch apps](#switching-to-apple-tabs-after-hello) · [Repeat a C23 build](#rebuilding-the-same-c23-app) · [Disk usage](#disk-accounting) · [Local Notebook](#local-notebook-on-linux)
 
 ## First build of Hello
 
@@ -326,3 +326,52 @@ make -C c23 web APP=../apps/apple-tabs/app.contract
 
 Use a fresh build directory for this last experiment. Make can reuse
 an existing generator when only its flags change.
+
+## Local Notebook on Linux
+
+A later run used the unchanged [local Notebook](../apps/notes/fixtures/local/app.contract)
+with durable storage. Both outputs include the executable and any files
+it needs alongside it. Both rely on system libraries. C23 uses GTK 3 and
+the upstream Rust application uses GTK 4.
+
+| Published files | Executable, bytes | App plan, bytes | Total bytes |
+| --- | ---: | ---: | ---: |
+| C23 | 232,264 | Embedded | 232,264 |
+| Rust | 11,290,856 | 4,549 | 11,295,405 |
+
+The C23 build started with an empty build directory. GCC 14.2 with
+`-Os` took 17.60 s for the generator and 5.82 s for the application,
+23.42 s in total. The directory retained 770,048 allocated bytes,
+including the 512,056-byte generator, generated header, flags and binary.
+An unchanged `make linux` took 0.044 s. That last timing only checks
+whether the existing output is current.
+
+The Rust build reused the Exact CLI. Building the collection presenter
+and its dependencies in a fresh Cargo target directory on tmpfs took
+13 min 36 s and occupied 1,282,125,824 bytes including intermediates.
+With that presenter installed, the CLI reported 0.193 s to publish the
+app. Repeating a publication with a prepared presenter is inexpensive.
+These are separate single observations on a shared host. The Rust
+measurement excludes building the CLI. Neither includes toolchain
+installation, dependency sources, runtime data or app launch. Use the
+[Hello measurements](#first-build-of-hello) for a comparison that
+includes both generators.
+
+To reproduce the stages, use a clean build directory for C23 and an
+empty Cargo target directory for the presenter. Install the resulting
+`exact-linux-origin` next to the matching Rust CLI before publishing.
+
+```sh
+time make -C c23 build/contract
+time make -C c23 linux APP=../apps/notes/fixtures/local/app.contract
+time make -C c23 linux APP=../apps/notes/fixtures/local/app.contract
+du -sB1 c23/build
+cargo build --locked --offline --profile linux --no-default-features \
+  --package exact-linux --bin exact-linux-origin --features origin
+out=$(mktemp -d)
+(cd apps/notes/fixtures/local && exact build linux --out "$out")
+wc -c c23/build/exact-linux "$out"/app-*/app "$out"/app-*/app.exact
+```
+
+See the [desktop checks](desktop/README.md#local-notebook) for how the
+published programs were compared.

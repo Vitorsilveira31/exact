@@ -168,6 +168,45 @@ static void origin_schedule(void) {
         origin_store.idle = g_idle_add(origin_idle, NULL);
 }
 
+#ifdef EX_ORIGIN
+// GTK 4 moves focus back to the entry when a focused editor button
+// disappears. Compare the old widget tree with the new Contract visibility
+// before GTK 3 hides the button and clears the window's focus.
+static int origin_return_entry = -1;
+
+static void origin_before_update(void) {
+    origin_return_entry = -1;
+    if (!widgets || !widgets[0]) return;
+    GtkWidget *window = gtk_widget_get_toplevel(widgets[0]);
+    if (!GTK_IS_WINDOW(window)) return;
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(window));
+    if (!GTK_IS_BUTTON(focus)) return;
+    for (int i = 0; i < ex_count(); ++i) {
+        if (widgets[i] != focus || ex_visible(i)) continue;
+        for (int j = 0; j < ex_count(); ++j) {
+            if (ex_parent(j) != ex_parent(i) || !GTK_IS_ENTRY(widgets[j])) continue;
+            if (gtk_widget_get_visible(widgets[j]) || !ex_visible(j) || ex_disabled(j)) continue;
+            origin_return_entry = j;
+            return;
+        }
+    }
+}
+
+static void origin_after_update(void) {
+    int i = origin_return_entry;
+    origin_return_entry = -1;
+    if (i < 0) return;
+    GtkWidget *entry = widgets[i];
+    GtkWindow *window = GTK_WINDOW(gtk_widget_get_toplevel(entry));
+    if (gtk_window_get_focus(window) || !gtk_widget_get_mapped(entry) || !gtk_widget_is_sensitive(entry)) return;
+#ifdef EX_NATIVE_INPUT_EVENTS
+    if (window_fields(window)->count) return;
+#endif
+    gtk_widget_grab_focus(entry);
+    if (gtk_window_get_focus(window) == entry) gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
+}
+#endif
+
 // Run before the widget handlers, including buttons in recycled rows.
 static gboolean origin_activity(GSignalInvocationHint *hint, guint n, const GValue *args, gpointer data) {
     (void)hint; (void)n; (void)args; (void)data;

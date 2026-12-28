@@ -190,12 +190,38 @@ static GtkWidget *row_controls(int i, int row) {
 #ifdef EX_ORIGIN
 static void activated(GtkWidget *w, gpointer data);
 
+// Match desktop/text.rs::runs and draw_caption. The full value determines
+// the hit box and accessible name. Only the painted caption collapses spaces.
+static gboolean projected_caption(GtkWidget *label, cairo_t *cr, gpointer data) {
+    (void)data;
+    const char *title = g_object_get_data(G_OBJECT(label), "projected-title");
+    if (!title) return FALSE;
+    PangoLayout *layout = pango_layout_copy(gtk_label_get_layout(GTK_LABEL(label)));
+    pango_layout_set_text(layout, title, -1);
+    int width = gtk_widget_get_allocated_width(label), height = gtk_widget_get_allocated_height(label);
+    pango_layout_set_width(layout, width * PANGO_SCALE);
+    PangoRectangle logical;
+    pango_layout_get_pixel_extents(layout, NULL, &logical);
+    gtk_render_layout(gtk_widget_get_style_context(label), cr,
+                      floor((width - logical.width) / 2.) - logical.x,
+                      floor((height - logical.height) / 2.) - logical.y, layout);
+    g_object_unref(layout);
+    return TRUE;
+}
+
 // The generated template is shared by all rows. Only the clicked button
 // knows its node, and its index can change after any collection write.
 static void press_projected(GtkWidget *button, gpointer data) {
     int row = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "record-index"));
     if (rendering || !gtk_widget_is_sensitive(button) || !gtk_widget_get_mapped(button)) return;
     if (!ex_list_bind(EX_ORIGIN_LIST, row)) return;
+    // A pointer press on a plain row does not leave a keyboard outline.
+    if (gtk_get_current_event_device() && gtk_widget_has_focus(button) &&
+        gdk_device_get_source(gtk_get_current_event_device()) != GDK_SOURCE_KEYBOARD &&
+        !strcmp(property(GPOINTER_TO_INT(data), "appearance"), "none")) {
+        GtkWidget *window = gtk_widget_get_toplevel(button);
+        if (GTK_IS_WINDOW(window)) gtk_window_set_focus_visible(GTK_WINDOW(window), FALSE);
+    }
     bool changed = ex_press(GPOINTER_TO_INT(data));
     ex_list_bind(EX_ORIGIN_LIST, -1);
     if (changed) refresh();
@@ -225,6 +251,11 @@ static GtkWidget *projected_record(int list, int row, GtkWidget *item) {
             if (ex_kind(i) == EX_BUTTON) {
                 g_signal_handlers_disconnect_by_func(w, G_CALLBACK(activated), GINT_TO_POINTER(i));
                 g_signal_connect(w, "clicked", G_CALLBACK(press_projected), GINT_TO_POINTER(i));
+                if (!ex_rich_button(i) && !strcmp(property(i, "appearance"), "none") &&
+                    !ex_padding_x(i) && !ex_padding(i)) {
+                    gtk_widget_set_margin_start(w, 16);
+                    gtk_widget_set_margin_end(w, 16);
+                }
             }
         }
         set_id(w, *ex_id(i) ? ex_id(i) : ex_dom_id(i));
@@ -236,8 +267,20 @@ static GtkWidget *projected_record(int list, int row, GtkWidget *item) {
                 update_button(w, i, ex_text(i));
                 // A plain pressable keeps its natural width up to the row edge.
                 GtkWidget *label = gtk_bin_get_child(GTK_BIN(w));
-                if (GTK_IS_LABEL(label) && !strcmp(property(i, "appearance"), "none"))
-                    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+                if (GTK_IS_LABEL(label) && !strcmp(property(i, "appearance"), "none")) {
+                    if (!g_object_get_data(G_OBJECT(label), "projected-caption")) {
+                        gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+                        g_signal_connect(label, "draw", G_CALLBACK(projected_caption), NULL);
+                        g_object_set_data(G_OBJECT(label), "projected-caption", GINT_TO_POINTER(1));
+                    }
+                    const char *space = property(i, "white-space");
+                    char *title = NULL;
+                    if (strcmp(space, "pre") && strcmp(space, "pre-wrap")) {
+                        title = normal_whitespace(ex_text(i), !strcmp(space, "pre-line"));
+                        if (!strcmp(title, ex_text(i))) g_clear_pointer(&title, g_free);
+                    }
+                    g_object_set_data_full(G_OBJECT(label), "projected-title", title, g_free);
+                }
             }
         }
         modern_update(w, i);

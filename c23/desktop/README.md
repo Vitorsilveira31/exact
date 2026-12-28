@@ -438,6 +438,38 @@ sed 's|exact/apps/com.exact.notebook/Origin/selector|exact-c23/apps/com.exact.no
 dbus-run-session -- xvfb-run -a python3 c23/build/notebook-test.py --notebook c23/build/exact-linux
 ~~~
 
+For the upstream accessibility test, run the original script with the
+published Rust binary. On Xvfb with GTK 4, AT-SPI reported the entry
+at x = −5 even though it was visible. The test waits for nonnegative
+coordinates. Removing the outer window decoration in a temporary GTK 4
+configuration allowed the original driver to exercise all four launches.
+This setting applies only to that accessibility run.
+
+~~~sh
+out=$(mktemp -d)
+(cd apps/notes/fixtures/local && exact build linux --out "$out")
+mkdir -p "$out/config/gtk-4.0"
+echo 'window.solid-csd { padding: 0; border: none; box-shadow: none; }' > "$out/config/gtk-4.0/gtk.css"
+XDG_CONFIG_HOME="$out/config" EXACT_WAYLAND=gtk dbus-run-session -- \
+  xvfb-run -a python3 host/linux/trials/gtk/desktop_test.py --notebook "$out"/app-*/app
+~~~
+
+For a separate check with standard Adwaita decorations, use the same
+two binaries and the [visual comparison tools](#compare-clicks).
+Each client starts with an empty data directory. The driver adds Olive,
+opens the row, renames it to Cedar, saves, returns to the selected draft,
+adds a long title ending in a space, then resizes. After each click it
+waits 4.25 seconds for the temporary keyboard indicator and scrollbar
+to disappear. The field selection stays visible.
+
+~~~sh
+for scale in 1 2; do
+  dbus-run-session -- python3 c23/desktop/compare-linux.py \
+    "$out"/app-*/app c23/build/exact-linux --interact notebook \
+    --scale "$scale" --out "$out/screens-$scale"
+done
+~~~
+
 ## Local Chat
 
 Connect loads a model catalogue from Ollama on the contract's loopback

@@ -76,12 +76,12 @@ static void run_style(PangoAttrList *attrs, int i, guint start, guint end) {
         run_attr(attrs, pango_attr_foreground_new(color.red * 65535, color.green * 65535, color.blue * 65535), start, end);
 }
 
-static char *normal_whitespace(const char *s) {
+static char *normal_whitespace(const char *s, bool keep_lines) {
     GString *out = g_string_new(NULL);
     bool space = false;
     for (; *s; ++s) {
-        if (g_ascii_isspace(*s)) {
-            space = out->len != 0;
+        if (g_ascii_isspace(*s) && !(keep_lines && *s == '\n')) {
+            space = out->len && out->str[out->len - 1] != '\n';
             continue;
         }
         if (space) g_string_append_c(out, ' ');
@@ -272,7 +272,7 @@ static void modern_label(GtkWidget *w, int i) {
         document_code(label, ex_text(i), attrs);
 #endif
     } else if (!strcmp(property(i, "white-space"), "normal")) {
-        char *text = normal_whitespace(ex_text(i));
+        char *text = normal_whitespace(ex_text(i), false);
         gtk_label_set_text(label, text);
         g_free(text);
     }
@@ -373,77 +373,7 @@ static bool native_field(int i) {
     return true;
 }
 
-// GTK 4 draws a single rounded border and applies the placeholder's
-// 55% opacity to the complete text layer, after any authored tint.
-// Editing, focus, icons and validation feedback stay with GtkEntry.
-static gboolean idle_field(GtkWidget *w, cairo_t *dest, gpointer data) {
-    int i = GPOINTER_TO_INT(data);
-    GtkEntry *entry = GTK_ENTRY(w);
-    GtkStyleContext *style = gtk_widget_get_style_context(w);
-    if (*gtk_entry_get_text(entry) || gtk_widget_has_focus(w) || !gtk_widget_is_sensitive(w) ||
-        gtk_style_context_has_class(style, "error") ||
-        gtk_entry_get_icon_storage_type(entry, GTK_ENTRY_ICON_PRIMARY) != GTK_IMAGE_EMPTY ||
-        gtk_entry_get_icon_storage_type(entry, GTK_ENTRY_ICON_SECONDARY) != GTK_IMAGE_EMPTY) return FALSE;
-    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
-    GdkRGBA field, *edge = NULL;
-    if (width < 10 || height < 10 || !gtk_style_context_lookup_color(style, "field", &field)) return FALSE;
-    gtk_style_context_get(style, gtk_style_context_get_state(style), "border-top-color", &edge, NULL);
-    if (!edge) return FALSE;
-    cairo_surface_t *layer = paint_layer(width, height, gtk_widget_get_scale_factor(w));
-    if (!layer) {
-        gdk_rgba_free(edge);
-        return FALSE;
-    }
-    cairo_t *cr = cairo_create(layer);
-    cairo_save(cr);
-    native_outline(cr, width, height, 5.);
-    gdk_cairo_set_source_rgba(cr, &field);
-    cairo_fill_preserve(cr);
-    paint_and_clear(dest, cr);
-    cairo_save(cr);
-    cairo_translate(cr, 1, 1);
-    native_outline(cr, width - 2, height - 2, 4.);
-    cairo_restore(cr);
-    cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
-    gdk_cairo_set_source_rgba(cr, edge);
-    gdk_rgba_free(edge);
-    cairo_fill(cr);
-    if (*ex_placeholder(i)) {
-        GdkRGBA ink;
-        if (!paint_color(i, property(i, "placeholder-color"), &ink))
-            gtk_style_context_get_color(style, gtk_style_context_get_state(style), &ink);
-        GtkAllocation area;
-        gtk_entry_get_text_area(entry, &area);
-        // GtkEntry rounds its own Pango metrics when editing. Keep a
-        // separate context for the idle placeholder's fractional baseline.
-        PangoContext *context = gtk_widget_create_pango_context(w);
-        pango_context_set_round_glyph_positions(context, FALSE);
-        pango_cairo_context_set_font_options(context, gtk_widget_get_font_options(w));
-        PangoLayout *layout = pango_layout_new(context);
-        g_object_unref(context);
-        pango_layout_set_text(layout, ex_placeholder(i), -1);
-        pango_layout_set_single_paragraph_mode(layout, TRUE);
-        pango_layout_set_width(layout, MAX(0, area.width) * PANGO_SCALE);
-        pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
-        int h;
-        pango_layout_get_pixel_size(layout, NULL, &h);
-        cairo_rectangle(cr, area.x, area.y, area.width, area.height);
-        cairo_clip(cr);
-        cairo_push_group(cr);
-        cairo_move_to(cr, area.x, area.y + (area.height - h) / 2);
-        gdk_cairo_set_source_rgba(cr, &ink);
-        pango_cairo_show_layout(cr, layout);
-        cairo_pop_group_to_source(cr);
-        cairo_paint_with_alpha(cr, .55);
-        g_object_unref(layout);
-    }
-    cairo_restore(cr);
-    cairo_set_source_surface(dest, layer, 0, 0);
-    cairo_paint(dest);
-    cairo_destroy(cr);
-    cairo_surface_destroy(layer);
-    return TRUE;
-}
+#include "gtk-origin-field.h"
 
 static void modern_input(GtkWidget *w, int i) {
     GtkEntry *entry = GTK_ENTRY(w);

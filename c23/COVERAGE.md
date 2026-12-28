@@ -26,6 +26,8 @@ The [native comparisons](#native-comparisons)
 matched 112 GTK window pairs at startup and after resizing. A separate
 Linux click test matched 97 of 116 frames with normal redraws. Both
 hosts matched all 116 when asked to repaint the whole window.
+The nested [local Notebook](#local-notebook-on-linux) matched all 28
+GTK frames with normal redraws. It is outside the top-level table.
 On Android, 53 states from seven apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
@@ -219,13 +221,29 @@ before accepting a write or opening a file, including rows whose index
 grew from one digit to two after an insertion.
 
 The [GTK test](tests/origin-gtk.c) passed at 1× and 2× across three
-processes. It checks labels, row positions, key and widget identity
-after reordering, and a save immediately before closing. The production
+processes. It checks labels, the left edge of the clickable area, row
+positions, key and widget identity after reordering, Unicode selection
+after Done and a save immediately before closing. The production
 executable also passed the upstream [desktop test](../host/linux/trials/gtk/desktop_test.py)
 through AT-SPI and X11. Its temporary copy changes only the path used
 to corrupt the snapshot. This exercises a second process competing for
-the store and four launches of the same binary. No upgrade from Rust
-or pixel comparison is covered. See [limits and test commands](desktop/README.md#local-notebook).
+the store and four launches of the same binary. The original test also
+passed on Rust after disabling the outer GTK 4 window decoration in that
+accessibility session. The two storage formats are independent. The
+test does not migrate existing Rust data.
+
+The [pixel comparison](desktop/README.md#local-notebook) matched **28/28**
+full client images, or **21,278,700 RGB pixels**, with standard decorations,
+normal redraws and no masks. The same pointer and keyboard sequence ran
+in light and dark themes at 1× and 2×. It covers opening, adding Olive,
+opening its row, saving Cedar, pressing Done, adding a long title with
+a trailing space, and resizing to 390 × 810 or 1024 × 810 logical pixels.
+The C23 host now restores the selected draft, draws an idle entry using
+fractional font metrics and centers a collapsed caption within the
+original hit area. The saved value retains its spaces. The comparison
+waits for transient outlines to disappear. It does not measure animation
+timings, cursor blinking or input method composition.
+See the [published files and build stages](COLD_BUILD.md#local-notebook-on-linux).
 
 The [corpus checks](tests/origin_corpus.py) and
 [GTK tests](tests/origin-rows-gtk.c) exercise the original

@@ -87,7 +87,9 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                             resize(previous[0])
                         # A GTK overlay scrollbar can remain motionless for
                         # two seconds after the pointer leaves, then fade.
-                        sleep(2.25)
+                        # In Notebook, typing also enables a transient focus
+                        # ring. GTK schedules its expiry in whole seconds.
+                        sleep(4.25 if interact == "notebook" else 2.25)
                         frame = save(name, previous[0])
                         # Adwaita dark renders both radio and toggle states alike.
                         if frame == previous and not (scheme == "dark" and name in ("open", "sort")):
@@ -112,6 +114,18 @@ def capture(binary, variant, scheme, size, output, scale=1, reduced_motion=False
                               ("saved", 440, 401), ("home", 90, 401),
                               ("cover", 270, 450), ("uncover", 270, 140),
                               ("back", 42, 25)], "opening", size)
+                elif interact == "notebook":
+                    def enter_title(text):
+                        xdo("mousemove", "--window", window, str(120 * scale), str(67 * scale), "click", "1")
+                        xdo("key", "ctrl+a")
+                        xdo("type", "--delay", "3", text)
+
+                    enter_title("Olive")
+                    exercise([("added", 90, 109), ("edit", 37, 159)], "opening", size)
+                    enter_title("Cedar")
+                    exercise([("saved", 90, 109), ("done", 90, 153)], "edit", size)
+                    enter_title("A very long note title " * 4)
+                    exercise([("long", 90, 109)], "done", size)
                 elif interact == "apple-navigation":
                     exercise([("detail", 270, 125), ("back", 42, 25)], "opening", size)
                 resize(size)
@@ -153,7 +167,7 @@ def main():
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1, help="GTK device scale")
     parser.add_argument("--interact", choices=("product-tabs", "tier2-text", "forma-starter",
                                                "apple-vectors", "apple-appearance", "apple-tabs",
-                                               "apple-navigation"),
+                                               "apple-navigation", "notebook"),
                         help="exercise the original example's buttons and compare every step")
     redraw = parser.add_mutually_exclusive_group()
     redraw.add_argument("--full-redraw", action="store_true",

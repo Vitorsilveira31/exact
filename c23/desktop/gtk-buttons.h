@@ -1,3 +1,9 @@
+#ifdef EX_ORIGIN
+#define ORIGIN_BUTTON_RULES ".exact button.native:focus { outline-style:none; }"
+#else
+#define ORIGIN_BUTTON_RULES ""
+#endif
+
 // GTK 4 uses fractional advances and light hinting for text and captions.
 static void label_metrics(GtkWidget *w) {
     cairo_font_options_t *options = cairo_font_options_create();
@@ -331,6 +337,23 @@ static void button_gradient(cairo_t *cr, int height, bool suggested, bool dark) 
     cairo_pattern_destroy(fill);
 }
 
+#ifdef EX_ORIGIN
+// Adwaita outlines focused controls inside the face with a two-pixel ring.
+static void origin_focus_outline(cairo_t *cr, int width, int height) {
+    cairo_save(cr);
+    native_outline(cr, width, height, 5.);
+    cairo_save(cr);
+    cairo_translate(cr, 2, 2);
+    native_outline(cr, width-4, height-4, 3.);
+    cairo_restore(cr);
+    cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+    if (system_dark) cairo_set_source_rgba(cr, 21./255., 83./255., 158./255., .7);
+    else cairo_set_source_rgba(cr, 53./255., 132./255., 228./255., .5);
+    cairo_fill(cr);
+    cairo_restore(cr);
+}
+#endif
+
 // GTK 4 paints the button shadow only outside the rounded face. GTK 3
 // antialiases the same contour twice when styling both layers with CSS.
 static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
@@ -401,6 +424,12 @@ static gboolean native_button_face(GtkWidget *w, cairo_t *dest, gpointer data) {
     }
     native_outline(cr, width, height, 5.);
     cairo_fill(cr);
+#ifdef EX_ORIGIN
+    if (gtk_widget_has_visible_focus(w) && width>4 && height>4) {
+        if (layer && !composed) paint_and_clear(dest, cr);
+        origin_focus_outline(cr, width, height);
+    }
+#endif
     if (cr != dest) {
         if (composed) paint_composed(dest, layer, width, height);
         else {
