@@ -116,6 +116,11 @@ final class FileBrowserFixture implements DocumentTree.Access {
         ready(root,0);
         assertFalse(mock.bad);
         assertEquals(0,mock.reads);
+        // A flexible search field shares its row with buttons sized in rem.
+        float rem=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                16,root.getResources().getDisplayMetrics());
+        assertEquals(Math.round(4.25f*rem),root.findViewWithTag("home").getWidth());
+        assertEquals(Math.round(5*rem),root.findViewWithTag("refresh").getWidth());
         assertEquals("Demo — Files",main.getTitle());
         assertEquals("Alpha.md",label(root,"entry-0"));
         assertEquals("2 KiB",label(root,"size-0"));

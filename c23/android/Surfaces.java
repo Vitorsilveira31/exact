@@ -282,7 +282,8 @@ final class Surfaces {
         if (view instanceof Button && "true".equals(forma.prop(i, "destructive")))
             ((Button)view).setTextColor(forma.color(i, "-exact-system-red"));
         int parent = Native.parent(i);
-        if (view instanceof TextView && parent >= 0 && forma.has(parent, "href")) {
+        if (view instanceof TextView && parent >= 0 && forma.has(parent, "href")
+                && decode(Native.color(i)).isEmpty() && !forma.has(i, "color")) {
             TextView link = (TextView)view;
             String color = decode(Native.color(parent));
             link.setTextColor(forma.color(i, color.isEmpty() ? "LinkText" : color));

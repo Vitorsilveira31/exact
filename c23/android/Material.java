@@ -192,6 +192,10 @@ final class Material {
     // CanvasPrimitives draws the measured text at a fractional center. TextView's
     // Layout rounds its alignment offsets before handing the line to Skia.
     private static void drawCaption(Canvas canvas, TextView text) {
+        drawCaption(canvas, text, true);
+    }
+
+    private static void drawCaption(Canvas canvas, TextView text, boolean control) {
         var paint = text.getPaint();
         paint.setColor(text.getCurrentTextColor());
         int width = text.getWidth() - text.getPaddingLeft() - text.getPaddingRight();
@@ -203,6 +207,13 @@ final class Material {
             x = text.getPaddingLeft() + (text.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
                     ? width - paint.measureText(label) : 0);
         float y = text.getPaddingTop() + (height - paint.ascent() - paint.descent()) / 2;
+        if (!control) {
+            // A pressable centers a measured text child, including the
+            // fractional line box left by rounding up to whole dp.
+            float density = text.getResources().getDisplayMetrics().density;
+            float line = (float)Math.ceil((paint.descent() - paint.ascent()) / density) * density;
+            y = text.getPaddingTop() + (height - line) / 2 - paint.ascent();
+        }
         canvas.drawText(label, x, y, paint);
     }
 
@@ -258,7 +269,22 @@ final class Material {
                 super.onMeasure(width, height);
             }
             @Override protected void onDraw(Canvas canvas) {
-                drawCaption(canvas, this);
+                drawCaption(canvas, this, control);
+            }
+
+            @Override protected boolean onSetAlpha(int alpha) {
+                return !control || super.onSetAlpha(alpha);
+            }
+
+            @Override public void draw(Canvas canvas) {
+                int alpha = control ? 255 : Math.round(255 * getAlpha());
+                // As in CanvasPrimitives.saveLayer, include the possible
+                // overhang of the caption when fading a pressable box.
+                int ink = Math.min(getHeight(), dp(32));
+                int save = alpha < 255 ? canvas.saveLayerAlpha(-ink, -ink,
+                        getWidth() + ink, getHeight() + ink, alpha) : -1;
+                super.draw(canvas);
+                if (save >= 0) canvas.restoreToCount(save);
             }
         };
         setupCaption(button, color, control);
@@ -895,7 +921,7 @@ final class Material {
         final ColorStateList defaultHints;
         boolean edited;
 
-        Field(boolean bare, boolean canvasField) {
+        Field(boolean bare, boolean canvasField, boolean fixedPalette) {
             super(context);
             this.canvasField = canvasField;
             this.plain = bare || canvasField;
@@ -906,8 +932,8 @@ final class Material {
                 // Match ExactFieldHost for plans without Material color roles.
                 setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
                 setLetterSpacing(0);
-                setTextColor(dark ? 0xfff8fafc : 0xff0f172a);
-                setHintTextColor(dark ? 0xff94a3b8 : 0xff64748b);
+                setTextColor(fixedPalette ? dark ? 0xfff8fafc : 0xff0f172a : ink);
+                setHintTextColor(fixedPalette ? dark ? 0xff94a3b8 : 0xff64748b : variant);
             } else {
                 setTextColor(states(ink, fade(ink, .38f)));
                 setHintTextColor(states(variant, fade(ink, .38f)));
@@ -916,7 +942,7 @@ final class Material {
             setBackgroundTintList(null);
             if (plain) {
                 setBackground(null);
-                if (!bare) setBackgroundColor(dark ? 0xff1e293b : 0xfff1f5f9);
+                if (!bare) setBackgroundColor(fixedPalette ? dark ? 0xff1e293b : 0xfff1f5f9 : field);
                 setPadding(0, 0, 0, 0);
                 return;
             }

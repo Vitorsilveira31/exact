@@ -41,7 +41,7 @@ final class Forma {
     private final WeakHashMap<View, Rect> paddingDefaults = new WeakHashMap<>();
     private final float rem;
     private final Charts charts = new Charts();
-    final boolean simpleColors;
+    final boolean simpleColors, fixedPalette;
     final int surface, ink;
 
     Forma(Context context, Material material, boolean dark) {
@@ -54,7 +54,9 @@ final class Forma {
         foreground = new String[Native.count()];
         logical = new byte[foreground.length];
         rem = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16, metrics) / metrics.density;
-        boolean controlPalette = false;
+        // The Files plan has computed row colors. The Android linker
+        // selects the device palette for its field even before the first reply.
+        boolean controlPalette = Native.files();
         for (int i = 0; i < foreground.length; i++) {
             int n = Native.styleCount(i);
             HashMap<String, Integer> names = n > 0 ? new HashMap<>() : null;
@@ -86,7 +88,7 @@ final class Forma {
         // plan_uses_android_palette also enables the platform palette for
         // progress controls, image tints, LinkText and implicit grouped list roles.
         // These preserve the canvas layout and typography.
-        boolean fixedPalette = simpleColors && !controlPalette;
+        fixedPalette = simpleColors && !controlPalette;
         surface = fixedPalette ? dark ? 0xff0f172a : 0xfff8fafc : material.surface;
         ink = fixedPalette ? dark ? 0xfff8fafc : 0xff0f172a : material.ink;
     }
@@ -469,9 +471,11 @@ final class Forma {
         if (has(node, "aria-busy")) view.setStateDescription("true".equals(prop(node, "aria-busy")) ? "Busy" : null);
         if (has(node, "min-height") && prop(node, "min-height").endsWith("px"))
             view.setMinimumHeight(Math.round(px(prop(node, "min-height"))));
-        if (has(node, "width") && prop(node, "width").endsWith("px") && view.getLayoutParams() != null
-                && Native.absolute(node) == 0 && Native.wantsViewport() == 0) {
-            int width = Math.round(px(prop(node, "width")));
+        // A root-font length remains fixed even if this plan also reads the viewport.
+        String authoredWidth = prop(node, "width");
+        if ((authoredWidth.endsWith("rem") || authoredWidth.endsWith("px") && Native.wantsViewport() == 0)
+                && view.getLayoutParams() != null && Native.absolute(node) == 0) {
+            int width = Math.round(px(authoredWidth));
             if (view.getLayoutParams().width != width) {
                 view.getLayoutParams().width = width;
                 view.requestLayout();
@@ -557,7 +561,11 @@ final class Forma {
             String spacing = prop(node, "letter-spacing");
             if (!spacing.isEmpty() && text.getTextSize() > 0)
                 text.setLetterSpacing(px(spacing) / text.getTextSize());
-            if (prop(node, "white-space").equals("nowrap")) text.setSingleLine();
+            if (prop(node, "white-space").equals("nowrap")) {
+                text.setSingleLine();
+                if ("ellipsis".equals(prop(node, "text-overflow")))
+                    text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            }
             if (prop(node, "font-family").equals("serif")) {
                 text.setTypeface(Typeface.SERIF, prop(node, "font-style").equals("italic")
                         ? Typeface.ITALIC : Typeface.NORMAL);

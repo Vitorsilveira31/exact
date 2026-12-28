@@ -933,14 +933,16 @@ public final class Main extends Activity {
                         : forma.simpleColors && forma.has(i, "opacity") ? material.new Layer()
                         : new LinearLayout(this);
                 if (segments && !forma.simpleColors) box.setMeasureWithLargestChildEnabled(true);
-                box.setOrientation(Native.kind(i) == Native.ROW
+                boolean flexLink = "link".equals(decode(Native.tag(i)))
+                        && "flex".equals(forma.prop(i, "display")) && !forma.has(i, "flex-direction");
+                box.setOrientation(Native.kind(i) == Native.ROW || flexLink
                         ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 return box;
             case Native.INPUT:
                 boolean multiline = "textarea".equals(decode(Native.tag(i)));
-                Material.Field field = material.new Field(book != null || files != null || sheet != null
+                Material.Field field = material.new Field(book != null || sheet != null
                         || "none".equals(forma.prop(i, "appearance")),
-                        forma.simpleColors && !multiline);
+                        forma.simpleColors && !multiline, forma.fixedPalette);
                 surfaces.field(i, field);
                 if (book != null) book.limit(field);
                 if (multiline) {
@@ -1276,7 +1278,7 @@ public final class Main extends Activity {
                 if (duo == null && hasChild[parent] && view instanceof Material.Tab && gap == 0 && Native.width(i) <= 0)
                     gap = dp(8);
                 hasChild[parent] = true;
-                boolean row = !forma.prop(parent, "flex-direction").isEmpty() && views[parent] instanceof LinearLayout
+                boolean row = views[parent] instanceof LinearLayout
                         ? ((LinearLayout) views[parent]).getOrientation() == LinearLayout.HORIZONTAL
                         : Native.kind(parent) == Native.ROW;
                 if (forma.hasLogicalMargins(i)) {
@@ -1296,9 +1298,13 @@ public final class Main extends Activity {
             }
             view.setEnabled(Native.disabled(i) == 0);
             forma.apply(i, view);
-            if (view instanceof Material.RichButton && forma.simpleColors && !forma.has(i, "opacity")) {
+            boolean pressable = view instanceof Material.RichButton
+                    || view instanceof android.widget.Button && "none".equals(forma.prop(i, "appearance"));
+            if (pressable && forma.simpleColors && !forma.has(i, "opacity")) {
                 // Android truncates the layer alpha. The scene rounds it.
-                view.setAlpha(view.isEnabled() ? 1f : Math.round(.45f * 255) / 255f);
+                String disabled = forma.prop(i, "disabled-opacity");
+                float alpha = disabled.isEmpty() ? .45f : Math.max(0, Math.min(1, Forma.number(disabled)));
+                view.setAlpha(view.isEnabled() ? 1f : Math.round(alpha * 255) / 255f);
             }
             if (view instanceof Material.Row && parent >= 0 && views[parent] instanceof Shared.Tray)
                 fitScrollLabels(i, parent);

@@ -292,6 +292,7 @@ final class Lists extends FrameLayout {
 
     private void text(int i, TextView label) {
         label.setText(decode(Native.text(i)));
+        if (forma.simpleColors && Native.kind(i) == Native.TEXT) label.setIncludeFontPadding(false);
         if (Native.fontSize(i) > 0)
             label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, Native.fontSize(i));
     }
@@ -403,8 +404,9 @@ final class Lists extends FrameLayout {
                 label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             view = label;
         } else {
-            LinearLayout box = new LinearLayout(getContext());
             boolean across = kind == Native.ROW || catalog && "row".equals(forma.prop(i,"flex-direction"));
+            LinearLayout box = !across && forma.simpleColors && "center".equals(forma.prop(i,"justify-content"))
+                    ? new CenteredColumn(getContext()) : new LinearLayout(getContext());
             box.setOrientation(across ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
             if (across) box.setGravity(Gravity.CENTER_VERTICAL);
             for (int j=i+1; j<end && Native.parent(j) >= i; j++) {
@@ -553,6 +555,23 @@ final class Lists extends FrameLayout {
             box.addView(child, lp);
         }
         return box;
+    }
+
+    // Keep the subpixel offset of grouped shapes centered in a list row.
+    private static final class CenteredColumn extends LinearLayout {
+        CenteredColumn(android.content.Context context) {
+            super(context);
+            // Half-pixel offsets must survive ViewGroup's integer clip.
+            setClipChildren(false);
+        }
+        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            super.onLayout(changed, left, top, right, bottom);
+            if (getChildCount() == 0) return;
+            View first = getChildAt(0), last = getChildAt(getChildCount() - 1);
+            float extra = ((getHeight() - getPaddingTop() - getPaddingBottom()
+                    - last.getBottom() + first.getTop()) & 1) * .5f;
+            for (int i = 0; i < getChildCount(); i++) getChildAt(i).setTranslationY(extra);
+        }
     }
 
     final class Rows extends ViewGroup {

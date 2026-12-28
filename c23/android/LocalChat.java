@@ -118,6 +118,17 @@ final class LocalChat {
             addView(content, LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT);
         }
 
+        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            super.onLayout(changed, left, top, right, bottom);
+            for (int i = 0; i < content.getChildCount(); i++) {
+                View child = content.getChildAt(i);
+                if (child instanceof Material.CanvasLabel) {
+                    ((Material.CanvasLabel)child).allowOverhang = true;
+                    child.setTranslationY(((content.getHeight() - child.getHeight()) & 1) * .5f);
+                }
+            }
+        }
+
         @Override protected void measureChildWithMargins(View child, int w, int used, int h, int hUsed) {
             int available = Math.max(0, MeasureSpec.getSize(w) - used - getPaddingLeft() - getPaddingRight());
             int required = 0;
@@ -128,7 +139,10 @@ final class LocalChat {
                 int width = lp.width;
                 if (width == 0 && item instanceof android.widget.SeekBar)
                     width = Math.round(96 * getResources().getDisplayMetrics().density);
-                if (width < 0 || width == 0 && item instanceof TextView) {
+                // Flexible inputs and truncatable labels share the width left by fixed actions.
+                if (width < 0 || width == 0 && item instanceof TextView
+                        && !(item instanceof android.widget.EditText && lp.weight > 0)
+                        && ((TextView)item).getEllipsize() == null) {
                     item.measure(MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST),
                             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
                     width = item.getMeasuredWidth();
