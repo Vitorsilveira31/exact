@@ -109,6 +109,30 @@ component Read:
 """
 
 
+def layout_reads(check):
+    # Reuse the invalid programs from the Contract type checker, including
+    # a pure function. Inlining the function into an action cannot grant it
+    # permission to inspect the layout.
+    def rejected(code):
+        for block in (corpus / 'rejects.txt').read_text().split('\n---\n'):
+            if block.startswith('== ' + code + '\n'):
+                yield '\n'.join(s for s in block.splitlines()[1:] if not s.startswith('#')) + '\n'
+
+    invalid = [s for s in rejected('type-geometry-outside-action') if 'frame(' in s or 'measure(' in s]
+    action, = rejected('type-measure-literal-id')
+    assert len(invalid) == 3 and 'measure(target).height' in action
+    invalid.append('fn roomOf(id: string) -> number = frame(id).height\n'
+                   + action.replace('measure(target).height', 'roomOf(target)'))
+    for host in ('web', 'linux', 'android'):
+        for source in invalid:
+            check(host, source, 'requires an action', builds=False)
+        for arg in ['target', '"bo" + "x"', '`box`']:
+            check(host, action.replace('measure(target)', f'measure({arg})'),
+                  'measure requires a literal', builds=False)
+        for read in ['frame(target)', 'measure("box")', 'measure(( "box" ))']:
+            check(host, action.replace('measure(target)', read))
+
+
 def native_corpus(check):
     def fixture(name):
         return (corpus / (name + '.contract')).read_text()
@@ -157,6 +181,7 @@ def test(compiler, rust, work):
         refused += status
         return normal.stdout
 
+    layout_reads(check)
     web_corpus(check)
     native_corpus(check)
     for host in ('web', 'linux', 'android', 'windows', 'ios', 'macos'):

@@ -57,6 +57,20 @@ exports. It does not typecheck a TypeScript project, traverse all imports,
 build Cargo dependencies or evaluate arbitrary app code. C23 only runs
 operations with an implementation in its compiler and hosts.
 
+### Layout reads
+
+On Web, Linux and Android, `frame` and `measure` can read layout inside an
+action. A pure function that calls either remains invalid even if the
+compiler inlines it into an action. `frame(target)` accepts a string from
+state. `measure("box")` requires a literal ID so the host can prepare the
+answer before dispatch. Parentheses around the literal are valid.
+
+The [host tests](tests/check_targets.py) compare 30 such decisions with
+Rust across these three targets. They use the original
+[rejections](../contract/corpus/rejects.txt), test valid alternatives and
+check normal header generation. The [Web tests](tests/geometry.mjs)
+exercise resizing, focus, hidden elements and repeated IDs in separate rows.
+
 ## Isolated Web inputs
 
 The [Web comparison](tests/contract-reference.mjs) tests both C23
