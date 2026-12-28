@@ -2,7 +2,7 @@
 // so the engine's any-expression fixture and its actions stay unchanged.
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {bootWeb} from '../web/boot.mjs';
@@ -95,11 +95,73 @@ for (const [day,time,zone,instant] of stamps) {
 }
 
 const dir=mkdtempSync(join(tmpdir(),'exact-elapsed-'));
+const app=join(dir,'app.contract');
+const compiler=process.argv[2]||'build/contract';
+function compile(source,expressions) {
+  writeFileSync(app,source+'\n'+expressions.map((expr,i)=>'      text '+expr+' testId="probe-'+i+'"\n').join(''));
+  writeFileSync(join(dir,'app.h'),execFileSync(compiler,['--web',app],{maxBuffer:4*1024*1024}));
+  const wasm=join(dir,'app.wasm');
+  execFileSync(process.env.WASMCC||'clang',['--target=wasm32','-std=c23','-Oz','-nostdlib','-ffreestanding',
+    '-Wl,--no-entry,--strip-all,-z,stack-size=1048576','-I'+dir,'exact.c','-o',wasm],{stdio:'inherit'});
+  return bootWeb(readFileSync(wasm));
+}
+function labels(ex,language) {
+  const {read,write}=binding(ex);
+  if (language) {
+    assert.equal(ex.ex_language(write(language)),1,language);
+    assert.equal(read(ex.ex_language_tag()),language);
+  }
+  ex.ex_init();
+  assert.equal(ex.ex_ready(),1);
+  const values=new Map();
+  for (let i=0;i<ex.ex_count();i++) if (ex.ex_visible(i)) values.set(read(ex.ex_id(i)),read(ex.ex_text(i)));
+  return values;
+}
+
+function checkLocales() {
+  // The same ICU oracle that the original Rust evaluator and Web publisher read.
+  const oracle=JSON.parse(readFileSync('../engine/core-eval/tests/format_locales.json','utf8'));
+  const fixture='../semantics/corpus/localized-formats/';
+  const source=readFileSync(fixture+'formats.contract','utf8').split(/^test /m)[0];
+  copyFileSync(fixture+'app.json',join(dir,'app.json'));
+  mkdirSync(join(dir,'strings'));
+  const expressions=new Map(), tables=new Map();
+  for (const [tag,fn,[ms,...args],expected] of oracle.rows) {
+    if (fn!=='formatDuration' && fn!=='relativeTime') continue;
+    const call=fn+'('+['k * '+ms,...args.filter(Boolean).map(s=>JSON.stringify(s))].join(', ')+')';
+    if (!expressions.has(call)) expressions.set(call,'probe-'+expressions.size);
+    if (!tables.has(tag)) {
+      tables.set(tag,new Map());
+      const file=tag+'.json';
+      if (tag==='de' || tag==='fr') copyFileSync(fixture+'strings/'+file,join(dir,'strings',file));
+      else writeFileSync(join(dir,'strings',file),'{}');
+    }
+    tables.get(tag).set(expressions.get(call),expected);
+  }
+  assert.equal(tables.size,30);
+  assert.equal(expressions.size,111);
+  const ex=compile(source,[...expressions.keys()]);
+  const native=join(dir,'elapsed');
+  execFileSync(process.env.HOSTCC||'cc',['-std=c23','-I.','-I'+dir,'exact.c','tests/elapsed.c','-lm','-o',native],
+    {stdio:'inherit'});
+  const actual=new Map(execFileSync(native,[...tables.keys()],{encoding:'utf8'}).trimEnd().split('\n').map(row=>{
+    const [tag,id,text]=row.split('\t');
+    return [tag+' '+id,text];
+  }));
+  for (const [tag,expected] of tables) {
+    const web=labels(ex,tag);
+    for (const [call,id] of expressions) {
+      assert.ok(expected.has(id),tag+' '+call);
+      assert.equal(web.get(id),expected.get(id),tag+' Web '+call);
+      assert.equal(actual.get(tag+' '+id),expected.get(id),tag+' native '+call);
+    }
+  }
+  console.log('PASS '+actual.size+' elapsed labels in '+tables.size+' locales on Web and native');
+}
+
 try {
-  const compiler=process.argv[2]||'build/contract';
   if (!process.argv[2]) execFileSync('make',['-s',compiler],{stdio:'inherit'});
   const source=readFileSync('../engine/core-products/fixtures/any-expression.contract','utf8');
-  const app=join(dir,'app.contract');
   const invalid=['formatDuration(1, "clock")','formatDuration(1, "short", "days")','relativeTime(1, "weeks")'];
   for (const call of invalid) {
     writeFileSync(app,source+'\n      text '+call+'\n');
@@ -107,19 +169,10 @@ try {
     assert.equal(result.status,1,call);
     assert.match(result.stderr,/expected|expects/);
   }
-  writeFileSync(app,source+'\n'+rows.map(([expr],i)=>'      text '+expr+' testId="probe-'+i+'"\n').join(''));
-  writeFileSync(join(dir,'app.h'),execFileSync(compiler,['--web',app]));
-  const wasm=join(dir,'app.wasm');
-  execFileSync(process.env.WASMCC||'clang',['--target=wasm32','-std=c23','-Oz','-nostdlib','-ffreestanding',
-    '-Wl,--no-entry,--strip-all,-z,stack-size=1048576','-I'+dir,'exact.c','-o',wasm],{stdio:'inherit'});
-  const ex=bootWeb(readFileSync(wasm));
-  const {read}=binding(ex);
-  ex.ex_init();
-  assert.equal(ex.ex_ready(),1);
-  const values=new Map();
-  for (let i=0;i<ex.ex_count();i++) if (ex.ex_visible(i)) values.set(read(ex.ex_id(i)),read(ex.ex_text(i)));
+  const values=labels(compile(source,rows.map(([expr])=>expr)));
   for (const [i,[expr,expected]] of rows.entries()) assert.equal(values.get('probe-'+i),expected,expr);
   console.log('PASS '+rows.length+' Web time labels and '+invalid.length+' invalid calls');
+  checkLocales();
 } finally {
   rmSync(dir,{recursive:true,force:true});
 }

@@ -8,7 +8,7 @@
     X(days) X(weekdayDate) X(weekdayDateNames) X(weekdayYear) X(weekdayYearNames) X(weekdayLabels) \
     X(monthDay) X(monthDayNames) X(time2Digit) X(time2DigitPeriods) X(time2Digit12) X(time2Digit12Periods) \
     X(time2Digit23) X(time2Digit23Periods) X(weekdaysNarrow) X(months) X(monthsShort) X(weekdaysShort) \
-    X(ranges) X(full)
+    X(ranges) X(full) X(durations) X(relativeTimes)
 #define FORMAT_INDEX(field) LF_##field,
 enum LanguageField { FORMAT_FIELDS(FORMAT_INDEX) LF_COUNT };
 #undef FORMAT_INDEX

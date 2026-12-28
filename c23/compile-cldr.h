@@ -75,6 +75,14 @@ static void cldr_bytes(const Json *value, int *column) {
         }
     } else fail("invalid CLDR text");
 }
+static bool used_format_field(int field) {
+    if (field==LF_digits) return true;
+    if (field<=LF_decimalStyle) return number_formats;
+    if (field<LF_medium) return styled_numbers;
+    if (field==LF_durations) return duration_used;
+    if (field==LF_relativeTimes) return relative_used;
+    return dates_used;
+}
 static void emit_cldr(void) {
     if (!language_count || !(dates_used || number_formats)) return;
     FILE *f = open_cldr();
@@ -91,7 +99,7 @@ static void emit_cldr(void) {
     const Json *doc = json_read_into(text, (int)length + 1, values, capacity, text, (int)length);
     const Json *entries = json_member(doc,"locales");
     if (!entries || entries->kind != J_OBJECT) fail("invalid CLDR data");
-    puts("static const char *const language_formats[EX_LANGUAGES][LF_COUNT]={");
+    puts("static const char *const language_formats[EX_LANGUAGES][LANGUAGE_WIDTH]={");
     for (int i = 0; i < language_count; ++i) {
         const Json *locale = cldr_lookup(entries,languages[i].tag);
         if (!locale) locale = cldr_lookup(entries,"en");
@@ -100,7 +108,7 @@ static void emit_cldr(void) {
         cldr_merge(entries,locale,fields);
         puts("{");
         for (int j = 0; j < LF_COUNT; ++j) {
-            if (j != LF_digits && (j < LF_medium ? !number_formats : !dates_used)) continue;
+            if (!used_format_field(j)) continue;
             printf("[%d]=\"", j);
             int column = 0;
             for (int k = 0; k < fields[j].count; ++k) {

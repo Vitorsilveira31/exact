@@ -343,7 +343,7 @@ test-web:
 	mkdir -p build
 	$(BUN) tests/unicode.mjs
 	HOSTCC="$(HOSTCC)" $(BUN) tests/real-math.mjs
-	WASMCC="$(WASMCC)" $(BUN) tests/elapsed.mjs
+	HOSTCC="$(HOSTCC)" WASMCC="$(WASMCC)" $(BUN) tests/elapsed.mjs
 	$(BUN) test tests/web-shortcuts.test.mjs
 	$(BUN) tests/languages.mjs
 	$(BUN) tests/clock-integrations.mjs

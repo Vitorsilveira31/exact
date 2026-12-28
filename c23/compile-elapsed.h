@@ -1,11 +1,12 @@
 // The optional unit and style are literal Contract vocabulary. Parse them
 // here so a host only ships the formatting code used by the program.
-static bool elapsed_used,timestamp_used;
+static bool elapsed_used,duration_used,relative_used,timestamp_used;
 
 static Expr elapsed_call(bool relative) {
     char *ms=as(expression(0),NUMBER);
     number_formats=elapsed_used=true;
     if (relative) {
+        relative_used=true;
         int i=-1;
         if (take(",")) {
             static const char *units[]={"\"seconds\"","\"minutes\"","\"hours\"","\"days\"","\"months\"","\"years\""};
@@ -15,6 +16,7 @@ static Expr elapsed_call(bool relative) {
         need(")");
         return (Expr){STRING,format("relative_time(%s,%s,%d)",buffer(),ms,i)};
     }
+    duration_used=true;
     need(",");
     bool full=take("\"long\"");
     if (!full) need("\"short\"");

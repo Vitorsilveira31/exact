@@ -445,7 +445,7 @@ static Expr date_call(char *id) {
     return (Expr){STRING,format("calendar_day(%s,%s,%s,%s,%s)",buffer(),stamp,now,offset,mode)};
 }
 
-static bool number_formats;
+static bool number_formats,styled_numbers;
 static Expr number_format_call(void) {
     char *arg = as(expression(0), NUMBER);
     need(",");
@@ -478,7 +478,7 @@ static Expr number_format_call(void) {
         if (take(",")) minimum = maximum = decimal_places();
     }
     need(")");
-    number_formats = true;
+    number_formats = styled_numbers = true;
     if (language_count)
         return (Expr){STRING,format("local_number(%s,%s,%s,%d,%d,%d)",buffer(),arg,style,minimum,maximum,currency)};
     return (Expr){STRING,format("format_number(%s,%s,%s,%d,%d,%s)",buffer(),arg,style,minimum,maximum,symbol)};

@@ -3,7 +3,12 @@
 #ifdef EX_LANGUAGE_FORMATS
 #include "language-fields.h"
 #undef FORMAT_FIELDS
-static const char *const language_formats[EX_LANGUAGES][LF_COUNT];
+#ifdef EX_ELAPSED
+enum { LANGUAGE_WIDTH=LF_COUNT };
+#else
+enum { LANGUAGE_WIDTH=LF_durations };
+#endif
+static const char *const language_formats[EX_LANGUAGES][LANGUAGE_WIDTH];
 typedef struct { const char *s; int n; } Phrase;
 typedef struct { char *out; int n; } Label;
 static Phrase phrase(const char *s) {
