@@ -16,6 +16,7 @@ static void check_choices(Node *n, const char *tag, const char *container) {
     if (want!=n->choice) check_id(n->choice ? n->choice : STRING,want ? want : STRING);
 }
 
+static bool native_dual_input;
 // The primary call receives input. A lone change uses that same slot but
 // waits for a commit. When both are present, preserve the event payload
 // type in each call regardless of the order of attributes in the source.
@@ -31,6 +32,8 @@ static void input_listener(Node *n,const char *key) {
         if (n->commit) n->call=listener;
         n->commit=false;
         n->mask|=EX_CHANGE<<19;
+        if (native_model_target && !range && uses_generic_host())
+            native_input_events=native_dual_input=true;
         return;
     }
     if (n->call) fail("only one event per node");

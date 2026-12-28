@@ -656,7 +656,18 @@ static void sample_deliver(void) {
 }
 #endif
 
+#ifdef EX_NATIVE_DUAL_INPUT
+// The active editor is transient host state, outside Contract transactions.
+static struct {
+    int node;
+    char base[CAP], last[CAP];
+} edit;
+#endif
+
 void ex_init(void) {
+#ifdef EX_NATIVE_DUAL_INPUT
+    edit.node=-1;
+#endif
     booting = true;
     boot_refused = false;
 #ifdef EX_DERIVE_BUDGET
@@ -1305,6 +1316,18 @@ int ex_input(int i, const char *s) {
     if (ex_kind(i)==EX_TOGGLE) return (equal(s,"true") || equal(s,"false")) && event(i,s);
 #endif
     if (ex_kind(i)==EX_INPUT && !input_time_ok(i,s)) return 0;
+#ifdef EX_NATIVE_DUAL_INPUT
+    if (dual_editor(i)) {
+        if (ex_disabled(i)) return 0;
+        if (edit.node!=i) start_edit(i);
+        // Dispatch can replace text backed by the model's render buffers.
+        char value[CAP];
+        copy_text(value,s);
+        if (!event(i,value)) return 0;
+        copy_text(edit.last,value);
+        return 1;
+    }
+#endif
     const char *tag = ex_tag(i);
     if (equal(tag, "select")) {
         for (int j=i+1; j<ex_count(); ++j) {

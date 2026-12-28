@@ -140,6 +140,11 @@ EX_API(ex_effect_pop) void ex_effect_pop(void);
 EX_API(ex_event_mask) int ex_event_mask(int i);
 // Native responder transition. A missing related node is -1.
 int ex_field_focus(int node, int related, int entering);
+// Commit a changed edit on activation. A later blur skips the same value.
+int ex_field_commit(int node);
+// A multiline editor with input and change needs an explicit submit
+// listener for Return to end editing instead of inserting a newline.
+int ex_accepts_submit(int node);
 // EX_PAN passes displacement since the previous sample in logical pixels.
 enum {
     EX_SWIPE_LEFT=1, EX_SWIPE_RIGHT, EX_TRANSFORM_RELEASE, EX_DOUBLE_CLICK, EX_LONG_PRESS,

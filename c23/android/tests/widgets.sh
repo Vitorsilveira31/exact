@@ -36,6 +36,13 @@ run_widget_test() {
     fi
     case "$1" in apple-text|apple-vectors|apple-images|tier2-text|surface-meter|badge|frame|live-video|surface-terminal|web-fixture|chat|sdui-demo|fieldbook|files|shop|caltrain|duo-lab) graphics=NATIVE ;; esac
     mkdir -p "$dir" || return 1
+    if [[ "$1" = editor || "$1" = editor-multiline ]]; then
+        args=()
+        if [[ "$1" = editor-multiline ]]; then args+=(--multiline); fi
+        python3 -B tests/native_editor.py --extract "$dir" "${args[@]}" || return 1
+        source="$dir/app.contract"
+        suite=EditorFixture
+    fi
     if test "$1" = sheet; then
         "${BUN:-bun}" sheet.mjs "$dir/sheet.js" || return 1
         (cd "$dir" && "${BUN:-bun}" -e '

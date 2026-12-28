@@ -341,7 +341,10 @@ static void generate(void) {
         if (width) printf("#define EX_WINDOW_KEYS %d\n",width);
     }
     if (saved_navigation || guard_pending || resetting || (web_target && query_count)) puts("#define EX_SAVED_ROUTES 1");
-    if (native_input_events) puts("#define EX_NATIVE_INPUT_EVENTS 1");
+    // Commands can move the native responder even without a focus listener.
+    if (native_input_events || (target && native_model_target && uses_generic_host() && (focus_target_used || blur_used)))
+        puts("#define EX_NATIVE_INPUT_EVENTS 1");
+    if (native_dual_input) puts("#define EX_NATIVE_DUAL_INPUT 1");
     if (scroll_action && !live_list && !reflow_used)
         puts(web_target ? "#define EX_WEB_SCROLL 1" : "#define EX_NATIVE_SCROLL 1");
     if (web_target && json_member(json_member(manifest,"web"),"snapshots")) {
@@ -714,6 +717,12 @@ static void generate(void) {
     }
     emit_store_bindings();
     emit_media_events();
+    if (native_dual_input && has_submit) {
+        puts("static int accepts_submit(int i){switch(i){");
+        for (int i=0;i<count;++i)
+            if (nodes[i].submit) printf("case %d:return 1;\n",i);
+        puts("default:return 0;}}");
+    }
     emit_gestures();
     emit_releases();
     if(duo) {

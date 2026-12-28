@@ -11,10 +11,12 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.CompoundButton;
@@ -96,6 +98,8 @@ public final class Main extends Activity {
     private Store messages;
     private Settings settings;
     private boolean refreshing;
+    private ScrollView page;
+    private int focusedEditor = -1;
     private Runnable unregisterBack;
     private ThreadPoolExecutor network;
     private Future<?>[] jobs;
@@ -118,7 +122,7 @@ public final class Main extends Activity {
         super.onCreate(saved);
         if (Native.usesStore()) messages = new Store(this, sockets, this::refresh);
         if (Build.VERSION.SDK_INT < 35) getWindow().setDecorFitsSystemWindows(false);
-        ScrollView page = new ScrollView(this) {
+        page = new ScrollView(this) {
             @Override protected void measureChildWithMargins(View child, int w, int usedWidth, int h, int usedHeight) {
                 // A full-height navigation stack owns the viewport. The
                 // scroll view inside the active route owns document scroll.
@@ -415,13 +419,7 @@ public final class Main extends Activity {
         if (saved != null) for (View view : views)
             if (view instanceof MapView) ((MapView) view).restore(saved);
         setContentView(page);
-        if (Native.inputEvents()) page.getViewTreeObserver().addOnGlobalFocusChangeListener((old, next) -> {
-            if (refreshing) return;
-            int from = focusedNode(old), to = focusedNode(next);
-            // The old field's own listener has already committed its edit.
-            boolean changed = fieldFocus(from, to, false);
-            if (fieldFocus(to, from, true) || changed) refresh();
-        });
+        if (Native.inputEvents()) observeEditors();
         int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
@@ -691,12 +689,56 @@ public final class Main extends Activity {
         return -1;
     }
 
+    private void observeEditors() {
+        View initial = page.findFocus();
+        if (initial instanceof EditText) focusedEditor = focusedNode(initial);
+        page.getViewTreeObserver().addOnGlobalFocusChangeListener((old, next) -> {
+            int from = focusedNode(old), to = focusedNode(next);
+            // Android can clear the old view before the canvas regains focus.
+            // Keep the last editor so its change and blur still reach Contract.
+            if (from < 0 && focusedEditor != to) from = focusedEditor;
+            focusedEditor = next instanceof EditText ? to : -1;
+            if (refreshing) return;
+            boolean changed = fieldFocus(from, to, false);
+            if (fieldFocus(to, from, true) || changed) refresh();
+        });
+    }
+
     // Android text controls send focus transitions but do not synthesize
     // keydown, keyup or keycapture for keyboard or IME edits.
     private boolean fieldFocus(int i, int other, boolean entering) {
         if (i < 0 || Native.kind(i) != Native.INPUT) return false;
         Native.clock();
         return Native.fieldFocus(i, other, entering ? 1 : 0) != 0;
+    }
+
+    void fieldCommand(String id, boolean blur) {
+        for (int i = 0; i < views.length; i++) {
+            if (!(views[i] instanceof EditText) || Native.visible(i) == 0) continue;
+            EditText field = (EditText) views[i];
+            if (id == null ? !field.isFocused() : !id.equals(decode(Native.domId(i)))) continue;
+            InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+            if (blur) {
+                if (field.isFocused()) {
+                    if (!page.requestFocus() || field.isFocused()) field.clearFocus();
+                    keyboard.hideSoftInputFromWindow(field.getWindowToken(), 0);
+                }
+            } else if (field.isEnabled() && field.isShown() && !"true".equals(forma.prop(i, "readonly"))
+                    && field.requestFocus() && field.getShowSoftInputOnFocus()) {
+                field.post(() -> {
+                    if (field.isFocused() && field.isShown() && field.getShowSoftInputOnFocus())
+                        keyboard.showSoftInput(field, 0);
+                });
+            }
+            return;
+        }
+    }
+
+    private static boolean settlesEdit(TextView field, int action) {
+        if (action == EditorInfo.IME_NULL) action = field.getImeOptions() & EditorInfo.IME_MASK_ACTION;
+        return action == EditorInfo.IME_ACTION_DONE || action == EditorInfo.IME_ACTION_GO
+                || action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_SEND
+                || action == EditorInfo.IME_ACTION_NEXT || action == EditorInfo.IME_ACTION_UNSPECIFIED;
     }
 
     private void commit(int i, Material.Field field) {
@@ -804,30 +846,43 @@ public final class Main extends Activity {
                         ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 return box;
             case Native.INPUT:
+                boolean multiline = "textarea".equals(decode(Native.tag(i)));
                 Material.Field field = material.new Field(book != null || files != null || sheet != null
                         || "none".equals(forma.prop(i, "appearance")),
-                        forma.simpleColors && !"textarea".equals(decode(Native.tag(i))));
+                        forma.simpleColors && !multiline);
                 surfaces.field(i, field);
                 if (book != null) book.limit(field);
                 if ("search".equals(decode(Native.tag(i)))) field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-                if ("textarea".equals(decode(Native.tag(i)))) {
+                if (multiline) {
                     field.setSingleLine(false);
                     field.setGravity(Gravity.TOP | Gravity.START);
                     field.setVerticalScrollBarEnabled(true);
                 }
                 boolean onCommit = Native.commitOnly(i) != 0;
+                boolean dual = (Native.eventMask(i) & (Native.CHANGE << 19)) != 0;
+                boolean acceptsSubmit = dual && Native.acceptsSubmit(i) != 0;
                 field.setOnFocusChangeListener((v, focused) -> {
                     if (!focused) commit(i, field);
                     field.label(decode(Native.placeholder(i)));
                 });
                 field.setOnEditorActionListener((v, action, event) -> {
+                    if (dual) {
+                        if (!v.isEnabled() || "true".equals(forma.prop(i, "readonly"))) return false;
+                        // As in ExactFieldHost, Return inserts a newline unless the textarea submits.
+                        if (multiline && !acceptsSubmit) return false;
+                        if (event != null) {
+                            if (event.getKeyCode() != KeyEvent.KEYCODE_ENTER
+                                    && event.getKeyCode() != KeyEvent.KEYCODE_NUMPAD_ENTER) return false;
+                            if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0)
+                                return acceptsSubmit;
+                        } else if (!settlesEdit(v, action)) return false;
+                    }
                     commit(i, field);
                     Native.clock();
-                    if (Native.submit(i) != 0) {
-                        refresh();
-                        return true;
-                    }
-                    return false; // Let Android move focus or dismiss the keyboard.
+                    boolean changed = dual && Native.fieldCommit(i) != 0;
+                    boolean submitted = Native.submit(i) != 0;
+                    if (changed || submitted) refresh();
+                    return submitted; // Otherwise let Android move focus or dismiss the keyboard.
                 });
                 field.addTextChangedListener(new TextWatcher() {
                     public void beforeTextChanged(CharSequence s, int start, int count, int after) {}

@@ -45,11 +45,18 @@
 #include "gtk-duo.h"
 #endif
 
+#include "gtk-input-events.h"
+
 static void module_after_update(void) {
     // Cancel an old draft's timeout before a new GTK frame arrives.
     if (delays) after_paint(NULL, NULL);
 #ifdef EX_DUO_HOST
     duo_effects();
+#endif
+#ifdef EX_NATIVE_INPUT_EVENTS
+    // A single focus(id) without other effects uses the direct target.
+    int target = ex_take_focus_target();
+    if (target >= 0) queue_field_aim(target, false);
 #endif
 }
 
@@ -229,8 +236,6 @@ static void initial_editor(GtkWindow *window, gpointer data) {
         break;
     }
 }
-
-#include "gtk-input-events.h"
 
 static void configure_window(GtkWindow *window) {
     g_signal_connect_after(window, "show", G_CALLBACK(initial_editor), NULL);

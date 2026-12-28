@@ -310,6 +310,8 @@ INT_METHOD(radio)
 INT_METHOD(pressed)
 INT_METHOD(press)
 INT_METHOD(submit)
+INT_AS(fieldCommit, field_commit)
+INT_AS(acceptsSubmit, accepts_submit)
 
 INT_AS(isSwitch, switch)
 INT_AS(commitOnly, commit_only)

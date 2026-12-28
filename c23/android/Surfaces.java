@@ -529,8 +529,20 @@ final class Surfaces {
         catch (android.content.ActivityNotFoundException | SecurityException ignored) { /* No handler. */ }
     }
 
+    private boolean drainingEffects;
+
     void sync() {
         if (anchor >= 0 && (Native.visible(anchor) == 0 || Native.dialog() >= 0)) dismiss();
+        if (drainingEffects) return;
+        drainingEffects = true;
+        try { drainEffects(); }
+        finally { drainingEffects = false; }
+    }
+
+    private void drainEffects() {
+        // A focus listener may refresh synchronously and request another move.
+        // Allow a full native queue of moves, then finish the other effects.
+        int moves = 8;
         for (;;) {
             String kind = decode(Native.effectKind());
             if (kind.isEmpty()) break;
@@ -546,6 +558,10 @@ final class Surfaces {
                 if (main.sheet != null && main.sheet.effect(kind,args)) continue;
                 if (main.documentSave != null && main.documentSave.effect(kind,args)) continue;
                 switch (kind) {
+                    case "focus":
+                    case "blur":
+                        if (moves-- > 0) main.fieldCommand(args.optString("id", null), kind.equals("blur"));
+                        break;
                     case "scrollIntoView":
                         main.scrollIntoView(args.getString("id"), args.getString("key"),
                                 "end".equals(args.optString("block")));

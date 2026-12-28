@@ -122,6 +122,18 @@ static void perform_effects(void) {
         if (!strcmp(kind, "copyText")) copy_text(text);
         else if (!strcmp(kind, "openURL")) open_uri(url);
         else if (!strcmp(kind, "share")) share_text(json_text(json_member(object, "title")), text, url);
+#ifdef EX_NATIVE_INPUT_EVENTS
+        else if (object && (!strcmp(kind, "focus") || !strcmp(kind, "blur"))) {
+            bool blur = !strcmp(kind, "blur");
+            const Json *id = json_member(object, "id");
+            if (!id) queue_field_aim(-1, blur);
+            else if (*json_text(id)) for (int i = 0; i < ex_count(); ++i) {
+                if (!widgets[i] || !ex_visible(i) || strcmp(ex_dom_id(i), json_text(id))) continue;
+                queue_field_aim(i, blur);
+                break;
+            }
+        }
+#endif
         // GTK desktops offer no standard vibration device.
 #ifdef EX_GTK_TEST
         else if (!strcmp(kind, "haptic")) g_strlcpy(test_haptic, json_text(json_member(object, "kind")), sizeof test_haptic);

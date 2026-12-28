@@ -173,7 +173,7 @@ APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat l
 .PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-android
 test-android: build/contract
 	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh \
-		persist web-fixture/events web-fixture/expr web-fixture/nodes web-fixture/wprops $(APPS)
+		persist editor editor-multiline web-fixture/events web-fixture/expr web-fixture/nodes web-fixture/wprops $(APPS)
 
 .PHONY: test-android-images
 test-android-images: build/contract
@@ -185,6 +185,7 @@ test-android-images: build/contract
 	done
 
 test-compiler: build/contract test-android-images
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_editor.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_fragments.py build/contract
 	mkdir -p build/input-events
 	@set -e; for target in linux android; do \
@@ -420,7 +421,15 @@ test-linux-expr: build/contract
 	G_DEBUG=fatal-criticals build/gtk/expr/check ../apps/web-fixture/expr/rows.json > build/gtk/expr/texts
 	python3 -B tests/native_fragments.py --gtk build/gtk/expr/texts
 
-test-linux: test-linux-persist test-linux-events test-linux-expr
+.PHONY: test-linux-editor
+test-linux-editor: build/contract
+	python3 -B tests/native_editor.py --extract build/gtk/editor
+	build/contract --target linux build/gtk/editor/app.contract > build/gtk/editor/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/gtk/editor -DEX_MODERN_HOST -DEX_SURFACES_HOST -DEX_GTK_TEST \
+		desktop/linux.c tests/editor-gtk.c exact.c -o build/gtk/editor/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
+	G_DEBUG=fatal-criticals build/gtk/editor/check
+
+test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor
 	@set -e; for name in $(APPS); do \
 		dir=build/gtk/$$name; mkdir -p "$$dir"; \
 		build/contract --target linux "../apps/$$name/app.contract" > "$$dir/app.h"; \

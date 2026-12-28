@@ -1,6 +1,70 @@
 // Window focus identifies both ends of an edit session, including a move
 // between two controls inside a single focusin/focusout listener.
 #ifdef EX_NATIVE_INPUT_EVENTS
+typedef struct {
+    int target;
+    guint serial;
+    bool blur;
+} FieldAim;
+
+typedef struct {
+    GtkWindow *window;
+    int node;
+    guint serial, pending, count;
+    FieldAim aims[8]; // same bound as EffectQueue
+} FieldFocus;
+
+static void free_field_focus(gpointer data) {
+    FieldFocus *focus = data;
+    if (focus->pending) g_source_remove(focus->pending);
+    g_free(focus);
+}
+
+static FieldFocus *window_fields(GtkWindow *window) {
+    FieldFocus *focus = g_object_get_data(G_OBJECT(window), "field-listener");
+    if (!focus) {
+        focus = g_new0(FieldFocus, 1);
+        focus->window = window;
+        focus->node = -1;
+        g_object_set_data_full(G_OBJECT(window), "field-listener", focus, free_field_focus);
+    }
+    return focus;
+}
+
+// Let the native editor finish its current edit before a requested blur.
+// A delayed loss belongs to one focus session, even for a reused widget.
+static gboolean deliver_focus(gpointer data) {
+    FieldFocus *focus = data;
+    // A focus handler may issue another command. Do not allow a cycle to
+    // keep the UI thread inside this callback beyond one effect queue.
+    for (guint n = 0; n < focus->count; ++n) {
+        FieldAim aim = focus->aims[n];
+        int target = aim.target;
+        if (aim.blur) {
+            if (aim.serial == focus->serial && focus->node >= 0 && ex_kind(focus->node) == EX_INPUT &&
+                (target < 0 || target == focus->node))
+                gtk_window_set_focus(focus->window, NULL);
+        } else if (target < 0) {
+            gtk_window_present(focus->window);
+        } else if (widgets[target] && ex_visible(target) && !ex_disabled(target)) {
+            gtk_widget_grab_focus(widgets[target]);
+        }
+    }
+    focus->count = 0;
+    focus->pending = 0;
+    return G_SOURCE_REMOVE;
+}
+
+static void queue_field_aim(int target, bool blur) {
+    if (!widgets || !widgets[0]) return;
+    GtkWidget *window = gtk_widget_get_toplevel(widgets[0]);
+    if (!GTK_IS_WINDOW(window)) return;
+    FieldFocus *focus = window_fields(GTK_WINDOW(window));
+    if (focus->count >= G_N_ELEMENTS(focus->aims)) return;
+    focus->aims[focus->count++] = (FieldAim){target, focus->serial, blur};
+    if (!focus->pending) focus->pending = g_idle_add(deliver_focus, focus);
+}
+
 static int focused_node(GtkWidget *control) {
     if (!widgets) return -1;
     for (; control; control = gtk_widget_get_parent(control))
@@ -10,25 +74,37 @@ static int focused_node(GtkWidget *control) {
 }
 
 static void field_focus_changed(GtkWindow *window, GtkWidget *control, gpointer data) {
-    (void)data;
-    int previous = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(window), "focused-node")) - 1;
+    FieldFocus *focus = data;
+    int previous = focus->node;
     int next = focused_node(control);
     if (previous == next) return;
-    g_object_set_data(G_OBJECT(window), "focused-node", GINT_TO_POINTER(next + 1));
+    focus->node = next;
+    ++focus->serial;
     if (rendering || !gtk_widget_get_mapped(GTK_WIDGET(window))) return;
     int changed = previous >= 0 && ex_field_focus(previous, next, 0);
     if (next >= 0) changed |= ex_field_focus(next, previous, 1);
     if (changed) refresh();
 }
 
+static void activate_field(GtkEntry *entry, gpointer data) {
+    (void)entry;
+    if (!rendering && ex_field_commit(GPOINTER_TO_INT(data))) refresh();
+}
+
 // On show GTK briefly selects the first editor. Wait until initial_editor
 // has applied autofocus before reporting the first responder.
 static void listen_for_fields(GtkWindow *window, gpointer data) {
     (void)data;
-    if (g_object_get_data(G_OBJECT(window), "field-listener")) return;
-    g_object_set_data(G_OBJECT(window), "field-listener", GINT_TO_POINTER(1));
-    g_signal_connect_after(window, "set-focus", G_CALLBACK(field_focus_changed), NULL);
-    field_focus_changed(window, gtk_window_get_focus(window), NULL);
+    g_signal_handlers_disconnect_by_func(window, G_CALLBACK(listen_for_fields), NULL);
+    FieldFocus *focus = window_fields(window);
+    for (int i = 0; i < ex_count(); ++i) {
+        if (GTK_IS_ENTRY(widgets[i]))
+            g_signal_connect(widgets[i], "activate", G_CALLBACK(activate_field), GINT_TO_POINTER(i));
+        if (GTK_IS_BUTTON(widgets[i]) && !strcmp(property(i, "retainFocus"), "true"))
+            gtk_widget_set_focus_on_click(widgets[i], FALSE);
+    }
+    g_signal_connect_after(window, "set-focus", G_CALLBACK(field_focus_changed), focus);
+    field_focus_changed(window, gtk_window_get_focus(window), focus);
 }
 
 static const char *field_key_name(guint key, char glyph[8]) {

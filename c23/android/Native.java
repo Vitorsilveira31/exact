@@ -85,6 +85,8 @@ final class Native {
     static final int SCROLL = 1 << 27;
     static native boolean inputEvents();
     static native int fieldFocus(int node, int related, int entering);
+    static native int fieldCommit(int node);
+    static native int acceptsSubmit(int node);
     static native byte[] effectKind();
     static native byte[] effectArgs();
     static native void effectPop();

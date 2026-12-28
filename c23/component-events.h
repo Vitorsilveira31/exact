@@ -173,10 +173,47 @@ int ex_event(int i, int kind, const char *data) {
 }
 #endif
 
+#ifdef EX_NATIVE_DUAL_INPUT
+static bool dual_editor(int node) {
+    return ex_kind(node)==EX_INPUT && (ex_event_mask(node)&(EX_CHANGE<<19)) &&
+           !equal(ex_tag(node),"range");
+}
+
+static void start_edit(int node) {
+    edit.node=node;
+    copy_text(edit.base,ex_text(node));
+    copy_text(edit.last,edit.base);
+}
+#endif
+
+int ex_accepts_submit(int node) {
+#if defined(EX_NATIVE_DUAL_INPUT) && defined(EX_SUBMIT)
+    return dual_editor(node) && accepts_submit(node);
+#else
+    (void)node;
+    return 0;
+#endif
+}
+
+int ex_field_commit(int node) {
+#ifdef EX_NATIVE_DUAL_INPUT
+    if (node<0 || node!=edit.node || !dual_editor(node) || equal(edit.base,edit.last)) return 0;
+    if (equal(property(node,"readonly"),"true") || !ex_event(node,EX_CHANGE<<19,edit.last)) return 0;
+    copy_text(edit.base,edit.last);
+    return 1;
+#else
+    (void)node;
+    return 0;
+#endif
+}
+
 // Keep the original target and route even if a handler edits the view.
 // The direct focus/blur event precedes focusin/out, from field to root.
 int ex_field_focus(int node,int related,int entering) {
 #ifdef EX_NATIVE_INPUT_EVENTS
+#ifdef EX_NATIVE_DUAL_INPUT
+    if (!entering && node==edit.node && (!ex_visible(node) || ex_disabled(node))) edit.node=-1;
+#endif
     if (!ex_visible(node) || ex_kind(node)!=EX_INPUT || ex_disabled(node)) return 0;
     int direct=entering ? EX_FOCUS_EVENT : EX_BLUR_EVENT;
     int bubble=entering ? EX_FOCUS_IN : EX_FOCUS_OUT;
@@ -190,7 +227,11 @@ int ex_field_focus(int node,int related,int entering) {
         route[count].node=i;
         route[count++].kind=bubble;
     }
+#ifdef EX_NATIVE_DUAL_INPUT
+    if (!count && !dual_editor(node)) return 0;
+#else
     if (!count) return 0;
+#endif
 #ifdef EX_FOCUS_EVENTS
     if (related==node || !ex_visible(related) || ex_disabled(related)) related=-1;
     for (int j=0;j<count;++j) {
@@ -214,6 +255,18 @@ int ex_field_focus(int node,int related,int entering) {
     const char *payload="";
 #endif
     int changed=0;
+#ifdef EX_NATIVE_DUAL_INPUT
+    if (dual_editor(node)) {
+        if (entering) {
+            if (edit.node==node) return 0;
+            start_edit(node);
+        } else {
+            if (edit.node!=node) return 0;
+            changed=ex_field_commit(node);
+            edit.node=-1;
+        }
+    }
+#endif
     for (int j=0;j<count;++j) {
         int i=route[j].node;
         if (!ex_visible(i) || ex_disabled(i)) continue;

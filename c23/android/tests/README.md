@@ -95,6 +95,12 @@ to check image addresses, dimensions and accessibility descriptions
 before and after state changes and mocked product responses. These
 root-relative URLs have no site origin on Android.
 
+Run `bash android/tests/widgets.sh editor editor-multiline` to replay the
+first editor Contract from the [Linux test suite](../../../host/linux/tests/desktop/editor.rs)
+and a multiline variant. The tests check focus commands, live edits,
+reverting to the original text, confirmation before blur, repeated
+keyboard actions and newline insertion in a textarea without submit.
+
 The Surface Terminal and Web Fixture checks draw the sample log and
 the two bundled SVGs with Android's native graphics library. The suite
 also checks four-pane capacity, zoom, scroll, the measurement grid,
