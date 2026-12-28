@@ -62,3 +62,26 @@ const pos=raw.indexOf('[');
 assert.deepEqual(JSON.parse(atom.attrs['data-exact-atom-press']),
   ['person','[Ann](ref:1)','ref:1',pos,pos+'[Ann](ref:1)'.length]);
 console.log('PASS Web Markdown lists, quotes, links, escapes, fences and atom offsets');
+
+const nested=markdownNodes('***A** B* and ~~one~~~~two~~');
+assert.equal(visible(nested),'A B and one~~~~two');
+assert.equal(nested[0].style['font-weight'],'700');
+assert.equal(nested[0].style['font-style'],'italic');
+assert.equal(nested[1].style['font-style'],'italic');
+assert.equal(nested.at(-1).style['text-decoration'],'line-through');
+assert.equal(visible(markdownNodes('**a **b** c**')),'a b c');
+assert.deepEqual(links(markdownNodes('**https://x.dev/a\\![alt](img.png)**')),[
+  ['https://x.dev/a','https://x.dev/a'],['img.png','alt']
+]);
+assert.deepEqual(links(markdownNodes('[![logo](image.png)](/page)')), [['image.png','logo']]);
+assert.deepEqual(links(markdownNodes('https://x.dev/\x60see **https://y.dev** now\x60')),[
+  ['https://x.dev/\x60see','https://x.dev/\x60see']
+]);
+assert.deepEqual(links(markdownNodes('[link](\u00a0 /docs)')), [['/docs','link']]);
+assert.deepEqual(links(markdownNodes('| [x | y](z) |\n| - | - |\n| abc | https://x.dev/p|')),[
+  ['https://x.dev/p','https://x.dev/p']
+]);
+assert.deepEqual(links(markdownNodes('https://youtu.be/example.')),[
+  ['https://youtu.be/example.','https://youtu.be/example.']
+]);
+console.log('PASS Web Markdown nested emphasis, split destinations, cell boundaries and marked URLs');

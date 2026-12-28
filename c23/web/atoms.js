@@ -17,24 +17,28 @@ function decoded(raw) {
     });
 }
 
-// Bound lookahead on malformed brackets. Honor escapes, nested parentheses,
-// angle-delimited destinations and optional inline link titles.
-function linkAt(line,start) {
-  const image=line[start]==='!', a=start+(image?2:1);
-  if (line[a-1]!=='[') return;
-  const end=Math.min(line.length,start+4096);
-  let p=a, depth=1;
-  for (;p<end;++p) {
-    if (line[p]==='\\') ++p;
-    else if (line[p]==='`') p=ticks(line,p).end-1;
-    else if (line[p]==='[' && ++depth>32) return;
-    else if (line[p]===']' && !--depth) break;
+// Pair brackets before interpreting their contents, skipping escaped
+// punctuation and code spans. Even a malformed label is visited once.
+function brackets(line) {
+  const closes=new Map(), stack=[];
+  for (let i=0;i<line.length;++i) {
+    if (line[i]==='\\') ++i;
+    else if (line[i]==='`') i=ticks(line,i).end-1;
+    else if (line[i]==='[') stack.push(i);
+    else if (line[i]===']' && stack.length) closes.set(stack.pop(),i);
   }
-  if (line[p+1]!=='(' || depth) return;
-  const label=line.slice(a,p);
-  p+=2;
-  const skip=()=>{while (p<end && /\s/.test(line[p])) ++p;};
+  return closes;
+}
+
+// The reader accepts unquoted descriptions and raw balanced parentheses.
+// The independent CommonMark pass uses stricter titles and depth limits.
+function destination(line,close,strict=false) {
+  if (line[close+1]!=='(') return;
+  const end=Math.min(line.length,close+4096);
+  let p=close+2, depth=0;
+  const skip=()=>{while (p<end && /[ \t\r\n]/.test(line[p])) ++p;};
   skip();
+  if (!strict) while (p<end && /\s/.test(line[p])) ++p;
   const angle=line[p]==='<';
   if (angle) ++p;
   const begin=p;
@@ -45,31 +49,29 @@ function linkAt(line,start) {
       if (c==='<' || c==='\r' || c==='\n') return;
       if (c==='>') break;
     } else if (c==='(') {
-      if (++depth>32) return;
+      if (++depth>32 && strict) return;
     } else if (c===')') {
       if (!depth) break;
       --depth;
-    } else if (/\s/.test(c)) break;
+    } else if (strict ? /[\0-\x20\x7f]/.test(c) : /\s/.test(c)) break;
   }
   if (p>=end || depth) return;
   const href=decoded(line.slice(begin,p));
   if (angle) ++p;
   const last=p;
   skip();
-  if (line.slice(last,p).includes('\n') && !['"',"'","(",")"].includes(line[p])) return;
   if (last!==p && ['"',"'","("].includes(line[p])) {
     const close=line[p]==='('?')':line[p];
     ++p;
     while (p<end && line[p]!==close) {
-      if (line[p]==='\\') ++p;
+      if (close===')' && line[p]==='(') break;
+      if (line[p]==='\\' && punctuation.test(line[p+1])) ++p;
       ++p;
     }
-    ++p;
-    skip();
+    if (line[p]===close) { ++p; skip(); }
   }
-  // Exact also accepts an unquoted description after the first word.
-  if (!angle && p!==last && line[p]!==')') {
-    for (;p<end;++p) {
+  if (line[p]!==')' && !angle && !strict) {
+    for (p=last;p<end;++p) {
       if (line[p]==='\\') ++p;
       else if (line[p]==='(') ++depth;
       else if (line[p]===')') {
@@ -77,8 +79,25 @@ function linkAt(line,start) {
         --depth;
       }
     }
+    const tail=line.slice(last,p).trimEnd();
+    if (tail.includes('\n') && !/^["'(]/.test(tail.trimStart())) return;
   }
-  if (p<end && line[p]===')') return {image,label,href,end:p+1};
+  if (p<end && line[p]===')') return {href,end:p+1};
+}
+
+function bracketAt(line,start,closes) {
+  const image=line[start]==='!', open=start+Number(image);
+  const close=closes.get(open);
+  if (close===undefined) return;
+  if (line[close+1]!=='(') {
+    if (!image && line[open+1]==='^' && close>open+2) {
+      const note=line.slice(open+2,close);
+      if (!/\s/.test(note)) return {note,end:close+1};
+    }
+    return;
+  }
+  const dest=destination(line,close);
+  if (dest) return {...dest,close,image,label:line.slice(open+1,close)};
 }
 
 // Match web/src/markup.rs. Ordinary links may use a relative path or the
@@ -122,108 +141,245 @@ function ticks(line,at) {
     const close=p;
     while (line[p]==='`') ++p;
     if (p-close===width) {
-      let text=line.slice(start,close).replaceAll('\n',' ');
-      if (text.startsWith(' ') && text.endsWith(' ') && text.trim()) text=text.slice(1,-1);
+      let text=line.slice(start,close);
+      if (text.startsWith(' ') && text.endsWith(' ') && /[^ ]/.test(text)) text=text.slice(1,-1);
       return {text,end:p};
     }
   }
   return {end:start};
 }
 
-// Underscores between letters are part of the word. At punctuation,
-// decide whether each marker run borders the text on its left or right.
-function borders(before,after,underscore) {
-  const space=c=>!c || /\s/.test(c);
-  const punct=c=>c && /[\p{P}\p{S}]/u.test(c);
-  return !space(after) && (space(before) || punct(before) || (!underscore && !punct(after)));
+// Match each closer with its nearest eligible opener. Matching after the
+// lexical scan keeps URL paths, code, and link labels out of delimiter runs.
+function delimiter(line,i,end,index) {
+  const ch=line[i], length=end-i;
+  const before=line[i-1]||' ', after=line[end]||' ';
+  const punct=c=>punctuation.test(c) || /[^\x00-\x7f\p{L}\p{N}\s]/u.test(c);
+  const side=(a,b)=>!/\s/.test(b) && (!punct(b) || /\s/.test(a) || punct(a));
+  const left=side(before,after), right=side(after,before);
+  const open=left && (ch!=='_' || !right || punct(before));
+  const close=right && (ch!=='_' || !left || punct(after));
+  return {index,ch,length,total:length,open,close};
 }
-function emphasis(line,i) {
-  const c=line[i];
-  let width=1;
-  while (line[i+width]===c) ++width;
-  const start=i+width, limit=Math.min(line.length,start+4096);
-  if ((c==='~' ? width!==2 : width>3) || !borders(line[i-1],line[start],c==='_'))
-    return {end:start};
-  for (let j=start;j<limit;) {
-    if (line[j]==='\\') { j+=2; continue; }
-    if (line[j]==='`') { j=ticks(line,j).end; continue; }
-    // Delimiters inside a marked URL belong to its path.
-    if (line[j]==='h' && (j===start || /\s/.test(line[j-1]))) {
-      const link=implicit(line,j,j===start);
-      if (link) {
-        const stop=link.text.search(/[*_~]+(?=[\[\]!\\\\])/);
-        j=stop<0 ? link.end : j+stop;
+
+// Rejoin plain text split only to recognize syntax. Keeping a rejected
+// marker in a separate inline box changes kerning and pixel rounding.
+function mergeText(nodes,first,join) {
+  let fill=first;
+  for (let i=first;i<nodes.length;++i) {
+    const previous=nodes[fill-1], node=nodes[i];
+    if (!node.text && !node.children.length && (node.name==='a' || node.name==='span') &&
+        !node.attrs['data-exact-atom']) continue;
+    if (fill>first && (!join || join.has(i)) && previous.name==='span' && node.name==='span' &&
+        previous.text && node.text && !Object.keys(previous.attrs).length && !Object.keys(node.attrs).length &&
+        JSON.stringify(previous.style)===JSON.stringify(node.style)) previous.text+=node.text;
+    else nodes[fill++]=node;
+  }
+  nodes.length=fill;
+}
+
+function emphasis(nodes,delims,first,raw) {
+  if (!delims.length) return;
+  const stack=[], bottoms=new Map(), changes=new Map();
+  // Accumulate matched intervals. Nested emphasis should not visit the
+  // whole contents of a paragraph for every pair of markers.
+  const shift=(i,key,by)=>{
+    if (!changes.has(i)) changes.set(i,[0,0,0]);
+    changes.get(i)[key]+=by;
+  };
+  for (const d of delims) {
+    const shape=d.ch+Number(d.open)+d.total%3;
+    while (d.close && d.length) {
+      let i=stack.length-1;
+      const base=bottoms.get(shape)||0;
+      for (;i>=base;--i) {
+        const o=stack[i];
+        if (o.ch!==d.ch || !o.open) continue;
+        if ((o.close || d.open) && (o.total+d.total)%3===0 && o.total%3) continue;
+        break;
+      }
+      if (i<base) { bottoms.set(shape,stack.length); break; }
+      const o=stack[i];
+      const take=Math.min(o.length,d.length,2);
+      const kind=d.ch==='~' ? 0 : take;
+      shift(o.index+1,kind,1);
+      shift(d.index,kind,-1);
+      o.length-=take;
+      d.length-=take;
+      stack.length=i+Number(o.length>0);
+      for (const [key,n] of bottoms) if (n>stack.length) bottoms.set(key,stack.length);
+    }
+    if (d.length) stack.push(d);
+  }
+  const join=new Set();
+  for (const d of delims) {
+    nodes[d.index].text=d.ch.repeat(d.length);
+    if (d.length===d.total) {
+      if (raw.has(d.index-1)) join.add(d.index);
+      if (raw.has(d.index+1)) join.add(d.index+1);
+    }
+  }
+  const counts=[0,0,0];
+  for (let i=first;i<nodes.length;++i) {
+    const delta=changes.get(i);
+    if (delta) for (let k=0;k<3;++k) counts[k]+=delta[k];
+    const style=nodes[i].style;
+    if (counts[0]) style['text-decoration']='line-through';
+    if (counts[1]) style['font-style']='italic';
+    if (counts[2]) style['font-weight']='700';
+  }
+  mergeText(nodes,first,join);
+}
+
+// Angle links use the reader's permissive grammar. CommonMark recognizes
+// a narrower set when tracking whether a marked URL is inside a label.
+function angleLink(line,i,strict=false) {
+  const match=(strict ? /^<([^<>\x00-\x20\x7f]+)>/ : /^<([^>\s]+)>/).exec(line.slice(i,i+4096));
+  if (!match) return;
+  const raw=match[1];
+  const scheme=(strict ? /^[a-zA-Z][a-zA-Z0-9.+-]{1,31}:/ : /^[a-zA-Z0-9.+-]{2,}:.+/).test(raw);
+  if (!scheme) {
+    if (!raw.includes('@') || raw.startsWith('@') || raw.endsWith('@')) return;
+    if (strict) {
+      const [local,domain]=raw.split('@',2);
+      if (!/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local) || raw.indexOf('@')!==raw.lastIndexOf('@') ||
+          !domain.split('.').every(p=>/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(p))) return;
+    }
+  }
+  const text=decoded(raw);
+  return {href:scheme ? text : 'mailto:'+text,text,end:i+match[0].length};
+}
+
+function trimUrl(line,start,end,all=false) {
+  let parens=all ? Infinity : 0;
+  if (!all) for (let i=start;i<end;++i) {
+    if (line[i]==='(') --parens;
+    if (line[i]===')') ++parens;
+  }
+  while (end>start) {
+    const c=line[end-1];
+    if (c===')' && parens>0) --parens;
+    else if (c===';') {
+      let before=end-1;
+      while (before>start && /[a-z0-9]/i.test(line[before-1])) --before;
+      if (before<end-1 && line[before-1]==='&') end=before;
+    } else if (!/[?!.:,*_~'"]/.test(c)) break;
+    --end;
+  }
+  return end;
+}
+
+// GFM authority, including a numeric port and optional user information.
+// Underscores are disallowed in either of the final two host labels.
+function markedAuthority(line,start,end,floor) {
+  if (!/[a-z0-9]/i.test(line[start])) return false;
+  let u=start;
+  while (u<end && (/[a-z0-9.:%!$&'()+,;=-]/i.test(line[u]) ||
+    (line[u]==='_' && u+1<end && /[a-z0-9]/i.test(line[u-1]) && /[a-z0-9]/i.test(line[u+1])))) ++u;
+  const host=u<end && line[u]==='@' ? u+1 : start;
+  function port(h,marks) {
+    let p=h;
+    while (p<end && /[a-z0-9_.-]/i.test(line[p])) ++p;
+    while (p>h && p>floor && line[p-1]==='.') --p;
+    const labels=line.slice(h,p).split('.');
+    if (!labels.every((s,i)=>/^[a-z0-9]/i.test(s) && (i<labels.length-2 || !s.includes('_')))) return;
+    if (p<end && line[p]===':') {
+      if (++p>=end || !/[0-9]/.test(line[p])) return;
+      while (p<end && /[0-9]/.test(line[p])) ++p;
+    }
+    while (p<end && line[p]==='\\') ++p;
+    if (p>=floor || /[/?#]/.test(line[p]) || (marks && /[*~]/.test(line[p]))) return p;
+  }
+  const stop=port(host,host===start);
+  if (stop===undefined) return false;
+  if (stop>=floor || !/[*~]/.test(line[stop])) return true;
+  for (let p=stop;p<floor && !/[/?#]/.test(line[p]);++p)
+    if (line[p]==='@') return host===start && port(p+1,false)!==undefined;
+  return true;
+}
+
+function implicit(line,i,context) {
+  const prefix=line.startsWith('https://',i) ? 8 : line.startsWith('http://',i) ? 7 : 0;
+  if (!prefix) return;
+  const start=i+prefix;
+  let cursor=start, note=false;
+  while (cursor<line.length && !/[\s<>]/.test(line[cursor])) {
+    if (context) {
+      const c=line[cursor], next=line[cursor+1];
+      if (c==='\\' && /[\\!`<]/.test(next)) {
+        if (next==='<' && (angleLink(line,cursor+1) || angleLink(line,cursor+1,true))) break;
+        if (next==='`' && line[cursor+2]==='`' && ticks(line,cursor+2).text!==undefined) break;
+        if (next==='!' && line[cursor+2]==='[') {
+          const link=bracketAt(line,cursor+2,context.closes);
+          if (link || context.strict(cursor+2)) { note=!!link?.note; break; }
+        }
+        cursor+=next==='<' ? 1 : 2;
         continue;
       }
-    }
-    if (line[j]==='[' || line[j]==='!') {
-      const link=linkAt(line,j);
-      if (link) { j=link.end; continue; }
-    }
-    if (line[j]!==c) { ++j; continue; }
-    let end=j+1;
-    while (line[end]===c) ++end;
-    if (end-j>=width && borders(line[end],line[j-1],c==='_')) {
-      const style={};
-      if (c==='~') style['text-decoration']='line-through';
-      else {
-        if (width>1) style['font-weight']='700';
-        if (width!==2) style['font-style']='italic';
+      if (c==='`') {
+        const run=ticks(line,cursor);
+        if (run.text!==undefined) break;
+        cursor=run.end;
+        continue;
       }
-      return {start,end,style,text:line.slice(start,end-width)};
+      if (c==='[' || (c==='!' && next==='[')) {
+        const link=bracketAt(line,cursor,context.closes);
+        if (link || context.strict(cursor)) { note=!!link?.note; break; }
+      }
     }
-    j=end;
+    ++cursor;
   }
-  return {end:start};
+  const end=trimUrl(line,start,cursor);
+  if (end<=start) return;
+  if (context) {
+    const floor=trimUrl(line,start,cursor,true);
+    if (floor<=start || !markedAuthority(line,start,note?cursor:floor,floor) ||
+        (floor!==end && !markedAuthority(line,start,note?cursor:end,end))) return;
+  }
+  const text=line.slice(i,end);
+  return {href:text,text,end};
 }
 
-// Angle links accept URI schemes and email addresses. Plain text accepts
-// only lowercase http(s) URLs. Keep a balanced closing parenthesis in a URL.
-function implicit(line,i,wrapped=false) {
-  if (line[i]==='<') {
-    const match=/^<([^<>\s]+)>/.exec(line.slice(i,i+4096));
-    if (!match) return;
-    const text=decoded(match[1]);
-    const href=/^[A-Za-z][A-Za-z0-9.+-]{1,31}:/.test(text) ? text :
-      /^[^\s@]+@[A-Za-z0-9.-]+$/.test(text) ? 'mailto:'+text : '';
-    if (href) return {href,text,end:i+match[0].length};
-  } else if ((!i || /[\s(*_~]/.test(line[i-1])) &&
-      (line.startsWith('https://',i) || line.startsWith('http://',i))) {
-    let end=i, depth=0;
-    while (end<line.length && !/[\s<>]/.test(line[end])) {
-      if (line[end]==='(') ++depth;
-      if (line[end]===')') --depth;
-      ++end;
+// Exact may consume a wider URL or link than CommonMark. Track a second
+// structural cursor so a backtick or bracket swallowed by the wider URL
+// still protects subsequent marked text against accidental autolinking.
+function markedLinks(line,closes) {
+  let strict;
+  function scan(context) {
+    const links=new Map(), stack=[];
+    let floor=0;
+    for (let i=0;i<line.length;) {
+      const c=line[i];
+      if (c==='\\' && punctuation.test(line[i+1])) { i+=2; continue; }
+      if (c==='`') { i=ticks(line,i).end; continue; }
+      if (c==='<') {
+        const angle=angleLink(line,i,true);
+        if (angle) { floor=stack.length; i=angle.end; continue; }
+      } else if (c==='!' && line[i+1]==='[') {
+        stack.push({at:i,image:true});
+        i+=2;
+        continue;
+      } else if (c==='[') stack.push({at:i});
+      else if (c===']' && stack.length) {
+        const {at,image}=stack.pop();
+        const active=image || stack.length>=floor;
+        floor=Math.min(stack.length,floor);
+        const dest=active && destination(line,i,true);
+        if (dest) {
+          if (!image) floor=stack.length;
+          if (!context) links.set(at,dest);
+          i=dest.end;
+          continue;
+        }
+      } else if (context && !stack.length && c==='h' && (!i || /[\s(*_~]/.test(line[i-1]))) {
+        const link=implicit(line,i,context);
+        if (link) { links.set(i,link); i=link.end; continue; }
+      }
+      ++i;
     }
-    while (end>i) {
-      const c=line[end-1];
-      if (c===')' && depth<0) ++depth;
-      else if (!/[?!.:,*_~'";]/.test(c)) break;
-      --end;
-    }
-    if (line[end]===';') {
-      const entity=/&[a-z0-9]+$/i.exec(line.slice(i,end));
-      if (entity) end=i+entity.index;
-    }
-    const text=line.slice(i,end);
-    if (text.length<=text.indexOf('/')+2) return;
-    if ((wrapped || (i && /[*_~]/.test(line[i-1]))) && !markedAuthority(text)) return;
-    return {href:text,text,end};
+    return links;
   }
-}
-
-// A URL next to an emphasis marker follows the stricter host grammar
-// used by the original reader. In particular, a snake_case word cannot
-// make the last two domain labels into a link.
-function markedAuthority(url) {
-  const authority=url.slice(url.indexOf('/')+2).split(/[/?#]/,1)[0];
-  const [user,host,...more]=authority.split('@');
-  if (more.length || (host!==undefined && (!/^[a-z0-9][a-z0-9.:%!$&'()+,;=*_~-]*$/i.test(user) ||
-      /_[^a-z0-9]|[^a-z0-9]_|_$/i.test(user)))) return false;
-  const domain=(host??user.split(/[*~]/,1)[0]).replace(/\\+$/,'').replace(/:\d+$/,'');
-  const labels=domain.split('.');
-  return labels.every((label,i)=>/^[a-z0-9][a-z0-9_-]*$/i.test(label) &&
-    (i<labels.length-2 || !label.includes('_')));
+  return scan({closes,strict:i=>(strict??=scan()).has(i)});
 }
 
 function ordinal(reader,label) {
@@ -231,27 +387,27 @@ function ordinal(reader,label) {
   return '['+reader.notes.get(label)+']';
 }
 const noteStyle={'font-size':'0.75em',opacity:'0.62'};
-function inline(parent,line,offset,reader,style={},level=0,target,inLabel=false) {
-  const {kinds,press}=reader;
-  let start=0, brackets=0;
-  const track=fragment=>{
-    for (let j=0;j<fragment.length;++j) {
-      if (fragment[j]==='\\') ++j;
-      else if (fragment[j]==='[') ++brackets;
-      else if (fragment[j]===']' && brackets) --brackets;
-    }
-  };
+function inline(parent,line,offset,reader,style={},level=0,target) {
+  const {kinds,press}=reader, first=parent.children.length;
+  const closes=brackets(line), delims=[], raw=new Set();
+  const links=!level && /[*_~]https?:\/\//.test(line) ? markedLinks(line,closes) : null;
+  let start=0;
   const draw=(text,look=style,url=target)=>{
     for (const [i,part] of text.split('\n').entries()) {
       if (i) child(parent,'br');
       if (part) {
         const run=piece(parent,part,look,url);
-        if (url) delete run.style.opacity;
+        if (url!==undefined && look!==noteStyle) delete run.style.opacity;
       }
     }
   };
   const flush=end=>{
-    if (end>start) draw(decoded(line.slice(start,end)));
+    if (end>start) {
+      const from=parent.children.length;
+      draw(decoded(line.slice(start,end)));
+      raw.add(from);
+      raw.add(parent.children.length-1);
+    }
   };
   for (let i=0;i<line.length;) {
     const c=line[i];
@@ -261,33 +417,25 @@ function inline(parent,line,offset,reader,style={},level=0,target,inLabel=false)
       i+=2;
       continue;
     }
-    if ((target===undefined && c==='h') || c==='<') {
-      const wrapped=!i && level>0;
-      const link=!(wrapped && inLabel) && implicit(line,i,wrapped);
+    if ((!level && c==='h') || c==='<') {
+      const link=c==='<' ? angleLink(line,i) : (!i || /[\s(]/.test(line[i-1])) ? implicit(line,i) : links?.get(i);
       if (link) {
         flush(i);
         draw(link.text,style,safeLink(link.href) ? link.href : '');
-        track(link.text);
         start=i=link.end;
         continue;
       }
     }
-    if (c==='[' && line[i+1]==='^') {
-      const note=/^\[\^([^\]\s]+)\](?!\()/.exec(line.slice(i,i+4096));
-      if (note) {
-        flush(i);
-        draw(ordinal(reader,note[1]),noteStyle);
-        i+=note[0].length;
-        start=i;
-        continue;
-      }
-    }
-    if (level<8 && (c==='[' || c==='!')) {
-      const link=linkAt(line,i);
+    if (level<32 && (c==='[' || (c==='!' && line[i+1]==='['))) {
+      const link=bracketAt(line,i,closes);
       if (link) {
         flush(i);
-        const {label,href,end,image}=link;
-        track(line.slice(i,end));
+        const {label,href,end,image,close,note}=link;
+        if (note) {
+          draw(ordinal(reader,note),noteStyle,'');
+          start=i=end;
+          continue;
+        }
         const scheme=href.match(/^[A-Za-z][A-Za-z0-9+.-]*:/)?.[0].toLowerCase();
         const atom=kinds.get(scheme);
         if (atom) {
@@ -302,34 +450,45 @@ function inline(parent,line,offset,reader,style={},level=0,target,inLabel=false)
               atom.name,line.slice(i,end),href,offset+i,offset+end
             ]);
           }
-        } else if (image) draw(decoded(label));
-        else inline(parent,label,offset+i+1,reader,style,level+1,safeLink(href)?href.trim():'');
+        } else {
+          const url=safeLink(href) ? href.trim() : '';
+          // The source brackets remain visible when a soft break splits
+          // the destination. The label still owns the link interaction.
+          const broken=line.slice(close,end).includes('\n');
+          if (broken) draw(image ? '![' : '[');
+          if (image) draw(decoded(label),style,target ? url : '');
+          else inline(parent,label,offset+i+1,reader,style,level+1,url);
+          if (broken) draw(line.slice(close,end));
+        }
         start=i=end;
         continue;
       }
     }
-    if (c==='[') ++brackets;
-    if (c===']' && brackets) --brackets;
     if (c==='`') {
       const code=ticks(line,i);
       if (code.text!==undefined) {
         flush(i);
         const scale=parseFloat(style['font-size']||1);
-        draw(code.text,{...style,...mono,'font-size':(Math.round(scale*920)/1000)+'em'});
+        const look={...style,...mono,'font-size':(Math.round(scale*920)/1000)+'em'};
+        delete look.opacity;
+        draw(code.text,look);
         start=code.end;
       }
       i=code.end;
-    } else if (level<8 && (c==='*' || c==='_' || c==='~')) {
-      const run=emphasis(line,i);
-      if (run.style) {
+    } else if (c==='*' || c==='_' || c==='~') {
+      let end=i+1;
+      while (line[end]===c) ++end;
+      if (c!=='~' || end-i===2) {
         flush(i);
-        inline(parent,run.text,offset+run.start,reader,{...style,...run.style},level+1,target,inLabel || (brackets>0 && line.indexOf(']',run.end)>=0));
-        start=run.end;
+        delims.push(delimiter(line,i,end,parent.children.length));
+        draw(line.slice(i,end));
+        start=end;
       }
-      i=run.end;
+      i=end;
     } else ++i;
   }
   flush(line.length);
+  emphasis(parent.children,delims,first,raw);
 }
 
 // Offsets always refer to the unmodified Contract text. In particular,
@@ -385,7 +544,11 @@ function blocks(source) {
       block.kind='item';
       block.depth=Math.min(255,Math.floor(list[1].replaceAll('\t','  ').length/2));
       block.number=/^\d/.test(list[2]) ? list[2] : '';
-      line=line.slice(list[3].length>4 ? list[1].length+list[2].length+1 : list[0].length);
+      // A tab advances to the next four-column stop, including quote prefixes.
+      const advance=(n,c)=>c==='\t' ? n+4-n%4 : n+1;
+      const prefix=[...list[1]].reduce(advance,raw.length-line.length)+list[2].length;
+      const width=[...list[3]].reduce(advance,prefix)-prefix;
+      line=line.slice(width>4 ? list[1].length+list[2].length+1 : list[0].length);
       const mark=!block.number && /^\[([xX ])\](?:[ \t]|$)/.exec(line);
       if (mark) {
         block.task=mark[1]===' ' ? '☐ ' : '☑ ';
@@ -408,6 +571,23 @@ function blocks(source) {
 function tableRule(line) {
   const rule=line?.trim();
   return rule && rule.includes('|') && rule.includes('-') && /^[-|: ]+$/.test(rule);
+}
+
+// A standalone embed is published as the complete original link, without
+// fetching a player, thumbnail or third-party script.
+function embed(text) {
+  const match=/^https?:\/\/([^/]+)\/(\S+)$/.exec(text);
+  if (!match || !safeLink(text)) return false;
+  const host=match[1].toLowerCase().replace(/^(?:www|m|mobile)\./,'');
+  const [path,query='']=match[2].split('?',2);
+  const [a,b,c]=path.split('/').filter(Boolean);
+  const identifier=s=>s && /^[A-Za-z0-9_-]/.test(s);
+  if (['youtu.be','vt.tiktok.com','vm.tiktok.com'].includes(host)) return identifier(a);
+  if (['youtube.com','youtube-nocookie.com'].includes(host)) return a==='watch' && !b ?
+    /(?:^|&)v=[a-zA-Z0-9_-]/.test(query.split('#')[0]) : ['shorts','embed','live'].includes(a) && identifier(b);
+  if (host==='instagram.com') return ['p','reel','tv'].includes(a) && identifier(b);
+  if (host==='tiktok.com') return a?.startsWith('@') && b==='video' && /^\d+$/.test(c);
+  return ['x.com','twitter.com'].includes(host) && b==='status' && /^\d+$/.test(c);
 }
 
 const barStyle={opacity:'0.62'};
@@ -477,6 +657,7 @@ export function markdownNodes(source,table,press) {
     let style=quote || kind==='rule' ? barStyle : kind==='table' ? codeFont : {};
     if (item) {
       parent=listItem(parent,lists,block,bars,space && previous.kind==='item' && previous.quote===quote);
+      if (!lines[0].line && block!==rows.at(-1)) child(child(parent,'span'),'br');
     } else if (kind==='heading') {
       parent=child(parent,'h'+size,{margin:'0',font:'inherit'});
       style={...style,'font-weight':'700'};
@@ -491,6 +672,19 @@ export function markdownNodes(source,table,press) {
     for (const [i,{line,at}] of content.entries()) {
       if (i) child(parent,'br');
       if (kind==='code') piece(parent,line,codeFont);
+      else if (kind==='table') {
+        // Cells have independent inline syntax. Keep separators visible.
+        const first=parent.children.length;
+        let start=0;
+        for (let j=0;j<line.length;++j) if (line[j]==='|' && line[j-1]!=='\\') {
+          inline(parent,line.slice(start,j),at+start,reader,style);
+          piece(parent,'|',style);
+          start=j+1;
+        }
+        inline(parent,line.slice(start),at+start,reader,style);
+        mergeText(parent.children,first);
+      } else if (kind==='body' && !bars && content.length===1 && embed(line))
+        piece(parent,line,style,line);
       else {
         if (!item && bars) piece(parent,bars,barStyle).attrs['aria-hidden']='true';
         if (!i && kind==='note') reader.definitions.push([piece(parent,'',noteStyle),block.label]);
