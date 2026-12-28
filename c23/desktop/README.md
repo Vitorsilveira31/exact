@@ -229,10 +229,16 @@ All 48,284,100 RGB pixels were compared, including shadows and glyph
 edges. This diagnostic changes rendering cost and does not measure
 default partial redraws.
 
-In Apple Vectors, the disabled icon previously differed by 256 pixels
-at 1× and 1,024 at 2×. GTK now dims the entire unstyled content button
-to 45% opacity. The desktop compiler does not yet expose Rust's
-`DisabledStyled` flag for all combinations of custom styles.
+GTK dims a disabled custom button to 45% opacity, including nested icons
+as in Apple Vectors. Native buttons keep the platform's disabled face.
+The compiler applies the [disabled style rule](../../contract/lower/src/disabled_look.rs)
+when a button declares opacity or its paint depends on the same value
+as `disabled`. In those cases GTK preserves the authored appearance.
+
+`test-linux-disabled` uses the [Linux pixel test](../../host/linux/tests/pixels.rs)
+to check five button centers before enabling the controls, while enabled
+and after disabling them again. [Additional cases](../tests/disabled-buttons.contract)
+cover native and custom captions, explicit opacity and derived values.
 
 #### Check translucent controls
 

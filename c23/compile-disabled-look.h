@@ -36,9 +36,12 @@ static void read_look(const Binding *b) {
     if (slot >= look_scope && !derived) return;
     add_read(b->name, derived ? look_bindings[slot].through : 0, BINDING_READ);
 }
+static bool tracks_disabled_look(void) {
+    return web_target || (target && eq(target, "linux"));
+}
 static Expr look_expression(int *out, bool full) {
     int *saved = record_look, outer = look_scope;
-    record_look = web_target || property_path ? out : NULL;
+    record_look = tracks_disabled_look() || property_path ? out : NULL;
     look_scope = bound;
     Expr e = full ? expression(0) : atom();
     record_look = saved;

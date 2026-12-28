@@ -1302,6 +1302,22 @@ static bool modern_hidden(int i, int layer) {
     return layer >= 0;
 }
 
+// A bare face or a background or border makes a button a pressable box.
+// Width and title color alone still allow a platform button (LLP 1104).
+static bool bare_pressable(int i) {
+    if (ex_kind(i) != EX_BUTTON || ex_explicit_style(i)) return false;
+    const char *appearance = property(i, "appearance");
+    if (*appearance) return !strcmp(appearance, "none");
+    if (ex_rich_button(i) || custom_command(i)) return true;
+    for (int n = 0; n < ex_style_count(i); ++n) {
+        const char *key = ex_style_key(i, n);
+        if (!strcmp(key, "background") || g_str_has_prefix(key, "background-") ||
+            !strcmp(key, "border") || g_str_has_prefix(key, "border-") ||
+            !strcmp(key, "filter") || !strcmp(key, "box-shadow")) return true;
+    }
+    return false;
+}
+
 static void modern_update(GtkWidget *w, int i) {
 #ifdef EX_DUO_HOST
     if (!ex_visible(i)) duo_update(w, i);
@@ -1415,7 +1431,7 @@ static void modern_update(GtkWidget *w, int i) {
     }
     // scene/src/read.rs::drawn_opacity dims the whole pressable. A
     // nested SVG's own fill does not style its containing button.
-    else if (ex_rich_button(i) && !ex_explicit_style(i) && !ex_style_count(i) && !*ex_color(i))
+    else if (bare_pressable(i))
         gtk_widget_set_opacity(w, ex_disabled(i) ? .45 : 1);
     if (!s && !GTK_IS_LABEL(w) &&
 #ifdef EX_CALTRAIN_HOST

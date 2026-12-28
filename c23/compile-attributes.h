@@ -1391,12 +1391,11 @@ static void apply_class(Node *n) {
     if (!paints_flag) n->class_reads = 0;
 }
 static void disabled_look(Node *n) {
-    if (!web_target || n->kind != EX_BUTTON || !n->disabled_reads) return;
-    for (int k = 0; k < n->style_count; ++k)
-        if (eq(n->styles[k].key, "opacity")) return;
-    // The browser's default :disabled dimming lives in a lower CSS layer.
+    if (!tracks_disabled_look() || n->kind != EX_BUTTON || !n->disabled_reads) return;
+    if (style_value(n, "opacity") || (!web_target && style_value(n, "disabled-opacity"))) return;
+    // Override default dimming in the browser's CSS or GTK's disabled state.
     if (paints_disabled(n->paint_reads, n->disabled_reads) || paints_disabled(n->class_reads, n->disabled_reads))
-        put_style(n, "opacity", "\"1\"");
+        put_style(n, web_target ? "opacity" : "disabled-opacity", "\"1\"");
 }
 static void check_attrs(Node *n) {
     apply_class(n);

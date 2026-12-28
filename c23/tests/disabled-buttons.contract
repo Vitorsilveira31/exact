@@ -1,0 +1,15 @@
+component App:
+  state count = 0
+  derive empty = count == 0
+  derive few = count < 3
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Native" press=add disabled=empty testId="native"
+      button "Bare" appearance="none" press=add disabled=empty testId="bare"
+      button "Dim" press=add disabled=true background-color="blue" testId="literal"
+      button "Half" press=add disabled=true background-color="blue" opacity=0.5 testId="half"
+      button "Derived" press=add disabled=empty background-color=(count == 0 ? "gray" : "blue") testId="derived"
+      button "Reverse" press=add disabled=(count == 0) background-color=(empty ? "gray" : "blue") testId="reverse"
+      button "Sibling" press=add disabled=empty background-color=(few ? "gray" : "blue") testId="sibling"

@@ -488,6 +488,19 @@ test-linux-fields: build/contract
 		G_DEBUG=fatal-criticals "$$dir/check" "$$name"; \
 	done
 
+.PHONY: test-linux-disabled
+test-linux-disabled: build/contract
+	mkdir -p build/gtk/disabled
+	awk '/^fn seeded_a_disabled_box_fades_unless_its_author_drew_that_state\(/ { test=1 } \
+		test && sub(/^[[:space:]]*r##"/, "") { copy=1 } \
+		copy && /^"##,/ { exit } copy' ../host/linux/tests/pixels.rs > build/gtk/disabled/pixels.contract
+	@set -e; dir=build/gtk/disabled; for fixture in "$$dir/pixels.contract" tests/disabled-buttons.contract; do \
+		build/contract --target linux "$$fixture" > "$$dir/app.h"; \
+		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" -DEX_MODERN_HOST -DEX_GTK_TEST \
+			desktop/linux.c tests/disabled-gtk.c exact.c -o "$$dir/check" $$(pkg-config --cflags --libs gtk+-3.0) -lm; \
+		G_DEBUG=fatal-criticals "$$dir/check" "$$(basename "$$fixture" .contract)"; \
+	done
+
 .PHONY: test-linux-local-resource
 test-linux-local-resource: build/contract
 	mkdir -p build/gtk/local-resource
@@ -555,7 +568,7 @@ test-linux-account-accessibility: test-linux-account
 	G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check
 	$(if $(RUST_IDP),G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check "$(RUST_IDP)")
 
-test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-fields test-linux-origin test-linux-local-resource
+test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-fields test-linux-disabled test-linux-origin test-linux-local-resource
 	@set -e; for name in $(APPS); do \
 		dir=build/gtk/$$name; mkdir -p "$$dir"; \
 		build/contract --target linux "../apps/$$name/app.contract" > "$$dir/app.h"; \
