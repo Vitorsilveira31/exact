@@ -19,6 +19,9 @@ The separate [engine survey](COVERAGE.md#engine-web-fixtures) covers all
 34 request scenarios per engine. The compilers agree on all 93 inputs,
 including 26 refusals. A separate test also checks a design token with
 the original `app.forma`.
+The [host input survey](COVERAGE.md#host-inputs-on-the-web) compares
+34 more Contracts from Linux and Android as isolated Web inputs. All
+21 accepted sources matched in Chromium across 56 frames.
 An [additional survey](COVERAGE.md#other-example-entry-points) checks
 12 example roots in files with other names, including the text, language
 and editable record examples. It covers 11 matching opening views and
@@ -128,6 +131,7 @@ make -s -C c23 compare-web-controls WASM_OPT=-O0
 make -s -C c23 compare-web-frames WASM_OPT=-O0
 make -s -C c23 compare-nested-web WASM_OPT=-O0
 make -s -C c23 compare-engine-web WASM_OPT=-O0
+make -s -C c23 compare-host-web WASM_OPT=-O0
 ~~~
 
 After [setting up Robolectric](android/tests/README.md), run
@@ -136,8 +140,8 @@ Tests use controlled responses for sample
 addresses such as products.example and list.example. These domains do not
 provide live data. The image fixture also uses reserved loopback port 1.
 The separate [Android screenshot check](android/compare/README.md) compares
-Hello, Apple Tabs, Apple Alerts, Apple Fields and Notes against the original
-Kotlin renderer and Rust JNI. All five matched in 20 states on Robolectric.
+Hello, Apple Tabs, Apple Alerts, Apple Fields, Apple List and Notes against the original
+Kotlin renderer and Rust JNI. All six matched in 31 states on Robolectric.
 
 The examples target checks every top-level application except the three
 game HUDs and fails if any entry cannot launch. A launch only

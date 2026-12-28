@@ -19,17 +19,21 @@ app's imports, providers or UI work on its target platform. See
 and the [engine survey](#engine-web-fixtures) together cover 347 standalone
 files. Both compilers accepted the same 290 and refused the same 57.
 All 290 first frames matched in Chromium. The engine survey also matched
-22 frames after actions.
+22 frames after actions. The [host input survey](#host-inputs-on-the-web)
+adds 34 isolated files. Across these three sets, the compilers agreed
+on all 381 decisions and the 311 accepted files gave identical first frames.
 The [native comparisons](#native-comparisons)
-include 112 GTK window pairs on Linux and 20 Android states from five apps on
-Robolectric. Each result covers the views, inputs and rendering settings
+matched 112 GTK window pairs at startup and after resizing. A separate
+Linux click test matched 41 of 60 frames before forcing a repaint.
+On Android, 31 states from six apps matched in Robolectric.
+Each result covers the views, inputs and rendering settings
 listed below. The other apps still need direct visual comparisons.
 
 | Platform | Apps checked for behavior | Apps with Rust images | Apps without paired images |
 | --- | ---: | ---: | ---: |
 | Web | 39 | 22 | 17 |
 | Linux | 39 | 14 | 25 |
-| Android (Robolectric) | 39 | 5 | 34 |
+| Android (Robolectric) | 39 | 6 | 33 |
 
 | App | Checks |
 | --- | --- |
@@ -528,11 +532,43 @@ The [math test](tests/real-math.mjs) checks six functions against the
 upstream Web kernels over 51,936 binary64 results, including signed zero.
 The [time tests](tests/elapsed.mjs) check 99 WebAssembly outputs, including
 skipped and repeated local times, and reject three invalid calls.
-Duration and relative time labels currently use English unit names.
+Native C23 and WebAssembly also matched 3,330 labels in 30 locales,
+including pt-BR, from the upstream [locale data](../engine/core-eval/tests/format_locales.json).
+These cover 2,340 durations and 990 relative times. The compiler includes
+the corresponding CLDR fields only when a Contract uses those functions.
 
 ~~~sh
 export RUST_EXACT=/absolute/path/to/exact CHROMIUM_PATH=/usr/bin/chromium
 make -s -C c23 compare-engine-web WASM_OPT=-O0
+~~~
+
+## Host inputs on the Web
+
+The [host input test](tests/host-contracts.mjs) compiles the original
+files under `host/linux` and `android` as Web inputs with a minimal
+manifest. The 34 files exclude six module declarations and a test
+sidecar. Both compilers accepted 21 and rejected 13 in isolation.
+This includes refusals for missing local packages and host-specific
+properties. Restoring a package or using another host can change the outcome.
+
+Chromium matched all **21 opening frames and 35 further frames**.
+The assertions cover nested disclosures, draft retention, refused
+toggles, keyboard activation, repeated popover anchors, virtual button
+widths, scroll offsets, text sizing, scoped colors, guarded navigation,
+split panes and separate input and change events. The hold-and-pan
+sequence checks cancellation, clause index, travel and release speed.
+
+The [multi-window test](tests/multi-window.mjs) also reads two Contracts
+embedded in [the original publication test](../web/tests/multi_window_1212.rs).
+It compares four additional frames and checks browser targets, link
+relationships, opaque reuse keys and focus calls. Both tests intercept
+`window.open` to check calls deterministically. Cross-tab session
+invalidation, operating system window placement and physical touch input
+remain outside these checks.
+
+~~~sh
+export RUST_EXACT=/absolute/path/to/exact CHROMIUM_PATH=/usr/bin/chromium
+make -s -C c23 compare-host-web WASM_OPT=-O0
 ~~~
 
 ## Standalone Web sources
@@ -1007,6 +1043,14 @@ exposed differences in text and SVG rendering in Apple Appearance and
 Apple Vectors. The C23 host now uses device-scale text rendering and
 the system librsvg library for the affected artwork.
 
+The [click comparisons](desktop/README.md#compare-clicks) keep the
+first paint after each interaction separate from the forced repaint.
+Apple Vectors matched 16/16, Product Tabs 12/16, Forma Starter 8/16
+and Tier2 Text 5/12. The 19 differing frames contain 805 differing RGB
+pixels across 48,284,100 tested pixels, at button shadows and text edges.
+After a resize and return to the original size, all 44 frames in the
+three affected apps matched. The direct comparison remains **41/60**.
+
 ### Android
 
 The [Android comparison](android/compare/README.md) runs the original
@@ -1022,8 +1066,13 @@ the plans in the original ARM64 APKs byte for byte.
 | apple-alerts | 1/1 | Opening screen with all three dialogs closed |
 | notes | 2/2 | HTTP 503 error and list after Retry with the original notes.json |
 | apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
+| apple-list | 11/11 | Search, four original pages, pending and loaded rows, end of list and return to the top |
 
-All 7,396,800 pixels, visible label counts and test ID counts matched.
+All 11,465,040 pixels, label counts and test ID counts matched.
+Apple List uses fixed scroll offsets and the four original JSON replies
+with 160 records. The test also checks rows mounted outside the viewport.
+The 31-state total combines those 11 pairs with the previous 20 captures
+from the other five examples.
 The Notes check exposed a fixed hexadecimal token that enabled dynamic
 colors and a custom caption that received an extra minimum height.
 Both were corrected in the Java host.
@@ -1031,7 +1080,7 @@ Four states exercise navigation before the product reply arrives.
 The test opens a detail, covers and uncovers it, then uses system Back
 to return to the pending list. Some states share the same image.
 The viewport was 402 × 920 at mdpi in light mode with font scale 1
-and zero system insets. The test controls product and note responses.
+and zero system insets. The test controls product, list and note responses.
 It excludes open dialogs, the software keyboard, system bars, hardware,
 device fonts and other screen sizes.
 The [widget tests](android/tests/README.md) exercise more examples
