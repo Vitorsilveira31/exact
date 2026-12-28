@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from rejections import fixtures
 
 
 manifest = {'app': {'id': 'dev.exact.check', 'name': 'Check'}}
@@ -114,9 +115,7 @@ def layout_reads(check):
     # a pure function. Inlining the function into an action cannot grant it
     # permission to inspect the layout.
     def rejected(code):
-        for block in (corpus / 'rejects.txt').read_text().split('\n---\n'):
-            if block.startswith('== ' + code + '\n'):
-                yield '\n'.join(s for s in block.splitlines()[1:] if not s.startswith('#')) + '\n'
+        return (source for name, source in fixtures() if name == code)
 
     invalid = [s for s in rejected('type-geometry-outside-action') if 'frame(' in s or 'measure(' in s]
     action, = rejected('type-measure-literal-id')
@@ -131,6 +130,53 @@ def layout_reads(check):
                   'measure requires a literal', builds=False)
         for read in ['frame(target)', 'measure("box")', 'measure(( "box" ))']:
             check(host, action.replace('measure(target)', read))
+
+
+def routes_and_motion(check):
+    routes = """routes nav:
+  tab home "/":
+    newPerson "/people/new"
+    person "/people/:person":
+      edit "/people/:person/edit"
+  notfound render=build
+component App:
+  state target = "/unknown"
+  action visit:
+    nav = open(nav, DEST)
+  action leave:
+    nav = back(nav)
+  view:
+    column:
+      text top(nav).url
+      button "Visit" press=visit
+      button "Back" press=leave
+"""
+    motion = """component App:
+  state doing = true
+  view:
+    text "a" animation=VALUE
+keyframes pulse:
+  from opacity=0
+  to opacity=1
+"""
+    for host in ('web', 'linux', 'android'):
+        for dest in ['"/people/new?ok#now"', '"/people/42/edit"', 'path("person", "3")', 'target']:
+            check(host, routes.replace('DEST', dest))
+        for dest in ['"/unknown"', '"/people/42/"']:
+            check(host, routes.replace('DEST', dest), 'route-no-match', builds=False)
+        check(host, routes.replace('DEST', '`/people/${target}`'), 'route-template', builds=False)
+        check(host, routes.replace('DEST', 'target').replace('/people/:person/edit', '/people/:person/:person'),
+              'route-pattern', builds=False)
+        check(host, motion.replace('VALUE', '"2s ease infinite pulse, pulse 1s cubic-bezier(0.4, 0.2, 0, 1) both"'))
+        check(host, motion.replace('VALUE', '(doing ? "pulse 1s" : "missing 2s")'),
+              'lower-animation-name', builds=False)
+        check(host, motion.replace('animation=VALUE', '-exact-exit-animation="1s ease paused pulse"'),
+              'lower-exit-endless', builds=False)
+        for timing in ('step-start', 'step-end', 'steps(4, end)'):
+            check(host, motion.replace('VALUE', f'"pulse 1s {timing}"'),
+                  'value.style.animation' if host == 'android' else '')
+        check(host, motion.replace('animation=VALUE', '-exact-exit-animation="pulse 1s step-end"'),
+              'value.style.exit_animation' if host == 'android' else '')
 
 
 def native_corpus(check):
@@ -181,6 +227,7 @@ def test(compiler, rust, work):
         refused += status
         return normal.stdout
 
+    routes_and_motion(check)
     layout_reads(check)
     web_corpus(check)
     native_corpus(check)

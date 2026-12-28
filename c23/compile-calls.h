@@ -49,35 +49,72 @@ static void action_arguments(ActionCall *call, bool direct) {
     need(")");
 }
 
-// Only a Web handler's reachable commands are lowered. Keep the action
-// references, including callbacks passed across component boundaries.
 static Action *current_action;
 static bool geometry_action(void) {
     // A pure function stays outside the action even when inlined into it.
     for (int i = 0; i < function_count; ++i) if (functions[i].active) return false;
     return current_action != NULL;
 }
+// Call edges also tell Web which commands are reachable through callbacks.
+// Keep source locations after the declaring component goes out of scope.
+typedef struct { const char *file; char *name; int line; } CallSite;
 static struct ActionLink {
     Action *target;
+    CallSite site;
     struct ActionLink *next;
 } action_links[MAX_LINES];
 static int link_count;
-static void action_link(Action *from,Action *to) {
-    if (!web_target) return;
+static void link_call(Action *from,Action *to,CallSite site) {
     if (!from) {
-        to->web_reachable=true;
+        if (web_target) to->web_reachable=true;
         return;
     }
     // Each call in an action body occupies one statement.
     if (link_count==MAX_LINES) fail("too many action calls");
-    action_links[link_count]=(struct ActionLink){to,from->calls};
+    action_links[link_count]=(struct ActionLink){to,site,from->calls};
     from->calls=&action_links[link_count++];
+}
+static void action_link(Action *from,Action *to) {
+    link_call(from,to,(CallSite){path,to->name,line});
+}
+
+// Check even actions with no event binding. Use resolved identities because
+// different component instances can have actions with the same name.
+static void check_call_cycles(void) {
+    enum { NEW, ACTIVE, DONE };
+    unsigned char visit[MAX_LINES]={0};
+    struct Frame { int index; struct ActionLink *next; } stack[MAX_LINES];
+    for (int root=0;root<action_count;++root) {
+        if (visit[root]!=NEW) continue;
+        int depth=1;
+        stack[0]=(struct Frame){root,actions[root].calls};
+        visit[root]=ACTIVE;
+        while (depth) {
+            struct Frame *top=&stack[depth-1];
+            struct ActionLink *call=top->next;
+            if (!call) {
+                visit[top->index]=DONE;
+                --depth;
+                continue;
+            }
+            top->next=call->next;
+            int next=(int)(call->target-actions);
+            if (visit[next]==ACTIVE) {
+                path=call->site.file;
+                line=call->site.line;
+                fail("[syntax-call-cycle] calling '%s' returns to an active action",call->site.name);
+            }
+            if (visit[next]==DONE) continue;
+            visit[next]=ACTIVE;
+            stack[depth++]=(struct Frame){next,call->target->calls};
+        }
+    }
 }
 
 // Resolve calls before leaving the component that declared the actions.
 // A macro keeps arguments evaluated against the same action snapshot.
 static struct {
-    char *name;
+    CallSite site;
     Action *caller, *callee;
     int count;
     Expr args[MAX_ARGS];
@@ -86,7 +123,7 @@ static int forward_count;
 static char *forward(char *id, bool arguments) {
     int n = forward_count++;
     if (n >= MAX_LINES) fail("too many action references");
-    forwards[n].name = id;
+    forwards[n].site = (CallSite){path,id,line};
     forwards[n].caller = current_action;
     if (origin.name && current_action) origin_step(WRITE_CALL,n);
     char *args = "";
@@ -107,14 +144,14 @@ static char *forward(char *id, bool arguments) {
 static void resolve_calls(int first) {
     for (int j = first; j < forward_count; ++j) {
         if (forwards[j].callee) continue;
-        Action *a = find_action(forwards[j].name);
-        if (!a || a->count != forwards[j].count) fail("unresolved action %s", forwards[j].name);
+        Action *a = find_action(forwards[j].site.name);
+        if (!a || a->count != forwards[j].count) fail("unresolved action %s", forwards[j].site.name);
         for (int k = 0; k < a->count; ++k) {
             Type target=a->types[k];
             as(action_value(forwards[j].args[k],target),target);
         }
         forwards[j].callee = a;
-        action_link(forwards[j].caller,a);
+        link_call(forwards[j].caller,a,forwards[j].site);
     }
 }
 static int origin_bound(int path) {
@@ -159,6 +196,8 @@ static void check_web_actions(void) {
 }
 static void emit_calls(void) {
     if (!forward_count && !live_list && !remote_mutations && !fieldbook && !service_count && !oracle_mutations) return;
+    resolve_calls(0);
+    if (link_count) check_call_cycles();
     for (int j = 0; j < action_count; ++j) {
         Action *a = &actions[j];
         printf("static void act%d(", j);
@@ -167,7 +206,6 @@ static void emit_calls(void) {
             printf("%s%s", k ? "," : "", ctype_name(a->types[k]));
         puts(");");
     }
-    resolve_calls(0);
     for (int j = 0; j < forward_count; ++j)
         printf("#define invoke%d act%td\n", j, forwards[j].callee - actions);
     if (!live_list && !remote_mutations && !fieldbook && !service_count && !oracle_mutations) return;

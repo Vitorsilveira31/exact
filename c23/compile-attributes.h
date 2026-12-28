@@ -247,7 +247,9 @@ static bool style_attr(Node *n, char *key) {
     need("=");
     int j = n->style_count++;
     n->styles[j].key = key;
-    if (link_option) {
+    if (eq(key,"animation") || eq(key,"-exact-exit-animation")) {
+        n->styles[j].value=animation_expression(eq(key,"-exact-exit-animation"));
+    } else if (link_option) {
         char *code=as(atom(),STRING);
         char mode[CAP];
         if (!decoded_bytes(code,mode)) fail("link %s expects a literal",key);

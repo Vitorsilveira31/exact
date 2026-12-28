@@ -57,7 +57,45 @@ exports. It does not typecheck a TypeScript project, traverse all imports,
 build Cargo dependencies or evaluate arbitrary app code. C23 only runs
 operations with an implementation in its compiler and hosts.
 
-### Layout reads
+## Invalid Contracts
+
+The [rejection survey](tests/rejections.py) reads every program in the
+[Exact rejection corpus](../contract/corpus/rejects.txt). The Rust CLI
+rejected all 578 programs on each of the three targets. The table counts
+decisions regardless of which diagnostic a compiler returned.
+
+| Target | Both rejected | Only Rust rejected |
+| --- | ---: | ---: |
+| Web | 516 | 62 |
+| Linux | 516 | 62 |
+| Android | 506 | 72 |
+
+Across the three targets, 504 programs failed all three C23 checks.
+The remaining **74 distinct programs** passed on one or more targets.
+Examples include invalid slot declarations, references in unreachable
+branches, tasks that read a clock in a delay and unsupported style values.
+Keep the Rust compiler available to validate new inputs.
+
+The regular compiler suite checks 40 invalid programs on each target.
+They cover route declarations and locations, layout reads, action cycles
+and animations. The [cycle tests](tests/action_cycles.py) exercise direct
+and indirect calls, including callbacks with the same action name in
+different components. The [host tests](tests/check_targets.py) cover
+valid alternatives such as a literal route before a parameterized one,
+locations supplied at runtime and keyframes declared after their use.
+Android rejects step easing in animation shorthands during `--check`.
+Ordinary C23 generation keeps the experimental behavior.
+
+For the full list, run the following from `c23/`. The survey prints each
+unexpected acceptance with the one-based fixture number and exits with
+failure while differences remain. Omit `--rust "$RUST_EXACT"` to test
+against the rejection corpus without invoking Rust.
+
+```sh
+python3 -B tests/rejections.py build/contract --all --rust "$RUST_EXACT"
+```
+
+## Layout reads
 
 On Web, Linux and Android, `frame` and `measure` can read layout inside an
 action. A pure function that calls either remains invalid even if the
@@ -112,6 +150,8 @@ via `EXACT_WEB_MOTION_WASM`. The default C23 tests require no Rust tools.
 make build/contract
 make check-contract-web RUST_EXACT="$RUST_EXACT"
 python3 -B tests/check_targets.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/rejections.py build/contract --rust "$RUST_EXACT"
+python3 -B tests/action_cycles.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/check_apps.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT" \

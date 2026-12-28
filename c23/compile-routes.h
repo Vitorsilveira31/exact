@@ -31,7 +31,7 @@ typedef struct {
     char *name, *pattern, *detents, *component;
     int parent, tab, window;
     bool build, never;
-    char *pattern_text, *param, *empty;
+    char *pattern_text, *match_path, *param, *empty;
     int width, min_width, min_pane, max_pane, pane_node, empty_node;
 } RouteDecl;
 static void enumerate_pages(RouteDecl *route);
@@ -86,8 +86,10 @@ static void route_captures(RouteDecl *route) {
         size_t n=strcspn(at,":/");
         if (!n) fail("expected path parameter");
         for (size_t i=0;i<n;++i)
-            if (!alpha(at[i]) && !(i && digit(at[i]))) fail("invalid path parameter");
+            if (!alpha(at[i]) && at[i]!='$' && !(i && digit(at[i]))) fail("invalid path parameter");
         param->name=format("%.*s",(int)n,at);
+        for (QueryDecl *q=route->captures;q<param;++q)
+            if (eq(q->name,param->name)) fail("route-pattern: repeated path parameter '%s'",param->name);
         at+=n;
         if (*at!=':') continue;
         ++at;
@@ -96,6 +98,92 @@ static void route_captures(RouteDecl *route) {
         route_kind(param,format("%.*s",(int)n,at));
         at+=n;
         if (param->choices || param->negative || param->boolean) typed_routes=true;
+    }
+}
+
+static int path_dots(const char *s, size_t n) {
+    int count=0;
+    while (n && count<2) {
+        if (*s=='.') { ++s; --n; }
+        else if (n>=3 && s[0]=='%' && s[1]=='2' && (s[2]=='e' || s[2]=='E')) {
+            s+=3; n-=3;
+        } else return 0;
+        ++count;
+    }
+    return n ? 0 : count;
+}
+
+// Compare the serialized path, as exact-location does. Queries and fragments
+// do not affect which route owns a location.
+static char *location_path(const char *url) {
+    static const char hex[]="0123456789ABCDEF";
+    char clean[CAP], result[3*CAP+2];
+    int n=0, out=0;
+    if (*url=='/') ++url;
+    size_t len=strlen(url);
+    while (len && (unsigned char)url[len-1]<=' ') --len;
+    for (size_t i=0;i<len && url[i]!='?' && url[i]!='#';++i)
+        if (!strchr("\t\n\r",url[i])) clean[n++]=url[i];
+    clean[n]=0;
+    for (const char *s=clean;;) {
+        size_t size=strcspn(s,"/\\");
+        int dots=path_dots(s,size);
+        if (dots==2) while (out && result[--out]!='/') {}
+        if (!dots || !s[size]) result[out++]='/';
+        if (!dots) for (size_t j=0;j<size;++j) {
+            unsigned char c=s[j];
+            if (c<0x21 || c>0x7e || strchr("\"<>`^{}|",c)) {
+                result[out++]='%';
+                result[out++]=hex[c>>4];
+                result[out++]=hex[c&15];
+            } else result[out++]=c;
+        }
+        if (!s[size]) break;
+        s+=size+1;
+    }
+    return format("%.*s",out,result);
+}
+
+// A parameter absorbs any one nonempty segment. A literal cannot cover
+// all the values of a parameter in a later pattern.
+static bool covers_path(const char *pattern,const char *path) {
+    if (!pattern || !path) return false;
+    while (*pattern && *path) {
+        ++pattern; ++path;
+        size_t a=strcspn(pattern,"/"), b=strcspn(path,"/");
+        if (*pattern==':' ? !b : a!=b || memcmp(pattern,path,a)) return false;
+        pattern+=a; path+=b;
+    }
+    return !*pattern && !*path;
+}
+
+static void validate_route(RouteDecl *r) {
+    const char *path=r->pattern_text;
+    if (path) {
+        if ((unsigned char)path[strlen(path)-1]<=' ') fail("route-pattern: trailing space");
+        for (const char *s=path; *s && path[1];) {
+            ++s;
+            size_t n=strcspn(s,"/");
+            if (!n || path_dots(s,n)) fail("route-pattern: empty or dot segment in '%s'",r->name);
+            if (*s!=':') for (size_t j=0;j<n;++j)
+                if ((unsigned char)s[j]<' ' || strchr(":?#*(){}+\\",s[j]))
+                    fail("route-pattern: invalid literal in '%s'",r->name);
+            s+=n;
+        }
+        r->match_path=location_path(path);
+        for (RouteDecl *earlier=routes;earlier<r;++earlier)
+            if (!earlier->param && covers_path(earlier->match_path,r->match_path))
+                fail("route-shadowed: '%s' already matches '%s'",earlier->name,r->name);
+    }
+    for (int parent=r->parent;parent>=0;parent=routes[parent].parent) {
+        RouteDecl *owner=&routes[parent];
+        if (!owner->pattern_text) fail("route-parent-param: notfound cannot be a parent");
+        for (int i=0;i<owner->capture_count;++i) {
+            const char *key=owner->captures[i].name;
+            int j=0;
+            while (j<r->capture_count && !eq(r->captures[j].name,key)) ++j;
+            if (j==r->capture_count) fail("route-parent-param: '%s' needs '%s'",r->name,key);
+        }
     }
 }
 
@@ -301,9 +389,10 @@ static void route_block(int level, int parent) {
         } else {
             space();
             if (p[0] != '"' || p[1] != '/') fail("a route must start with /");
-            char *start=p;
             r->pattern = string();
-            r->pattern_text=format("%.*s",(int)(p-start-2),start+1);
+            char path[CAP];
+            if (!decoded_bytes(r->pattern,path)) fail("invalid route pattern");
+            r->pattern_text=format("%s",path);
             route_captures(r);
             if (take("?")) route_queries(r);
             if (take("modal")) {
@@ -346,6 +435,7 @@ static void route_block(int level, int parent) {
             space();
             if (!r->component && isupper((unsigned char)*p)) r->component=name();
         }
+        validate_route(r);
         next();
         if (web_target && indent>level && take("when")) {
             if (guard_route || index==0) fail("expected a single guarded leaf route");
@@ -365,6 +455,13 @@ static void parse_routes(void) {
     if (web_target && take("pending")) { need("="); guard_pending=name(); }
     route_block(block(0), -1);
     if (!tabbed) tab_count = 1;
+    if (!route_count) fail("route-pattern: missing root");
+    for (int i=0;i<tab_count;++i)
+        if (routes[roots[i]].capture_count) fail("route-pattern: expected a literal root");
+    bool boot=false;
+    for (int i=0;i<route_count;++i)
+        if (!routes[i].match_path || eq(routes[i].match_path,"/")) boot=true;
+    if (!boot) fail("route-root: declare / or notfound");
     if (guard_route && !guard_pending) {
         for (int i=0;i<route_count;++i)
             if (eq(routes[i].name,guard_target)) guard_redirect=&routes[i];
@@ -507,6 +604,36 @@ static char *restore_router(int slot) {
                   "if(pending.nav.next<model.nav.next) pending.nav.next=model.nav.next;"
                   "for(int j=0;j<%d;++j)pending.tabs[j]=model.savedTabs%d[j];",slot,tab_count,slot);
 }
+// Only a literal location or template is checked here. State and action
+// arguments may contain a runtime location, including one handled by notfound.
+static void check_location(const char *start,const char *end,const char *value) {
+    int groups=0;
+    while (start<end && (*start=='(' || *start==' ' || *start=='\t')) {
+        if (*start=='(') ++groups;
+        ++start;
+    }
+    if (start==end || (*start!='"' && *start!='`')) return;
+    char delimiter=*start++;
+    while (start<end && *start!=delimiter) {
+        if (*start=='\\' && start+1<end) ++start;
+        ++start;
+    }
+    if (start==end) return;
+    ++start;
+    while (start<end) {
+        if (*start==')') --groups;
+        else if (*start!=' ' && *start!='\t') return;
+        ++start;
+    }
+    if (groups) return;
+    if (delimiter=='`') fail("route-template: use path() for computed locations");
+    char raw[CAP];
+    if (!decoded_bytes(value,raw)) return;
+    char *address=location_path(raw);
+    for (int i=0;i<route_count;++i)
+        if (covers_path(routes[i].match_path,address)) return;
+    fail("route-no-match: no declared route for '%s'",raw);
+}
 static char *nav_operation(void) {
     char *op = name();
     // web/src/route_moves.rs includes reset among the history operations.
@@ -539,7 +666,9 @@ static char *nav_operation(void) {
     char *arg = "\"\"";
     if (!eq(op, "back")) {
         need(",");
+        char *start=p;
         arg = as(look_expression(&address_reads,true), STRING);
+        if (!eq(op,"select")) check_location(start,p,arg);
     }
     need(")");
     if (eq(op,"reset")) {

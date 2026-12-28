@@ -22,7 +22,9 @@ some examples that the upstream host rejects.
 The compilers also agreed on all 195 checks of the
 [65 standalone Contracts](#standalone-contracts) across the three hosts.
 These 501 decisions cover compilation. They do not measure UI or provider
-behavior. For Android apps with custom operations or drawing, see
+behavior. In a [separate test of 578 invalid programs](HOST_CHECKS.md#invalid-contracts),
+C23 still accepted 74 on at least one target. For Android apps with
+custom operations or drawing, see
 [app-provided Android code](android/README.md#app-provided-android-code).
 
 | Pixel comparison | Original apps | Matching states |

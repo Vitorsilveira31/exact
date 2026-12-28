@@ -514,10 +514,10 @@ static Expr number_format_call(void) {
     return (Expr){STRING,format("format_number(%s,%s,%s,%d,%d,%s)",buffer(),arg,style,minimum,maximum,symbol)};
 }
 
+static bool geometry_action(void);
 #include "compile-unicode.h"
 #include "compile-elapsed.h"
 static bool trig_used,real_math;
-static bool geometry_action(void);
 // The host prepares measurements before dispatch. Grouping parentheses
 // leave a literal ID unchanged, but a computed string is too late.
 static char *measure_id(void) {

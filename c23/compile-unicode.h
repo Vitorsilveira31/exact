@@ -15,6 +15,7 @@ static Expr unicode_call(char *id) {
         char *text=as(expression(0),STRING);
         need(")");
         if (eq(id,"langOf")) {
+            if (!geometry_action()) fail("langOf requires an action");
             element_lang_used=true;
             return (Expr){STRING,format("element_lang(%s)",text)};
         }

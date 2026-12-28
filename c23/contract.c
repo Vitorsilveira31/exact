@@ -1407,6 +1407,10 @@ static void parse(void) {
                 root->styles[root->style_count++].value="model.scheme";
             }
             while(!indent) {
+                if (take("keyframes")) {
+                    keyframes_decl();
+                    continue;
+                }
                 if (take("type") || take("fn") || take("style") || take("shape")) {
                     skip_line();
                     while (indent > 0) skip_line();
