@@ -26,6 +26,7 @@ static bool meter_used;
 static bool flow_used, scheme_used, reflow_used;
 static int after_derive[MAX_PROVIDERS];
 #include "compile-modules.h"
+#include "compile-account.h"
 static void provider_field(Type t, const char *key, Type expected) {
     if (t<RECORD || t>=ARRAY) fail("provider requires a record result");
     Shape *s = &shapes[t - RECORD];
@@ -93,6 +94,7 @@ static bool wall_binding(const char *name) {
 #include "compile-activities.h"
 #include "compile-oracle.h"
 #include "compile-origin.h"
+#include "compile-identity.h"
 #include "compile-mutations.h"
 #include "compile-reflow.h"
 static bool capture_screens;
@@ -128,7 +130,11 @@ static void provider_decl(char *binding, char *id) {
     Type result;
     need("(");
     int scene = reflow_source(id);
-    if (eq(id,"countLetters")) {
+    if (eq(id,"exactAccount")) {
+        result=identity_read(i,binding);
+    } else if (account_profile && eq(id,account_profile->name)) {
+        result=profile_read(i,binding);
+    } else if (eq(id,"countLetters")) {
         char *text=as(expression(0),STRING);
         need(")");need("as");need("shape");need("number");
         result=NUMBER;

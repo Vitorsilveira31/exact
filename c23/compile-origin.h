@@ -6,7 +6,7 @@ static struct {
     Type type;
     char *receipts[ORIGIN_WRITES], *added[ORIGIN_WRITES];
     int writes, list, path;
-    bool descending, anonymous;
+    bool descending, anonymous, account;
 } origin;
 
 // An action can call a later declaration. Keep the sequence and choices
@@ -83,6 +83,11 @@ static void origin_decl(void) {
         origin.descending=take("desc");
         if (!origin.descending) take("asc");
         need(")");
+        next();
+    }
+    if (level>0 && indent==level && take("partition")) {
+        need("account"); need("keep-sealed");
+        origin.account=true;
         next();
     }
     if (indent>0) fail("unsupported collection partition or index");

@@ -16,6 +16,9 @@ static struct {
     struct { guint signal; gulong id; } hooks[5];
 } origin_store = {.directory = -1};
 
+#ifdef EX_ACCOUNT
+#include "gtk-account-store.h"
+#else
 static bool origin_sync(int fd) {
     int result;
     do result = fsync(fd); while (result < 0 && errno == EINTR);
@@ -93,6 +96,8 @@ static GBytes *origin_read(int dir) {
     return g_bytes_new_take(bytes, used);
 }
 
+#endif
+
 static bool origin_fresh_id(char id[33]) {
     unsigned char bytes[16];
     size_t used = 0;
@@ -111,6 +116,16 @@ static bool origin_fresh_id(char id[33]) {
     return true;
 }
 
+#ifdef EX_ACCOUNT
+static bool origin_store_snapshot(const char *id, const char *json) {
+    (void)id;
+    if (!json) return false;
+    GBytes *data = g_bytes_new_static(json, strlen(json));
+    bool saved = account_store_write(data);
+    g_bytes_unref(data);
+    return saved;
+}
+#else
 static bool origin_store_snapshot(const char *id, const char *json) {
     int dir = origin_store.directory;
     size_t size = json ? strnlen(json, EX_ORIGIN_BYTES) : 0;
@@ -148,6 +163,7 @@ static bool origin_store_snapshot(const char *id, const char *json) {
     origin_store.snapshot = g_bytes_new(json, size);
     return true;
 }
+#endif
 
 static bool origin_flush(void) {
     if (!ex_origin_pending()) return false;
@@ -156,6 +172,7 @@ static bool origin_flush(void) {
     return ex_origin_finish(saved);
 }
 
+#ifndef EX_ACCOUNT
 static gboolean origin_idle(gpointer data) {
     (void)data;
     origin_store.idle = 0;
@@ -167,6 +184,7 @@ static void origin_schedule(void) {
     if (origin_store.directory >= 0 && !origin_store.idle && ex_origin_pending())
         origin_store.idle = g_idle_add(origin_idle, NULL);
 }
+#endif
 
 #ifdef EX_ORIGIN
 // GTK 4 moves focus back to the entry when a focused editor button
@@ -229,14 +247,21 @@ static void origin_watch(void) {
     }
 }
 
+static void origin_unwatch(void) {
+    for (guint i = 0; i < G_N_ELEMENTS(origin_store.hooks); ++i)
+        g_signal_remove_emission_hook(origin_store.hooks[i].signal, origin_store.hooks[i].id);
+}
+
+#ifdef EX_ACCOUNT
+#include "gtk-account.h"
+#else
 static void origin_close(void) {
     if (origin_store.directory < 0) return;
     g_clear_handle_id(&origin_store.idle, g_source_remove);
     // The window may already be gone. Finish the last accepted action
     // without scheduling another paint or leaving a dangling callback.
     origin_flush();
-    for (guint i = 0; i < G_N_ELEMENTS(origin_store.hooks); ++i)
-        g_signal_remove_emission_hook(origin_store.hooks[i].signal, origin_store.hooks[i].id);
+    origin_unwatch();
     g_clear_pointer(&origin_store.snapshot, g_bytes_unref);
     close(origin_store.directory);
     origin_store.directory = -1;
@@ -284,3 +309,4 @@ static bool origin_boot(void) {
         if (response != GTK_RESPONSE_ACCEPT) return false;
     }
 }
+#endif

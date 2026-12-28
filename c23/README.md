@@ -176,6 +176,11 @@ of `add`, `put`, `set` and `remove`. The C23 snapshots live separately
 from Rust data. See [storage limits](desktop/README.md#local-notebook)
 and [comparison results](COVERAGE.md#local-notebook-on-linux).
 
+The separate [account Notes](../apps/notes/release/app.contract) example
+uses OAuth sign-in with a loopback test issuer and a protected collection
+per account on Linux. [Build the package or run isolated tests](desktop/README.md#account-notes).
+Web and Android reject this example in both implementations.
+
 ## Build options
 
 For faster iteration, disable optimization for the app. Changing these

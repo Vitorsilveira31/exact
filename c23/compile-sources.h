@@ -323,6 +323,7 @@ static bool source_option(SourceDecl *s,const char *api) {
     }
     return request_setting(s);
 }
+static bool account_header(SourceDecl *s);
 static void source_at(int parent,const char *api,const char *origin) {
     if (source_count == MAX_REQUESTS) fail("too many sources");
     SourceDecl *s = &sources[source_count++];
@@ -428,7 +429,9 @@ static void source_at(int parent,const char *api,const char *origin) {
             continue;
         }
         if (take("header")) {
-            if (!accept && take("\"Accept\"")) {
+            if (account_header(s)) {
+                // The Linux account host supplies this header at dispatch only.
+            } else if (!accept && take("\"Accept\"")) {
                 need("\"application/json\"");
                 s->accept_json=true;
                 accept=true;
@@ -659,7 +662,7 @@ static void resource_decl(void) {
         next();--resource_count;
         return;
     }
-    if (!s) {
+    if (!s || s==account_profile) {
         --resource_count;
         provider_decl(r->name, id);
         return;

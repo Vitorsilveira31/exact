@@ -383,7 +383,7 @@ static void refresh(void) {
     rendering = TRUE;
     local_services();
 #ifdef EX_MODERN_HOST
-    if (window_back) gtk_widget_set_visible(window_back, ex_can_back());
+    sync_window_back();
     modern_identity();
     module_actions();
 #ifdef EX_DUO_HOST
@@ -1301,7 +1301,7 @@ int main(int argc, char **argv) {
 #ifdef EX_SENTRY_HOST
     reporter_init();
 #endif
-#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_SENTRY_HOST)
+#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_SENTRY_HOST) || defined(EX_ACCOUNT)
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         g_printerr("Could not initialize libcurl\n");
         return 1;
@@ -1418,12 +1418,11 @@ int main(int argc, char **argv) {
         g_signal_connect(overlay, "get-child-position", G_CALLBACK(position_layer), NULL);
         break;
     }
-    if (*ex_nav_key(0) || overlay) {
-        gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK);
-        g_signal_connect(window, "key-press-event", G_CALLBACK(navigation_key), NULL);
-        g_signal_connect(window, "key-release-event", G_CALLBACK(navigation_key), NULL);
-        g_signal_connect(window, "button-press-event", G_CALLBACK(navigation_mouse), NULL);
-    }
+    // A route stack can mount after sign-in. go_back checks it at event time.
+    gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK);
+    g_signal_connect(window, "key-press-event", G_CALLBACK(navigation_key), NULL);
+    g_signal_connect(window, "key-release-event", G_CALLBACK(navigation_key), NULL);
+    g_signal_connect(window, "button-press-event", G_CALLBACK(navigation_mouse), NULL);
 
     gtk_container_add(GTK_CONTAINER(window), root);
     widgets = g_new0(GtkWidget *, ex_count());
@@ -1480,7 +1479,7 @@ int main(int argc, char **argv) {
 #ifdef EX_STREAM_HOST
     shutdown_streams();
 #endif
-#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_SENTRY_HOST)
+#if defined(EX_HTTP_HOST) || defined(EX_STREAM_HOST) || defined(EX_MAP_HOST) || defined(EX_LIVE_LIST_HOST) || defined(EX_SENTRY_HOST) || defined(EX_ACCOUNT)
     curl_global_cleanup();
 #endif
 #ifdef EX_LISTEN_HOST

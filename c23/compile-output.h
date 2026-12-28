@@ -224,6 +224,14 @@ static void emit_guard(bool derived) {
 }
 
 static void generate(void) {
+    check_account(origin.account);
+    if (origin.account) {
+        if (!account_binding || !mutation_count || !account_commands || resource_count ||
+            provider_count!=1+(profile_binding!=NULL)+clock_used || !modern)
+            fail("expected a Linux account collection with sign-in actions");
+        emit_account();
+        if (profile_binding) puts("#define EX_ACCOUNT_PROFILE 1");
+    }
     if (web_target && passive_tabs()) {
         if (states) fail("web.static-required: Routed state needs visit-owned history and retirement lowering");
         // Without a session writer each static address needs a document,
@@ -582,6 +590,7 @@ static void generate(void) {
         puts("#define EX_PROPERTY_CLOCK 1\ntypedef struct { double *prior; int *checked; int at; } TestProbe;");
     puts("static struct Model { unsigned char reserved;");
     if (origin.name) puts("OriginWrite origin;");
+    if (origin.account) puts("AccountRequest account;");
     if (property_callbacks()) puts("TestProbe probe;");
     if (property_path) puts("int property_action;");
     if (editor_count) printf("EditorRows editors[%d];\n",editor_count);

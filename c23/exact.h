@@ -193,6 +193,18 @@ int ex_origin_open(const char *json,int length,double epoch_ms);
 int ex_origin_pending(void);
 const char *ex_origin_stage(const char *fresh_id);
 int ex_origin_finish(int success);
+// Linux account hosts keep credentials opaque to the model. Complete
+// only the request that belongs to the current host session.
+enum { EX_SIGN_IN=1, EX_SIGN_OUT };
+enum { EX_SIGNED_OUT, EX_LOCKED, EX_UNAVAILABLE };
+enum { EX_AUTH_REFUSED, EX_AUTH_CANCELLED, EX_AUTH_TRANSPORT, EX_AUTH_RETRY,
+       EX_AUTH_HTTP, EX_AUTH_TOKEN, EX_AUTH_LOCKED, EX_AUTH_STORAGE };
+int ex_account_request(void);
+int ex_account_open(const char *subject,const char *json,int length,double epoch_ms);
+int ex_account_profile(const char *subject);
+int ex_account_loading(void);
+void ex_account_refuse(int reason);
+void ex_account_close(int state);
 // Optional local storage. Persist the current snapshot atomically whenever
 // the version changes, keeping fixture and loopback installations separate.
 EX_API(ex_store_version) int ex_store_version(void);

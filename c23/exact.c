@@ -390,6 +390,7 @@ static int append_text(char *out, int capacity, int n, const char *text);
 #include "storm.h"
 #include "services.h"
 #include "origin.h"
+#include "identity.h"
 #include "record-arrays.h"
 typedef struct { const char *name, *value; bool numeric; } BodyArg;
 [[maybe_unused]] static void source_body(char *out, const BodyArg *args) {
@@ -671,6 +672,9 @@ void ex_init(void) {
 #endif
 #ifdef EX_ORIGIN
     origin_reset();
+#endif
+#ifdef EX_ACCOUNT
+    account_identity=(AccountIdentity){0};
 #endif
     booting = true;
     boot_refused = false;
@@ -1179,6 +1183,7 @@ static int commit(void) {
 #include "persist.h"
 #include "row-templates.h"
 #include "origin-events.h"
+#include "identity-events.h"
 #include "exclusions.h"
 #include "fence-events.h"
 #include "live-events.h"

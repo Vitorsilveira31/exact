@@ -423,7 +423,8 @@ of JSON including escaping. Strings such as a derived test ID must fit
 in 1,023 UTF-8 bytes. The index shares 1,024 bytes between the encoded
 order, primary key and framing, following the
 [store descriptor](../../store/collection-api/src/descriptor.rs).
-This path has no support for account partitions, string enums in rows
+This local store is for device data only. The [account store](#account-notes)
+has a separate location. Neither store supports string enums in rows
 or migration of a Rust snapshot.
 
 The C23 store lives under
@@ -478,6 +479,67 @@ for scale in 1 2; do
     --scale "$scale" --out "$out/screens-$scale"
 done
 ~~~
+
+### Account Notes
+
+The [release example](../../apps/notes/release/app.contract) uses
+`exactAccount()`, `exactSignIn()`, `exactSignOut()` and a collection
+with `partition account keep-sealed`. Its manifest names the loopback
+test issuer at `http://127.0.0.1:8787`. Use disposable identities only.
+The GTK host owns the PKCE verifier, session, refresh and authorized
+`GET /api/me`. The Contract can read the public account and profile
+fields. The generic HTTP provider never receives the bearer credential.
+
+From the repository root on Debian 13, run the first command to
+build the production executable. The other commands build and verify
+`c23/build/account.deb`. They require `dpkg-dev`, `desktop-file-utils`
+and the native GTK 3 and libcurl development packages.
+
+~~~sh
+make -C c23 linux APP=../apps/notes/release/app.contract
+make -C c23 linux-account-deb
+make -C c23 test-linux-account-package
+~~~
+
+The production host allows credential access only from the installed,
+root-owned `/usr/lib/com.exact.notebookauth/app`. Sign-in also checks
+that the registered handler for `com.exact.notebookauth:/oauth` is
+the matching desktop entry. Running the uninstalled binary shows the
+signed-out view. A desktop session bus, an unlocked Secret Service
+collection, a browser and the matching issuer are required for login.
+The C23 and Rust packages own the same executable and launcher paths,
+so `com.exact.notebookauth-c23` conflicts with `com.exact.notebookauth`.
+Both toolchains can still build in the same checkout.
+
+The C23 account path supports a single loopback OAuth code flow,
+an optional signed-in subject profile and one ordered collection with
+the [local row limits](#local-notebook). It does not implement password
+login, remote HTTPS issuers, portable builds with credentials or a file
+fallback for credentials. It uses libsecret and libsodium. The keyring
+holds the saved session, a locator key and per-account keys. The store
+under `$XDG_DATA_HOME/exact-c23/accounts/<app.id>` uses opaque names and
+XChaCha20-Poly1305 authenticated encryption. Losing the keyring can make
+the local notes unrecoverable. Sign-out keeps the encrypted notes for
+the next login. A keyring lock clears the view and pending edits.
+
+The following tests use private temporary homes, D-Bus sessions,
+GNOME keyrings and Xvfb. They do not require a package installation
+or an existing identity service. Leave port 8787 free. Install
+`libsecret-1-0`, `libsodium23`, `gnome-keyring`, `dbus-daemon`,
+`libglib2.0-bin`, `xvfb` and `xauth`. The accessibility test also
+needs AT-SPI, `python3-pyatspi`, `python3-xlib` and `xdotool`.
+
+~~~sh
+make -C c23 test-account-model
+make -C c23 test-linux-account
+make -C c23 test-linux-account-accessibility
+~~~
+
+The last command includes the preceding two. Set `RUST_EXACT` to the
+absolute path of a Rust Exact 3 CLI to compare the manifest checks.
+The isolated GTK driver replaces the installed-path check and browser
+launch, then forwards the callback over the real session bus. See
+[coverage](../COVERAGE.md#account-notes-on-linux) for the tested flows.
 
 ## Local Chat
 

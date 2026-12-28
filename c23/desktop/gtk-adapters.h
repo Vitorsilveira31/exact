@@ -100,7 +100,9 @@ static bool module_attach(GtkWidget *item, int i, int parent) {
 static bool module_boot(int argc, char **argv) {
     (void)argc;
     (void)argv;
-#ifdef EX_ORIGIN
+#ifdef EX_ACCOUNT
+    if (!account_boot(argc, argv)) return false;
+#elif defined(EX_ORIGIN)
     if (!origin_boot()) return false;
 #endif
 #ifdef EX_CALTRAIN_HOST
@@ -119,6 +121,16 @@ static bool module_boot(int argc, char **argv) {
 }
 
 static void module_actions(void) {
+#ifdef EX_ACCOUNT
+    if (ex_account_request() == EX_SIGN_OUT) {
+        // Cancel before exposing the next Sign in control. A second click
+        // must not be dropped behind the previous session's idle callback.
+        g_clear_handle_id(&origin_store.idle, g_source_remove);
+        account_cancel();
+        origin_flush();
+        account_sign_out();
+    }
+#endif
 #ifdef EX_ORIGIN
     origin_before_update();
 #endif
@@ -215,6 +227,16 @@ static void module_close(void) {
 // The GTK host installs the title bar before the first frame when a
 // later route or dialog can request Back. See host/linux/src/desktop/entry.rs.
 static GtkWidget *window_back;
+static void sync_window_back(void) {
+    if (!window_back) return;
+    bool show = ex_can_back();
+    // GTK 3 can expose a hidden header button in the AT-SPI tree.
+    AtkObject *accessible = gtk_widget_get_accessible(window_back);
+    const char *name = show ? "Back" : "";
+    if (g_strcmp0(atk_object_get_name(accessible), name)) atk_object_set_name(accessible, name);
+    gtk_widget_set_visible(window_back, show);
+}
+
 #ifdef EX_HEADER_BAR
 // GTK 4 includes client-side decorations in the requested opening size.
 // GTK 3's window size excludes them, so use the actual theme's insets.
@@ -282,6 +304,9 @@ static void origin_end_indicator(GtkWidget *window, gpointer data) {
 }
 #endif
 static void configure_window(GtkWindow *window) {
+#ifdef EX_ACCOUNT
+    account_window(window);
+#endif
 #ifdef EX_ORIGIN
     g_signal_connect(window, "key-press-event", G_CALLBACK(origin_key_activity), NULL);
     g_signal_connect(window, "key-release-event", G_CALLBACK(origin_key_activity), NULL);

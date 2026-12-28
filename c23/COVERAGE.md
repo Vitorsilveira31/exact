@@ -182,13 +182,12 @@ page renders, whether a package works or whether a service responds.
 | Target | Both accept | Rust only | C23 only | Both refuse |
 | --- | ---: | ---: | ---: | ---: |
 | Web | 59 | 0 | 1 | 3 |
-| Linux | 53 | 1 | 6 | 3 |
+| Linux | 54 | 0 | 6 | 3 |
 | Android | 59 | 0 | 1 | 3 |
 
-The remaining Rust-only entry point on Linux is `notes/release`.
-It needs sign-in, protected credentials for the profile request and
-storage isolated by account. C23 refuses the secret-bearing request.
-The [local Notebook](#local-notebook-on-linux) runs without an account.
+Both compilers now accept [Notes with sign-in](#account-notes-on-linux)
+on Linux. They both refuse this entry point on Web and Android. The
+[local Notebook](#local-notebook-on-linux) runs without an account.
 
 Only C23 accepts the standalone Sheet Editor on all three targets.
 On Linux it also accepts five Web fixtures that Rust refuses for this
@@ -205,6 +204,35 @@ debug APKs with the SDK and NDK. It covered `web-fixture/expr`,
 `web-fixture/nodes`, `web-fixture/wprops` and the original editor
 Contract extracted from the Linux tests. Widget checks ran separately
 in Robolectric on the host JVM.
+
+### Account Notes on Linux
+
+The original [release Contract](../apps/notes/release/app.contract)
+and [manifest](../apps/notes/release/app.json) build without edits.
+The [account checks](tests/account_manifest.py) agree with Rust on 54
+manifest and source variants. Four additional checks record C23 limits.
+The [model](tests/account-model.c) exercises the unchanged app and a
+temporary view that renders the public sign-in and sign-out outcomes.
+
+The [GTK test](tests/account-gtk.py) runs four launches against a local
+test issuer. It checks cancellation, forwarding a callback from a
+second process, ignoring unsolicited and duplicate callbacks, profile
+verification, saving and reopening a note, offline startup, refreshing
+after a 401 and switching between two accounts. The [AT-SPI test](tests/account-accessibility.py)
+runs the original Linux trial's `drive` and `lock_account` functions,
+including Back, Alt+Left and removal of private data from the accessibility
+tree. These checks use a private GNOME keyring. They substitute a test
+browser and installation check. They measure behavior, without a paired
+Rust image comparison.
+
+The [OAuth tests](tests/gtk-account-oauth.py) cover 27 loopback scenarios
+and seven rejected issuer configurations. The [store tests](tests/gtk-account-store.c)
+exercise encrypted per-account snapshots, changed files, lost keys,
+failed writes, real Secret Service round trips and locking.
+The [Debian packaging test](tests/account-package.py) reproduced the
+archive byte for byte and checked permissions, dependencies, launcher
+and callback registration. It never installs a package or changes the
+desktop defaults. See [setup and limits](desktop/README.md#account-notes).
 
 ### Local Notebook on Linux
 

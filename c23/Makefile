@@ -21,8 +21,8 @@ build/contract: compile-atoms.h compile-local-reads.h compile-event-streams.h
 build/contract: compile-unicode.h compile-elapsed.h
 build/contract: compile-ids.h compile-inference.h compile-list-state.h
 build/contract: compile-control-input.h compile-fragments.h
-build/contract: compile-origin.h
-RUNTIME += origin.h origin-events.h
+build/contract: compile-origin.h compile-account.h compile-identity.h
+RUNTIME += origin.h origin-events.h identity.h identity-events.h
 RUNTIME += elapsed.h
 build/contract: compile-hints.h compile-dialog-names.h
 build/contract: compile-web-styles.h compile-template.h
@@ -97,11 +97,20 @@ build/app.wasm: build/wasm.flags $(RUNTIME) build/wasm/app.h
 
 build/web/index.html: ../web/src/tooltip.js
 linux: build/exact-linux
+.PHONY: linux-account-deb test-linux-account-package
+linux-account-deb test-linux-account-package: APP = ../apps/notes/release/app.contract
+linux-account-deb: linux
+	python3 -B desktop/package-account.py build/app.h build/exact-linux build/account.deb
+
+test-linux-account-package: linux
+	python3 -B tests/account-package.py build/app.h build/exact-linux
+
 build/exact-linux: build/linux.flags sheet.mjs ../apps/sheet/app.ts ../apps/sheet/Stock.tsv desktop/linux.c $(wildcard desktop/gtk-*.h) $(RUNTIME) build/app.h
 	@set -e; http=''; if grep -Eq '^#define (EX_HTTP_SOURCES|EX_STORM) ' build/app.h; then \
 		http="-DEX_HTTP_HOST $$(pkg-config --cflags --libs libcurl)"; fi; \
 	if grep -q '^#define EX_PERSIST ' build/app.h; then http="$$http -DEX_PERSIST_HOST"; fi; \
 	if grep -q '^#define EX_ORIGIN ' build/app.h; then http="$$http -D_GNU_SOURCE"; fi; \
+	if grep -q '^#define EX_ACCOUNT ' build/app.h; then http="$$http $$(pkg-config --cflags --libs libcurl gio-unix-2.0 gmodule-2.0)"; fi; \
 	if grep -q '^#define EX_LISTEN ' build/app.h; then http="$$http -DEX_LISTEN_HOST"; fi; \
 	if grep -q '^#define EX_IMAGES ' build/app.h && ! grep -q '^#define EX_MODERN ' build/app.h; then \
 		http="$$http -DEX_MOTION_HOST $$(pkg-config --cflags --libs libwebpdemux)"; fi; \
@@ -187,7 +196,17 @@ test-android-images: build/contract
 		build/android-images/check $$name; \
 	done
 
-test-compiler: build/contract test-android-images
+.PHONY: test-account-model
+test-account-model: build/contract
+	mkdir -p build/gtk/account/outcomes
+	python3 -B tests/account_manifest.py build/contract --outcomes build/gtk/account/outcomes/app.h $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+	build/contract --target linux ../apps/notes/release/app.contract > build/gtk/account/app.h
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/gtk/account tests/account-model.c exact.c -o build/gtk/account/model -lm
+	build/gtk/account/model
+	$(HOSTCC) $(CFLAGS) -I. -Ibuild/gtk/account/outcomes -DTEST_OUTCOMES tests/account-model.c exact.c -o build/gtk/account/outcomes/model -lm
+	build/gtk/account/outcomes/model
+
+test-compiler: build/contract test-android-images test-account-model
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_origin.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/origin_books.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -466,6 +485,26 @@ test-linux-origin: build/contract
 		desktop/linux.c tests/origin-books-gtk.c exact.c -o build/gtk/books/check $$(pkg-config --cflags --libs gtk+-3.0) -lm
 	@set -e; data=$$(mktemp -d); trap 'rm -rf -- "$$data"' EXIT; \
 		G_DEBUG=fatal-criticals XDG_DATA_HOME="$$data" build/gtk/books/check
+
+# These tests start a private bus and keyring. Only one issuer can own
+# the original app's loopback port at a time.
+.PHONY: test-linux-account test-linux-account-accessibility
+test-linux-account: test-account-model
+	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/gtk-account-oauth.py
+	@set -e; for mode in memory service; do \
+		opt=""; if [ "$$mode" = service ]; then opt="-DEX_ACCOUNT_SERVICE_TEST"; fi; \
+		$(HOSTCC) $(CFLAGS) -D_GNU_SOURCE -I. $$opt tests/gtk-account-store.c -o build/gtk/account/$$mode \
+			$$(pkg-config --cflags --libs gio-2.0 gmodule-2.0); \
+	done
+	G_DEBUG=fatal-criticals build/gtk/account/memory
+	G_DEBUG=fatal-criticals sh tests/account-session.sh build/gtk/account/service
+	$(HOSTCC) $(CFLAGS) -D_GNU_SOURCE -I. -Ibuild/gtk/account -DEX_MODERN_HOST -DEX_LIST_HOST -DEX_GTK_TEST \
+		desktop/linux.c tests/account-gtk.c exact.c -o build/gtk/account/check \
+		$$(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0 gmodule-2.0 libcurl) -lm
+	G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a python3 -B tests/account-gtk.py build/gtk/account/check
+
+test-linux-account-accessibility: test-linux-account
+	G_DEBUG=fatal-criticals sh tests/account-session.sh xvfb-run -a /usr/bin/python3 -B tests/account-accessibility.py build/gtk/account/check
 
 test-linux: test-linux-persist test-linux-events test-linux-expr test-linux-editor test-linux-origin
 	@set -e; for name in $(APPS); do \

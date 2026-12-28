@@ -721,6 +721,14 @@ static Expr call(char *id) {
         }
         p=saved;
     }
+    if (profile_binding && eq(id,"current")) {
+        char *saved=p;
+        if (take(profile_binding)) {
+            need(")");
+            return (Expr){BOOL,"account_identity.current"};
+        }
+        p=saved;
+    }
     if (test_oracle && eq(id,"current")) {
         char *saved=p;
         int slot=oracle_index(name());

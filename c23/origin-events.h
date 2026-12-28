@@ -20,6 +20,9 @@ static bool origin_view_fits(const Json *rows) {
 }
 
 int ex_origin_open(const char *bytes,int length,double epoch) {
+#ifdef EX_ACCOUNT
+    if (!*account_identity.subject) return 0;
+#endif
     if (origin_opened || overflow) return 0;
     if (!(epoch>=0 && epoch<=9007199254740991.) || !origin_decode(&origin_images[0],bytes,length) ||
         !origin_view_fits(&origin_images[0].rows)) {
@@ -90,8 +93,9 @@ static bool origin_apply(OriginEdit *edits,int *n,const OriginChange *w,const ch
     return origin_record(&edit->row);
 }
 
+static char origin_bytes[EX_ORIGIN_BYTES];
 const char *ex_origin_stage(const char *fresh_id) {
-    static char bytes[EX_ORIGIN_BYTES];
+    char *bytes=origin_bytes;
     if (!ex_origin_pending() || overflow) return NULL;
     if (origin_staged) return bytes;
     OriginEdit edits[ORIGIN_BATCH]={0};

@@ -175,6 +175,11 @@ static char *send_stmt(void) {
     char *op = source_name();
     need("(");
     char *call;
+    if (origin.account) {
+        if (mutations[i].queue || mutations[i].parallel || then_action[i])
+            fail("unsupported account mutation modifier");
+        return identity_send(op,t,i);
+    }
     if (fieldbook) {
         char *arg="NULL", *id="0", *revision="0";
         int event=eq(op,"saveNote")?1:eq(op,"checkpointDraft")?2:eq(op,"discardDraft")?3:
