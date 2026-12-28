@@ -1,6 +1,7 @@
 package dev.exact.c23;
 
 import android.graphics.Bitmap;
+import android.graphics.Path;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -40,6 +41,17 @@ final class FrameFixture {
     }
 
     static void exercise(ActivityController<Main> activity, View root) {
+        // Frame rounds the viewfinder corners with quadratic segments. Check
+        // both coordinate modes and repeated pairs against the baked cubics.
+        Path corners = new Path();
+        Svg.pathData(corners, "M3 9Q3 3 9 3q6 0 6 6 0 6 -6 6");
+        Path baked = new Path();
+        baked.moveTo(3, 9);
+        baked.cubicTo(3, 5, 5, 3, 9, 3);
+        baked.cubicTo(13, 3, 15, 5, 15, 9);
+        baked.cubicTo(15, 13, 13, 15, 9, 15);
+        assertArrayEquals(baked.approximate(.1f), corners.approximate(.1f), 0f);
+
         Main main = activity.get();
         Frame finder = main.frame;
         assertSame(finder, root.findViewWithTag("finder"));

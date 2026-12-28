@@ -104,7 +104,7 @@ final class Material {
 
     final class CanvasLabel extends TextView {
         private float pitch;
-        boolean allowOverhang;
+        boolean allowOverhang, canvasCenter;
 
         CanvasLabel() { super(context); }
 
@@ -159,10 +159,14 @@ final class Material {
             // CanvasPrimitives.drawTextFast keeps the fractional baseline.
             // Layout rounds it, changing underline and strike-through coverage.
             if (getLineCount() == 1 && getLayout().getEllipsisCount(0) == 0
-                    && (allowOverhang || paint.isUnderlineText() || paint.isStrikeThruText())
+                    && (canvasCenter || allowOverhang || paint.isUnderlineText() || paint.isStrikeThruText())
                     && !(getText() instanceof android.text.Spanned)) {
                 paint.setColor(getCurrentTextColor());
                 float x = getCompoundPaddingLeft() + getLayout().getLineLeft(0);
+                if (canvasCenter) {
+                    float width = getWidth() - getCompoundPaddingLeft() - getCompoundPaddingRight();
+                    x = getScrollX() + getCompoundPaddingLeft() + Math.max(0, width - paint.measureText(getText().toString())) / 2;
+                }
                 canvas.drawText(getText().toString(), x, getCompoundPaddingTop() + shift - paint.ascent(), paint);
                 return;
             }

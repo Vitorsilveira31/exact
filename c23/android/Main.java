@@ -335,6 +335,7 @@ public final class Main extends Activity {
             if (sheet != null) sheet.prepare(i,view);
             if (shop != null) shop.prepare(i,view);
             if (train != null) train.prepare(i,view);
+            if (frame != null) frame.prepare(i, view, forma);
             if (duo != null) duo.prepare(i,view);
             if (forms != null) forms.attach(i, view);
             if (koma != null && forma.has(i, "aria-keyshortcuts")) koma.attach(i, view, forma);
@@ -441,6 +442,10 @@ public final class Main extends Activity {
                         && grow > 0 && !row)
                     height = 0;
                 if (Native.width(i) > 0) w = dp(Native.width(i));
+                if (frame != null && forma.has(i, "border-width") && !"border-box".equals(forma.prop(i, "box-sizing"))) {
+                    if (w > 0) w += Math.round(forma.paddingEdge(i, "left") + forma.paddingEdge(i, "right"));
+                    if (height > 0) height += Math.round(forma.paddingEdge(i, "top") + forma.paddingEdge(i, "bottom"));
+                }
                 if (view instanceof Material.CanvasLabel && aligned && w == WRAP_CONTENT
                         && !forma.has(parent, "overflow")) {
                     // The last glyph can extend past its advance. Clip at the
@@ -639,6 +644,7 @@ public final class Main extends Activity {
     private static final class ProcessIdentity {
         static final byte[] JSON = ("\"" + java.util.UUID.randomUUID() + "\"").getBytes(StandardCharsets.UTF_8);
     }
+    java.util.function.Supplier<byte[]> processIdentity = () -> ProcessIdentity.JSON;
 
     // The compiler provides the complete URL. Only response bytes cross JNI.
     // A server cannot redirect a declared source to another endpoint.
@@ -657,7 +663,7 @@ public final class Main extends Activity {
                 && address.matches("https://notes[.]example/notes/[0-9]{1,20}")
                 && body.length > 0 && body.length <= Native.MAX_RESPONSE;
         if (!patch && (!"GET".equals(method) || body.length != 0)) return failed;
-        if (modern && "local:processIdentity".equals(address)) return new Studio.Result(200, ProcessIdentity.JSON);
+        if (modern && "local:processIdentity".equals(address)) return new Studio.Result(200, processIdentity.get());
         if (modern && Images.ROWS.equals(address)) return new Studio.Result(200, Images.rows(sockets, headers));
         URL url = new URL(address);
         if (!"https".equals(url.getProtocol()) || url.getHost().isEmpty() || url.getUserInfo() != null)
@@ -1039,7 +1045,11 @@ public final class Main extends Activity {
                 boolean sectionTitle = owner >= 0 && views[owner] instanceof Surfaces.SectionTitle
                         && ((Surfaces.SectionTitle)views[owner]).inset;
                 boolean body = forma.simpleColors && level == 0 && (usesBodyFont(i) || sectionTitle);
-                if (caption || painted) text = material.new Caption(caption);
+                if (frame != null) {
+                    Material.CanvasLabel label = material.new CanvasLabel();
+                    label.canvasCenter = "center".equals(forma.prop(i, "text-align"));
+                    text = label;
+                } else if (caption || painted) text = material.new Caption(caption);
                 else if (forma.simpleColors && (body || level > 0 || forma.has(i, "line-height") || forma.has(i, "opacity")
                         || owner >= 0 && (Native.start(owner) != 0 || forma.has(owner, "align-items"))
                         || forma.has(i, "letter-spacing") || forma.has(i, "text-decoration-line")
@@ -1326,6 +1336,9 @@ public final class Main extends Activity {
                 label = forma.prop(i, "alt");
             view.setContentDescription(label.isEmpty() ? null : label);
             if (view instanceof Frame) ((Frame)view).update(i, forma);
+            if (frame != null && view.getBackground() instanceof Forma.Surface && forma.has(i, "border-width"))
+                ((Forma.Surface)view.getBackground()).canvasBox(forma.paddingEdge(i, "top"),
+                        forma.color(i, forma.prop(i, "border-color")), false);
             if (view instanceof Viewer) ((Viewer)view).update(forma);
             if (view instanceof Material.TopBar) ((Material.TopBar) view).update(showUp);
             if (view instanceof Material.Tab) view.setSelected(Native.selected(i) != 0);
@@ -1335,6 +1348,7 @@ public final class Main extends Activity {
             if (view instanceof Sdui) ((Sdui)view).sync();
             if (book != null) book.update(i,view);
             if (files != null) files.update(i,view);
+            if (stock != null) stock.layout(i, view);
             if (view instanceof MapView) ((MapView) view).update(forma);
             surfaces.update(i, view);
             if (shop != null) shop.update(i,view);

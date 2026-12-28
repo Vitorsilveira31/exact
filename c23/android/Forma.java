@@ -79,6 +79,7 @@ final class Forma {
             if (!controlPalette) {
                 String tag = decode(Native.tag(i));
                 controlPalette = "progress".equals(tag) || "link".equals(tag) && linkUsesPalette(i)
+                        || has(i, "border") && borderUsesPalette(i)
                         || "image".equals(tag) && (has(i, "-exact-tint-color")
                             || !decode(Native.icon(i)).isEmpty() && !decode(Native.color(i)).isEmpty())
                         || "list".equals(tag) && "inset-grouped".equals(prop(i, "listStyle"));
@@ -91,6 +92,13 @@ final class Forma {
         fixedPalette = simpleColors && !controlPalette;
         surface = fixedPalette ? dark ? 0xff0f172a : 0xfff8fafc : material.surface;
         ink = fixedPalette ? dark ? 0xfff8fafc : 0xff0f172a : material.ink;
+    }
+
+    // The linker sees the color in a shorthand border even before its
+    // conditional branch is visible. The role selects the whole window palette.
+    private boolean borderUsesPalette(int node) {
+        String[] parts = prop(node, "border").trim().split("\\s+", 3);
+        return parts.length == 3 && role(parts[2]);
     }
 
     // contract/lower/src/tags.rs assigns LinkText to text links without
@@ -642,10 +650,44 @@ final class Forma {
 
     static final class Surface extends GradientDrawable {
         Paint shadow, divider, filtered;
+        private Paint box;
+        private float line;
+        private int outline;
+        private boolean nativeField;
+        float flexWidth;
         private Path border;
         private float[] inset;
         private ValueAnimator transition;
         private int target;
+
+        void canvasBox(float width, int color, boolean field) {
+            if (box == null) box = new Paint(Paint.ANTI_ALIAS_FLAG);
+            line = width;
+            outline = color;
+            nativeField = field;
+        }
+
+        // CanvasTouchMath fills to the outer edge, then insets both the
+        // stroke and the corner radius by half the border width.
+        private void drawBox(Canvas canvas) {
+            Rect bounds = getBounds();
+            float right = flexWidth > 0 ? bounds.left + flexWidth : bounds.right;
+            float radius = getCornerRadius();
+            if (getColor() != null) {
+                box.setStyle(Paint.Style.FILL);
+                box.setColor(getColor().getDefaultColor());
+                canvas.drawRoundRect(bounds.left, bounds.top, right, bounds.bottom, radius, radius, box);
+            }
+            if (line > 0) {
+                float half = line / 2;
+                float inner = Math.max(0, radius - half);
+                box.setStyle(Paint.Style.STROKE);
+                box.setStrokeWidth(line);
+                box.setColor(outline);
+                canvas.drawRoundRect(bounds.left + half, bounds.top + half, right - half, bounds.bottom - half,
+                        inner, inner, box);
+            }
+        }
 
         void fill(int value, int duration) {
             if (getColor() != null && target == value) return;
@@ -662,6 +704,16 @@ final class Forma {
         }
 
         @Override public void draw(Canvas canvas) {
+            if (box != null) {
+                drawBox(canvas);
+                // ExactFieldHost draws a native EditText over the canvas.
+                if (!nativeField) return;
+                int save = canvas.save();
+                canvas.clipRect(getBounds());
+                super.draw(canvas);
+                canvas.restoreToCount(save);
+                return;
+            }
             if (shadow != null) {
                 Rect r = getBounds();
                 canvas.drawRoundRect(r.left, r.top, r.right, r.bottom, getCornerRadius(), getCornerRadius(), shadow);

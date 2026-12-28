@@ -92,6 +92,75 @@ final class Frame extends FrameLayout {
         return activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
     }
 
+    void prepare(int node, View view, Forma forma) {
+        if (view instanceof Material.CanvasLabel && forma.has(node, "min-width")) {
+            int width = Math.round(Forma.number(forma.prop(node, "min-width")) * dp);
+            if (width > 0) ((Material.CanvasLabel)view).setMinWidth(width);
+        }
+        if (view instanceof LinearLayout && "center".equals(forma.prop(node, "align-items")))
+            view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> centerRow((LinearLayout)v));
+    }
+
+    // Keep weighted widths fractional when the two pills share the available
+    // width. LinearLayout has already allocated integer hit targets.
+    private static void flex(LinearLayout row) {
+        int space = row.getWidth() - row.getPaddingLeft() - row.getPaddingRight();
+        float total = 0;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (child.getVisibility() == GONE) continue;
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams)child.getLayoutParams();
+            if (!(child instanceof Material.RichButton) || !(child.getBackground() instanceof Forma.Surface)
+                    || lp.weight <= 0 || lp.width != 0) return;
+            space -= lp.leftMargin + lp.rightMargin;
+            total += lp.weight;
+        }
+        if (total <= 0 || space <= 0) return;
+        row.setClipChildren(false);
+        float left = row.getPaddingLeft();
+        for (int i = 0; i < row.getChildCount(); i++) {
+            if (row.getChildAt(i).getVisibility() == GONE) continue;
+            LinearLayout button = (LinearLayout)row.getChildAt(i);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams)button.getLayoutParams();
+            float width = space * lp.weight / total;
+            left += lp.leftMargin;
+            button.setX(left);
+            Forma.Surface fill = (Forma.Surface)button.getBackground();
+            fill.canvasBox(0, 0, false);
+            fill.flexWidth = width;
+            float shift = (width - button.getWidth()) / 2;
+            for (int j = 0; j < button.getChildCount(); j++) {
+                View child = button.getChildAt(j);
+                if (button.getChildCount() == 1) child.setX((width - child.getWidth()) / 2);
+                else child.setTranslationX(shift);
+            }
+            left += width + lp.rightMargin;
+        }
+    }
+
+    // LinearLayout rounds down the half pixel when row and child heights
+    // differ in parity. The Android canvas retains that fraction at paint time.
+    private static void centerRow(LinearLayout row) {
+        boolean horizontal = row.getOrientation() == LinearLayout.HORIZONTAL;
+        int top = row.getPaddingTop();
+        int span = row.getHeight() - top - row.getPaddingBottom();
+        int left = row.getPaddingLeft();
+        int width = row.getWidth() - left - row.getPaddingRight();
+        float offset = 0;
+        if (!horizontal && row.getChildCount() != 0) {
+            View first = row.getChildAt(0), last = row.getChildAt(row.getChildCount() - 1);
+            offset = top + (span - (last.getBottom() - first.getTop())) / 2f - first.getTop();
+        }
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (child.getVisibility() == GONE) continue;
+            if (horizontal) child.setY(top + (span - child.getHeight()) / 2f);
+            else child.setTranslationY(offset);
+            if (!horizontal || row.getChildCount() == 1) child.setX(left + (width - child.getWidth()) / 2f);
+        }
+        if (horizontal) flex(row);
+    }
+
     void save(Bundle bundle) {
         bundle.putInt("frame.slot", waiting);
         bundle.putInt("frame.token", asked);
@@ -365,7 +434,11 @@ final class Frame extends FrameLayout {
     }
 
     static final class Tools extends LinearLayout {
-        Tools(Context context) { super(context); setOrientation(HORIZONTAL); }
+        Tools(Context context) {
+            super(context);
+            setOrientation(HORIZONTAL);
+            setClipChildren(false);
+        }
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
             super.onLayout(changed, l, t, r, b);
             int free = getWidth(), visible = 0;
@@ -378,10 +451,14 @@ final class Frame extends FrameLayout {
             if (visible == 0 || free <= 0) return;
             float gap = free / (float)visible;
             float x = gap / 2;
+            float unit = getResources().getDisplayMetrics().density / 64f;
             for (int i = 0; i < getChildCount(); i++) {
                 View child = getChildAt(i);
                 if (child.getVisibility() == GONE) continue;
+                // Keep the actual child bounds at the target. Only the fraction
+                // from the scene's 1/64 dp layout needs a draw translation.
                 child.offsetLeftAndRight(Math.round(x) - child.getLeft());
+                child.setX((float)Math.floor(x / unit) * unit);
                 x += child.getWidth() + gap;
             }
         }

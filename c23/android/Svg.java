@@ -496,8 +496,13 @@ final class Svg extends View {
             path.cubicTo(points[j], points[j + 1], points[j + 2], points[j + 3], points[j + 4], points[j + 5]);
     }
 
+    // Match the vector recorder's degree elevation before rounding to Android floats.
+    private static float cubicControl(float end, float quadratic) {
+        return (float)(end + 2.0 / 3.0 * ((double)quadratic - end));
+    }
+
     static void pathData(Path path, String d) {
-        Matcher commands = Pattern.compile("([MmLlHhVvCcAaZz])([^MmLlHhVvCcAaZz]*)").matcher(d);
+        Matcher commands = Pattern.compile("([MmLlHhVvCcQqAaZz])([^MmLlHhVvCcQqAaZz]*)").matcher(d);
         float x = 0, y = 0, x0 = 0, y0 = 0;
         while (commands.find()) {
             char verb = commands.group(1).charAt(0);
@@ -510,7 +515,7 @@ final class Svg extends View {
                 y = y0;
                 continue;
             }
-            int stride = cmd == 'H' || cmd == 'V' ? 1 : cmd == 'C' ? 6 : cmd == 'A' ? 7 : 2;
+            int stride = cmd == 'H' || cmd == 'V' ? 1 : cmd == 'C' ? 6 : cmd == 'A' ? 7 : cmd == 'Q' ? 4 : 2;
             for (int i = 0; i + stride <= v.length; i += stride) {
                 float ox = rel ? x : 0, oy = rel ? y : 0;
                 if (cmd == 'H') { x = ox + v[i]; path.lineTo(x, y); continue; }
@@ -522,6 +527,10 @@ final class Svg extends View {
                     y0 = endY;
                 } else if (cmd == 'C') {
                     path.cubicTo(ox + v[i], oy + v[i + 1], ox + v[i + 2], oy + v[i + 3], endX, endY);
+                } else if (cmd == 'Q') {
+                    float qx = ox + v[i], qy = oy + v[i + 1];
+                    path.cubicTo(cubicControl(x, qx), cubicControl(y, qy),
+                            cubicControl(endX, qx), cubicControl(endY, qy), endX, endY);
                 } else if (cmd == 'A') {
                     arc(path, x, y, v, i, endX, endY);
                 } else path.lineTo(endX, endY);

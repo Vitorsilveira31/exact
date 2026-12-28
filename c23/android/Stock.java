@@ -8,9 +8,12 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.util.AtomicFile;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -86,7 +89,67 @@ final class Stock {
             return box;
         }
         if ("auto".equals(style.prop(node, "overflow-y"))) return new Orientation.Scroller(activity);
+        if (Native.kind(node) == Native.COLUMN && "center".equals(style.prop(node, "align-items"))) {
+            LinearLayout column = new LinearLayout(activity) {
+                @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+                    super.onLayout(changed, l, t, r, b);
+                    // The canvas keeps the half-pixel origin of odd-width labels.
+                    float center = (getPaddingLeft() + getWidth() - getPaddingRight()) / 2f;
+                    for (int i = 0; i < getChildCount(); i++) {
+                        View child = getChildAt(i);
+                        if (child instanceof Material.CanvasLabel) child.setX(center - child.getWidth() / 2f);
+                    }
+                }
+            };
+            column.setOrientation(LinearLayout.VERTICAL);
+            return column;
+        }
         return null;
+    }
+
+    private int inset(int node, String side, int fallback) {
+        String value = style.prop(node, "padding-" + side);
+        float padding = value.isEmpty() ? fallback : Forma.number(value);
+        return Math.round(style.paddingEdge(node, side) + padding * activity.getResources().getDisplayMetrics().density);
+    }
+
+    void layout(int node, View view) {
+        if (Native.kind(node) == Native.ROW && view instanceof LinearLayout && !style.has(node, "align-items")) {
+            // Flex children with a definite height start at the row's top.
+            LinearLayout row = (LinearLayout)view;
+            row.setBaselineAligned(false);
+            row.setVerticalGravity(Gravity.TOP);
+            row.setClipChildren(false);
+            // Only the native overlay clips to the control bounds. The canvas
+            // must keep its full antialiased border under the overlay.
+            if (row.getParent() instanceof ViewGroup) {
+                ViewGroup parent = (ViewGroup)row.getParent();
+                parent.setClipChildren(false);
+                parent.setClipToPadding(false);
+            }
+        }
+        if (!(view instanceof Material.Field) && !(Native.kind(node) == Native.BUTTON
+                && "none".equals(style.prop(node, "appearance")))) return;
+        // Android's native control backgrounds replace padding. Restore the
+        // authored content inset inside the border after applying the style.
+        int top = inset(node, "top", Native.paddingTop(node));
+        int bottom = inset(node, "bottom", Native.padding(node));
+        int horizontal = Native.paddingX(node);
+        if (view instanceof Material.Field && view.getBackground() instanceof Forma.Surface) {
+            String[] border = style.prop(node, "border").trim().split("\\s+", 3);
+            if (border.length == 3 && "solid".equals(border[1]))
+                ((Forma.Surface)view.getBackground()).canvasBox(style.paddingEdge(node, "top"),
+                        style.color(node, border[2]), true);
+        }
+        view.setPadding(inset(node, "left", horizontal), top, inset(node, "right", horizontal), bottom);
+        if (Native.height(node) > 0 && !"border-box".equals(style.prop(node, "box-sizing"))) {
+            int height = Math.round(Native.height(node) * activity.getResources().getDisplayMetrics().density)
+                    + top + bottom;
+            if (view.getLayoutParams().height != height) {
+                view.getLayoutParams().height = height;
+                view.requestLayout();
+            }
+        }
     }
 
     void save(Bundle state) {

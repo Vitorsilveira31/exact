@@ -31,10 +31,12 @@ final class ImagesFixture implements Streams.Factory {
         assertTrue(Native.modern());
         String id = ((TextView)awaitTag(root, "identity")).getText().toString();
         assertEquals(id, UUID.fromString(id).toString());
+        assertEquals(4, UUID.fromString(id).version());
         for (int i = 0; i < 2; i++) {
             tap(root, "refresh");
             assertTrue(Native.requestToken(0) > 0);
             assertEquals("local:processIdentity", Native.decode(Native.requestUrl(0)));
+            LoopbackFixture.await(() -> Native.requestToken(0) == 0);
             assertEquals(id, ((TextView)awaitTag(root, "identity")).getText().toString());
         }
         assertTrue(network.isEmpty());
