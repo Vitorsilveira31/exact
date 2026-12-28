@@ -196,7 +196,8 @@ static int scroll_text_width(int row, int width) {
 // rectangles. Painting the two on a transparent layer and adding the
 // background later rounds twice where a line crosses a glyph.
 static gboolean paint_text_layout(GtkWidget *w, cairo_t *dest, gpointer data) {
-    (void)data;
+    bool plain = GPOINTER_TO_INT(data);
+    if (plain && gtk_widget_get_scale_factor(w) == 1) return FALSE;
     GtkLabel *label = GTK_LABEL(w);
     if (gtk_label_get_use_markup(label) || gtk_widget_has_focus(w) ||
         gtk_label_get_selection_bounds(label, NULL, NULL)) return FALSE;
@@ -223,7 +224,17 @@ static gboolean paint_text_layout(GtkWidget *w, cairo_t *dest, gpointer data) {
     }
     int x, y;
     gtk_label_get_layout_offsets(label, &x, &y);
-    render_document_text(w, cr, layout, x - box.x + overhang, y - box.y, overhang);
+    if (plain) {
+        // GTK 4 records glyphs in logical coordinates. Rendering directly
+        // at device scale can clip the top of capitals or the descenders.
+        cairo_surface_t *glyphs = cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, NULL);
+        cairo_t *recorder = cairo_create(glyphs);
+        render_document_text(w, recorder, layout, x - box.x + overhang, y - box.y, overhang);
+        cairo_destroy(recorder);
+        cairo_set_source_surface(cr, glyphs, 0, 0);
+        cairo_paint(cr);
+        cairo_surface_destroy(glyphs);
+    } else render_document_text(w, cr, layout, x - box.x + overhang, y - box.y, overhang);
     bool painted = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
     if (painted) paint_composed(dest, layer, width, box.height);
     cairo_restore(dest);
@@ -235,9 +246,10 @@ static gboolean paint_text_layout(GtkWidget *w, cairo_t *dest, gpointer data) {
 static void modern_label(GtkWidget *w, int i) {
     GtkLabel *label = GTK_LABEL(w);
     bool document = document_text(i);
-    if ((*property(i, "text-decoration-line") || *property(i, "text-decoration") ||
-         *property(i, "line-height") || document) && !g_object_get_data(G_OBJECT(w), "layout-layer")) {
-        g_signal_connect(w, "draw", G_CALLBACK(paint_text_layout), NULL);
+    if (!g_object_get_data(G_OBJECT(w), "layout-layer")) {
+        bool plain = !*property(i, "text-decoration-line") && !*property(i, "text-decoration") &&
+                     !*property(i, "line-height") && !document;
+        g_signal_connect(w, "draw", G_CALLBACK(paint_text_layout), GINT_TO_POINTER(plain));
         g_object_set_data(G_OBJECT(w), "layout-layer", GINT_TO_POINTER(1));
     }
     PangoAttrList *attrs = pango_attr_list_new();
@@ -535,6 +547,23 @@ static void modern_vector(GtkWidget *w, int i) {
         g_string_free(s, TRUE);
         return;
     }
+#ifdef EX_SVG_ASSET_HOST
+    // Preserve subpixel alpha at high density without a pixbuf round trip.
+    if (scale > 1 && *property(i, "viewBox")) {
+        cairo_rectangle_t area = {0, 0, ex_width(i), ex_height(i)};
+        cairo_surface_t *recording = record_svg((const unsigned char *)s->str, s->len, area);
+        if (recording) {
+            cairo_surface_t *layer = raster_svg(recording, ex_width(i), ex_height(i), scale);
+            cairo_surface_destroy(recording);
+            if (layer) {
+                gtk_image_set_from_surface(GTK_IMAGE(w), layer);
+                cairo_surface_destroy(layer);
+                g_object_set_data_full(G_OBJECT(w), "source", g_string_free(s, FALSE), g_free);
+                return;
+            }
+        }
+    }
+#endif
     GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_type("svg", NULL);
     if (loader) {
         bool written = gdk_pixbuf_loader_write(loader, (guint8 *)s->str, s->len, NULL);

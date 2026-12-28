@@ -398,6 +398,12 @@ static void generate(void) {
     if (shop_app)emit_shop();
     emit_pages();
     emit_assets();
+    // On GTK, inline vector widgets share the optional SVG image renderer.
+    if (modern && target && eq(target,"linux") && !has_svg_assets)
+        for (int i=0;i<count;++i) if (nodes[i].svg && !nodes[i].svg_child && style_value(&nodes[i],"viewBox")) {
+            puts("#define EX_SVG_ASSETS 1");
+            break;
+        }
     emit_faces();
     if (task_count) printf("#define EX_TIMERS %d\n",task_count);
     emit_frames();

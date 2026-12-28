@@ -197,6 +197,20 @@ static void release_svg(gpointer surface) {
     cairo_surface_destroy(surface);
 }
 
+// Rasterize in an image surface to avoid X11's different edge coverage.
+static cairo_surface_t *raster_svg(cairo_surface_t *surface, int width, int height, int scale) {
+    cairo_surface_t *layer = paint_layer(width, height, scale);
+    if (!layer) return NULL;
+    cairo_t *paint = cairo_create(layer);
+    cairo_set_source_surface(paint, surface, 0, 0);
+    cairo_paint(paint);
+    bool ok = cairo_status(paint) == CAIRO_STATUS_SUCCESS;
+    cairo_destroy(paint);
+    if (ok) return layer;
+    cairo_surface_destroy(layer);
+    return NULL;
+}
+
 static bool draw_svg_asset(GtkWidget *w, cairo_t *cr, int i) {
     const unsigned char *asset = ex_asset_data(i);
     int width = ex_width(i), height = ex_height(i), size = ex_asset_size(i);
@@ -210,13 +224,8 @@ static bool draw_svg_asset(GtkWidget *w, cairo_t *cr, int i) {
         g_object_set_data(G_OBJECT(w), "svg-source", (gpointer)asset);
         g_object_set_data_full(G_OBJECT(w), "svg-surface", surface, release_svg);
     }
-    // Rasterize in an image surface to avoid X11's different edge coverage.
-    cairo_surface_t *layer = paint_layer(width, height, gtk_widget_get_scale_factor(w));
+    cairo_surface_t *layer = raster_svg(surface, width, height, gtk_widget_get_scale_factor(w));
     if (!layer) return false;
-    cairo_t *paint = cairo_create(layer);
-    cairo_set_source_surface(paint, surface, 0, 0);
-    cairo_paint(paint);
-    cairo_destroy(paint);
     cairo_set_source_surface(cr, layer, 0, 0);
     cairo_paint(cr);
     cairo_surface_destroy(layer);
