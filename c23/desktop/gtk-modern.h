@@ -1261,7 +1261,7 @@ static void select_changed(GtkComboBox *combo, gpointer data) {
 
 static void modern_configure(GtkWidget *w, int i) {
     configure_document(w, i);
-    configure_selection_row(w, i);
+    configure_button_layout(w, i);
     if (GTK_IS_SPINNER(w) && ex_height(i))
         g_signal_connect(w, "draw", G_CALLBACK(native_spinner_face), GINT_TO_POINTER(i));
 #ifdef EX_CHAT_HISTORY_HOST

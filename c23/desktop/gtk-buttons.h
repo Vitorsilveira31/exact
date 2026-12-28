@@ -23,6 +23,14 @@ static bool custom_command(int i) {
            strcmp(cmd, "show-popover") && strcmp(cmd, "toggle-popover");
 }
 
+static double button_share(int i) {
+    if (ex_kind(i) != EX_BUTTON || ex_rich_button(i) || ex_flex(i) || ex_absolute(i)) return 0;
+    const char *value = property(i, "width");
+    char *end;
+    double percent = g_ascii_strtod(value, &end);
+    return !strcmp(end, "%") && percent > 0 && percent <= 100 ? percent / 100 : 0;
+}
+
 static bool native_appearance(int i) {
     if (inset_section(ex_parent(i))) return false;
     // A fixed caption can still use the native face if it fits GTK's minima.
@@ -38,6 +46,7 @@ static bool native_appearance(int i) {
         (*ex_color(i) && !ex_inherited_dial(i, ex_color(i), system_dark))) return false;
     for (int n = 0; n < ex_style_count(i); ++n) {
         const char *key = ex_style_key(i, n);
+        if (!strcmp(key, "width") && ex_kind(ex_parent(i)) == EX_ROW && button_share(i)) continue;
         if (!strcmp(key, "commandfor") || !strcmp(key, "command") || !strcmp(key, "pointer-events")) continue;
         if (!strcmp(key, "border-radius") && ex_inherited_dial(i, ex_style_value(i, n), system_dark)) continue;
         return false;
@@ -45,7 +54,48 @@ static bool native_appearance(int i) {
     return true;
 }
 
-static void configure_selection_row(GtkWidget *w, int i) {
+// GtkBox divides all available space equally. Keep authored percentages,
+// including unused trailing space, and round only the cumulative edges.
+static void allocate_buttons(GtkWidget *row, GtkAllocation *a, gpointer data) {
+    int i = GPOINTER_TO_INT(data), gap = ex_gap(i);
+    bool rtl = gtk_widget_get_direction(row) == GTK_TEXT_DIR_RTL;
+    double total = 0;
+    for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j) {
+        if (ex_parent(j) != i || !ex_visible(j)) continue;
+        double share = button_share(j);
+        if (!share || !widgets[j] || gtk_widget_get_parent(widgets[j]) != row) return;
+        total += share * a->width + gap;
+    }
+    if (lround(total) - gap > a->width) return;
+    double at = 0;
+    for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j) {
+        if (ex_parent(j) != i || !ex_visible(j)) continue;
+        GtkAllocation child;
+        gtk_widget_get_allocation(widgets[j], &child);
+        int left = lround(at);
+        at += button_share(j) * a->width;
+        child.width = MAX(1, lround(at) - left);
+        child.x = a->x + (rtl ? a->width - left - child.width : left);
+        gtk_widget_size_allocate(widgets[j], &child);
+        at += gap;
+    }
+}
+
+static void configure_button_layout(GtkWidget *w, int i) {
+    // A fixed button with only a styled caption keeps the default centering.
+    if (GTK_IS_BUTTON(w) && ex_rich_button(i) && !strcmp(property(i, "appearance"), "none") &&
+        ex_height(i) && (ex_full_width(i) || ex_width(i)) && ex_parent(i + 1) == i &&
+        ex_kind(i + 1) == EX_TEXT && ex_parent(i + 2) < i && !ex_absolute(i + 1) &&
+        !ex_width(i + 1) && !ex_height(i + 1) && !ex_full_width(i + 1) && !ex_full_height(i + 1) &&
+        !*property(i, "align-items") && !*property(i, "justify-content") && !*property(i + 1, "text-align")) {
+        GtkWidget *content = gtk_bin_get_child(GTK_BIN(w));
+        gtk_widget_set_halign(content, GTK_ALIGN_CENTER);
+        gtk_widget_set_valign(content, GTK_ALIGN_CENTER);
+    }
+    if (ex_kind(i) == EX_ROW && GTK_IS_BOX(w) && button_share(i + 1) &&
+        !ex_padding_x(i) && !*property(i, "justify-content"))
+        g_signal_connect_after(w, "size-allocate", G_CALLBACK(allocate_buttons), GINT_TO_POINTER(i));
+
     if (strcmp(ex_role(i), "tablist") && strcmp(ex_role(i), "radiogroup")) return;
     bool any = false;
     for (int j = i + 1; j < ex_count() && ex_parent(j) >= i; ++j) {

@@ -760,6 +760,30 @@ static void check_modern(const char *fixture) {
     } else if (!strcmp(fixture, "studio")) {
         check_studio();
     } else if (!strcmp(fixture, "apple-tabs")) {
+        gtk_container_check_resize(GTK_CONTAINER(window));
+        // Three 33% controls leave 1% free. Test the actual outer edges,
+        // since unequal widths are expected after rounding.
+        const char *tabs[] = {"tab-home", "tab-search", "tab-saved"};
+        for (int n = 0; n < 3; ++n) {
+            GtkWidget *tab = find(window, tabs[n]);
+            CHECK(GTK_IS_BUTTON(tab));
+            if (!tab) continue;
+            GtkWidget *bar = gtk_widget_get_parent(tab);
+            int width = gtk_widget_get_allocated_width(bar), left = -1;
+            CHECK(gtk_style_context_has_class(gtk_widget_get_style_context(tab), "native"));
+            CHECK(gtk_widget_translate_coordinates(tab, bar, 0, 0, &left, NULL));
+            CHECK(left == (33 * n * width + 50) / 100);
+            CHECK(left + gtk_widget_get_allocated_width(tab) == (33 * (n + 1) * width + 50) / 100);
+        }
+        GtkWidget *pending = find(window, "pending");
+        GtkWidget *title = pending ? find(pending, NULL) : NULL;
+        CHECK(GTK_IS_LABEL(title));
+        if (title) {
+            int x = -1, y = -1;
+            CHECK(gtk_widget_translate_coordinates(title, pending, 0, 0, &x, &y));
+            CHECK(ABS(2 * x + gtk_widget_get_allocated_width(title) - gtk_widget_get_allocated_width(pending)) <= 1);
+            CHECK(ABS(2 * y + gtk_widget_get_allocated_height(title) - gtk_widget_get_allocated_height(pending)) <= 1);
+        }
         drain_requests();
         CHECK(find(window, "row-12"));
         tap("row-12");

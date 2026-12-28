@@ -237,6 +237,11 @@ static void apply_theme(GtkWidget *w, int i) {
     if (*property(i, "color-scheme") || *property(i, "-exact-mode") || *property(0, "color-scheme") || *ex_color(0))
         while (source >= 0 && !*ex_color(source)) source = ex_parent(source);
 #ifdef EX_MODERN_HOST
+    // A percentage width adds a style entry but does not make the native
+    // button caption inherit the surrounding document's text color.
+    if (source >= 0 && source != i && GTK_IS_BUTTON(w) && g_str_has_suffix(property(i, "width"), "%") &&
+        gtk_style_context_has_class(gtk_widget_get_style_context(w), "native"))
+        source = -1;
     if (source == i && ex_kind(i) == EX_BUTTON && ex_inherited_dial(i, ex_color(i), system_dark)) source = -1;
 #endif
     if (source >= 0 && paint_color(i, ex_color(source), &color)) add_color(css, "color", &color);

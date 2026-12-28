@@ -766,7 +766,9 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | apple-appearance | 4/4 |
 | apple-fields | 4/4 |
 | apple-images | 4/4 |
+| apple-list (offline) | 4/4 |
 | apple-navigation | 4/4 |
+| apple-tabs (offline) | 4/4 |
 | apple-text | 4/4 |
 | apple-vectors | 4/4 |
 | forma-starter | 4/4 |
@@ -774,7 +776,13 @@ in light mode and 1024 × 810 in dark mode. The default scale is 1.
 | web-fixture | 4/4 |
 | product-tabs (shared icon, reduced motion) | 4/4 |
 
-All **48 of 48** pairs matched under the listed conditions.
+All **56 of 56** pairs matched under the listed conditions.
+Apple List and Apple Tabs used `--offline` to block IP sockets in both
+clients. These comparisons cover the failure screens. Loaded data still
+needs a paired check. The Linux host now preserves the initial size of
+a full-height list and allocates percentage widths in simple button rows.
+The white tab labels on a white background in the original dark theme
+also appear in C23.
 Apple Images checks the bundled PNG,
 the themed symbol and a failed request to the original loopback
 address with no server listening. Product Tabs uses the same Adwaita
@@ -794,8 +802,9 @@ captures stayed identical across runs. The Rust captures at 190 and
 270 pt changed on a single scan line at y=347.
 These post-click samples are outside the table.
 
-All sixteen additional comparisons at `--scale 2` matched for Apple
-Text, Apple Images, Product Tabs and Web Fixture. Product Tabs used
+All 24 additional comparisons at `--scale 2` matched for Apple
+Text, Apple Images, Apple List, Apple Tabs, Product Tabs and Web Fixture.
+Apple List and Apple Tabs again used `--offline`. Product Tabs used
 the same icon and motion settings as above. Web Fixture used
 the system librsvg library to render vector artwork at device scale.
 These runs are separate from the default scale table.
