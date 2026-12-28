@@ -415,15 +415,13 @@ static void function(void) {
     Function *f = &functions[function_count];
     f->owner = path;
     f->name = name();
-    check_local(f->name);
-    for (int i = 0; i < function_count; ++i)
-        if (functions[i].owner == path && eq(f->name, functions[i].name)) fail("duplicate function");
+    check_function_name(f->name);
     ++function_count;
     need("(");
     if (!take(")")) {
         do {
             if (f->count == MAX_ARGS) fail("too many parameters");
-            f->params[f->count] = name();
+            f->params[f->count] = function_parameter(f);
             need(":");
             f->types[f->count++] = function_type();
         } while (take(","));
@@ -1475,6 +1473,7 @@ int main(int argc, char **argv) {
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
     parse();
+    check_record_names(router ? entry_path : NULL);
     if (check_only) check_target_modules();
     check_list_types();
     check_event_streams();

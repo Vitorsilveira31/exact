@@ -132,6 +132,20 @@ def layout_reads(check):
             check(host, action.replace('measure(target)', read))
 
 
+def record_names(check):
+    record = 'type Entry = {\n  title: string,\n}\n'
+    helper = 'fn display(title: string) -> string = title\n'
+    app = view('text "Home"')
+    for host in ('web', 'linux', 'android'):
+        check(host, record + helper + app)
+        check(host, helper.replace('display', 'Entry') + record + app, 'type-fn-shape-name', builds=False)
+        check(host, helper.replace('display', 'DOMRect') + app, 'type-fn-shape-name', builds=False)
+        check(host, record.replace('Entry', 'Failure') + app, 'type-duplicate-shape', builds=False)
+        check(host, record + 'routes nav:\n  home "/" render=build\n' + app, 'type-shape-reserved', builds=False)
+        check(host, helper.replace('title: string', 'title: string, title: number') + app,
+              'syntax-duplicate-declaration', builds=False)
+
+
 def routes_and_motion(check):
     routes = """routes nav:
   tab home "/":
@@ -227,6 +241,7 @@ def test(compiler, rust, work):
         refused += status
         return normal.stdout
 
+    record_names(check)
     routes_and_motion(check)
     layout_reads(check)
     web_corpus(check)

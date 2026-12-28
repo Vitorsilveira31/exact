@@ -24,6 +24,8 @@ def run(args, app):
     for index, (code, source) in enumerate(fixtures(), 1):
         if not args.all and not code.startswith('route-') and code not in {
                 'syntax-call-cycle', 'lower-animation-name', 'lower-exit-endless',
+                'syntax-duplicate-declaration', 'type-duplicate-shape',
+                'type-shape-reserved', 'type-fn-shape-name',
                 'lower-keyframes', 'lower-keyframe-property',
                 'type-measure-literal-id', 'type-geometry-outside-action'}:
             continue

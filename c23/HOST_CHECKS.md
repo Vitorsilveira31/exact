@@ -66,19 +66,21 @@ decisions regardless of which diagnostic a compiler returned.
 
 | Target | Both rejected | Only Rust rejected |
 | --- | ---: | ---: |
-| Web | 516 | 62 |
-| Linux | 516 | 62 |
-| Android | 506 | 72 |
+| Web | 519 | 59 |
+| Linux | 520 | 58 |
+| Android | 510 | 68 |
 
-Across the three targets, 504 programs failed all three C23 checks.
-The remaining **74 distinct programs** passed on one or more targets.
+Both compilers rejected 508 programs on all three targets.
+The remaining **70 distinct programs** passed on one or more C23 targets.
 Examples include invalid slot declarations, references in unreachable
 branches, tasks that read a clock in a delay and unsupported style values.
 Keep the Rust compiler available to validate new inputs.
 
-The regular compiler suite checks 40 invalid programs on each target.
-They cover route declarations and locations, layout reads, action cycles
-and animations. The [cycle tests](tests/action_cycles.py) exercise direct
+The regular compiler suite checks 55 invalid programs on each target.
+They cover duplicate declarations, record constructors, route declarations
+and locations, layout reads, action cycles and animations. A file with
+routes reserves the record names `Router`, `Tab`, `Entry`, `Params` and
+`SharedFiles`. The [cycle tests](tests/action_cycles.py) exercise direct
 and indirect calls, including callbacks with the same action name in
 different components. The [host tests](tests/check_targets.py) cover
 valid alternatives such as a literal route before a parameterized one,

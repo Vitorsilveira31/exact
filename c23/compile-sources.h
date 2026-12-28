@@ -9,7 +9,7 @@ typedef struct {
     int bounds[MAX_FIELDS];
     bool flags[MAX_FIELDS], open_numbers[MAX_FIELDS], editor[MAX_FIELDS];
     bool default_false[MAX_FIELDS];
-    int count, rows, period;
+    int count, rows, period, declaration_line;
 } Shape;
 typedef struct {
     char *name, *url, *pointer, *params[MAX_ARGS];
@@ -182,10 +182,50 @@ static Type record_type(void) {
     }
     fail("unknown shape '%s'", ref.name);
 }
+static void check_function_name(char *id) {
+    check_local(id);
+    for (int i=0;i<function_count;++i)
+        if (functions[i].owner==path && eq(id,functions[i].name)) fail("duplicate function");
+    // Constructors provided by contract/types/src/records.rs.
+    const char *names[]={"MediaMetadata","TextDecorations","TextDecorationSpan",
+                         "AtomFace","DOMRect","Picked","ToggleEvent",NULL};
+    for (int i=0;names[i];++i)
+        if (eq(id,names[i])) fail("type-fn-shape-name: '%s' names a record constructor",id);
+}
+
+static char *function_parameter(const Function *f) {
+    char *id=name();
+    for (int i=0;i<f->count;++i)
+        if (eq(id,f->params[i])) fail("syntax-duplicate-declaration: duplicate parameter '%s'",id);
+    return id;
+}
+
+// Check after parsing so the relative order of fn, routes and type makes
+// no difference. Compiler-created records have no source declaration.
+static void check_record_names(const char *routed_file) {
+    for (int i=0;i<shape_count;++i) {
+        const Shape *s=&shapes[i];
+        if (!s->declaration_line) continue;
+        const char *code=NULL;
+        if (eq(s->name,"Geometry") || eq(s->name,"Failure")) code="type-duplicate-shape";
+        if (s->owner==routed_file && (eq(s->name,"Router") || eq(s->name,"Tab") ||
+            eq(s->name,"Entry") || eq(s->name,"Params") || eq(s->name,"SharedFiles")))
+            code="type-shape-reserved";
+        for (int j=0;j<function_count && !code;++j)
+            if (functions[j].owner==s->owner && eq(functions[j].name,s->name)) code="type-fn-shape-name";
+        if (code) {
+            path=s->owner;
+            line=s->declaration_line;
+            fail("%s: record '%s' conflicts with a declaration in this file",code,s->name);
+        }
+    }
+}
+
 static void shape_decl(bool object) {
     if (shape_count == MAX_SHAPES) fail("too many shapes");
     Shape *s = &shapes[shape_count];
     s->owner = path;
+    s->declaration_line = line;
     s->name = name();
     check_local(s->name);
     if (eq(s->name,"Entry")) entry_shape=true;
