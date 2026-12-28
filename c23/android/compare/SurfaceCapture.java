@@ -6,6 +6,8 @@ import android.graphics.Canvas;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.file.Files;
@@ -109,6 +111,24 @@ public final class SurfaceCapture {
         }
     }
 
+    // A screenshot cannot tell which keyboard, return key or autofill
+    // service Android will offer. Read the mounted controls in view order.
+    private static void fieldTraits(View view, StringBuilder out) {
+        if (view.getVisibility() != View.VISIBLE) return;
+        if (view instanceof EditText) {
+            EditText field = (EditText)view;
+            String[] hints = field.getAutofillHints();
+            out.append(field.getInputType()).append('\t').append(field.getImeOptions())
+                .append('\t').append(field.getShowSoftInputOnFocus())
+                .append('\t').append(field.getImportantForAutofill())
+                .append('\t').append(hints == null ? "" : String.join(",", hints)).append('\n');
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)view;
+            for (int i = 0; i < group.getChildCount(); i++) fieldTraits(group.getChildAt(i), out);
+        }
+    }
+
     public static void draw(View view, String phase, String data) throws Exception {
         layout(view);
         Bitmap img = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
@@ -118,6 +138,9 @@ public final class SurfaceCapture {
             if (!img.compress(Bitmap.CompressFormat.PNG, 100, sink)) throw new AssertionError("PNG");
         }
         Files.writeString(new File(OUT, phase + ".tsv").toPath(), data);
+        StringBuilder fields = new StringBuilder();
+        fieldTraits(view, fields);
+        Files.writeString(new File(OUT, phase + ".fields").toPath(), fields);
         img.recycle();
         System.out.println(APP + " / " + phase + " rendered");
     }

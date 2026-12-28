@@ -22,6 +22,9 @@ public final class InputHintsFixture {
                 field.getInputType());
         assertTrue(field.getTransformationMethod() instanceof PasswordTransformationMethod);
         assertTrue((field.getImeOptions() & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0);
+        assertEquals(EditorInfo.IME_ACTION_DONE, field.getImeOptions() & EditorInfo.IME_MASK_ACTION);
+        // Android 15 can append passwordAuto after the explicit hint.
+        assertEquals(View.AUTOFILL_HINT_PASSWORD, field.getAutofillHints()[0]);
     }
 
     @Test public void passwordTakesPriorityOverKeyboardHints() {
@@ -40,6 +43,8 @@ public final class InputHintsFixture {
             phone.setSelection(1, 4);
             tap(root, "reveal");
             assertEquals(TYPE_CLASS_PHONE, phone.getInputType());
+            assertEquals(View.IMPORTANT_FOR_AUTOFILL_AUTO, phone.getImportantForAutofill());
+            assertTrue(phone.getAutofillHints() == null || phone.getAutofillHints().length == 0);
             assertFalse(phone.getTransformationMethod() instanceof PasswordTransformationMethod);
             assertEquals(0, phone.getImeOptions() & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
             assertEquals("012345", phone.getText().toString());
@@ -56,6 +61,16 @@ public final class InputHintsFixture {
             assertEquals(TYPE_CLASS_NUMBER | TYPE_NUMBER_FLAG_DECIMAL, price.getInputType());
             assertEquals(TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_URI, site.getInputType());
             assertEquals(TYPE_CLASS_NUMBER, count.getInputType());
+            EditText contact = root.findViewWithTag("contact");
+            assertArrayEquals(new String[]{View.AUTOFILL_HINT_EMAIL_ADDRESS}, contact.getAutofillHints());
+            assertTrue((contact.getInputType() & TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0);
+            EditText otp = root.findViewWithTag("otp");
+            assertArrayEquals(new String[]{"smsOTPCode"}, otp.getAutofillHints());
+            EditText family = root.findViewWithTag("family");
+            assertTrue(family.getAutofillHints() == null || family.getAutofillHints().length == 0);
+            EditText address = root.findViewWithTag("address");
+            assertArrayEquals(new String[]{View.AUTOFILL_HINT_POSTAL_ADDRESS}, address.getAutofillHints());
+            assertEquals(EditorInfo.IME_ACTION_UNSPECIFIED, address.getImeOptions() & EditorInfo.IME_MASK_ACTION);
         } finally {
             activity.pause().stop().destroy();
         }

@@ -16,7 +16,7 @@ PHASES = {
         "second-detail", "edited-detail", "failed-save-detail", "saved-detail", "updated",
         "leaving-detail", "cancelled",
     ),
-    "apple-alerts": ("initial",),
+    "apple-alerts": ("initial", "kept", "removed", "cancelled", "guarded-closed", "sheet-closed"),
     "apple-fields": ("initial", "full-name", "empty"),
     "apple-gestures": (
         "initial", "deleted", "single", "empty", "open", "closed",
@@ -64,7 +64,11 @@ def compare(frames):
             for field, rust, c23 in (("labels", labels, actual_labels), ("tags", tags, actual_tags)):
                 if rust != c23:
                     print(f"  {field} in Rust only {rust-c23}, C23 only {c23-rust}")
-            failed += bool(count or labels != actual_labels or tags != actual_tags)
+            fields = [(frames / app / host / (phase + ".fields")).read_text().splitlines()
+                      for host in ("rust", "c23")]
+            if fields[0] != fields[1]:
+                print(f"  Android field traits: Rust {fields[0]}, C23 {fields[1]}")
+            failed += bool(count or labels != actual_labels or tags != actual_tags or fields[0] != fields[1])
     print(f"{failed} frames differ")
     return int(failed > 0)
 

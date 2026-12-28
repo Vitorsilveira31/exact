@@ -27,11 +27,12 @@ class RustRender {
         val dm = activity.resources.displayMetrics
         val images = ImageStore(activity, activity.assets, HttpTransport({ error("No HTTP") }, false), { it }) {}
         val scene = SceneState()
-        var closedDialogs = 0
+        var dialogs = emptyList<ExactDialogHost.DialogSpec>()
         scene.dialogTailHook = { buf ->
             ExactDialogHost.decodeTail(buf)?.let { (specs, order) ->
-                check(order.isEmpty() && specs.none { it.open })
-                closedDialogs = specs.size
+                check(order == specs.filter { it.open }.map { it.node })
+                if (APP != "apple-alerts") check(order.isEmpty())
+                dialogs = specs
             }
         }
         val measurer = TextMeasurer(dm.density)
@@ -108,6 +109,7 @@ class RustRender {
 
             fun capture(phase: String, label: String, changed: Boolean = true) {
                 syncScene(phase, changed)
+                check(dialogs.none { it.open }) { "Cannot capture the ground through an open dialog" }
                 // Ground content excludes covered routes and separate dialog windows.
                 val nodes = scene.nodes.values.filter { node ->
                     generateSequence(node) { scene.nodes[it.parentId] }
@@ -310,10 +312,59 @@ class RustRender {
                     .order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 check(cancelled.int == 1 && cancelled.long == pending && !cancelled.hasRemaining())
             } else if (APP == "apple-alerts") {
+                fun text(tag: String) = scene.nodes.values.single { it.testId == tag }.text
+                fun pressCaption(caption: String) {
+                    val title = scene.nodes.values.single { it.text == caption }
+                    val node = scene.nodes.getValue(title.parentId)
+                    check(node.isPressable)
+                    check(Native.press(handle, scene.revision, node.id, node.generation, SystemClock.uptimeMillis()))
+                    syncScene(caption)
+                }
+                fun open(tag: String): ExactDialogHost.DialogSpec {
+                    press(tag)
+                    syncScene(tag)
+                    return dialogs.single { it.open }
+                }
+                fun choose(action: ExactDialogHost.AlertActionSpec, phase: String, state: String, cancels: Int) {
+                    check(action.enabled)
+                    check(DialogNative.activateDialogAction(handle, scene.revision, action.node,
+                        action.generation, SystemClock.uptimeMillis()))
+                    capture(phase, state)
+                    check(text("state") == state && text("cancels") == "cancels:$cancels")
+                }
+                fun confirm(tag: String, phase: String, state: String, modified: Boolean = false) {
+                    val alert = open("open")
+                    check(alert.title == "Remove item?" && alert.message == "This cannot be undone.")
+                    val actions = alert.actions.associateBy { it.testId }
+                    check(actions.getValue("keep").title == if (modified) "Another action" else "Keep")
+                    check(actions.getValue("remove").enabled == !modified)
+                    choose(actions.getValue(tag), phase, state, 0)
+                }
                 capture("initial", "Open alert")
-                check(scene.nodes.values.single { it.testId == "state" }.text == "none|0")
-                check(scene.nodes.values.single { it.testId == "cancels" }.text == "cancels:0")
-                check(closedDialogs == 3) { "Expected three closed dialogs, found $closedDialogs" }
+                check(text("state") == "none|0" && text("cancels") == "cancels:0")
+                check(dialogs.size == 3)
+                confirm("keep", "kept", "keep|1")
+                confirm("remove", "removed", "remove|2")
+                press("widen")
+                syncScene("widen")
+                pressCaption("Disable action")
+                confirm("cancel", "cancelled", "remove|3", modified = true)
+
+                val guard = open("open-guarded")
+                check(!DialogNative.dismissDialog(handle, guard.node, guard.generation, true, SystemClock.uptimeMillis()))
+                syncScene("prevented")
+                val guarded = dialogs.single { it.open }
+                check(guarded.node == guard.node && guarded.generation == guard.generation)
+                check(text("state") == "remove|3" && text("cancels") == "cancels:1")
+                choose(guarded.actions.single { it.title == "Done guarded" }, "guarded-closed", "remove|4", 1)
+
+                val sheet = open("open-sheet")
+                check(scene.nodes.getValue(sheet.node).height == 240f)
+                pressCaption("Resize")
+                check(scene.nodes.getValue(sheet.node).height == 288f)
+                press("close-sheet")
+                capture("sheet-closed", "remove|5")
+                check(text("state") == "remove|5" && text("cancels") == "cancels:1")
             } else {
                 check(APP == "apple-tabs")
                 capture("initial", "Products")

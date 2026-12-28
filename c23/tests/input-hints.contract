@@ -14,3 +14,7 @@ component Fields:
       input inputmode="decimal" autocorrect="off" autocomplete="on" spellcheck=false aria-label="Price" testId="price"
       input inputmode="url" autocomplete="on" -exact-text-replacement=false aria-label="Site" testId="site"
       input inputmode="numeric" autocapitalize="characters" aria-label="Count" testId="count"
+      input type="email" autocomplete="on" aria-label="Contact" testId="contact"
+      input autocomplete="one-time-code" aria-label="Code" testId="otp"
+      input autocomplete="family-name" aria-label="Family name" testId="family"
+      textarea autocomplete="section-billing billing street-address" aria-label="Address" testId="address"

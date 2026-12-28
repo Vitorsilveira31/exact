@@ -1,6 +1,6 @@
 # Compare Android rendering with the Rust host
 
-The test compares 77 states from the repository's Hello, Apple Tabs,
+The test compares 82 states from the repository's Hello, Apple Tabs,
 Apple Alerts, Notes, Apple Fields, Apple List, Studio and Apple Gestures
 contracts. Both JNI libraries run on Linux with the same API 35 Robolectric
 native graphics backend. The Kotlin host uses the light theme from the
@@ -28,8 +28,8 @@ EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compa
 ```
 
 Each run saves fresh PNGs and tab-separated diagnostic files under
-`c23/build/android-comparison.*`. It checks the initial screens of Hello and
-Apple Alerts and thirteen states for Apple Tabs. While the response is
+`c23/build/android-comparison.*`. It checks the initial screen of Hello and
+thirteen states for Apple Tabs. While the response is
 pending, the test opens a detail from the header, covers and uncovers it,
 then returns to the empty list with system Back. After delivery it checks
 the product list, details, Search, Saved, tab history, system Back, cover
@@ -42,6 +42,11 @@ The test opens note 2, edits its title to `Ideas, sorted`, verifies the
 PATCH request, handles HTTP 500 and retries with the original saved note
 and list responses. It checks the new title on the list, opens another
 detail and verifies that system Back cancels the outstanding read.
+
+Apple Alerts compares the initial screen and the results of Keep, Remove,
+Cancel, closing the guarded dialog and closing the resized sheet. The test
+checks the dialog titles and action results while driving the native
+controls. It captures the app surface after the dialog has closed.
 
 Apple Fields checks the initial form and the
 two states reached by tapping Next twice. The name field changes its
@@ -94,13 +99,17 @@ counters. The test drags the drawer up and down, opens the sheet to
 The comparison fails on any differing RGBA pixel, label count or test ID
 count in a state. Each host skips hidden navigation subtrees. The diagnostic
 coordinates are in each host's coordinate system and are excluded from
-the text and ID counts.
+the text and ID counts. Each `.fields` file records the input type, IME
+options, keyboard visibility setting, autofill importance and autofill
+hints of visible EditText views in traversal order. A mismatch fails the
+test even if the screens look identical. The initial comparison exposed
+differences in 23 states across Apple Fields, Apple List, Notes and Studio.
 
 The viewport is 402 by 920 at mdpi with light mode, font scale 1 and no
 system insets. This checks the app content surface on a Linux JVM. A device
 can differ in fonts, graphics drivers, density, system chrome and input.
 The test sets input values on the native EditText views with the keyboard
-closed. Apple Alerts is captured before any dialog opens. Dialog windows,
+closed. Pixels inside separate dialog windows,
 keyboard interaction, IME composition and fling gestures are outside this
 comparison. The C23 APK for each app is independent of the test code and
 the Rust host.

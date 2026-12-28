@@ -1,5 +1,6 @@
 package dev.exact.c23;
 
+import android.app.Dialog;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -47,6 +48,25 @@ public final class C23Render {
         StringBuilder data = new StringBuilder();
         visit(data,root,0,0);
         draw(page,phase,data.toString());
+    }
+
+    private void afterClose(Dialog dialog, String phase, String state, int cancels) throws Exception {
+        assertFalse(dialog.isShowing());
+        assertTrue(Native.dialog() < 0);
+        assertEquals(state, label(root, "state"));
+        assertEquals("cancels:" + cancels, label(root, "cancels"));
+        capture(phase, state);
+    }
+
+    private void confirm(String action, String phase, String state, boolean modified) throws Exception {
+        Dialog alert = open(root, "open");
+        View content = alert.getWindow().getDecorView();
+        ModernFixture.displayed(content, "This cannot be undone.");
+        assertEquals(modified ? "Another action" : "Keep", label(content, "keep"));
+        assertEquals(!modified, content.findViewWithTag("remove").isEnabled());
+        assertTrue(content.findViewWithTag(action).isEnabled());
+        tap(content, action);
+        afterClose(alert, phase, state, 0);
     }
 
     @Test public void render() throws Exception {
@@ -249,6 +269,28 @@ public final class C23Render {
                 assertEquals("none|0",label(root,"state"));
                 assertEquals("cancels:0",label(root,"cancels"));
                 assertTrue(Native.dialog() < 0);
+                confirm("keep", "kept", "keep|1", false);
+                confirm("remove", "removed", "remove|2", false);
+                tap(root, "widen");
+                assertTrue(ModernFixture.displayed(root, "Disable action").performClick());
+                confirm("cancel", "cancelled", "remove|3", true);
+
+                Dialog guard = open(root, "open-guarded");
+                guard.cancel();
+                assertTrue(guard.isShowing());
+                assertEquals("cancels:1", label(root, "cancels"));
+                assertEquals("remove|3", label(root, "state"));
+                assertTrue(ModernFixture.displayed(guard.getWindow().getDecorView(), "Done guarded").performClick());
+                afterClose(guard, "guarded-closed", "remove|4", 1);
+
+                Dialog sheet = open(root, "open-sheet");
+                View sheetView = sheet.getWindow().getDecorView();
+                Orientation.Panel panel = sheetView.findViewWithTag("sheet");
+                assertEquals(240, panel.overlay.getLayoutParams().height);
+                assertTrue(ModernFixture.displayed(sheetView, "Resize").performClick());
+                assertEquals(288, panel.overlay.getLayoutParams().height);
+                tap(sheetView, "close-sheet");
+                afterClose(sheet, "sheet-closed", "remove|5", 1);
             } else {
                 assertEquals("apple-tabs",APP);
                 Reply req = next(requests,"products.example");

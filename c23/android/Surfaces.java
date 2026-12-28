@@ -41,6 +41,7 @@ import android.widget.TextView;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.Locale;
 import org.json.JSONException;
 import org.json.JSONObject;
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
@@ -321,19 +322,25 @@ final class Surfaces {
             field.setHintTextColor(color.isEmpty() ? field.defaultHints
                     : ColorStateList.valueOf(forma.color(i, color)));
         }
-        String kind = forma.prop(i, "type");
-        String mode = forma.prop(i, "inputmode");
-        boolean secure = "password".equalsIgnoreCase(kind);
         boolean multiline = "textarea".equals(decode(Native.tag(i)));
-        boolean noCorrections = "off".equals(forma.prop(i, "autocorrect"));
-        boolean noSpelling = "false".equals(forma.prop(i, "spellcheck"));
+        String kind = multiline ? "text" : forma.prop(i, "type").toLowerCase(Locale.ROOT);
+        String mode = forma.prop(i, "inputmode").toLowerCase(Locale.ROOT);
+        boolean secure = "password".equals(kind);
+        // The scene chooses defaults from the field type before applying
+        // the keyboard override. An email keyboard alone is still a text field.
+        boolean special = secure || "email".equals(kind) || "url".equals(kind);
+        String complete = forma.prop(i, "autocomplete").trim().toLowerCase(Locale.ROOT);
+        boolean off = "off".equals(complete);
+        boolean noCorrections = special || off || "off".equals(forma.prop(i, "autocorrect"));
+        boolean noSpelling = off || "false".equals(forma.prop(i, "spellcheck"));
         field.setShowSoftInputOnFocus(!"none".equals(mode) && !"true".equals(forma.prop(i, "readonly")));
         int type = keyboard(kind, mode, secure);
         if (!secure && (type & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT) {
-            if ((type & InputType.TYPE_MASK_VARIATION) == 0)
-                switch (forma.prop(i, "autocapitalize")) {
+            if (!special && (type & InputType.TYPE_MASK_VARIATION) == 0)
+                switch (forma.prop(i, "autocapitalize").toLowerCase(Locale.ROOT)) {
                     case "characters": type |= InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS; break;
                     case "words": type |= InputType.TYPE_TEXT_FLAG_CAP_WORDS; break;
+                    case "":
                     case "on":
                     case "sentences": type |= InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; break;
                 }
@@ -350,28 +357,53 @@ final class Surfaces {
             if (start >= 0 && end >= 0) field.setSelection(start, end);
         }
         int ime;
-        switch (forma.prop(i, "enterkeyhint")) {
+        switch (forma.prop(i, "enterkeyhint").toLowerCase(Locale.ROOT)) {
             case "next": ime = EditorInfo.IME_ACTION_NEXT; break;
             case "done": ime = EditorInfo.IME_ACTION_DONE; break;
             case "send": ime = EditorInfo.IME_ACTION_SEND; break;
             case "go": ime = EditorInfo.IME_ACTION_GO; break;
             case "search": ime = EditorInfo.IME_ACTION_SEARCH; break;
-            default: ime = "search".equals(kind) ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_UNSPECIFIED;
+            case "enter": ime = EditorInfo.IME_ACTION_UNSPECIFIED; break;
+            default: ime = multiline ? EditorInfo.IME_ACTION_UNSPECIFIED :
+                    "search".equals(kind) ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE;
         }
         ime |= EditorInfo.IME_FLAG_NO_EXTRACT_UI;
         if (secure) ime |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         if (field.getImeOptions() != ime) field.setImeOptions(ime);
-        String complete = forma.prop(i, "autocomplete");
-        String hint = null;
-        if (complete.endsWith("username")) hint = View.AUTOFILL_HINT_USERNAME;
-        else if (complete.endsWith("name")) hint = View.AUTOFILL_HINT_NAME;
-        else if (complete.endsWith("password")) hint = View.AUTOFILL_HINT_PASSWORD;
-        else if (complete.endsWith("email")) hint = View.AUTOFILL_HINT_EMAIL_ADDRESS;
-        else if (complete.endsWith("tel")) hint = View.AUTOFILL_HINT_PHONE;
-        boolean disabled = "off".equals(complete) || noCorrections && noSpelling;
+        String content = autofillContent(complete, kind);
+        String hint = autofillHint(content);
+        boolean disabled = (content.isEmpty() || off) && noCorrections && noSpelling;
         field.setImportantForAutofill(hint != null ? View.IMPORTANT_FOR_AUTOFILL_YES
                 : disabled ? View.IMPORTANT_FOR_AUTOFILL_NO : View.IMPORTANT_FOR_AUTOFILL_AUTO);
         field.setAutofillHints(hint == null ? null : new String[]{hint});
+    }
+
+    // The last token selects the field after optional section, address
+    // and contact qualifiers. WebAuthn may follow the field name.
+    private static String autofillContent(String value, String kind) {
+        if (value.endsWith("webauthn")) value = value.replaceFirst("(?:^|\\s)webauthn$", "").trim();
+        int end = value.length();
+        while (end > 0 && !Character.isWhitespace(value.charAt(end - 1))) --end;
+        String token = value.substring(end);
+        if (!token.isEmpty() && !"on".equals(token)) return token;
+        if ("password".equals(kind)) return "current-password";
+        if ("email".equals(kind)) return "email";
+        return "";
+    }
+
+    private static String autofillHint(String content) {
+        switch (content) {
+            case "name": return View.AUTOFILL_HINT_NAME;
+            case "username": return View.AUTOFILL_HINT_USERNAME;
+            case "current-password":
+            case "new-password": return View.AUTOFILL_HINT_PASSWORD;
+            case "one-time-code": return "smsOTPCode";
+            case "street-address": return View.AUTOFILL_HINT_POSTAL_ADDRESS;
+            case "postal-code": return View.AUTOFILL_HINT_POSTAL_CODE;
+            case "tel": return View.AUTOFILL_HINT_PHONE;
+            case "email": return View.AUTOFILL_HINT_EMAIL_ADDRESS;
+            default: return null;
+        }
     }
 
     // FieldTraits.kt gives password masking priority over keyboard hints.

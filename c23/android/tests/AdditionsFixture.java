@@ -138,12 +138,15 @@ final class AdditionsFixture {
         assertTrue((name.getInputType() & InputType.TYPE_TEXT_FLAG_CAP_WORDS) != 0);
         assertEquals(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_NEXT, name.getImeOptions());
         assertEquals(View.AUTOFILL_HINT_NAME, name.getAutofillHints()[0]);
+        assertEquals(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, tinted.getInputType());
+        assertEquals(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE, tinted.getImeOptions());
         assertEquals(0x80ff0000, tinted.getCurrentHintTextColor());
         tap(root, "advance");
         padding(name, 19, 3, 7, 5);
         assertEquals("Full name", name.getHint().toString());
         assertEquals(0, name.getInputType() & InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         assertEquals(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, name.getInputType() & InputType.TYPE_MASK_VARIATION);
+        assertTrue((name.getInputType() & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0);
         assertEquals(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_SEND, name.getImeOptions());
         assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, name.getImportantForAutofill());
         assertEquals(Color.BLUE, tinted.getCurrentHintTextColor());
@@ -155,7 +158,8 @@ final class AdditionsFixture {
         assertTrue((name.getInputType() & InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0);
         assertEquals(tinted.defaultHints, tinted.getHintTextColors());
         assertEquals(0xff64748b, tinted.getCurrentHintTextColor());
-        assertEquals(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_UNSPECIFIED, draft.getImeOptions());
+        assertEquals(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE, draft.getImeOptions());
+        assertEquals(0, name.getInputType() & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         assertTrue(name.requestFocus());
         assertTrue(name.hasFocus());
     }

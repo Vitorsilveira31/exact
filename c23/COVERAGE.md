@@ -28,7 +28,7 @@ matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
 interaction test matched 172/172 frames by default and 172/172 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
-On Android, 77 states from eight apps matched in Robolectric.
+On Android, 82 states from eight apps matched in Robolectric.
 Each result covers the views, inputs and rendering settings
 listed below. See the [Linux limits](desktop/README.md#remaining-linux-comparisons) for untested states.
 
@@ -1419,19 +1419,18 @@ the plans in the original ARM64 APKs byte for byte.
 | --- | ---: | --- |
 | hello | 1/1 | Opening screen |
 | apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
-| apple-alerts | 1/1 | Opening screen with all three dialogs closed |
+| apple-alerts | 6/6 | Initial, Keep, Remove, Cancel, guarded dismissal and resized sheet closure |
 | notes | 14/14 | List and detail errors, retries, editing, failed save, successful retry and Back during a read |
 | apple-gestures | 24/24 | Swipe, drawer, reorder, cross-list drag, reset, photo pan, double tap, hold, height changes, sheet and remount |
 | apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
 | apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
 | studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
 
-All 28,477,680 pixels, label counts and test ID counts matched.
+All 30,326,880 pixels, label counts and test ID counts matched.
+Both hosts also matched on keyboard and autofill settings in all 23 states with visible fields.
 Apple List uses fixed scroll offsets and the four original JSON replies
 with 160 records. The test also checks rows mounted outside the viewport.
-The latest run rendered all 24 [gesture states](android/compare/README.md)
-on both hosts and checked fresh C23 captures against the previous 53 Rust
-references. The Reorder tab keeps the original offscreen rows mounted
+The [Reorder tab](android/compare/README.md) keeps the original offscreen rows mounted
 and accepts a drop into the empty Done list.
 The Notes check exposed a fixed hexadecimal token that enabled dynamic
 colors and a custom caption that received an extra minimum height.

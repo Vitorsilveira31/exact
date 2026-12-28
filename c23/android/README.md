@@ -32,6 +32,10 @@ Android masks password fields even when the contract requests a phone or
 email keyboard. A password with `inputmode="numeric"` uses the secure
 numeric keyboard. The host asks the IME to disable personalized learning
 for passwords and preserves the selection when a field changes type.
+Plain text defaults to sentence capitalization and a Done action.
+Search inputs use Search and text areas keep Enter. Autofill uses the
+field name after any section and contact qualifiers. The widget tests
+cover email, passwords, one-time codes and postal addresses.
 
 See [Android rendering comparisons](compare/README.md) to run the original
 Rust and C23 implementations on the same Robolectric content surface.
