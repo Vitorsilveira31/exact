@@ -173,33 +173,87 @@ link href="/badge" testId="badge"
 }
 
 #[test]
-fn a_host_without_the_count_refuses_each_call_and_says_what_works() {
-    let source = app(
-        "link href=\"/a\"\n  text \"A\"\n  Count(value=3)\nNavRow(title=\"B\")\nNavRow(title=\"C\")",
-        "",
-    ) + "component NavRow\n  props\n    title: string\n  view\n    link href=\"/b\"\n      text title\n      Count(value=4)\n";
-    for host in [
-        None,
-        Some("web"),
-        Some("android"),
-        Some("ios"),
-        Some("macos"),
-    ] {
-        assert_eq!(refused(&source, host), [], "{host:?}");
-    }
-    for host in ["linux", "windows"] {
-        let found = refused(&source, Some(host));
-        assert_eq!(found.len(), 2, "{host}: {found:?}");
-        for (at, message) in &found {
-            assert!(at.starts_with("Count"), "{at}");
-            assert!(message.starts_with("`Count` works on the web, Android, iOS and macOS."));
+fn a_desktop_badge_is_drawn_in_every_arm_and_grows_with_the_root_font() {
+    let rows = r#"link href="/plain" testId="plain"
+  text "Notes"
+  Count(value=5)
+link href="/if" testId="if"
+  text "Notes"
+  if on
+    Count(value=5)
+link href="/option" testId="option"
+  text "Notes"
+  match waiting
+    case some(n)
+      Count(value=n)
+    case none
+      Count(value=1)
+link href="/arms" testId="arms"
+  text "Notes"
+  match pick
+    case "open"
+      Count(value=5)
+    case "done"
+      if on
+        Count(value=6)
+    case "all"
+      Count(value=7)"#;
+    let source = app(rows, "").replace(
+        "  action flip",
+        "  state pick: enum<\"open\", \"done\", \"all\"> = \"done\"\n  action flip",
+    );
+    for (host, plan) in crate::button_role::each_target("count-arms", &source) {
+        if !["linux", "windows"].contains(&host) {
+            continue;
         }
-        // The row that the refusal names.
-        let written = app(
-            "link href=\"/a\"\n  text \"A\"\n  if on\n    text \"3\"\n  image \"symbol:forward-chevron\" alt=\"\"",
-            "",
+        let mut runner = Runner::boot(
+            plan.unwrap(),
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let mut sizes = Vec::new();
+        for root in [16.0, 32.0] {
+            runner.set_root_font_size(root).unwrap();
+            let kernel = runner.kernel_mut();
+            let page = kernel
+                .node_by_key(kernel.find_by_test_id("root")[0])
+                .unwrap()
+                .id;
+            kernel
+                .compute_layout(page, Offer::definite(600.0, 800.0))
+                .unwrap();
+            let kernel = runner.kernel();
+            let badges = ["plain", "if", "option", "arms"].map(|id| {
+                let row = kernel.node_by_key(kernel.find_by_test_id(id)[0]).unwrap();
+                let badge = kernel.node(row.children()[1]).unwrap();
+                (
+                    badge.style.background_color,
+                    badge.style.text_color,
+                    badge.style.font_size,
+                    badge.frame.height,
+                )
+            });
+            assert!(badges[0].0.is_some(), "{host}: {badges:?}");
+            assert!(badges.iter().all(|b| *b == badges[0]), "{host}: {badges:?}");
+            let digits = if host == "linux" { 13.33 } else { 11.0 };
+            assert!((badges[0].2 as f64 * 16.0 / root - digits).abs() < 0.01);
+            sizes.push(badges[0].3);
+        }
+        assert!(
+            (sizes[1] / sizes[0] - 2.0).abs() < 0.01,
+            "{host}: {sizes:?}"
         );
-        assert_eq!(refused(&written, Some(host)), []);
+    }
+}
+
+#[test]
+fn every_host_takes_a_count() {
+    let source = app("link href=\"/a\"\n  text \"A\"\n  Count(value=3)", "");
+    for host in [None].into_iter().chain(HOSTS.map(Some)) {
+        assert_eq!(refused(&source, host), [], "{host:?}");
     }
 }
 

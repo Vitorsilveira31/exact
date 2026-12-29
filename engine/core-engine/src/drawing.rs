@@ -838,6 +838,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.update_viewport(|core| core.resize_native(sample, gap, bands))
     }
 
+    pub fn set_display_corner(&mut self, radius: Option<f32>) -> Verdict {
+        self.update_viewport(|core| core.set_display_corner(radius))
+    }
+
     pub fn keyboard_settled(&mut self, height: f32) -> Verdict {
         self.update_viewport(|core| core.keyboard_settled(height))
     }

@@ -424,3 +424,20 @@ fn a_row_follows_the_text_of_a_box_of_full_height() {
     let page = block(vec![node(cards, vec![card, words(1), text(last, 1)])]);
     assert_fresh(page, &[Edit::Text(4, 30), Edit::Text(4, 2)]);
 }
+
+#[test]
+fn texts_that_change_in_the_first_and_last_row_leave_the_other_rows_alone() {
+    let rows = 20;
+    let mut list = grid(Display::Grid, 3);
+    list.grid.rows = vec![GridTrackSize::Length(px(50.)); rows];
+    let mut start = style(Display::Block);
+    start.grid_item.align_self = GridAlignment::Standard(AlignSelf::Start);
+    let words = |n: i32| text(style(Display::Block), -n);
+    let row = || [node(start.clone(), vec![words(5)]), words(1), words(1)];
+    let items: Vec<_> = (0..rows).flat_map(|_| row()).collect();
+    let (first, last) = (3, 4 * rows - 1);
+    let edits = [1, 5, 2]
+        .map(|words| Edit::AtOnce(vec![Edit::Text(first, -words), Edit::Text(last, -words)]));
+    let [work, _] = assert_fresh(block(vec![node(list, items)]), &edits);
+    assert!(work[1..].iter().all(|&work| work <= 40), "{work:?}");
+}

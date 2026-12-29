@@ -8,7 +8,7 @@ There are two forms, and an app uses one of them:
 | --- | --- | --- |
 | Rust runs | Once, before you build | Each time the app asks |
 | Arguments | Known when you build | Any value, such as a page number |
-| Web | Yes | No |
+| Web | Yes | Beside `app.ts`, in [trusted browser sources](../../@main/web/DATA.md#send-the-parts-from-rust) |
 | iOS | Yes, from a clone | Yes, from a clone |
 | Linux | Yes | Yes |
 | macOS | No | Yes, from a clone |
@@ -18,7 +18,7 @@ There are two forms, and an app uses one of them:
 
 Windows needs an `app.ts` export or a local module for these calls.
 
-On iOS, macOS, Android and Linux, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
+On iOS, macOS, Android, Linux and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
 
 Both forms use the `exact-data-seam` and `exact-logic-abi` crates from a clone of the Exact repository. Put the app beside the clone, called `exact/` here. In the app directory, run `cp ../exact/rust-toolchain.toml .` so rustup selects the same compiler for both. Use a separate app directory for each example.
 
@@ -136,7 +136,7 @@ Commit `rust/answers.json`. Run the tool again after you change the crate, its n
 
 - The crate is one file, `rust/src/lib.rs`, that uses only the standard library and the two Exact crates. It cannot read a file, the clock or the network.
 - Every `resource` that Rust answers needs arguments that are known when you build.
-- The app has no `app.ts`: a crate in `rust/` cannot share the app with one.
+- The app has no `app.ts`: a crate in `rust/` with saved answers cannot share the app with one.
 - A saved file holds up to 1,024 answers and 16 MiB.
 
 ## Live queries
@@ -317,9 +317,155 @@ The standalone iOS and Android builds take the type from `logic/src/lib.rs`. If 
 exact_logic_abi::export!(reader_data::feeds::Reader, reader_data::feeds::Reader::default());
 ```
 
+### Show values as they arrive
+
+A source can wait for new values on a thread of its own, such as a socket or a file watcher, and wake its session when one arrives. The session then runs the mounted queries again, and the view shows the new answers.
+
+Keep a `Native` in the source and return a clone from `native`. Give the thread the handle that `waker` returns:
+
+```rust
+use exact_data_seam::{DataError, DataSource, Native, Value};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+
+#[derive(Default)]
+pub struct Reader {
+    native: Native,
+    unread: Option<Arc<AtomicU64>>,
+}
+
+impl DataSource for Reader {
+    fn native(&self) -> Option<Native> {
+        Some(self.native.clone())
+    }
+
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        if source != "unread" {
+            return Err(DataError::UnknownSource(source.into()));
+        }
+        let unread = self.unread.get_or_insert_with(|| {
+            let (unread, wake) = (Arc::new(AtomicU64::new(0)), self.native.waker());
+            let count = unread.clone();
+            std::thread::spawn(move || loop {
+                // Read from a socket here.
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                count.fetch_add(1, Ordering::SeqCst);
+                wake.wake_by_ref();
+            });
+            unread
+        });
+        Ok(Value::Number(unread.load(Ordering::SeqCst) as f64))
+    }
+}
+```
+
+Store the value before you wake, and return what is stored from `query`. Several wakes can lead to one read, so keep every value that must be seen, such as each line of a log.
+
+- **A wake runs each mounted query of this source again.** HTTP resources and other modules keep what they have.
+- **A wake waits for the queries that are running.** It does nothing after the window closes or the source ends. Your thread keeps running until it returns, so let it stop when its connection closes.
+- **On Apple Watch a wake does nothing.** The queries run again when their arguments change.
+
+In `exact test`, wait for a value in real time with `clock until state unread == 3 within 5000`.
+
+### Keep a secret
+
+A source can keep small strings, such as a sign-in token, in the secret store of the device. Name each one with a `secret.keep` line in `grants`, and implement `answer` in place of `query`. Its `Store` holds what the device keeps:
+
+```rust
+use exact_data_seam::{Answer, DataError, DataSource, Store, Value};
+
+pub struct Reader;
+
+impl DataSource for Reader {
+    fn grants(&self) -> &str {
+        "secret.keep reader.token"
+    }
+
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+
+    fn answer(&mut self, store: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
+        match source {
+            "signedIn" => {
+                if store.get("reader.token").is_none() {
+                    store.set("reader.token", &new_token()?)?;
+                }
+                Ok(Value::Bool(true).into())
+            }
+            other => self.query(other, &[]).map(Answer::Now),
+        }
+    }
+}
+```
+
+`set` keeps a value and `forget` removes it. The host keeps the changes when `answer` returns a value. If it returns an error, or the app no longer waits for this query because an argument changed or the window closed, nothing changes.
+
+- **Write the grants as one string,** quoted or raw, because the build reads them without running your code. A name outside them fails the query with `secret reader.token is not granted`.
+- **Exact reads the secrets before each query of the source.** While the device refuses them, every query of the source fails, also one that uses no secret.
+- **iOS and macOS** use the Keychain, under the `app.id` in `app.json`. For a Mac app, [sign it as for `exact:secrets`](platforms/macos.md#keep-a-secret-on-the-mac).
+- **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot keep a secret in Rust.
+- **`exact test`** starts each test with an empty store. Set a value with [`stored secret`](testing.md#steps), or make the next read fail with `fail secret`.
+- **`exact open`, Android and Apple Watch** refuse the grant or the query by name. On Android, keep the secret from [`app.ts`](typescript.md#keep-a-secret).
+
+A policy after the name, such as `user-presence`, works only in `app.ts`.
+
+### Read and write files
+
+A source can keep files in the folders of its app. Name the paths with `fs.read` and `fs.write` lines in `grants`. Then answer with a request, and finish in `parse`, which gets the result:
+
+```rust
+use exact_data_seam::{storage, Answer, DataError, DataSource, Outcome, Store, Value};
+
+pub struct Notes;
+
+impl DataSource for Notes {
+    fn grants(&self) -> &str {
+        "fs.read app:/data"
+    }
+
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+
+    fn answer(&mut self, _: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
+        match source {
+            "note" => Ok(Answer::Later(storage::request("fs.readFile", &[("path", "app:/data/note.txt")]))),
+            other => Err(DataError::UnknownSource(other.into())),
+        }
+    }
+
+    fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
+        // Nothing if there is no such file.
+        let note = storage::file(outcome)?.unwrap_or_default();
+        Ok(Value::str(&String::from_utf8_lossy(&note)).into())
+    }
+}
+```
+
+`parse` can return another `Answer::Later`, for example to write after it reads. `storage::file` gives the bytes of a file, and `storage::response` gives the result of any other operation as JSON.
+
+| Operation | Arguments beside `path` | Result |
+| --- | --- | --- |
+| `fs.readFile` | | The bytes |
+| `fs.writeFile`, `fs.atomicWriteFile`, `fs.appendFile` | `text`, or `base64` for bytes | `null` |
+| `fs.mkdir`, `fs.rm` | | `null` |
+| `fs.rename`, `fs.copyFile` | `destination` | `null` |
+| `fs.stat` | | `size`, `isFile`, `isDirectory`, `modifiedMs` |
+| `fs.readdir` | | The names |
+
+- **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. On iOS and macOS an `image` can show a picture that you save under `app:/data/`.
+- **A query that the app no longer waits for stops at its next operation,** and `parse` does not run. An operation that has started finishes, so replace an important file with `fs.atomicWriteFile`.
+- **A path outside the grants** reaches `parse` as an error, such as `fs.read app:/data/note.txt is not granted`. Write the grants as one string, as for a secret.
+- **iOS and macOS** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot use them there.
+- **`exact test`** gives each test empty folders.
+- **`exact open`, Android and Apple Watch** refuse the grant or the request by name.
+
 ## What a query can do
 
-- **Exact calls only `query`.** The `DataSource` trait has other methods, and an app's crate gets none of them: no requests, storage or secrets from Exact.
+- **Exact calls `answer`, which calls `query` unless you implement it,** `grants` for [secrets](#keep-a-secret), and `native` once for [wakes](#show-values-as-they-arrive). The `DataSource` trait has other methods, and Exact calls only `parse` among them, after a [storage request](#read-and-write-files). Any other request in `Answer::Later` fails the query. The web differs: a source beside `app.ts` [can make HTTP requests and send app files](../../@main/web/DATA.md#send-the-parts-from-rust), and has no wakes, secrets or storage requests.
 - **A query returns when it is done.** There is no `async` form. A slow one delays the queries after it, and the screen stays responsive.
 - **An error becomes the resource's `Failed` case.** Return `DataError::BadArguments` for a wrong argument. Avoid panics in a query.
 

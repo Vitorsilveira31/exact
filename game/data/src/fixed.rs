@@ -5,7 +5,7 @@
 use crate::{About, Cap, Data, DecodeError, Reader, SavedField, Shape, Writer};
 use std::fmt;
 use std::ops::Deref;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// UTF-8 text of at most `N` bytes, stored inline. `N` is at most 255.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -176,11 +176,11 @@ impl<T: SavedField + Copy + Default, const N: usize> SavedField for Seq<T, N> {
 /// An immutable value behind a counted reference: a table or a blob that many rows
 /// name. A copy takes a reference; nothing can write through it.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Shared<T>(Rc<T>);
+pub struct Shared<T>(Arc<T>);
 
 impl<T> Shared<T> {
     pub fn new(value: T) -> Self {
-        Self(Rc::new(value))
+        Self(Arc::new(value))
     }
 }
 

@@ -77,6 +77,21 @@ fn live_ios_open_times_scroll_reports_and_wakes_without_clock_input() {
     let edit = host.staged_style(Record::Url, "", Box::new(|| Ok(())));
     assert!(edit.err().unwrap().1.message.contains("live iOS host"));
     assert!(host.journal.is_empty());
+
+    // Fail installation after the live process has stopped. A retry needs a fresh held clock.
+    use exact_session::cli::IosTestHost;
+    let saved = scratch.0.join("unavailable.app");
+    fs::rename(&host.product.bundle, &saved).unwrap();
+    let reset = host.reset_case();
+    fs::rename(&saved, &host.product.bundle).unwrap();
+    assert!(reset.is_err() && host.stream.is_none());
+    host.reset_case().unwrap();
+    assert!(matches!(
+        host.send(Record::Open("/".into())).result,
+        Ok(Answered::Opened(Ok(_)))
+    ));
+    assert_eq!(read(&mut host, "fired"), 0.);
+    assert_eq!(read(&mut host, "took"), 0.);
 }
 
 #[test]

@@ -57,19 +57,20 @@ What to know:
   for a window with no name), is refused; a bound one that starts with `_`
   navigates in place.
 - **iPad.** The link above runs `follow` and opens New Message in the
-  current window. To request a second scene, replace the link with a button
-  whose action calls `openWindow("/compose")`. A standalone iOS app built
-  with `core` can open a second scene rooted at `/compose`. An app stamped
-  on a prebuilt host (`exact build ios --host-pack`) keeps one scene and
-  opens `/compose` in the current window.
+  current window. To open a second scene, replace `nav = go(nav, url)` in
+  `follow` with `openWindow(url)`. A standalone `core` build opens New Message
+  as the only page in that scene and shares the saved draft. In a stamped
+  app (`exact build ios --host-pack`), Back leads to Inbox in the new scene.
+  Typing a message leaves the original Inbox showing “No draft”.
 - **Which window.** On the Mac, `exactPage().name` is `main` in the first
   window, the `target` in a named window and empty in a `_blank` window.
   On iPad it is empty in every scene. Each window runs the root's tasks.
   If a saved value changes an enabled task's key, the task restarts in
   each window that takes the value. To limit a task to the Mac's first
   window, use `task sync when page.name == "main"`.
-- **One store.** Store writes reach readers in the other windows. In a native app,
-  saving a root `persist` state wakes the other windows. Each reads the latest
+- **One store.** On the Mac and in a standalone `core` build on iPad, store
+  writes reach readers in the other windows. Saving a root `persist` state
+  wakes the other windows. Each reads the latest
   saved value before its next action. If two windows append to the draft in
   turn, both edits survive. Concurrent replacements keep the last save.
   Web tabs share these settings too.

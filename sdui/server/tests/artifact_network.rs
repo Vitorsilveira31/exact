@@ -114,11 +114,11 @@ start="am instrument -w dev.exact.artifactsheet/dev.exact.sdui.SheetInstrumentat
 android_rust() { (cd "$root" && "$@" --target aarch64-linux-android); }
 [ -d "$(android_rust rustc --print target-libdir)" ] \
   || unavailable "it needs the Rust target aarch64-linux-android"
-target=$root/target/sdui-demo-android/rust-target
+rust=$root/target/sdui-demo-android/rust-target
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$clang
 android_rust cargo build --locked --release -p exact-sdui-host --example sdui_android \
-  --target-dir "$target"
-cp "$target/aarch64-linux-android/release/examples/libsdui_android.so" "$library"
+  --target-dir "$rust"
+cp "$rust/aarch64-linux-android/release/examples/libsdui_android.so" "$library"
 "#;
 
 /// The bridge of the demo app, which that app compiles with `javac` alone.

@@ -7,6 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 /// What follows a refusal of a line that is no route.
 const FORM: &str = "as in\n  routes nav:\n    list \"/\" List\n    item \"/items/:id\" Item";
 
+const PRESENTATIONS: [&str; 5] = [
+    "modal",
+    "fullscreen",
+    "modal-on-compact",
+    "modalOnCompact",
+    "inspector",
+];
+
 enum Line {
     Fragment(String, Span, Vec<Line>),
     Call(String, Span),
@@ -484,14 +492,7 @@ impl Parser<'_> {
                     self.next();
                 }
                 (TokenKind::Ident(w), k2)
-                    if matches!(
-                        w.as_str(),
-                        "modal"
-                            | "fullscreen"
-                            | "modal-on-compact"
-                            | "modalOnCompact"
-                            | "inspector"
-                    ) && k2 != &TokenKind::Punct("=") =>
+                    if PRESENTATIONS.contains(&w.as_str()) && k2 != &TokenKind::Punct("=") =>
                 {
                     let word = if w == "modalOnCompact" {
                         "modal-on-compact".to_owned()
@@ -545,6 +546,15 @@ impl Parser<'_> {
                         component = Some(name.clone());
                         continue;
                     }
+                }
+            }
+            // `split` and the presentations stand before the screen.
+            if let (Some(screen), Expr::Ident(word, _)) = (&component, &pos) {
+                if word == "split" || PRESENTATIONS.contains(&word.as_str()) {
+                    let message = format!(
+                        "put `{word}` before the screen name on a route line, as in `{word} {screen}`"
+                    );
+                    return Err(syntax_err("syntax-expected", message, pos.span()));
                 }
             }
             return Err(syntax_err(
@@ -630,6 +640,15 @@ impl Parser<'_> {
             self.item_end()?;
             if matches!(self.peek_kind(), TokenKind::Indent) {
                 self.block(parse_child)?;
+            }
+        }
+        for field in row.fields.iter().filter(|a| a.name == "handoff") {
+            if !matches!(field.value, Expr::Bool(_, _)) {
+                return Err(syntax_err(
+                    "syntax-expected",
+                    "write `handoff=true` or `handoff=false` on the route",
+                    field.span,
+                ));
             }
         }
         Ok(Line::Route(row, children))

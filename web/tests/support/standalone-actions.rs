@@ -1078,7 +1078,7 @@ fn standalone_actions_match_recorded_turns() {
             json!(["false"]),
             json!(["false"]),
             "var p0=e.target.value;var c6=$concat(p0,p0,67108864);var v0=true;s0=v0;",
-            "var c6=$concat(p0,p0,67108864);write(0,true);",
+            "var l0=$concat(p0,p0,67108864);write(0,true);",
         ),
         (
             refused_edit,
@@ -1102,7 +1102,7 @@ fn standalone_actions_match_recorded_turns() {
             json!(["0"]),
             json!(["1"]),
             "finite((v0*s1.length),",
-            "derived(0,k,[s0,s1],",
+            "derived(0,k,[s0,s1?.length],",
         ),
         (
             hidden_handler,

@@ -129,8 +129,7 @@ pub(super) struct Shader {
     pub artifact: BakedVulkanShader,
     /// The module of each reflected entry, in the reflection's order.
     pub modules: Vec<ffi::Owned<vk::ShaderModule>>,
-    /// `OpExecutionMode LocalSize` for each `Stages::Compute` entry, `None` for other stages.
-    pub local_sizes: Vec<Option<[u32; 3]>>,
+    pub compute_checks: Vec<Option<Rc<crate::preflight::ComputeChecks>>>,
 }
 
 pub(super) enum TextureImage {
@@ -691,7 +690,7 @@ impl Pipeline {
 pub(super) struct ComputeState {
     pub raw: ffi::Owned<vk::Pipeline>,
     pub layout: Rc<PipelineLayout>,
-    pub minimums: BTreeMap<(u32, u32), u64>,
+    pub checks: Rc<crate::preflight::ComputeChecks>,
 }
 
 impl ComputeState {
@@ -1250,11 +1249,14 @@ impl<M: Mode> GraphicsQueue<M> {
                         .layout(layout.raw.raw);
                     let raw = cx.compute_pipeline(&info).map_err(|e| fail(e.into()))?;
                     self.counters.pipelines(1);
-                    let minimums = crate::preflight::minimums(&[&reflected[idx]]);
+                    let checks = shader.compute_checks[idx]
+                        .as_ref()
+                        .expect("validated compute entry")
+                        .clone();
                     Object::ComputePipeline(Rc::new(ComputeState {
                         raw,
                         layout,
-                        minimums,
+                        checks,
                     }))
                 }
                 _ => unreachable!("only creation commands have a key"),

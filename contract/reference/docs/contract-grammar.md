@@ -161,6 +161,12 @@ columns, only the first can hide. The commands `showPane("split")` and
 names and places are those of `splitCollapsed`. The other targets refuse all
 three.
 
+In the `when` of a `task` or a `resource`, `visitVisible()` returns whether the
+page of its component is on screen. It is false while another page covers it, its
+split pane is hidden or another tab is selected. A sheet does not cover the page.
+The component must be one that an `outlet` shows, or one used on such a page. The
+web and tvOS refuse it, and Android refuses it in an app with a `split` route.
+
 For a 500-scalar limit, write `Array.from(text).length <= 500`. It counts
 Unicode scalars without normalizing the string or building a list. `𠮷` counts
 as one, `か` followed by U+3099 as two and `が` as one. Both `text.length` and
@@ -443,9 +449,11 @@ A child that also owns a data resource or a task has fewer places:
 - With a data resource, do not use a component `key=` or a `some` or `none`
   arm. In a row, use one `for` that is not virtualized, and put no `if`,
   `match` or second `for` around the loop or around the child in its row.
-- With a task, keep the child outside route screens. Use it only at a fixed
-  place, under an `if`, in a `match` arm other than `some` and `none`, or in a
-  tab panel as described below.
+- With a task, use the child only at a fixed place, under an `if`, in a
+  `match` arm other than `some` and `none`, or in a tab panel as described
+  below. On a page that an `outlet` shows, the route's own component cannot own
+  a task. A component that it uses can, if it declares a `state`. The web
+  refuses that task.
 - A tab panel can hold a child with a data resource or a task when the panel is
   outside every other tab panel, no `for`, `if` or `match` surrounds the panel
   or the child, and neither the child nor a component around it has a `key=`.
@@ -654,7 +662,8 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `prefer pointer`, `prefer permission.notifications`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the pointer, key and drag steps that only a browser runs](#steps-that-need-a-host), `answer events` for a stream in `event_streams`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test ios`](recipes/ios-driving.md) | On a Mac with Xcode, each test without `on` or with `ios` in its list opens a fresh simulator app. Use a leading `at`, plain `tap`, replacement `type`, `back` and `expect text` by test ID. A straight drag along a scroll view’s main axis, such as `tap "list" drag 0 -80 over 300`, runs the case on live time without a replay checkpoint. Other steps make the case `unknown` before launch. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `prefer pointer`, `prefer permission.notifications`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the browser’s pointer, key and drag steps](#steps-that-need-a-host), `answer events` for a stream in `event_streams`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -683,6 +692,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `locale "<tag>"` | A BCP 47 language tag. The app chooses among the languages it ships as it does on a device. | `locale "fr-FR"` |
 | `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `pointer` (`coarse`, `fine`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
 | `answer events "<resource>" with [at MS JSON, …] [close at MS or error at MS]` | Supply an ordered list, optionally empty, for each subscription to a declared HTTP, local module or standard package stream. Resources that share a call share its list. Times are whole milliseconds since subscription. Omit the end to keep the stream open. | `answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101` |
+| `answer socket "<prefix>" with [at MS MESSAGE, …] [close [CODE] at MS or error at MS]` | Accepts each `WebSocket` that a [session actor](../../../docs/site/pages/testing.md#answer-a-websocket-from-typescript) opens at an address with this prefix, and sends the messages. The longest matching prefix wins. A message is quoted text or JSON, up to 64 KiB. Times are whole milliseconds since opening. The code is from 1000 through 4999, or 1000 when omitted. | `answer socket "wss://feed.example.com/" with [at 0 "Hi"] close 4000 at 50` |
 | `answer fetch "<prefix>" [method METHOD] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. At the same prefix, a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. The body is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
 | `answer call "<name>" with JSON`, `answer source "<name>" with JSON` | Supplies up to 64 KiB of JSON matching the return type of the named source or module operation. In a hostless test, `answer source "exactActivities"` gives [what the host knows of the app's Live Activities](../../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). | `answer call "loadMeals" with "Soup"` |
 | `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
@@ -758,6 +768,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect state PATH == state PATH` | Two such values are equal. Each is a number, a string, `true`, `false` or `none`. | `expect state rows.0.id == state selected` |
 | `expect sent SOURCE times == N` | How often the app has sent a mutation to this source since launch or the last `reload`, including sends still in the queue. For a local module or standard package stream, counts subscriptions, as in `expect sent samples times == 2`. A refused action sends nothing. | `expect sent save times == 2` |
 | `expect sent SOURCE.INDEX == VALUE` | An argument of the latest send, counted from 0. For a local module or standard package stream, `SOURCE.0.FIELD` reads a field of the latest subscription’s options. Follow the same path segments as in `expect state`. A stream mismatch omits both values. | `expect sent save.0 == "Tea"` |
+| `expect sent "<prefix>" times == N`, `expect sent "<prefix>" == MESSAGE` | How many messages the app has sent since the test began to a `WebSocket` with this address prefix, or the last one, as quoted text or JSON. | `expect sent "wss://feed.example.com/" == {"watch":"EUR"}` |
 | `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. The step is `unknown` when the test ignores a style that can move the box. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
 | `remember layout "<id>" as NAME` | Keeps the node’s box under a name for the rest of the test. In `expect layout`, `layout NAME` without quotes [reads that box](#compare-with-an-earlier-box). | `remember layout "guide" as safe` |
 | `expect drag "<id>" has "<type>" [== "<value>"]`, `expect drag "<id>" has "<type>" [name "<file>"]`, `expect drag "<id>" missing "<type>"`, `expect drag "<id>" none` | What a drag source offers. | `expect drag "card" has "text/plain" == "Soup"` |
@@ -875,10 +886,10 @@ In a browser the times in a drag or in `for` pass both for the person and on the
 clock, up to 20,000 milliseconds each. A finger's drag scrolls the page unless the node sets
 `touch-action`.
 
-The remaining forms parse, but none of the three commands runs them. `exact test` reports a
+The remaining forms parse, but no command runs them. `exact test` reports a
 test as `unknown` before launch if it has an `on` list, a gesture listed below or a
 held key or key phase. The other forms below fail when the test reaches
-them. Both `exact verify` and `exact test web` report unsupported steps as `unknown`.
+them. `exact verify`, `exact test ios` and `exact test web` report unsupported steps as `unknown`.
 
 `mediasession` can end with `expect refusal`.
 
@@ -967,8 +978,8 @@ or move the state, actions and property to a component that is used once.
 them inside another component. Write these properties in the root component or in
 `app.test.contract`.
 
-Only `exact verify` considers properties inside a component. Neither `exact test` nor
-`exact test web` checks properties.
+Only `exact verify` considers properties inside a component. All forms of
+`exact test` skip properties.
 
 `exact verify` reports `unknown` when it cannot establish a claim. In either place, a
 comparison with a written enum case, such as `expect mode != Mode.Dark`, can be

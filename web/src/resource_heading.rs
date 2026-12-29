@@ -10,6 +10,18 @@ use crate::routes::split::is_placeholder;
 
 type Checked<T> = Result<T, String>;
 
+pub(crate) fn possible(plan: &Plan) -> bool {
+    use exact_kernel_style::{NodeType, PropId::*};
+    plan.nodes.iter().any(|n| {
+        n.node_type == NodeType::NativeView as u8
+            || crate::plan::first_prop(plan, &n, Markup).is_some()
+            || crate::plan::first_prop(plan, &n, AccessibilityHeadingLevel).is_some()
+            || crate::plan::first_prop(plan, &n, AccessibilityRole).is_some_and(|b| {
+                crate::plan::literal_string(plan, b.expr).is_none_or(|role| role == "heading")
+            })
+    })
+}
+
 pub(crate) fn heading_tag(
     plan: &Plan,
     node: &exact_plan::NodesRow,

@@ -9,7 +9,7 @@ use alloc::string::String;
 use crate::bytes::{Reader, SmallSet, SmallStack};
 pub use crate::is_literal;
 pub use crate::strings::MAX_STRING;
-use crate::{Opcode, Operand, Plan, ResourcesId, Stdlib, TypeKind, TypesId};
+use crate::{Opcode, Plan, ResourcesId, Stdlib, TypeKind, TypesId};
 
 /// The most values a list, record or option the VM builds may hold, a shared
 /// one counted once per place it appears: that expanded tree is what
@@ -63,31 +63,12 @@ pub struct DecodeError {
 #[inline]
 pub fn decode(r: &mut Reader<'_>) -> Result<Instruction, DecodeError> {
     let pc = r.position();
-    let malformed = |_| DecodeError { pc };
-    let op = Opcode::from_wire(r.u8().map_err(malformed)?).ok_or(DecodeError { pc })?;
-    let mut args = [0; 3];
-    let mut number = 0.0;
-    match op.operands() {
-        &[] => {}
-        &[Operand::U8 | Operand::Enum(_)] => args[0] = r.u8().map_err(malformed)? as u64,
-        &[Operand::U16] => args[0] = r.u16().map_err(malformed)? as u64,
-        &[Operand::U32 | Operand::Str | Operand::Idx(_)] => {
-            args[0] = r.u32().map_err(malformed)? as u64;
-        }
-        &[Operand::F64] => number = r.f64().map_err(malformed)?,
-        operands => {
-            for (i, operand) in operands.iter().enumerate() {
-                match operand {
-                    Operand::U8 | Operand::Enum(_) => args[i] = r.u8().map_err(malformed)? as u64,
-                    Operand::U16 => args[i] = r.u16().map_err(malformed)? as u64,
-                    Operand::U32 | Operand::Str | Operand::Idx(_) => {
-                        args[i] = r.u32().map_err(malformed)? as u64
-                    }
-                    Operand::F64 => number = r.f64().map_err(malformed)?,
-                }
-            }
-        }
-    }
+    let (op, mut args) = Opcode::read_raw(r).ok_or(DecodeError { pc })?;
+    let number = if op == Opcode::Number {
+        f64::from_bits(core::mem::take(&mut args[0]))
+    } else {
+        0.0
+    };
     Ok(Instruction {
         pc,
         op,
@@ -1055,6 +1036,8 @@ mod tests {
             .collect();
         assert_eq!(ops.len(), 2);
         assert_eq!(ops[0].op, Opcode::Number);
+        assert_eq!(ops[0].number, 1.0);
+        assert_eq!(ops[0].args, [0; 3]);
         assert_eq!(ops[1].op, Opcode::Return);
     }
 }

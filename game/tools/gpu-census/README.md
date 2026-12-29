@@ -180,6 +180,8 @@ development files:
   `reading.tsv` and writes its fixture, which the Vulkan executor's probe replays on a
   phone: the module's bundle, its text, and a frame for each recorded pipeline, in the
   census's order, then for one draw of the entry pair parity's priority ranks first.
+  Where the line names a game, its fixture holds only the pipelines that game's launch
+  asks for, since games that share a module may ask it for different ones.
   It checks the recorded membership on every run, including the complete Plant Life
   launch in `shaders.tsv`. It bakes only an admitted record and only when an output
   directory is set.
@@ -188,8 +190,8 @@ development files:
   `preflight.tsv`: each process created the census's pipelines for its module by count and
   place, every create was accepted, each row parses, and each module of the set was read
   on both executors. A game's lines are held to be every module `shaders.tsv` names the
-  game for, each recorded pipeline of them one the game's launch asks for, and their rows
-  to end with the game's name, so that a game's `sum` rows add up to its launch. Its seeds
+  game for, their pipelines those the game's launch asks for, and their rows to
+  end with the game's name, so that a game's `sum` rows add up to its launch. Its seeds
   are each refused, with or without a file.
 - `game_shader_metal`, on a Mac with Xcode: compiles every repository game's Metal
   libraries through `bake_game`, decodes each manifest, holds its entries to the game's

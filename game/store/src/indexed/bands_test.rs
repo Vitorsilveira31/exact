@@ -31,7 +31,8 @@ fn arriving(n: u32, partition: fn(&u32) -> u64) -> u64 {
 
 #[test]
 fn dense_arrivals_leave_other_bands_in_place() {
-    for n in [128, 1024] {
+    let sizes: &[u32] = if cfg!(miri) { &[64] } else { &[128, 1024] };
+    for &n in sizes {
         let bound = 32;
         assert!(arriving(n, |_| 0) > bound, "one band passed the copy bound");
         assert!(

@@ -16,7 +16,7 @@ use crate::test_driver::{
 use crate::test_faults::{
     browser_calls, renamed, sends, DeferredReplies, DeferredSends, Faults, Hit, Release,
 };
-use contract_syntax::{Span, Step, StreamEvent, TapForm, TestDecl};
+use contract_syntax::{Span, Step, StreamEvent, TestDecl};
 use exact_diag::Severity;
 use exact_engine_api::{CallFailure, CapabilityInfo, FailureKind, Reply, Ticket, Work};
 use exact_js_value::Shape;
@@ -24,6 +24,7 @@ pub use exact_plan::Plan;
 use exact_session_host::Host;
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
+use test_files::Case;
 
 mod checks;
 mod gestures;
@@ -107,10 +108,10 @@ impl From<String> for Unset {
     }
 }
 
-/// Why an app has no published page.
+/// Why a host could not publish an app.
 #[derive(Debug)]
 pub enum Unpublished {
-    /// The web build refuses the app.
+    /// The build refuses the app.
     Refused(Vec<Diagnostic>),
     Failed(String),
 }
@@ -151,26 +152,6 @@ type Error = (Span, String);
 /// The action of a step that sends input. `None` for any other step.
 fn input<'a>(step: &'a Step, root: &Path) -> Option<Result<Action<'a>, String>> {
     let (record, name) = match step {
-        Step::Tap {
-            target,
-            form: TapForm::Press,
-            modifiers,
-            ..
-        } if modifiers.is_empty() => (Record::Press(target.clone()), format!("press {target}")),
-        Step::Type {
-            target,
-            text,
-            append: false,
-            ..
-        } => {
-            let edit = Record::Type {
-                test_id: target.clone(),
-                text: text.clone(),
-            };
-            // The browser may have selected a secure field.
-            (edit, format!("type {target}"))
-        }
-        Step::Back { .. } => (Record::Back, "back".into()),
         Step::Key {
             target,
             key,
@@ -178,7 +159,10 @@ fn input<'a>(step: &'a Step, root: &Path) -> Option<Result<Action<'a>, String>> 
             duration: None,
             ..
         } if key == "Enter" => (Record::Enter(target.clone()), format!("enter {target}")),
-        _ => return Some(gestures::read(step, root)?.map(Action::Gesture)),
+        _ => match super::platform_input(step) {
+            Some(input) => input,
+            None => return Some(gestures::read(step, root)?.map(Action::Gesture)),
+        },
     };
     Some(Ok(Action::Input(record, name)))
 }
@@ -191,7 +175,11 @@ fn unsupported(source: &str, step: &Step) -> Error {
     let mut why = format!("web tests do not support `{line}`");
     if matches!(
         step,
-        Step::Emit { .. } | Step::ReleaseEmit { .. } | Step::Prefer { .. }
+        Step::Emit { .. }
+            | Step::ReleaseEmit { .. }
+            | Step::Prefer { .. }
+            | Step::AnswerSocket { .. }
+            | Step::ExpectSocket { .. }
     ) {
         why.push_str(". Run this test with `exact test` without a host, from a file of its own that `exact test web` does not name.");
     }
@@ -870,14 +858,6 @@ fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Prob
     Ok(config)
 }
 
-/// A test beside the text and the folder of the file that declares it.
-#[derive(Clone, Copy)]
-pub(super) struct Case<'a> {
-    pub root: &'a Path,
-    pub source: &'a str,
-    pub test: &'a TestDecl,
-}
-
 /// The errors of a refused web build go to `findings`, once for all tests.
 pub(super) fn run(
     publish: &Publish,
@@ -901,25 +881,9 @@ pub(super) fn run(
             }
         };
         let session = published.get_or_insert_with(|| {
-            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-            let component = dir.path().join("component");
-            let root = if app.is_file() {
-                standalone(app, source, &component)?;
-                &component
-            } else {
-                app
-            };
-            match publish(root, &dir.path().join("web")) {
-                Ok(browser) => Ok((browser, dir)),
-                Err(Unpublished::Failed(why)) => Err(why),
-                Err(Unpublished::Refused(mut found)) => {
-                    for range in found.iter_mut().filter_map(|f| f.range.as_mut()) {
-                        name_source(range, root, app, source);
-                    }
-                    findings.append(&mut found);
-                    Err("the web build refused the app, so no page opened".to_owned())
-                }
-            }
+            case.publish(app, "web", findings, |root, out| {
+                publish(root, &out.join("web"))
+            })
         });
         let (browser, _) = match session {
             Ok(session) => session,
@@ -964,7 +928,7 @@ pub(super) fn run(
             layouts: Layouts::default(),
             hint: &hint,
         };
-        let mut journal = TestJournal::new(&config);
+        let mut journal = TestJournal::new("web", &config);
         let mut requests = Requests::new(test, root);
         let mut finished = true;
         let failed = |(span, why)| (span, Problem::Failed(why));
@@ -1087,7 +1051,7 @@ impl Problem {
         Self::Incomplete(format!("Browser {stage}: {why}"))
     }
 
-    fn record(self, span: Span, result: &mut TestResult) {
+    pub(super) fn record(self, span: Span, result: &mut TestResult) {
         match self {
             Self::Failed(why) => result.failures.push((span, why)),
             Self::Incomplete(why) => result.unknown = Some((span, why)),
@@ -1265,6 +1229,42 @@ fn rgba(encoded: &str, width: u32, height: u32) -> Result<Vec<u8>, Box<dyn std::
     Ok(pixels)
 }
 
+impl Case<'_> {
+    /// The first admitted case publishes the app for every file that tests it.
+    pub(super) fn publish<T>(
+        &self,
+        app: &Path,
+        platform: &str,
+        findings: &mut Vec<Diagnostic>,
+        launch: impl FnOnce(&Path, &Path) -> Result<T, Unpublished>,
+    ) -> Result<(T, tempfile::TempDir), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let component = dir.path().join("component");
+        let root = if app.is_file() {
+            standalone(app, self.source, &component, platform)?;
+            &component
+        } else {
+            app
+        };
+        match launch(root, dir.path()) {
+            Ok(host) => Ok((host, dir)),
+            Err(Unpublished::Failed(why)) => Err(why),
+            Err(Unpublished::Refused(mut found)) => {
+                for range in found.iter_mut().filter_map(|f| f.range.as_mut()) {
+                    name_source(range, root, app, self.source);
+                }
+                findings.append(&mut found);
+                Err(if platform == "web" {
+                    "the web build refused the app, so no page opened"
+                } else {
+                    "the iOS build refused the app"
+                }
+                .into())
+            }
+        }
+    }
+}
+
 /// The folder that holds what a component file may import.
 fn component_root(parent: &Path) -> &Path {
     let mut folders = parent.ancestors();
@@ -1274,6 +1274,7 @@ fn component_root(parent: &Path) -> &Path {
 /// Turn a place in the published copy `root` into one in the files of the app or component `app`.
 fn name_source(range: &mut exact_diag::Range, root: &Path, app: &Path, source: &str) {
     let copied = Path::new(&range.file);
+    let copied = copied.strip_prefix(root).unwrap_or(copied);
     // The build names some files from the parent of the app's folder.
     let own = root
         .file_name()
@@ -1296,7 +1297,7 @@ fn name_source(range: &mut exact_diag::Range, root: &Path, app: &Path, source: &
 
 // A development publication reads app.contract. Keep the selected component
 // first and resolve its relative imports from the original directory.
-fn standalone(entry: &Path, source: &str, dir: &Path) -> Result<(), String> {
+fn standalone(entry: &Path, source: &str, dir: &Path, platform: &str) -> Result<(), String> {
     use contract_syntax::{Lexer, TokenKind};
     use std::fs;
     let io = |e: std::io::Error| e.to_string();
@@ -1327,10 +1328,10 @@ fn standalone(entry: &Path, source: &str, dir: &Path) -> Result<(), String> {
             );
         }
     }
-    // A build checks each web file against the file it replaces, which the graph names as
+    // A build checks each platform file against the file it replaces, which the graph names as
     // consulted, beside every file it looked for and did not find.
     let entry = root.join("app.contract");
-    let mut session = contract::CompileSession::for_target(Some("web"));
+    let mut session = contract::CompileSession::for_target(Some(platform));
     session.set_contract_overlay(&entry, text.as_str());
     let graph = session.source_graph(&entry);
     if let Some(error) = graph.errors.first() {

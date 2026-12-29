@@ -35,7 +35,7 @@ beforeAll(async () => {
     response.writeHead(200, {'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-expose-headers': '*', etag: `"${left}"`}).end(JSON.stringify(value));
   });
   const env = {...process.env, EXACT_REQUEST_ADOPTION_OUT: work, EXACT_REQUEST_ADOPTION_ORIGIN: api.origin};
-  const build = Bun.spawnSync(['cargo', 'test', '--locked', '-q', '-p', 'exact-static-web', '--test', 'request_adoption'], {cwd: root, env, stdout: 'pipe', stderr: 'pipe'});
+  const build = Bun.spawnSync(['cargo', 'test', '--locked', '-q', '-p', 'exact-static-web', '--test', 'all', 'request_adoption::'], {cwd: root, env, stdout: 'pipe', stderr: 'pipe'});
   assert.equal(build.exitCode, 0, build.stdout.toString() + build.stderr.toString());
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');

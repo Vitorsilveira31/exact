@@ -126,12 +126,10 @@ fn middle_ellipsis_refusals(
 
 /// The values that a target has no way to draw. The engine gives a corner that follows the box
 /// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
-/// the lines of a font is the paragraph's own setting on Apple's platforms and Android. A host that
-/// has not learned to report the display's corners is refused instead of showing a fallback for a
-/// value that its platform has.
+/// the lines of a font is the paragraph's own setting on Apple's platforms and Android.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    use exact_core_plan::BindingKey;
-    use exact_core_plan::{follows_box_around, gaps_lines, node_bindings, reads_display_corner};
+    use exact_core_plan::{gaps_lines, node_bindings, BindingKey};
+    let follows_box = exact_core_plan::follows_box_test(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
@@ -140,11 +138,8 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
             }
-            if corners && follows_box_around(plan, &b) {
+            if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
-            }
-            if target == "ios" && reads_display_corner(plan, &b) {
-                return Some((b, crate::terminal::no_display_corner(target)));
             }
             (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
         })?;
@@ -520,6 +515,25 @@ fn check_node_features(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
+    if !matches!(target, "ios" | "macos") && exact_core_plan::native_tables::popover_range(plan) {
+        let site = map.and_then(|map| {
+            let actions = (0..plan.actions.len() as u32).map(ActionsId);
+            map.call_sites(plan, actions, |op, id| {
+                op.op == Opcode::Command && op.args[1] == 4 && plan.str(id) == "showPopover"
+            })
+            .into_iter()
+            .next()
+        });
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "type-popover-command",
+            span: site.map_or(Span::default(), |(_, span)| span),
+            message: format!(
+                r#"`showPopover` cannot use selectionStart and selectionEnd on {target}. Use `popovertarget="reading"` on a button or, on the web, `showPopover("reading", source="sentence")`."#
+            ),
+        });
+        error.file = site.map(|(file, _)| file.into());
+        errors.push(error);
+    }
     errors.extend(value_refusals(plan, target, map));
     errors.extend(group_drop_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
@@ -832,6 +846,14 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        let visit = sites.visit_visible.filter(|_| plan.visits_follow_split());
+        if let Some(span) = visit.filter(|_| !crate::module_targets::can_read_split(target)) {
+            errors.push(refusal(
+                "route-split-target",
+                span,
+                Plan::VISIT_SPLIT_REMEDY.into(),
+            ));
+        }
         if let Some((name, span)) = &sites.pane_choice {
             let name = format!("`{name}`");
             errors.extend(crate::module_targets::pane_choice_refusal(
@@ -880,6 +902,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(
+            sites
+                .scroller_style
+                .and_then(|span| crate::module_targets::scroller_style_refusal(target, span)),
+        );
         if let Some(error) = sites
             .scroll_clip_margin
             .and_then(|span| crate::module_targets::scroll_clip_margin_refusal(target, span))
@@ -1155,10 +1182,12 @@ impl SourceMap {
             }
         }
         let within = sites.event_fields.get("FocusEvent.within");
-        if let Some(read) = within.filter(|_| !matches!(target, "android" | "linux")) {
+        if let Some(read) =
+            within.filter(|_| !matches!(target, "ios" | "macos" | "android" | "linux"))
+        {
             errors.push(refusal(
                 "focus-within-target", read.first,
-                format!("`{target}` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`."),
+                format!("`{target}` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Omit `within` or target web, iOS, macOS, Android or Linux."),
             ));
         }
         if let Some(span) = sites.section_reorder {
@@ -1384,8 +1413,12 @@ impl SourceMap {
         ids: &BTreeSet<AdmissionSite>,
     ) -> Vec<exact_diag::Range> {
         use AdmissionSite::{Binding, ModuleSource, NodeBinding, Send};
-        let locate = |site| self.admission_source(plan, site);
-        let mut sites: BTreeSet<_> = ids.iter().copied().filter_map(locate).collect();
+        let locate = |site| {
+            let chosen = self.chosen_sources(plan, site);
+            let source = chosen.is_empty().then(|| self.admission_source(plan, site));
+            chosen.into_iter().chain(source.flatten())
+        };
+        let mut sites: BTreeSet<_> = ids.iter().copied().flat_map(locate).collect();
         if ids.iter().any(|s| matches!(s, ModuleSource(_) | Send(_))) {
             let actions = (0..plan.actions.len() as u32).map(ActionsId);
             sites.extend(self.call_sites(plan, actions, |op, name| {
@@ -1400,9 +1433,27 @@ impl SourceMap {
         }
         let shared = ids.iter().copied().filter(|s| matches!(s, Binding(_)));
         for (node, id) in binding_declarations(plan, shared.collect()) {
-            sites.extend(node.and_then(|n| locate(NodeBinding(n, id))));
+            sites.extend(node.into_iter().flat_map(|n| locate(NodeBinding(n, id))));
         }
         self.site_ranges(sites)
+    }
+
+    /// The declarations between which a conditional class chooses this style. A binding with one
+    /// authored attribute has none.
+    fn chosen_sources(&self, plan: &Plan, site: AdmissionSite) -> Vec<(&Path, Span)> {
+        let AdmissionSite::NodeBinding(node, id) = site else {
+            return Vec::new();
+        };
+        let b = plan.binding(id);
+        if b.kind != BindingKind::Style
+            || self.binding_source(node.0 as usize, b.kind, b.id).is_some()
+        {
+            return Vec::new();
+        }
+        let key = (u64::from(node.0) << 32) | u64::from(b.id);
+        let chosen = self.sites.selections.iter().filter(|s| s.key == key);
+        let spans = chosen.flat_map(|s| s.candidates.iter().copied());
+        spans.map(|span| (self.sources.path(span), span)).collect()
     }
 
     fn site_ranges(&self, sites: BTreeSet<(&Path, Span)>) -> Vec<exact_diag::Range> {

@@ -7,6 +7,7 @@ use exact_core_plan::clipboard_identity;
 use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
 };
+use exact_engine_carrier::{Files, Folders, Given, Need, Nothing};
 use exact_js_value::Shape;
 use exact_session_api::ReplySelector;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -286,6 +287,26 @@ pub(super) fn local_stream<'a>(
 pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
     let answers = |m: &&exact_plan::ModulesRow| local(plan, m) || imported(plan, m);
     calls(plan, plan.modules.iter().filter(answers))
+}
+
+/// The platforms on which the app has the call of `step`, as the remedy for a run without it.
+pub(super) fn platforms_with_call(step: &Step, app: &Path) -> String {
+    let has = |target: &&'static str| {
+        let mode = crate::test_driver::CompileMode::AuthoredFor(target);
+        let compiled = mode.compile_ported(&crate::test_driver::entry(app));
+        compiled.is_ok_and(|compiled| {
+            let plan = crate::test_driver::test_plan(&compiled);
+            let step = std::slice::from_ref(step);
+            crate::test_driver::undeclared_call(step, plan, module_calls(plan)).is_none()
+        })
+    };
+    let on: Vec<_> = (contract::MODULE_TARGETS.iter().copied())
+        .filter(has)
+        .collect();
+    on.first().map_or_else(String::new, |first| {
+        let all = on.join(", ");
+        format!(". The app has this call on {all}: add `--target {first}`")
+    })
 }
 
 /// The same calls in a page's plan, which has the package names without `local/`.
@@ -574,6 +595,8 @@ pub(crate) struct Table {
     /// keeps this.
     idle_defers: Vec<(ReplySelector, Span)>,
     pub streams: HashMap<String, crate::state::streams::Fixture>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub servers: crate::scripts::sockets::Servers,
     /// While any response is armed, every live request needs a local reply.
     active_answers: usize,
     permission: Option<contract::test_permission::Permission>,
@@ -582,6 +605,8 @@ pub(crate) struct Table {
     accounts: HashMap<String, Reply>,
     signed_in: Option<Reply>,
     pub secrets: crate::test_driver::secrets::Secrets,
+    /// The folder for the files of a Rust data source, once it asks.
+    files: Option<tempfile::TempDir>,
     /// Each armed `fail secret` by name, and its line.
     secret_faults: BTreeMap<String, Span>,
     pub secret_headers: BTreeMap<Ticket, String>,
@@ -876,6 +901,16 @@ impl Table {
                 self.arm_stream(resource, events);
                 return true;
             }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Step::AnswerSocket {
+                prefix,
+                events,
+                code,
+                ..
+            } => {
+                self.servers.arm(prefix, events, *code);
+                return true;
+            }
             Step::AnswerCall { source, body, span } => {
                 let Some(Some(shape)) = self.call_shapes.get(source) else {
                     self.error(format!("{span}: no ordinary source for {source}"));
@@ -1168,7 +1203,8 @@ fn secret_unmet(name: &str, span: Span) -> (Span, String) {
     (span, why)
 }
 
-/// The store the app's `exact:secrets` import reaches in a hostless test. A `fail secret`
+/// The store that the app's `exact:secrets` import or its Rust data source reaches in a
+/// hostless test. A `fail secret`
 /// fails the next operation on its name and leaves the value as it is. The verifier's walk
 /// has no table: it asks for each call once, so its store is always empty and keeps no write.
 pub(crate) struct KeptSecrets(pub(crate) Option<Faults>);
@@ -1199,6 +1235,47 @@ impl exact_js_ibex::capsec_secrets::SecretStore for KeptSecrets {
     ) -> Result<bool, String> {
         let table = self.table(name)?;
         Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
+    }
+}
+
+/// What the Rust data source of `app` may ask for in a hostless test: its secrets, and files in a
+/// folder that ends with the test. The verifier's walk has a folder of its own.
+pub(crate) fn served(app: &Path, faults: Option<&Faults>) -> Files {
+    let secrets = KeptSecrets(faults.cloned());
+    let (app, faults, mut own) = (app.to_owned(), faults.cloned(), None);
+    Files::new(Box::new(secrets), move || {
+        let mut table = faults.as_ref().map(Faults::lock);
+        let kept = table.as_mut().map_or(&mut own, |table| &mut table.files);
+        let folder = match kept {
+            Some(folder) => folder,
+            none => none.insert(tempfile::tempdir().map_err(|e| e.to_string())?),
+        };
+        let below = |name| folder.path().join(name);
+        Ok(Folders {
+            grants: contract::data_grants(&app)?,
+            data: below("data"),
+            cache: below("cache"),
+            tmp: below("tmp"),
+        })
+    })
+}
+
+impl exact_engine_carrier::SourceHost for KeptSecrets {
+    fn give(&mut self, need: Need) -> Given {
+        use exact_js_ibex::capsec_secrets::SecretStore;
+        let given = match need {
+            Need::Read(names) => names
+                .into_iter()
+                .filter_map(|name| Some(self.read(&name).transpose()?.map(|value| (name, value))))
+                .collect::<Result<_, _>>()
+                .map(Given::Secrets),
+            Need::Keep(writes) => writes
+                .iter()
+                .try_for_each(|(name, value)| self.write(name, None, value.as_deref()).map(drop))
+                .map(|()| Given::Kept),
+            Need::Storage(_) => return Nothing.give(need),
+        };
+        given.unwrap_or_else(Given::Refused)
     }
 }
 

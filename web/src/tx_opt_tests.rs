@@ -1305,3 +1305,26 @@ if(!scripts)throw Error('no inline script');"#,
         crate::resource::quote(&page)
     ));
 }
+
+#[test]
+fn routed_key_uses_the_current_row_and_the_parent_frame() {
+    let source = include_str!("../tests/workloads/routes.contract")
+        .replace(
+            "for i in range(32) key=i",
+            r#"for group, g in ["a", "b"] key=group
+            if count < 9
+              for i, n in range(2) key=`${group}/${g}/${i}/${n}`"#,
+        )
+        .replace("\n            text `Item", "\n                text `Item");
+    let page = crate::expr_tests::build(&source).unwrap();
+    let body = page
+        .split("([v,x],[k,a]){return ")
+        .skip(1)
+        .filter_map(|s| s.split_once('}').map(|(body, _)| body))
+        .find(|s| s.contains("a[0]"))
+        .expect("nested key reads its parent without copying frames");
+    crate::tests::run_js(&format!(
+        "const key=([v,x],[k,a])=>{body};
+         if(key([7,2],['', ['b',1]])!=='b/1/7/2')throw Error('row key');"
+    ));
+}

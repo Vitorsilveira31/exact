@@ -67,9 +67,22 @@ enum Phase {
     Release,
 }
 
+/// Where the layout that measured an item's row is its layout in the row too.
+#[derive(Clone, Copy, PartialEq)]
+enum Stands {
+    /// Where nothing about the row differs.
+    Unchanged,
+    /// Also in a row that is as high as the layout.
+    AtItsHeight,
+    /// The same if that height is definite, and proved for the layout.
+    AtItsProvedHeight,
+    /// Only there: something in the item reads whether the height is definite.
+    OnlyAtItsProvedHeight,
+}
+
 struct RowMeasureSpec {
     space: ConstraintSpace,
-    exact_only: bool,
+    stands: Stands,
     fitted_inline: bool,
 }
 
@@ -437,6 +450,7 @@ impl GridFrame {
         }
         if geometry.fit_inline {
             let mut input = fit_content_input(&geometry.space, style, ctx.tree.epoch(node));
+            input.height_known = self.height_known(self.item(index));
             input.fits_nested_table = style.part == Some(BoxPart::NestedTable);
             let kind = QuestionKind::Intrinsic(input);
             self.pending = Some(Pending::FitInline(index, geometry, measure));
@@ -448,30 +462,45 @@ impl GridFrame {
                 && (self.column_review.is_none() || self.reviewed_columns);
             let spec = if can_save {
                 let deps = ctx.tree.deps(node);
-                let block_independent = row_basis_independent(deps)
-                    && style.aspect_ratio.is_none()
+                let plain = style.aspect_ratio.is_none()
                     && !style.has_intrinsic_bounds(1)
                     && !style.establishes_columns()
                     && !style.is_scroll_container()
                     && style.writing.mode == WritingMode::HorizontalTb;
-                if block_independent {
-                    let natural_ok = natural_grid_item(ctx.tree, ctx.arena, node, style);
-                    let fixed_or_non_stretch = deps.available_block == 0
+                let block_independent = plain && row_basis_independent(deps);
+                // In a turn an item of a grid stands here where the fast path lays it out and keeps
+                // it, so that an edit asks nothing that the turn before did not. One that did not
+                // stand is only measured, which costs less than a layout.
+                let settled = || {
+                    plain
+                        && ctx.last_at_content_height(node)
+                        && ctx.tree.style(ctx.node).display == Display::Grid
+                        && settled_in_row(ctx.tree, ctx.arena, node)
+                };
+                let fixed_or_non_stretch = || {
+                    deps.available_block == 0
                         && (!style.size[1].is_auto()
-                            || !matches!(
-                                geometry.align[1],
-                                AlignSelf::Normal | AlignSelf::Stretch
-                            )
+                            || !matches!(geometry.align[1], AlignSelf::Normal | AlignSelf::Stretch)
                             || style.leaf_sizing.is_replaced()
-                            || !geometry.margin[1].iter().all(Option::is_some));
-                    (natural_ok || fixed_or_non_stretch).then_some(RowMeasureSpec {
-                        space: geometry.space,
-                        exact_only: !natural_ok,
-                        fitted_inline,
-                    })
-                } else {
-                    None
-                }
+                            || !geometry.margin[1].iter().all(Option::is_some))
+                };
+                let stands =
+                    if block_independent && natural_grid_item(ctx.tree, ctx.arena, node, style) {
+                        Some(Stands::AtItsHeight)
+                    } else if settled() {
+                        Some(if block_independent {
+                            Stands::AtItsProvedHeight
+                        } else {
+                            Stands::OnlyAtItsProvedHeight
+                        })
+                    } else {
+                        (block_independent && fixed_or_non_stretch()).then_some(Stands::Unchanged)
+                    };
+                stands.map(|stands| RowMeasureSpec {
+                    space: geometry.space,
+                    stands,
+                    fitted_inline,
+                })
             } else {
                 None
             };
@@ -692,14 +721,22 @@ impl GridFrame {
             return false;
         }
         if space.fixed[1] == spec.space.fixed[1] {
-            return true;
+            return spec.stands != Stands::OnlyAtItsProvedHeight;
         }
-        let Some((target_h, _)) = space.fixed[1].filter(|_| !spec.exact_only) else {
+        let Some((target_h, definite)) = space.fixed[1] else {
             return false;
+        };
+        let proved_only = match spec.stands {
+            Stands::Unchanged => return false,
+            Stands::AtItsHeight => false,
+            _ if !definite.0 => return false,
+            _ => true,
         };
         let writing = self.geometry.as_ref().unwrap().writing;
         ctx.arena.with(saved.id, |f| {
-            logical_size(writing, f.size)[1] == target_h && f.out_of_flow.is_empty()
+            logical_size(writing, f.size)[1] == target_h
+                && f.out_of_flow.is_empty()
+                && (!proved_only || f.proof != HeightProof::Unproved)
         })
     }
 

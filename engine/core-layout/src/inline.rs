@@ -543,6 +543,7 @@ impl CoreLayoutDriver {
         matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
             // The measured leaf shrinks a text to its box, and the host draws it.
             && style.text_fit().is_none()
+            && !(cfg!(exact_vertical_text) && style.extension(StylePropId::WRITING_MODE) == Some(StyleValue::Keyword(1)))
             && !(cfg!(any(exact_tier2_text, test))
                 && inline.native_hyphens.is_some_and(|value| {
                     style.extension(StylePropId::HYPHENS) == Some(StyleValue::Keyword(value))

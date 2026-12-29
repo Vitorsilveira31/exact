@@ -19,7 +19,7 @@ let browser, servers, output;
 
 beforeAll(async () => {
   output = mkdtempSync(resolve(tmpdir(), 'exact-turn-journey-'));
-  const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'turn-journey', 'journey_publications', '--', '--exact'],
+  const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'turn_journey::journey_publications', '--', '--exact'],
     {env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_JOURNEY_OUTPUT: output},
       stdout: 'inherit', stderr: 'inherit'});
   expect(await cargo.exited).toBe(0);

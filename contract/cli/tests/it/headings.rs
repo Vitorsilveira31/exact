@@ -246,3 +246,50 @@ fn each_heading_level_has_its_emphasized_weight() {
         .collect();
     assert_eq!(written, [400.0; 6], "a written weight wins");
 }
+
+#[test]
+fn computed_heading_takes_and_releases_its_text_style() {
+    let source = r#"component App:
+  state active = true
+  action toggle:
+    active = !active
+  view:
+    column font-size=30 font-weight=300:
+      button "Toggle" press=toggle testId="toggle"
+      text "Title" role=(active ? "heading" : "none") testId="title"
+      text "Title" role=(active ? "heading" : "none") aria-level=3 font-size=20 testId="custom"
+      text "Body" role=(active ? "heading" : "none") font-size="-exact-body" testId="body"
+"#;
+    let mut r = Runner::boot(
+        contract::compile(source).unwrap(),
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.set_root_font_size(13.0).unwrap();
+    let toggle = r.kernel().find_by_test_id("toggle")[0];
+    for active in [true, false, true] {
+        assert_eq!(
+            number(&r, "title", StyleId::FontSize),
+            if active { 17. } else { 30. }
+        );
+        assert_eq!(
+            number(&r, "title", StyleId::FontWeight),
+            if active { 700. } else { 300. }
+        );
+        assert_eq!(number(&r, "custom", StyleId::FontSize), 20.);
+        assert_eq!(
+            number(&r, "custom", StyleId::FontWeight),
+            if active { 600. } else { 300. }
+        );
+        assert_eq!(
+            number(&r, "body", StyleId::FontWeight),
+            if active { 700. } else { 300. },
+            "a named size inherits weight again when the heading turns off"
+        );
+        r.dispatch(toggle, crate::exact_runner::Event::Press)
+            .unwrap();
+    }
+}

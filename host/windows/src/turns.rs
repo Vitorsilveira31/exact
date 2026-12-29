@@ -1,5 +1,20 @@
 //! The ways to deliver one input and show the frame that it makes.
 use super::*;
+use display::{frame::Grid, paint::Native};
+
+/// The painter of a window without DirectWrite.
+struct Bitmap(Grid);
+
+impl Native for Bitmap {
+    fn grid(&self) -> Grid {
+        self.0
+    }
+
+    #[cfg(feature = "scales")]
+    fn set_grid(&mut self, grid: Grid) {
+        self.0 = grid;
+    }
+}
 
 impl<C: Sources> Display<C> {
     pub fn dispatch(
@@ -221,13 +236,22 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             let (x, y) = position(host, view.as_deref(), px, py);
             host.wheel_turn(x, y, display::bars::Axis::Across, dx)?;
         }
-        Input::Up(px, py) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_up(x, y)?;
-        }
-        Input::MouseUp(px, py, held) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_up_with(x, y, held)?;
+        Input::Up(px, py) | Input::MouseUp(px, py, _) => {
+            let hit = position(host, view.as_deref(), px, py);
+            let at = hit;
+            #[cfg(all(windows, feature = "directwrite"))]
+            let at = view
+                .as_ref()
+                .and_then(|v| v.labels.as_ref())
+                .map_or(at, |labels| {
+                    let (sx, sy) = labels.shown.scale();
+                    (px as f32 / sx, py as f32 / sy)
+                });
+            let held = match input {
+                Input::MouseUp(_, _, keys) => Some(keys),
+                _ => None,
+            };
+            host.pointer_release(hit, at, held)?;
         }
         Input::Context(at) => {
             let at = at.map(|(x, y)| position(host, view.as_deref(), x, y));
@@ -258,7 +282,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         #[cfg(feature = "fields")]
         input @ (Input::FieldFocus(_) | Input::FieldTab(_)) => {
-            if let Some(field) = view.as_ref().and_then(|v| v.entries[0].as_ref()) {
+            if let Some(field) = view
+                .as_ref()
+                .and_then(|v| v.entries.iter().flatten().next())
+            {
                 field.route(host, input)?;
             }
         }
@@ -394,19 +421,30 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         } else {
             None
         };
-        let (mut painted, text) = match (effects, view.as_deref_mut()) {
+        #[cfg(feature = "scales")]
+        let scales = view.as_ref().is_some_and(|v| v.scales);
+        let effect = |id| {
+            #[allow(unused_mut)]
+            let mut effect = effects.as_ref().map_or_else(Effect::default, |e| e.get(id));
+            #[cfg(feature = "scales")]
+            if scales {
+                effect.pose = host.pose(id);
+            }
+            effect
+        };
+        let plain = effects.is_none();
+        #[cfg(feature = "scales")]
+        let plain = plain && !scales;
+        let (mut painted, text) = match view.as_deref_mut() {
             #[cfg(all(windows, feature = "directwrite"))]
-            (
-                effects,
-                Some(Viewport {
-                    labels: Some(labels),
-                    #[cfg(feature = "forms")]
-                    forms,
-                    ..
-                }),
-            ) => {
+            Some(Viewport {
+                labels: Some(labels),
+                #[cfg(feature = "forms")]
+                forms,
+                ..
+            }) => {
                 commands.clear();
-                labels.begin(display::frame::Grid::new(host.size(), dest));
+                labels.begin(Grid::new(host.size(), dest));
                 labels.records = !COLLECT;
                 let restores = !COLLECT && count >= crate::labels::ground::LEAST;
                 let spare = restores.then(|| std::mem::take(&mut pixels));
@@ -417,7 +455,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     pixels,
                     labels,
                     Some(&mut commands),
-                    |id| effects.as_ref().map_or_else(Effect::default, |e| e.get(id)),
+                    effect,
                 );
                 labels.ground.end(&mut painted.frame);
                 let pending = std::mem::take(&mut labels.pending);
@@ -429,11 +467,16 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     },
                 )
             }
-            (Some(effects), _) => (
-                host.stage_layers::<HARDWARE>(pixels, &mut commands, |id| effects.get(id)),
+            _ if !plain => (
+                host.stage_native_layers::<HARDWARE>(
+                    pixels,
+                    &mut Bitmap(Grid::ONE),
+                    batch.is_some().then_some(&mut commands),
+                    effect,
+                ),
                 TextLayer::default(),
             ),
-            (None, _) => (
+            _ => (
                 host.stage_static_layers::<HARDWARE>(
                     pixels,
                     batch.is_some().then_some(&mut commands),

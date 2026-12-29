@@ -21,7 +21,7 @@ use support::{
     room_for_only_column, simple_item_geometry, solve_childless_item, widths_read, ItemNat,
     PlacedGridItem, PrebuiltGuard,
 };
-use support::{has_equal_columns, holds_empty_tiles, is_square_tile, tiles_fill_rows};
+use support::{by_order, has_equal_columns, is_square_tile, tiles_fill_rows, tiles_width};
 
 const MAX_SIMPLE_COLS: usize = 32;
 const MAX_SIMPLE_ITEMS: usize = 4096;
@@ -373,8 +373,7 @@ fn try_answer_cold_grid_intrinsic(
         geom.intrinsic_widths(s, input, raw, calc).ok()
     };
     let mut placer = Placer::new(s, ncols, kids.len(), any_auto_col);
-    let mut item_len = 0usize;
-    let mut empty_tiles = false;
+    let (mut item_len, mut order) = (0usize, i32::MIN);
     for &ch in kids {
         let cinfo = ctx.tree.node_info(ch);
         let cs = cinfo.style;
@@ -383,7 +382,6 @@ fn try_answer_cold_grid_intrinsic(
         }
         // A table is at least as wide as its cells, whatever its own width.
         if !plain_item(&cinfo)
-            || cs.order != 0
             || cs.display == Display::Table
             || cs.grid_container.projected_subgrid
             || cs.uses_intrinsic_keyword(0)
@@ -397,13 +395,20 @@ fn try_answer_cold_grid_intrinsic(
         {
             return None;
         }
+        if cs.order < order {
+            let kids = &by_order(ctx.tree, kids);
+            return try_answer_cold_grid_intrinsic(
+                input, ctx, s, kids, geom, calc, enough, cold, budget,
+            );
+        }
+        order = cs.order;
         if row_dependent_ratio(cs, calc).ok()?.is_some() {
-            // An empty tile is as wide as its row is high: not at all.
-            empty_tiles = holds_empty_tiles(ctx.tree, ctx.node, s, kids, input);
-            if empty_tiles {
-                break;
+            let widest = tiles_width(ctx, s, kids, input, cols.first()?, cold)?;
+            for col in cols.iter_mut() {
+                col.limit = Some(widest.max(col.base));
             }
-            return None;
+            item_len = kids.len();
+            break;
         }
         let Cell::At(_, col_start, col_end) = placer.next(&cs.grid_item)? else {
             return None;
@@ -426,7 +431,7 @@ fn try_answer_cold_grid_intrinsic(
             break;
         }
     }
-    if item_len == 0 && !empty_tiles {
+    if item_len == 0 {
         return None;
     }
     let out = widths(cols)?;
@@ -959,6 +964,7 @@ pub(crate) fn try_answer_cold_grid(
     let mut scroll_content = s.is_scroll_container().then(ScrollContent::default);
     let mut baselines = Baselines::default();
     let mut proved = true;
+    let mut reads_height = None;
 
     for (idx, it) in items.iter_mut().enumerate() {
         let cinfo = tree.node_info(it.node);
@@ -1010,7 +1016,7 @@ pub(crate) fn try_answer_cold_grid(
                     &cinfo,
                     probe_fixed_x,
                     &fgeo.space,
-                    it.nat_size[1],
+                    (it.nat_size[1], it.nat_proof),
                 ) =>
                 {
                     let child = ChildSummary {
@@ -1024,6 +1030,18 @@ pub(crate) fn try_answer_cold_grid(
                         ..Default::default()
                     };
                     let id = guard.take(idx).unwrap();
+                    #[cfg(debug_assertions)]
+                    cold.assert_stands(tree, it.node, &fgeo.space, id);
+                    // A grid that is laid out again asks for it again. One that reads no height from
+                    // around it seldom is, and what its plain items cost then is less than to keep
+                    // each now.
+                    if fgeo.space.fixed[1].is_some()
+                        && (!row_basis_independent(cinfo.deps)
+                            || *reads_height
+                                .get_or_insert_with(|| own_reads_block_basis(s, false, calc)))
+                    {
+                        cold.keep_layout(it.node, cs.display.child_solver(), id);
+                    }
                     (id, it.obs_serial, it.obs_reused_prev, child)
                 }
                 _ => {
@@ -1148,7 +1166,7 @@ pub(crate) fn try_answer_cold_grid(
     let final_overflow = scroll
         .as_deref()
         .map_or(overflow, |sc| sc.border_overflow(total_size));
-    let proof = geom.height_proof(inner_y, fill, proved, false);
+    let proof = geom.height_proof(inner_y, fill, proved);
     let frag = Fragment {
         node,
         size: total_size,

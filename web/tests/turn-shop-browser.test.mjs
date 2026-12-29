@@ -13,7 +13,7 @@ describe('routed source turn costs',()=>{
  let temp,browser,server,html,releaseDir,release,served,countedRows,n,invalidRow=false,requests=0;
  beforeAll(async()=>{
   temp=mkdtempSync(resolve(tmpdir(),'exact-shop-turn-'));
-  const run=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','turn','turn_fixture_publications'],{env:{...process.env,EXACT_TURN_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});
+  const run=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','turn::turn_fixture_publications'],{env:{...process.env,EXACT_TURN_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});
   expect(await run.exited).toBe(0);
   html=readFileSync(resolve(temp,'dev/turn-shop/index.html'),'utf8');
   releaseDir=resolve(temp,'release/turn-shop');
@@ -29,7 +29,12 @@ describe('routed source turn costs',()=>{
  },120000);
  afterAll(async()=>{await browser?.close();server?.stop(true);if(temp)rmSync(temp,{recursive:true,force:true})});
  function instrument(s){
-  if(s.includes('function $retain(old,next){'))s=once(s,'function $retain(old,next){','function $retain(old,next){$work.replyVisits++;');
+  const retain='function $retain(a,b){',child='b[i]=$retain(a[i],b[i]);';
+  if(s.includes(retain)){
+   s=once(s,retain,retain+'$work.replyVisits++;');
+   // Scalar fields still count as visits even though they no longer recurse.
+   s=once(s,child,child+'else if(i in b)$work.replyVisits++;');
+  }
   s=once(s,',focus;for(const row of rows){',',focus;for(const row of rows){$work.patchRows++;');
   s=once(s,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){$work.cacheVisits++;');
   s=once(s,'const scopeNew=()=>({','const scopeNew=()=>($work.scopeOps++,{');
@@ -119,7 +124,7 @@ describe('routed source turn costs',()=>{
   expect(shopFailures([row],[64],['append']).some(f=>f.law==='numbers')).toBe(true);
  });
  test('restoring whole-record subtree inputs refuses the scope and visit bound',async()=>{
-  const row=await run(256,'other',{seed:s=>once(s,"[d0(''),items,indices]","[d0(''),nav,items,indices]")});
+  const row=await run(256,'other',{seed:s=>once(s,"[d0(''),items]","[d0(''),nav,items]")});
   expect(shopFailures([row],[256],['other']).some(f=>f.law==='scopes')).toBe(true);
  });
  test('dropping scalar leaf preparation leaves an old quantity and is refused',async()=>{

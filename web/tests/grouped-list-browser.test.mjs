@@ -34,8 +34,8 @@ beforeAll(async () => {
     },
   });
   origin = new URL(server.url).origin;
-  const run = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'grouped_list',
-    'grouped_list_browser_products', '--', '--ignored'], {
+  const run = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'grouped_list::grouped_list_browser_products', '--', '--ignored'], {
     cwd: root,
     env: { ...process.env, EXACT_GROUPED_OUT: temp, EXACT_GROUPED_SOURCE: `${origin}/rows` },
     stdout: 'inherit',

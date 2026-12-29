@@ -30,6 +30,7 @@ fn a_development_host_reads_its_routes_from_the_bundle() {
     assert_eq!(packages(true).route_source(true, None).unwrap(), {
         let mut mac = mapper(&packages(true).routes, &BTreeSet::new(), false);
         mac.push_str(MAC);
+        mac.push_str(PROTOCOL_ROUTE);
         mac
     });
 }
@@ -97,4 +98,28 @@ precondition(appProtocolRoute("exact3:///path") == "exact3:///path")
 "#);
     std::fs::write(&source, code).unwrap();
     crate::run("xcrun", &["swift".to_owned(), source.display().to_string()]).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn widget_links_keep_the_path_and_other_handlers_keep_their_template() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.swift");
+    let mut app = packages(false);
+    app.mac_widgets = Some(Box::default());
+    let swift = app.route_source(true, None).unwrap();
+    let (mapper, open) = swift.split_once(MAC).unwrap();
+    let checks = r#"
+precondition(macOpenRoute(URL(string: "exact3:///books/a%20b?q=1#p")!) == "/books/a%20b?q=1#p")
+precondition(macOpenRoute(URL(string: "EXACT3:///streak")!) == "/streak")
+precondition(macOpenRoute(URL(string: "exact3://outside/books")!) == nil)
+precondition(macOpenRoute(URL(string: "sample://link")!) == "/p?url=sample%3A%2F%2Flink")
+"#;
+    std::fs::write(&path, [mapper, open, checks].concat()).unwrap();
+    assert!(std::process::Command::new("xcrun")
+        .arg("swift")
+        .arg(path)
+        .status()
+        .unwrap()
+        .success());
 }

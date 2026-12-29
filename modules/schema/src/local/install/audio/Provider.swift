@@ -68,7 +68,11 @@ final class AudioModule: ExactModule {
     else { return 0 }
     let ms = Double(time.sampleTime) * 1000 / time.sampleRate
     if render.isHostTimeValid {
-      let latency = AVAudioSession.sharedInstance().outputLatency
+      #if os(iOS)
+        let latency = AVAudioSession.sharedInstance().outputLatency
+      #else
+        let latency = player.outputPresentationLatency
+      #endif
       startClockMs = (AVAudioTime.seconds(forHostTime: render.hostTime) + latency) * 1000 - ms
     }
     return ms

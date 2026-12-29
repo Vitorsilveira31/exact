@@ -390,8 +390,15 @@ component App:
 #[test]
 fn a_picture_copies_by_its_address_where_the_host_can() {
     let entry = include_str!("../../../modules/packages/clipboard/tests/image/app.contract");
-    for host in ["android", "linux", "web"] {
-        copies(&format!("exact check {host}"), entry, &[]);
+    let badge = include_bytes!("../../../modules/packages/clipboard/tests/image/assets/badge.png");
+    for host in ["android", "linux", "windows", "web"] {
+        let files = [
+            ("app.json", COPY_CONFIG),
+            ("app.contract", entry.as_bytes()),
+            ("assets/badge.png", &badge[..]),
+        ];
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         let ungranted =
             r#"{"app":{"id":"dev.exact.copy","name":"Copy"},"packages":["@exact/clipboard"]}"#;
         let files = [
@@ -412,10 +419,13 @@ fn a_picture_copies_by_its_address_where_the_host_can() {
     for (host, instead) in [
         ("ios", "`copyImage(\\\"#picture\\\")`"),
         ("macos", "`copyImage(\\\"#picture\\\")`"),
-        ("windows", "`copyText`"),
     ] {
         let named = format!("`writeImage` from `@exact/clipboard` is not available on `{host}`");
-        let refusal: &[&str] = &[&named, "It works on Android, Linux and the web.", instead];
+        let refusal: &[&str] = &[
+            &named,
+            "It works on Android, Linux, Windows and the web.",
+            instead,
+        ];
         copies(&format!("exact check {host}"), entry, &[refusal]);
     }
 }

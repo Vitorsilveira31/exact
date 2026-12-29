@@ -100,6 +100,48 @@ fn seeded_a_ball_box_rounded_inward_is_refused() {
     refused(ball_edge(&[Seed::TightBall]), "whose box rounds inside");
 }
 
+/// Rays through the corners of a box, which each enters and leaves at one
+/// distance, give or take the rounding: a ray's test in `f32` keeps every box
+/// the test in `f64` keeps.
+fn ray_corners(seeds: &[Seed]) -> Check {
+    let placed = Placed { world: 4, n: 2 };
+    let mut sim = Sim::new::<Points>(placed, 1, Identity::default()).map_err(text)?;
+    inject(&mut sim, seeds);
+    sim.edit(|w| {
+        let all = boxes(w);
+        let (view, mut kept, mut rng) = (spatial::of(w), 0, Rng(7));
+        for i in 0..4_000 {
+            let at = |b: u32, lo: f32, hi: f32| if i >> b & 1 == 0 { lo } else { hi };
+            let corner = Vec3::new(at(0, 1.5, 2.5), at(1, 0.8, 1.2), at(2, 0.8, 1.2));
+            let origin = Vec3::new(
+                rng.range(-9.0, 9.0),
+                rng.range(-9.0, 9.0),
+                rng.range(-9.0, 9.0),
+            );
+            let want = brute_ray(&all, origin, corner - origin, None, &Made::ALL);
+            let found = view.ray(origin, corner - origin, None, Filter::ALL);
+            kept += want.len();
+            ensure!(
+                found == want,
+                "a ray from {origin:?} through the corner {corner:?} found {found:?}, not {want:?}"
+            );
+        }
+        ensure!(kept > 1_000, "only {kept} rays meet the box they graze");
+        Ok(())
+    })
+}
+
+#[test]
+fn a_ray_test_in_f32_keeps_what_the_test_keeps() {
+    ray_corners(&[]).unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_ray_test_that_refuses_by_its_margin_is_refused() {
+    refused(ray_corners(&[Seed::TightRay]), "through the corner");
+}
+
 /// 64 points within a twentieth of the middle of one cell, 32 at the middle of
 /// each of the 26 cells about it, and the rest of `n` far off. The bound,
 /// stated before the run: the 8 nearest the middle walk the 64 of its own cell

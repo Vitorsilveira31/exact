@@ -430,7 +430,7 @@ impl Cache {
         if url.starts_with("app:/") {
             return self.imports.previews.contains_key(url);
         }
-        self.opening.inputs.permits(url)
+        url.starts_with(api::SOURCE_PICTURE) || self.opening.inputs.permits(url)
     }
 
     /// Load `url` for a box of `cover` device pixels, or load it again for a larger box.
@@ -516,6 +516,11 @@ impl Cache {
                     Box::new(move || preview.read().map(Arc::new)) as _,
                 ))
             });
+            #[cfg(feature = "reads")]
+            let held = held.or_else(|| {
+                let file = http.pictures()?.get(url)?;
+                Some((heif::EDGE, Box::new(move || Some(file)) as heif::Read))
+            });
             #[cfg(feature = "providers")]
             let held = held.or_else(|| {
                 let folder = self.opening.inputs.folder.clone()?;
@@ -591,6 +596,7 @@ impl Cache {
         let mut photos = HashMap::new();
         let mut sizes = Vec::new();
         let mut scratch = None;
+        let mut retired = Vec::new();
         for row in rows {
             let Some(item) = scene.item(row.node) else {
                 continue;
@@ -621,7 +627,16 @@ impl Cache {
                 };
                 let asset = ready(source)
                     .or_else(|| ready(raster_key(&self.opening.aliases, stand_in)))
-                    .or_else(|| ready(self.displayed.get(&key)?));
+                    .or_else(|| {
+                        let last = self.displayed.get(&key)?;
+                        // Only a replacement on its way keeps a source's picture on screen.
+                        let waiting = matches!(state, None | Some(State::Pending(_)));
+                        if last.starts_with(api::SOURCE_PICTURE) && !waiting {
+                            retired.push(last.clone());
+                            return None;
+                        }
+                        ready(last)
+                    });
                 photos.insert(
                     row.node,
                     Photo {
@@ -648,6 +663,11 @@ impl Cache {
         self.opening.inputs.finish_initial();
         self.opening.items = HashMap::new();
         self.displayed = displayed;
+        for url in retired {
+            if rows.iter().all(|row| row.source != url) {
+                self.current.remove(&url);
+            }
+        }
         (photos, sizes)
     }
 }

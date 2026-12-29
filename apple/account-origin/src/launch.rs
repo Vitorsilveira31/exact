@@ -44,38 +44,50 @@ fn read_provider(record: &str) -> Result<Provider, String> {
     if record.contains('\r') || record.contains('\0') {
         return Err("the sign-in record contains forbidden control bytes; rebuild the app from its manifest".into());
     }
-    let mut lines = record.split('\n');
-    let mut field = |name: &str| {
-        lines
-            .next()
-            .filter(|line| !line.is_empty() || name == "scopes")
-            .filter(|line| !line.chars().any(char::is_control))
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                format!("the sign-in record has no `{name}`; rebuild the app from its manifest")
-            })
-    };
-    let [issuer, authorization_endpoint, token_endpoint, client_id, callback_uri, access_secret, scopes] =
-        RECORD.map(&mut field);
-    let config = AuthConfig {
-        grant: Default::default(),
-        issuer: issuer?,
-        authorization_endpoint: authorization_endpoint?,
-        token_endpoint: token_endpoint?,
-        client_id: client_id?,
-        callback_uri: callback_uri?,
-        access_secret: access_secret?,
-        token_request: None,
-        scopes: scopes?
-            .split(' ')
-            .filter(|s| !s.is_empty())
-            .map(Into::into)
-            .collect(),
+    let mut lines = record.split('\n').peekable();
+    let config = if let Some(line) = lines.next_if(|line| line.starts_with("password ")) {
+        let config: AuthConfig = serde_json::from_str(&line["password ".len()..])
+            .map_err(|_| "Invalid password configuration. Rebuild from app.json.")?;
+        if config.grant != exact_auth_oauth::Grant::Password {
+            return Err("Rebuild with auth.kind password.".into());
+        }
+        config
+    } else {
+        let mut field = |name: &str| {
+            lines
+                .next()
+                .filter(|line| !line.is_empty() || name == "scopes")
+                .filter(|line| !line.chars().any(char::is_control))
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    format!("the sign-in record has no `{name}`; rebuild the app from its manifest")
+                })
+        };
+        let [issuer, authorization_endpoint, token_endpoint, client_id, callback_uri, access_secret, scopes] =
+            RECORD.map(&mut field);
+        AuthConfig {
+            grant: Default::default(),
+            issuer: issuer?,
+            authorization_endpoint: authorization_endpoint?,
+            token_endpoint: token_endpoint?,
+            client_id: client_id?,
+            callback_uri: callback_uri?,
+            access_secret: access_secret?,
+            token_request: None,
+            scopes: scopes?
+                .split(' ')
+                .filter(|s| !s.is_empty())
+                .map(Into::into)
+                .collect(),
+        }
     };
     config.validate().map_err(|error| error.to_string())?;
-    let mut lines = lines.peekable();
+
     let mut user_info = None;
     if let Some(value) = lines.next_if(|line| line.starts_with("userinfo ")) {
+        if config.grant == exact_auth_oauth::Grant::Password {
+            return Err("Remove userInfoEndpoint from password sign-in.".into());
+        }
         user_info = Some(
             exact_auth_oauth::parse_endpoint(&value["userinfo ".len()..])
                 .ok_or("rebuild the app with a valid auth.userInfoEndpoint")?,
@@ -126,7 +138,12 @@ pub fn write_record(config: &AuthConfig, grants: &[String]) -> String {
         &config.access_secret,
         &scopes,
     ];
-    let mut record = fields.map(String::as_str).join("\n");
+    let mut record = match config.grant {
+        exact_auth_oauth::Grant::Code => fields.map(String::as_str).join("\n"),
+        exact_auth_oauth::Grant::Password => {
+            format!("password {}", serde_json::to_string(config).unwrap())
+        }
+    };
     for grant in grants {
         record.push('\n');
         record.push_str(grant);

@@ -231,16 +231,9 @@ fn four_edge_short(t: &str, r: &str, b: &str, l: &str) -> String {
 }
 
 fn prop_order(prop: &str) -> usize {
-    let lookup = match prop {
-        "padding" => "padding-top",
-        "margin" => "margin-top",
-        "border-radius" => "border-top-left-radius",
-        "gap" => "row-gap",
-        other => other,
-    };
     styles::STYLES
         .iter()
-        .position(|(_, css_name, _)| *css_name == lookup)
+        .position(|(_, css_name, _)| *css_name == prop)
         .unwrap_or(usize::MAX)
 }
 
@@ -257,14 +250,22 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
     use exact_kernel_style::StyleId::*;
     use std::borrow::Cow;
 
-    // Keep Contract's expansion order for each four-edge shorthand.
-    const GROUPS: [(&str, [StyleId; 4], [&str; 4]); 3] = {
-        let mut groups = [("", [Width; 4], [""; 4]); 3];
+    // Each shorthand takes the position of its first longhand in Contract's expansion.
+    const GROUPS: [(&str, [StyleId; 4], [&str; 4]); 6] = {
+        let mut groups = [("", [Width; 4], [""; 4]); 6];
         let mut names = STYLE_NAMES;
         let mut n = 0;
         while let [(name, _, target), rest @ ..] = names {
             names = rest;
-            if !matches!(name.as_bytes(), b"padding" | b"margin" | b"border-radius") {
+            if !matches!(
+                name.as_bytes(),
+                b"padding"
+                    | b"margin"
+                    | b"border-radius"
+                    | b"border-width"
+                    | b"border-style"
+                    | b"border-color"
+            ) {
                 continue;
             }
             let AttrTarget::Styles([a, b, c, d]) = target else {
@@ -299,7 +300,11 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
         if ids.iter().any(|id| excluded.contains(id)) {
             continue;
         }
-        let [Some(t), Some(r), Some(b), Some(l)] = keys.map(|key| last(&decls, key)) else {
+        let [top, right, bottom, left] = keys;
+        let Some(t) = last(&decls, top) else {
+            continue;
+        };
+        let [Some(r), Some(b), Some(l)] = [right, bottom, left].map(|key| last(&decls, key)) else {
             continue;
         };
         // A CSS-wide keyword must be the shorthand's only value.
@@ -311,14 +316,14 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
             continue;
         }
         decls.retain(|(k, _)| !keys.contains(k));
-        collapsed.push((prop_order(name), name, four_edge_short(t, r, b, l).into()));
+        collapsed.push((prop_order(top), name, four_edge_short(t, r, b, l).into()));
     }
     if !excluded.contains(&RowGap) && !excluded.contains(&ColumnGap) {
         let keys = ["row-gap", "column-gap"];
         if let [Some(row), Some(column)] = keys.map(|key| last(&decls, key)) {
             if row == column {
                 decls.retain(|(k, _)| !keys.contains(k));
-                collapsed.push((prop_order("gap"), "gap", row.into()));
+                collapsed.push((prop_order(keys[0]), "gap", row.into()));
             }
         }
     }
@@ -622,6 +627,15 @@ impl Sheet {
                         return;
                     }
                     (true, Hoist::Prefix, false) => attribute = attr(b'Q'),
+                    // A split template or a shared row can live outside the view's declarations.
+                    _ if plan.facts.release_single_session
+                        && !plan.facts.tx_split
+                        && !census.data_regions
+                        && plan.facts.shapes.get().is_none_or(|s| s.site(id).is_none()) =>
+                    {
+                        let css = crate::resource::quote(&normalized);
+                        styles.push(census.view_functions.literal(&css));
+                    }
                     _ => pending = Some(normalized),
                 }
             }

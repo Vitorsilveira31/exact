@@ -56,8 +56,16 @@ impl swift_hooks::SwiftHooks {
         }
         if self.popover_side {
             *bridge += "#define EXACT_POPOVER_SIDE 1\n";
+        }
+        self.link_popover_sources(sources);
+    }
+
+    pub(super) fn link_popover_sources(&self, sources: &mut Vec<PathBuf>) {
+        if self.popover_side {
             sources.swift(self.alerts, "swift/PopoverSide");
             sources.swift(self.alerts && self.popover_anchor, "controls/PopoverAnchor");
+            sources.swift(self.alerts && self.popover_rect, "controls/PopoverRect");
+            sources.swift(self.alerts && self.popover_range, "controls/PopoverRange");
         }
     }
 
@@ -283,16 +291,7 @@ pub(super) fn text_sources(
         || symbols
         || pressed
         || exact_core_link::plan_uses_inline_controls(plan);
-    let text = exact_schema::NodeType::Text as u8;
-    let standalone = reloadable
-        || plan.nodes.iter().any(|node| {
-            node.node_type == text
-                && exact_core_plan::has_press_action(plan, &node)
-                && mounts
-                    .ancestors(&node)
-                    .iter()
-                    .all(|&id| plan.node(id).node_type != text)
-        });
+    let standalone = reloadable || exact_core_plan::plan_uses_text_control(&mounts);
     sources.swift(standalone, "controls/TextControl");
     let pills = reloadable || selection::appkit::inline_pills(plan);
     sources.swift(pills, "fonts/InlinePill");
@@ -471,6 +470,8 @@ pub(super) fn select_opt_in_hosts(
         apple_backdrop: own.config.apple_backdrop,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
+        popover_rect: own.config.popover_rect,
+        popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,
@@ -479,6 +480,7 @@ pub(super) fn select_opt_in_hosts(
         accent_follows_dial: link::accent_follows_dial(plan),
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
+        native_controllers: own.packages.may_embed_controller(),
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         sized_select: reloadable
@@ -502,6 +504,7 @@ pub(super) fn select_opt_in_hosts(
     };
     if let Some(reader) = &hooks.reader {
         reader.attach(own.config.document_commands, sources);
+        sources.swift(own.config.reader_selection, "reader/ReaderSelection");
     }
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
@@ -559,7 +562,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.date_picker.wall_time(), "swift/TimePicker");
     sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
-        button || hooks.material || (hooks.radio_segments && hooks.window_tint),
+        button
+            || own.config.uikit.date_metrics
+            || hooks.material
+            || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
@@ -595,7 +601,11 @@ pub(super) fn select_opt_in_hosts(
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
-        sources.swift(hooks.box_shadow, "motion/ShadowExit");
+        sources.swift(
+            (reloadable || link::plan_uses_exits(plan))
+                && (hooks.box_shadow || hooks.scroll_edge || selection::scroll_edge_bar(plan)),
+            "motion/ShadowExit",
+        );
         hooks.keyframe_shadows =
             hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
         sources.swift(hooks.keyframe_shadows, "motion/ShadowKeyframes");
@@ -620,7 +630,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
-    sources.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
+    sources.swift(
+        hooks.text_size_limit || own.config.uikit.date_metrics,
+        "text-size/TextSizeCategory",
+    );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
@@ -628,19 +641,29 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
-    sources.swift(
-        sidebar && (reloadable || link::plan_uses_sidebar_sections(plan)),
-        "tabs/SidebarSections",
-    );
+    hooks.tab_customization = sidebar && (reloadable || exact_core_plan::customizable_tabs(plan));
+    sources.swift(hooks.tab_customization, "tabs/CustomizableTabs");
+    let sections = sidebar && (reloadable || link::plan_uses_sidebar_sections(plan));
+    let compact = hooks.native_tab_bar && (reloadable || exact_core_plan::compact_tabs(plan));
+    sources.swift(sections, "tabs/SidebarSections");
+    hooks.sidebar_content = sections && (reloadable || link::plan_uses_sidebar_content(plan));
+    sources.swift(hooks.sidebar_content, "tabs/SidebarContent");
+    sources.swift(sections || compact, "tabs/TabPages");
+    sources.swift(compact, "tabs/CompactTabs");
     hooks.tab_placement =
         hooks.native_tab_bar && (reloadable || exact_core_plan::tab_placement(plan));
     sources.swift(hooks.tab_placement, "tabs/SeparateTab");
+    hooks.compact_tabs = compact;
     let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
     sources.swift(inert, "tabs/InertTabs");
     let menus = hooks.native_tab_bar
         && (reloadable || own.config.uikit.bar_menus && selection::tab_menus(plan));
     sources.swift(menus, "tabs/TabMenus");
-    sources.sidebar_delegate(menus);
+    let presentation = hooks.native_tab_bar && (reloadable || selection::tab_presentation(plan));
+    sources.swift(presentation, "tabs/TabPresentation");
+    let visibility = presentation || hooks.sidebar_content;
+    sources.swift(visibility, "tabs/SidebarVisibility");
+    sources.sidebar_delegate(menus || visibility);
     let context = hooks.native_tab_bar && (reloadable || selection::tab_contexts(plan));
     let drops = hooks.native_tab_bar
         && (reloadable
@@ -731,6 +754,7 @@ pub(super) fn host_defines(
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),
+        (hooks.tab_customization, "CUSTOMIZABLE_TABS"),
         (flags.image_control_hit, "IMAGE_CONTROL_HIT"),
         (hooks.vectors, "VECTORS"),
         (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),
@@ -935,7 +959,7 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.tools.is_some() {
         reject_if!(hooks.worker_engine || !ctx.own.config.uikit.app_intents => "App Intents require the window session archive");
-        bridge += "bool exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
+        bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
     if ctx.resident.is_some() {
@@ -944,11 +968,13 @@ pub(super) fn compile_and_link(
             root().join("apple/development/Host.h").display()
         );
     }
-    if ctx.own.packages.calls {
+    if ctx.own.packages.calls || hooks.native_controllers {
         sources.push(root().join("apple/native-views/PresentationOwner.swift"));
         if hooks.alerts {
             sources.push(root().join("apple/native-views/DialogPresenter.swift"));
         }
+    }
+    if ctx.own.packages.calls {
         bridge.push_str(native_views::calls::HEADER);
         bridge.push_str("bool exact_app_modules_retire(void *, uint64_t);\n");
         if hooks.ibex_carrier {

@@ -14,6 +14,10 @@ pub(crate) struct Formats {
 }
 
 impl Formats {
+    pub(crate) fn supports_image_atomic32(&self) -> bool {
+        cv::image_atomic32(self.features[&vk::Format::R32_UINT])
+    }
+
     pub(crate) fn optimal(&self, format: vk::Format) -> vk::FormatFeatureFlags {
         self.features[&format].optimal_tiling_features
     }
@@ -142,11 +146,36 @@ pub(crate) fn check_shader_images(
     Ok(())
 }
 
+/// Verify the complete bundle before omitting a half module. A lone half
+/// shader still goes through the grant check and is refused.
+pub(crate) fn omit_half_variants(artifacts: &mut Vec<BakedVulkanShader>) -> Result<(), String> {
+    let mut i = 0;
+    while i < artifacts.len() {
+        let a = &artifacts[i];
+        if a.requires_shader_f16()
+            && artifacts.iter().any(|b| {
+                a.reflection.entries == b.reflection.entries
+                    && a.interfaces == b.interfaces
+                    && a.vertex_layouts == b.vertex_layouts
+                    && !b.requires_shader_f16()
+                    && a.names_fallback(b.reflection.key)
+            })
+        {
+            a.verify()?;
+            artifacts.swap_remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    Ok(())
+}
+
 /// Refuses loading a SPIR-V shader declaring F16/16-bit capabilities when
 /// `Capabilities::SHADER_F16` was not granted on this device (`P13`).
 pub(crate) fn check_shader_capabilities(
     artifact: &BakedVulkanShader,
     caps: Capabilities,
+    half_buffers: bool,
 ) -> Result<(), String> {
     if !caps.contains(Capabilities::COMPUTE_SUBGROUPS)
         && artifact
@@ -163,6 +192,16 @@ pub(crate) fn check_shader_capabilities(
         return Err(
             "Vulkan shader declares F16/16-bit SPIR-V capability without granted ShaderF16; fix: request Capabilities::SHADER_F16 or bake without f16"
                 .into(),
+        );
+    }
+    if !half_buffers
+        && artifact
+            .modules
+            .iter()
+            .any(|m| exact_gpu_manifest::vulkan::spirv_uses_half_buffers(m))
+    {
+        return Err(
+            "Vulkan shader needs 16-bit buffers; fix: keep buffer fields at 32 bits".into(),
         );
     }
     Ok(())
@@ -495,13 +534,57 @@ mod capability_preflight_tests {
     }
 
     #[test]
+    fn unrelated_half_requires_a_grant_even_with_the_same_interface() {
+        let half = f16_artifact();
+        let mut other = half.clone();
+        other.modules[0].drain(7..9);
+        other.reflection.key = ShaderKey([42; 32]);
+        other.manifest_sha256 = other.digest();
+        let bytes = exact_gpu_manifest::encode_vulkan_manifest(&[half, other]).unwrap();
+        let mut artifacts = exact_gpu_manifest::decode_vulkan_manifest(&bytes).unwrap();
+        omit_half_variants(&mut artifacts).unwrap();
+        assert!(artifacts.iter().any(|a| {
+            check_shader_capabilities(a, Capabilities::BASE_INSTANCE, false).is_err()
+        }));
+    }
+
+    #[test]
+    fn a_portable_sibling_lets_a_device_skip_only_the_half_module() {
+        let mut half = f16_artifact();
+        let mut full = half.clone();
+        full.modules[0].drain(7..9);
+        full.reflection.key = ShaderKey([1; 32]);
+        full.manifest_sha256 = full.digest();
+        half.record_fallback(full.reflection.key).unwrap();
+        let mut artifacts = vec![half.clone()];
+        omit_half_variants(&mut artifacts).unwrap();
+        assert_eq!(artifacts.len(), 1);
+        let mut unrelated = full.clone();
+        unrelated.reflection.key = ShaderKey([42; 32]);
+        unrelated.manifest_sha256 = unrelated.digest();
+        artifacts.push(unrelated.clone());
+        omit_half_variants(&mut artifacts).unwrap();
+        assert_eq!(artifacts, [half.clone(), unrelated]);
+        artifacts[1] = full.clone();
+        omit_half_variants(&mut artifacts).unwrap();
+        assert_eq!(artifacts, [full]);
+        half.manifest_sha256[0] ^= 1;
+        artifacts.push(half);
+        assert!(omit_half_variants(&mut artifacts).is_err());
+    }
+
+    #[test]
     fn seeded_f16_spirv_is_refused_without_shader_f16_capability() {
         let artifact = f16_artifact();
         artifact.verify().expect("valid f16 manifest");
-        assert!(check_shader_capabilities(&artifact, Capabilities::SHADER_F16).is_ok());
-        let err = check_shader_capabilities(&artifact, Capabilities::BASE_INSTANCE)
+        assert!(check_shader_capabilities(&artifact, Capabilities::SHADER_F16, false).is_ok());
+        let err = check_shader_capabilities(&artifact, Capabilities::BASE_INSTANCE, true)
             .expect_err("F16 SPIR-V must be refused when ShaderF16 is absent");
         assert!(err.contains("ShaderF16"), "{err}");
+        let mut buffer = artifact;
+        buffer.modules[0][8] = 4433;
+        assert!(check_shader_capabilities(&buffer, Capabilities::SHADER_F16, false).is_err());
+        assert!(check_shader_capabilities(&buffer, Capabilities::SHADER_F16, true).is_ok());
     }
 
     #[test]

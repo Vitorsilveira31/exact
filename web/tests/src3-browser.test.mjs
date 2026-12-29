@@ -11,6 +11,7 @@ test('keyed rows reconcile without rescanning or retaining old orders',()=>{
   const source=readFileSync(resolve(root,'web/src/sources-keyed.js'),'utf8');
   const ids=[],resources=[{members:[],each:true,entries:()=>ids.map(id=>[id,id]),initial:()=>'',gate:()=>false,args:id=>[id]}];
   const run=Function('resources','forced',source+';return gates')(resources,new Set());
+  ids.push(true,'true',false,'false','0',0);
   for(let i=0;i<64;i++){ids.push(i);run();}
   let reads=0;
   for(const row of resources.slice(1)){
@@ -19,16 +20,20 @@ test('keyed rows reconcile without rescanning or retaining old orders',()=>{
   }
   ids.reverse();
   run();
-  expect(resources[0].members.map(i=>resources[i].key)).toEqual(ids.map(String));
+  expect(resources[0].members.map(i=>resources[i].key)).toEqual(ids);
+  expect(new Set(resources[0].members).size).toBe(new Set(ids).size);
   expect(reads).toBeLessThanOrEqual(2*ids.length);
   expect(resources.slice(1).some(row=>row.members)).toBe(false);
+  ids.pop();
+  run();
+  expect(resources.filter(row=>row.free===0)).toHaveLength(1);
 });
 
 test('item requests match the runner over native fetch, including retired replies',async()=>{
   const dir=mkdtempSync(resolve(tmpdir(),'exact-items-'));let browser,html,requests=[],pending=[];
   const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(req){if(new URL(req.url).pathname.startsWith('/read/')){requests.push(req.url);return new Promise(done=>pending.push(done));}return new Response(html,{headers:{'content-type':'text/html'}})}});
   try{
-    const proc=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','source_state','item_resources_match_runner','--','--include-ignored','--nocapture'],{cwd:root,env:{...process.env,EXACT_ITEM_RESOURCES_JOURNEY:resolve(dir,'journey.json')},stdout:'inherit',stderr:'inherit'});
+    const proc=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','source_state::item_resources_match_runner','--','--include-ignored','--nocapture'],{cwd:root,env:{...process.env,EXACT_ITEM_RESOURCES_JOURNEY:resolve(dir,'journey.json')},stdout:'inherit',stderr:'inherit'});
     expect(await proc.exited).toBe(0);
     const {input,want}=JSON.parse(readFileSync(resolve(dir,'journey.json')));
     browser=await cdpBrowser();
@@ -64,7 +69,7 @@ test('constructed state is independent in two mounts in one browser realm',async
   const dir=mkdtempSync(resolve(tmpdir(),'exact-constructors-'));let browser,html;
   const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(){return new Response(html,{headers:{'content-type':'text/html'}})}});
   try{
-    const proc=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','source_state','constructor_state_matches','--','--include-ignored','--nocapture'],{cwd:root,env:{...process.env,EXACT_CONSTRUCTOR_STATE_JOURNEY:resolve(dir,'journey.json')},stdout:'inherit',stderr:'inherit'});
+    const proc=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','source_state::constructor_state_matches','--','--include-ignored','--nocapture'],{cwd:root,env:{...process.env,EXACT_CONSTRUCTOR_STATE_JOURNEY:resolve(dir,'journey.json')},stdout:'inherit',stderr:'inherit'});
     expect(await proc.exited).toBe(0);const {input,want}=JSON.parse(readFileSync(resolve(dir,'journey.json')));
     browser=await cdpBrowser();
     async function compare(document){

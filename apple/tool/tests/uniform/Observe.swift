@@ -54,5 +54,12 @@ final class UniformTests: XCTestCase {
     try expect("Purple", "800080", "over a pushed page")
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+    // The memory is given back after a second.
+    Thread.sleep(forTimeInterval: 2)
+    app.activate()
+    try expect("Green", "00ff00", "after the background")
+    try expect("Purple", "800080", "after the background")
   }
 }

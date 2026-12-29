@@ -449,8 +449,8 @@ fn seeded_data_actor_admission() {
         .any(|s| s.contains("count")));
     for expr in [
         "fetch('/')",
-        "new WebSocket('/')",
         "new EventSource('/')",
+        "new WebSocket('wss://a.example.test')",
         "setTimeout(()=>1,0)",
         "setInterval(()=>1,0)",
         "clearTimeout(0)",
@@ -460,11 +460,12 @@ fn seeded_data_actor_admission() {
             "app.ts",
             &format!("export function count() {{ {expr}; return 1 }}"),
         );
-        refused(
-            dir,
-            "ios",
-            expr.trim_start_matches("new ").split('(').next().unwrap(),
-        );
+        let name = expr.trim_start_matches("new ").split('(').next().unwrap();
+        if ["fetch", "EventSource"].contains(&name) {
+            refused(dir, "ios", name);
+        } else {
+            assert_eq!(findings(dir, &["check", "ios"]), [""; 0], "{expr}");
+        }
     }
 }
 

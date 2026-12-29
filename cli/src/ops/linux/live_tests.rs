@@ -220,3 +220,29 @@ fn seeded_a_drawing_names_the_sdk_as_its_data_crate_does() {
         assert!(named && !text.contains(real.to_str().unwrap()), "{text}");
     }
 }
+
+#[test]
+fn a_worker_whose_source_keeps_a_secret_needs_a_presenter_that_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let grants = |text: &str| {
+        let source = format!("fn grants(&self) -> &str {{\n    {text}\n}}\n");
+        file(&root, "data/src/lib.rs", &source);
+        let mut product = api::live::describe(&root, &plan, false, "app-logic").unwrap();
+        pin(&root, &mut product).map(|()| product)
+    };
+    let keeps = grants("\"net.fetch https://example.com\\nsecret.keep token\"").unwrap();
+    assert_eq!(api::live::grants(&keeps), "secret.keep token");
+    let needs = super::super::parts(&keeps, &plan);
+    assert!(needs.contains(&(api::live::SECRETS, api::live::SECRETS_REPAIR)));
+    let plain = grants("\"\"").unwrap();
+    assert!(super::super::parts(&plain, &plan).is_empty());
+    assert!(refuse_grants(&root).is_ok());
+    assert!(grants("GRANTS").unwrap_err().contains("one string"));
+    grants("\"secret.keep token\"").unwrap();
+    assert!(refuse_grants(&root)
+        .unwrap_err()
+        .contains("secret.keep token"));
+}

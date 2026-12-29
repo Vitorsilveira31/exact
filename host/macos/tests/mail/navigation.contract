@@ -122,7 +122,9 @@ component App:
           column navigationKey=`${e.id}` position="absolute" inset=0 testId="preview":
             header:
               h1 "Preview"
-              button press=previous testId="finish-preview":
+              button "Archive" press=previous disabled=true -exact-visibility-priority="low"
+              button "Share" press=previous
+              button press=previous testId="finish-preview" -exact-visibility-priority="high":
                 text "Finish"
             link href="/preview/tools" testId="open-tools":
               text "Tools"

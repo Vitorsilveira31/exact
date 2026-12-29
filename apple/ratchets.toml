@@ -3,7 +3,7 @@
 # The build links these files into every UIKit app (LINKED in apple/applier_scope.rs).
 applier_lines = 4500
 # All Swift under apple, in every folder but those of tests.
-swift_lines = 89245
+swift_lines = 95192
 
 [device.hello]
 owed = 3781968

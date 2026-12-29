@@ -112,6 +112,12 @@ impl Shader {
                         ep.name, br.group, br.binding, var.space, module.types[var.ty].inner
                     ),
                 })?;
+                if stage != Stages::Compute && kind.is_image_atomic() {
+                    return Err(format!(
+                        "{}: group {} binding {} requires a compute entry",
+                        ep.name, br.group, br.binding
+                    ));
+                }
                 bindings.push(ShaderBindingReflection {
                     group: br.group,
                     binding: br.binding,

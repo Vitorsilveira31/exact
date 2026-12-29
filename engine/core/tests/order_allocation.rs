@@ -5,6 +5,8 @@ use std::cell::Cell;
 
 #[path = "keyed/support.rs"]
 mod common;
+#[path = "order_allocation/directories.rs"]
+mod directories;
 #[path = "order_allocation/refused_box.rs"]
 mod refused_box;
 
@@ -1162,29 +1164,28 @@ fn a_fresh_child_only_copies_its_label_into_the_scene() {
             children: vec![],
         };
         let update = node.clone();
+        let reconcile = |turn: &mut exact_core::Turn<'_>, id, nodes, copies| {
+            REQUEST.set(Some((label.len(), usize::MAX)));
+            let result = tree::reconcile(
+                turn,
+                id,
+                nodes,
+                &Instances::default(),
+                &mut Instances::default(),
+                String::as_str,
+                String::eq,
+                |_, _, _, _| Ok(()),
+            );
+            let (_, left) = REQUEST.replace(None).unwrap();
+            assert_eq!(usize::MAX - left, copies, "label copies for {name:?}");
+            result
+        };
         let parent = s
             .turn(|turn| {
-                let id = turn.layout_node(
-                    "",
-                    None,
-                    LayoutKind::Container,
-                    Default::default(),
-                    Default::default(),
-                )?;
-                REQUEST.set(Some((label.len(), usize::MAX)));
-                let result = tree::reconcile(
-                    turn,
-                    id,
-                    vec![node],
-                    &Instances::default(),
-                    &mut Instances::default(),
-                    String::as_str,
-                    String::eq,
-                    |_, _, _, _| Ok(()),
-                );
-                let (_, left) = REQUEST.replace(None).unwrap();
-                result?;
-                assert_eq!(usize::MAX - left, 1);
+                let space = Default::default();
+                let id =
+                    turn.layout_node("", None, LayoutKind::Container, space, Default::default())?;
+                reconcile(turn, id, vec![node], 1)?;
                 Ok(id)
             })
             .unwrap();
@@ -1206,6 +1207,14 @@ fn a_fresh_child_only_copies_its_label_into_the_scene() {
             ]
         );
 
+        let mut extra = update.clone();
+        extra.row.text = Some("another".into());
+        for nodes in [vec![update.clone(), extra], vec![update.clone()]] {
+            s.turn(|t| reconcile(t, parent, nodes, 0)).unwrap();
+            assert_eq!(s.collection(parent).unwrap().iter().next(), Some(child));
+            assert_eq!(s.reader().get(child).unwrap().text, label.as_str());
+        }
+
         let edits = vec![tree::Placed::Update {
             id: child,
             node: update,
@@ -1224,11 +1233,7 @@ fn a_fresh_child_only_copies_its_label_into_the_scene() {
             );
             let (_, left) = REQUEST.replace(None).unwrap();
             result?;
-            assert_eq!(
-                usize::MAX - left,
-                0,
-                "copied an unchanged label for {name:?}"
-            );
+            assert_eq!(usize::MAX - left, 0, "copied a retained label for {name:?}");
             Ok(())
         })
         .unwrap();
@@ -1269,10 +1274,14 @@ fn reordering_rows_borrows_their_keys() {
 }
 
 #[test]
-fn removing_a_single_site_needs_no_traversal_buffer() {
+fn binding_and_removing_a_site_need_no_temporary_buffers() {
     use exact_core::keyed::instances::{Context, Instances};
     let mut live = Instances::<u32>::default();
-    live.bind("/0/0".into(), 1, &Context::default());
+    let path = "/0/0";
+    REQUEST.set(Some((path.len(), usize::MAX)));
+    live.bind(path, 1, &Context::default());
+    let (_, left) = REQUEST.replace(None).unwrap();
+    assert_eq!(usize::MAX - left, 0, "copied the path before sharing it");
     let replaced = ["/0".into()];
     REQUEST.set(Some((0, usize::MAX)));
     live.patch(&replaced, &[], Instances::default());
@@ -1449,48 +1458,4 @@ fn nested_update_visits_can_release_a_revision_without_allocating() {
     assert_eq!(result, Some(true));
     assert!(first.is_none());
     assert_eq!(usize::MAX - left, 0);
-}
-
-#[test]
-fn dense_directories_pack_entries_and_iterate_without_allocating() {
-    fn requests<T: Clone>(value: impl Fn(u32) -> T) -> (usize, usize) {
-        let mut dir = exact_core::Directory::default();
-        REQUEST.set(Some((0, usize::MAX)));
-        for i in 0..1024 {
-            dir.put(u64::from(i), value(i));
-        }
-        let (_, left) = REQUEST.replace(Some((0, usize::MAX))).unwrap();
-        let ordered = dir.iter().map(|(key, _)| key).eq(0..1024);
-        let (_, remaining) = REQUEST.replace(None).unwrap();
-        assert!(ordered);
-        (usize::MAX - left, usize::MAX - remaining)
-    }
-
-    let bits = requests(|_| ());
-    let slots = requests(SlotId::initial);
-    assert!(bits.0 <= 32 && slots.0 <= 512, "{bits:?} {slots:?}");
-    assert_eq!((bits.1, slots.1), (0, 0));
-}
-
-#[test]
-fn zero_sized_values_with_destructors_live_until_their_key_is_removed() {
-    thread_local! {
-        static DROPS: Cell<usize> = const { Cell::new(0) };
-    }
-    #[derive(Clone)]
-    struct Token;
-    impl Drop for Token {
-        fn drop(&mut self) {
-            DROPS.set(DROPS.get() + 1);
-        }
-    }
-    let mut dir = exact_core::Directory::default();
-    DROPS.set(0);
-    dir.put(0, Token);
-    dir.put(1, Token);
-    assert_eq!(DROPS.get(), 0);
-    dir.remove(1);
-    assert_eq!(DROPS.get(), 1);
-    drop(dir);
-    assert_eq!(DROPS.get(), 2);
 }

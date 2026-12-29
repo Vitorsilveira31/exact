@@ -68,7 +68,7 @@ The native host alone depends on the executor (`../gpu/wgpu`) and a window libra
 ## Determinism (LLP 1183 §1)
 
 - Simulation code uses `exact_game_core::math`, never host math (`f32::sin`, `powf`), and never fuses a multiply with an add.
-- No `HashMap` or `HashSet` iteration, no clocks, no threads. Iteration is in entity order.
+- No `HashMap` or `HashSet` iteration, no clocks, no threads. Iteration is in entity order. The spatial solver alone may use the threads its host sets, and its results do not depend on their number (LLP 1188 D3).
 - Nothing hashed or saved holds an address, a `TypeId` or padding: only the canonical encoding is hashed. Neither the hash nor a save depends on the page size, and the hash does not cover what was emitted and not yet handed over.
 - Arithmetic that may wrap says so (`wrapping_add`); overflow is checked in every profile.
 - Chance is `World::roll(key, purpose)`: no generator, and nothing mutable is process-wide.

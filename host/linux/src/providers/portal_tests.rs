@@ -214,6 +214,9 @@ component App:
     changed.grants.clear();
     assert!(changed.linux_capabilities(&[&schema]).is_err());
     let app = exact_linux_api::providers::describe(root, &plan, false, [0; 32]).unwrap();
+    let guarded = compile(&source.replace("    column:\n", "    column beforeunload=cancel:\n"));
+    let refusal = exact_linux_api::providers::describe(root, &guarded, false, [0; 32]).unwrap_err();
+    assert!(refusal.contains("`beforeunload`"), "{refusal}");
     let data = exact_linux_api::encode(&app, &plan).unwrap();
     use sha2::{Digest, Sha256};
     let (_, plan) =

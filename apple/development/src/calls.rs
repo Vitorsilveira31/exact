@@ -82,6 +82,9 @@ impl AppCalls {
                 return Ok(result);
             }
             AppCallRequest::Take => {}
+            AppCallRequest::Reread => {
+                engine.refresh_app_sources();
+            }
             AppCallRequest::Deliver { capability, reply } => {
                 result.work.keys += 1;
                 let held = self
@@ -393,6 +396,8 @@ fn a_mistyped_call_reply_keeps_its_cause_in_inspection() {
     assert_eq!(record.ticket, call.capability.ticket);
     assert_eq!(
         record.settled.as_deref(),
-        Some("greet: the answer does not fit its type: string: a String was declared, and 1 answered")
+        Some(
+            "greet: the answer does not fit its type: Label: a Record was declared, and 1 answered"
+        )
     );
 }

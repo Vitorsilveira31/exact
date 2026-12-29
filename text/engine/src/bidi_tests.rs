@@ -58,6 +58,10 @@ fn pure_ltr_fast_path_matches_full_uax9() {
         "(((1 + 2) * (3 - 4)) / 5)",
         &format!("{}x{}", "(".repeat(66), ")".repeat(66)),
         "Café résumé naïve 2026-12-07 100%",
+        "soft\u{00ad}hyphen",
+        "test (👩\u{200d}🔬) 1\u{200b}2",
+        "ab\x00cd",
+        "\u{2060}\u{200c}",
     ];
     for text in cases {
         for requested in [None, Some(0)] {
@@ -83,7 +87,7 @@ fn pure_ltr_fast_path_matches_full_uax9() {
         "hello \u{05d0}\u{05d1}",
         "price 100 \u{0627}\u{0644}",
         "a\u{2067}b\u{2069}c",
-        "soft\u{00ad}hyphen",
+        "ا\u{200c}ب\u{00ad}123",
     ] {
         assert_eq!(
             resolve(non_ltr, Some(0)),
@@ -154,9 +158,10 @@ async fn resolve_steps_full_ref(
     seed: Option<&Checkpoint>,
     work: &mut crate::work::Work,
 ) -> Paragraph {
-    let mut tagged = String::with_capacity(text.len() + 2);
+    let mut tagged = String::with_capacity(text.len() + 3);
     tagged.push_str(text);
-    tagged.push('\u{00ad}');
+    // An unmatched PDF forces explicit processing and is removed by X9.
+    tagged.push('\u{202c}');
     let mut p = resolve_steps(&tagged, requested, seed, true, false, work).await;
     p.levels.pop();
     p.classes.pop();

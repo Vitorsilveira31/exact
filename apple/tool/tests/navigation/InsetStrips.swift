@@ -695,6 +695,20 @@ extension FoldHostProbeMain {
   private static func returningBar() {
     let list = StripScroll(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
     let host = insetHost(list, size: CGSize(width: 320, height: 1000))
+    let resting = ViewportScrollInsets.Position(list)
+    list.contentInset.top = 80
+    list.contentOffset.y = 0
+    host.restoreBarReader(list, resting)
+    check(list.contentOffset.y == -80, "the first bar covered the resting row")
+    final class Refreshing: UIRefreshControl {
+      override var isRefreshing: Bool { true }
+    }
+    list.refreshControl = Refreshing()
+    list.contentOffset.y = 0
+    host.restoreBarReader(list, resting)
+    check(list.contentOffset.y == 0, "the first bar moved a refreshing list")
+    list.refreshControl = nil
+    list.contentInset.top = 0
     list.contentOffset.y = 240
     let prior = ViewportScrollInsets.Position(list)
     // UIKit moved the origin before the document gained the same padding.

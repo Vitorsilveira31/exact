@@ -110,10 +110,7 @@ fn session(platform: &Platform, product: &Product) -> Result<PathBuf> {
     let target = platform.target;
     let base = Path::new("target/skelios");
     let mut args = rust_archive_in(target, "target/skelios/rust-watch", "exact-apple-session");
-    product.modules.features(&mut args, &product.plan);
-    if product.plan.root_settings_required() {
-        push_rustflags(&mut args, &["--cfg", "exact_root_settings"]);
-    }
+    product.features(&mut args);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), base, &mut args)?;
     cargo.env("WATCHOS_DEPLOYMENT_TARGET", MINIMUM_OS);
@@ -141,11 +138,7 @@ fn query_archive(
         platform.target,
         directory.to_str().ok_or("watch path is not UTF-8")?,
     );
-    push_rustflags(&mut args, &["--cfg", "exact_live_queries"]);
-    product.modules.features(&mut args, &product.plan);
-    if product.plan.root_settings_required() {
-        push_rustflags(&mut args, &["--cfg", "exact_root_settings"]);
-    }
+    product.features(&mut args);
     let mut cargo = queries::command(
         &work,
         &directory,
@@ -171,6 +164,7 @@ pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>, phone: &PlistOption
         product: &plan(ctx.app_dir, entry)?,
         phone,
         simulator: ctx.options.simulator,
+        artwork: Some((ctx.app_dir, ctx.manifest)),
     };
     let bundle = ctx.bundle.join(path(ctx.bundle));
     let work = ctx.out.join("watch");
@@ -186,6 +180,21 @@ pub struct Product {
 }
 
 impl Product {
+    fn features(&self, args: &mut Vec<String>) {
+        self.modules.features(args, &self.plan);
+        let mut flags = Vec::new();
+        if self.queries.is_some() {
+            flags.extend(["--cfg", "exact_live_queries"]);
+        }
+        if self.plan.root_settings_required() {
+            flags.extend(["--cfg", "exact_root_settings"]);
+        }
+        if images::uses_images(&self.plan) {
+            flags.extend(["--cfg", "exact_canvas_images", "--cfg", "exact_typography"]);
+        }
+        push_rustflags(args, &flags);
+    }
+
     pub fn uses_purpose(&self, key: &str) -> bool {
         self.modules.purposes.contains_key(key)
     }
@@ -232,6 +241,9 @@ pub fn compile(
             if !manifest.data_actor().is_empty() {
                 return Err("Remove dataActor to use Rust queries.".into());
             }
+            if let Some(line) = contract::data_grants(app)?.lines().next() {
+                return Err(format!("A watch app cannot serve `{line}` to its Rust data source. Leave out the watch app, or answer its resources without the grant."));
+            }
             exact_engine_carrier::live::resource_queries(app, package, plan, false)
         },
         |plan, id| modules.select(app, plan, id),
@@ -265,6 +277,7 @@ pub(crate) fn for_host(
         product,
         phone,
         simulator: true,
+        artwork: None,
     };
     let bundle = out.join("Watch.app");
     if bundle.exists() {
@@ -279,6 +292,27 @@ struct Watch<'a> {
     product: &'a Product,
     phone: &'a PlistOptions,
     simulator: bool,
+    artwork: Option<(&'a Path, &'a contract::Manifest)>,
+}
+
+fn compile_icon(
+    app: &Path,
+    manifest: &contract::Manifest,
+    platform: &Platform,
+    bundle: &Path,
+    properties: &mut Value,
+) -> Result<()> {
+    let mut options = PlistOptions {
+        minimum_os: MINIMUM_OS.into(),
+        device_family: vec![4],
+        ..Default::default()
+    };
+    fs::create_dir_all(bundle)?;
+    module_pack::compile_icon(manifest, app, platform.sdk, bundle, &mut options, false)?;
+    if let Some(name) = options.asset_icon {
+        properties["CFBundleIcons"] = json!({"CFBundlePrimaryIcon": {"CFBundleIconName": name}});
+    }
+    Ok(())
 }
 
 impl Watch<'_> {
@@ -312,12 +346,17 @@ impl Watch<'_> {
             properties["ExactReceive"] = json!(entry.sync);
             properties["ExactApp"] = json!(plan.app_id);
         }
+        if let Some((app, manifest)) = self.artwork {
+            compile_icon(app, manifest, &platform, bundle, &mut properties)?;
+        }
         publication::prepare_extension(bundle, &properties)?;
         fs::write(bundle.join("watch.plan"), plan.encode())?;
         fs::create_dir_all(work)?;
-        fs::write(work.join("Scene.h"), exact_scene::C_HEADER)?;
+        let images = images::uses_images(plan);
+        let (header, swift) = scene_headers(false, false, false, images, images, false);
+        fs::write(work.join("Scene.h"), header)?;
         let scene = work.join("Scene.swift");
-        fs::write(&scene, exact_scene::SWIFT)?;
+        fs::write(&scene, swift)?;
 
         let sdk = sdk_tool(
             "xcrun",
@@ -338,6 +377,9 @@ impl Watch<'_> {
         declarations.push_str(native_views::calls::HEADER);
         fs::write(&header, declarations)?;
         let mut sources = vec!["WatchApp", "WatchDriver"];
+        if images {
+            args.extend(strings(&["-D", "WATCH_IMAGES"]));
+        }
         if queries.is_some() {
             args.extend(strings(&["-D", "WATCH_QUERIES"]));
         }

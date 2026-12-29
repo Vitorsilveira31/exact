@@ -378,7 +378,7 @@ public final class ExactOAuthSession:
         message: "end_session_endpoint origin is not granted"
       )
     }
-    var items = components.queryItems ?? []
+    var items: [URLQueryItem] = []
     if let idTokenHint, !idTokenHint.isEmpty {
       items.append(URLQueryItem(name: "id_token_hint", value: idTokenHint))
     }
@@ -391,7 +391,13 @@ public final class ExactOAuthSession:
     if !state.isEmpty {
       items.append(URLQueryItem(name: "state", value: state))
     }
-    components.queryItems = items
+    if !items.isEmpty {
+      // Decoding the endpoint first would turn %2B and %2F into literal query characters.
+      var added = URLComponents()
+      added.queryItems = items
+      components.percentEncodedQueryItems =
+        (components.percentEncodedQueryItems ?? []) + (added.percentEncodedQueryItems ?? [])
+    }
     guard let url = components.url else {
       throw ModuleCallError.custom(
         code: "UngrantedOrigin",

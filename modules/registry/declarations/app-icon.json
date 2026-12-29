@@ -81,6 +81,9 @@
       "adapterSources": {
         "android": [
           "android/AppIcon.kt"
+        ],
+        "ios": [
+          "swift/AppIcon.swift"
         ]
       },
       "grants": [],
@@ -89,12 +92,11 @@
   },
   "streams": {},
   "targetRefusals": {
-    "ios": "Use @exact/app-icon on Android. An iOS build packages alternate_icons, but the app cannot change its icon there.",
-    "linux": "Use @exact/app-icon on Android. On this host, the app keeps its own icon.",
-    "macos": "Use @exact/app-icon on Android. On this host, the app keeps its own icon.",
-    "tvos": "Use @exact/app-icon on Android. On this host, the app keeps its own icon.",
-    "web": "Use @exact/app-icon on Android. On this host, the app keeps its own icon.",
-    "windows": "Use @exact/app-icon on Android. On this host, the app keeps its own icon."
+    "linux": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon.",
+    "macos": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon.",
+    "tvos": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon.",
+    "web": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon.",
+    "windows": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon."
   },
   "version": "0.1.0",
   "views": {}

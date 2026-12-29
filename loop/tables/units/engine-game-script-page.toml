@@ -1,0 +1,13 @@
+check = "bun test --timeout 60000 game/script/tests/page-browser.test.mjs"
+
+builds = "The script runs outside Cargo, and the shell command retains build ownership."
+exclusive = ["build-directory", "browser"]
+
+gate = false
+hourly_seconds = 5.0
+
+paths = ["game/script", "tools/browser/launch.mjs", "bun.lock"]
+
+requires = ["command -v bun"]
+
+reason = "In Chromium a script game's page hears each mouse button, Control, thumb and drag as a person means it, keeps a drawing's transform and what a game saved, and goes on with one picture by hand when the 3D stage fails (LLP 1183.032)."

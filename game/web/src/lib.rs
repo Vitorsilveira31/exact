@@ -21,7 +21,7 @@ pub use exact_game_session::{core, Adding, Entry, Origin, Reader, Renderer, Unre
 use exact_game_session::{refusal, Refusal, CAP};
 pub use exact_game_session::{DeliverySeed, Seed};
 pub use exact_gpu_device::Capabilities;
-use exact_gpu_device::{Command, Frame};
+use exact_gpu_device::{create_key, Frame};
 
 /// Supplies the game's drawing capabilities before the renderer first reads it.
 pub trait WebGame: Game {
@@ -67,7 +67,7 @@ pub struct Session {
     session: exact_game_session::Session<()>,
     inspect: fn(&Sim) -> String,
     arena: u32,
-    staged: bool,
+    staged: u8,
     pending_stamp: Option<f64>,
     queued: Vec<Queued>,
     clamped: u64,
@@ -96,7 +96,7 @@ impl Session {
             session: exact_game_session::Session::new_single(generation, identity),
             inspect: |_| "{}".into(),
             arena: 0,
-            staged: false,
+            staged: 0,
             pending_stamp: None,
             queued: vec![],
             clamped: 0,
@@ -515,26 +515,8 @@ impl Session {
     /// live form when `live`, which is read only in the worker that made it.
     #[doc(hidden)]
     pub fn encode(&mut self, frame: Frame, live: bool) {
-        use Command::*;
         self.arena = frame.bytes.len() as u32;
-        self.staged = frame.commands.iter().any(|c| {
-            matches!(
-                c,
-                CreateBuffer(..)
-                    | CreateTexture(..)
-                    | CreateMipTexture(..)
-                    | CreateTextureView(..)
-                    | CreateTextureViewMip { .. }
-                    | CreateSampler(..)
-                    | CreateAnisotropicSampler(..)
-                    | CreateShaderModule(..)
-                    | CreateBindGroupLayout(..)
-                    | CreateBindGroup { .. }
-                    | CreatePipelineLayout(..)
-                    | CreateRenderPipeline(..)
-                    | CreateComputePipeline(..)
-            )
-        });
+        self.staged = frame.commands.iter().any(|c| create_key(c).is_some()) as u8;
         if live {
             frame.encode_live(&mut self.output);
         } else {
@@ -542,13 +524,11 @@ impl Session {
         }
     }
 
-    /// Encodes what was made since the last frame, then the frame, for the binding
-    /// to consume or own before it returns.
+    /// Encodes the next upload or draw. Submit the output and repeat the
+    /// same call while [`Self::staged`] returns two.
     #[inline]
     pub fn frame(&mut self, id: u32, phase: f32) -> u32 {
-        let done = self.session.frame(ViewId(id), phase);
-        let done = done.map(|(frame, _)| self.encode(frame, cfg!(target_arch = "wasm32")));
-        self.code(done)
+        self.frame_with(id, phase, |_, _| Ok(()))
     }
     /// Encodes a frame with a caller-supplied post-render hook before wire encoding,
     /// leaving `0` bytes of overhead on callers that use [`Self::frame`].
@@ -559,6 +539,17 @@ impl Session {
         phase: f32,
         mut post: impl FnMut(&mut exact_game_session::Session<()>, &mut Frame) -> Result<(), Refusal>,
     ) -> u32 {
+        if !self.session.arrived()
+            && !self.session.shelved()
+            && self.session.view(ViewId(id)).is_ok()
+            && (0.0..=1.0).contains(&phase)
+        {
+            let done = self.session.upload().map(|frame| {
+                self.encode(frame, cfg!(target_arch = "wasm32"));
+                self.staged = 2;
+            });
+            return self.code(done);
+        }
         let done = self
             .session
             .frame(ViewId(id), phase)
@@ -678,9 +669,11 @@ impl Session {
     pub fn arena_len(&self) -> u32 {
         self.arena
     }
+    /// Zero for an immediate draw, one for a staged draw and two for an
+    /// upload that must settle before the worker requests the draw again.
     #[inline]
     pub fn staged(&self) -> u32 {
-        self.staged as u32
+        u32::from(self.staged)
     }
 }
 

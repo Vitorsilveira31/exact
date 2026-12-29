@@ -8,6 +8,8 @@ let uniformDepth = -CGFloat(1 << 20)
 let uniformLinkIsSteady = true
 /// For how many refreshes after a change UIKit still moves what is in a window, as when a bar comes in.
 let uniformSettling = 30
+/// What says that a window has other colours. Tiles are in sRGB here, whatever the display has.
+let uniformDisplayChange: Notification.Name? = nil
 
 extension UniformPages {
   /// Whether the renderer draws what this view shows. UIKit draws every other control itself.
@@ -28,6 +30,37 @@ extension UniformPages {
       isPage = isPage || host.entryByNode[id] != nil
     #endif
     return isPage
+  }
+}
+
+extension UniformPages {
+  /// An app in the background [may not use the GPU](https://developer.apple.com/documentation/metal/gpu_devices_and_work_submission/preparing_your_metal_app_to_run_in_the_background),
+  /// and the less memory it holds, the longer iOS keeps it.
+  func watch() {
+    let center = NotificationCenter.default
+    center.addObserver(
+      self, selector: #selector(sceneLeft), name: UIScene.didEnterBackgroundNotification,
+      object: nil)
+    center.addObserver(
+      self, selector: #selector(sceneReturns), name: UIScene.willEnterForegroundNotification,
+      object: nil)
+  }
+
+  @objc private func sceneLeft(_ change: Notification) {
+    guard let scene = change.object as? UIScene, scene === host?.window?.windowScene
+    else { return }
+    leave(with: scene)
+    // iOS takes its picture for the app switcher first, and would then suspend the app.
+    let app = UIApplication.shared
+    let time = app.beginBackgroundTask(withName: "Give back the page's memory")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+      self?.hide()
+      app.endBackgroundTask(time)
+    }
+  }
+
+  @objc private func sceneReturns(_ change: Notification) {
+    if let scene = change.object as? UIScene { comeBack(with: scene) }
   }
 }
 
@@ -122,7 +155,9 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   }
 }
 
-@MainActor func uniformLook(_ host: SessionView, _ view: UIView) -> UniformLook {
+@MainActor func uniformLook(_ host: SessionView, _ view: UIView, _ last: UniformLook?)
+  -> UniformLook
+{
   let traits = view.traitCollection
   return UniformLook(
     scale: traits.displayScale, dark: traits.userInterfaceStyle == .dark,

@@ -102,7 +102,7 @@ fn seeded_a_dialog_fades_while_it_blocks_the_page() {
     let frames = replies_with::<true>(host, actions.chain([Action::End]), Options::default());
     let mut frames = frames.into_iter();
     let mut state = window();
-    let player = super::super::motion::player(&state.window);
+    let player = super::super::motion::player(&state.window, None);
     player.held.set(true);
     state.motion = Some(Box::new(player.clone()));
     state.present(frames.next().unwrap()).unwrap();

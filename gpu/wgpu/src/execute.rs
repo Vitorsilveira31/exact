@@ -3,6 +3,7 @@ use exact_gpu_device::*;
 #[cfg(not(target_arch = "wasm32"))]
 use std::task::{Context, Poll, Waker};
 use std::{
+    borrow::Cow,
     num::NonZeroU64,
     sync::{Arc, OnceLock},
 };
@@ -188,7 +189,41 @@ pub(crate) fn diagnostic(
     Some(reason)
 }
 
+/// The WGSL for a device without early depth tests. Blanks keep each offset, so
+/// a diagnostic still points into the authored text.
+/// Anything but a known mode stays for the compiler to refuse, as other devices do.
+pub(crate) fn without_early_depth(source: &str) -> Cow<'_, str> {
+    const NAME: &str = "early_depth_test";
+    let mut out = Cow::Borrowed(source);
+    for (at, _) in source.match_indices(NAME) {
+        let Some(start) = source[..at].trim_end().strip_suffix('@').map(str::len) else {
+            continue;
+        };
+        let arguments = source[at + NAME.len()..].trim_start().strip_prefix('(');
+        let Some((mode, rest)) = arguments.and_then(|text| text.split_once(')')) else {
+            continue;
+        };
+        let end = source.len() - rest.len();
+        let known = ["force", "less_equal", "greater_equal", "unchanged"].contains(&mode.trim());
+        if known && source[start..end].is_ascii() {
+            let blank: String = source[start..end]
+                .bytes()
+                .map(|b| if b == b'\n' { '\n' } else { ' ' })
+                .collect();
+            out.to_mut().replace_range(start..end, &blank);
+        }
+    }
+    out
+}
+
 impl WgpuDevice {
+    /// Whether the device honours `@early_depth_test`, which it otherwise drops.
+    /// The answer can change when `recover_device` finds another adapter.
+    pub fn early_depth_tests(&self) -> bool {
+        let features = self.raw.features();
+        features.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST)
+    }
+
     /// Read the pool without polling. A retired slot no longer counts toward capacity.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn timestamp_pool(&self) -> Option<TimestampPool> {
@@ -337,9 +372,14 @@ impl WgpuDevice {
 
     fn create_shader(&mut self, frame: &Frame, index: usize) {
         let (id, source) = self.shader_source(frame, index).expect("validated shader");
+        let source = if self.early_depth_tests() {
+            Cow::Borrowed(source)
+        } else {
+            without_early_depth(source)
+        };
         let module = self.raw.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(source),
         });
         self.resources.shaders.insert(id, module);
     }

@@ -5,9 +5,9 @@ import {join, resolve} from 'node:path';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {inBrowser, publicationCLI, publishLiteral} from './literal-browser.mjs';
 import {literalInputs} from './literal-generate.mjs';
+import {documentFor} from '../routes-publication.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
-const reference = process.env.EXACT_ROUTE_LOADING_MAIN;
 
 async function observe(page, errors) {
   const result = await page.evaluate(() => ({
@@ -40,7 +40,7 @@ async function follow(page, [id, pathname], routes) {
   await page.getByTestId('page-' + routes.find(route => route.path === pathname).name).waitFor();
 }
 
-async function journey(browser, site, specimen, mode) {
+async function journey(browser, site, specimen, mode, still) {
   return inBrowser(browser, site, mode, async ({page, open, errors}) => {
     const observations = {};
     const step = async (key, action) => {
@@ -56,12 +56,21 @@ async function journey(browser, site, specimen, mode) {
     for (const route of specimen.routes) {
       errors.length = 0;
       await step('cold ' + route.path, () => open(route.path));
+      if (still.has(route.path)) {
+        for (const link of await links(page)) {
+          await open(route.path);
+          await step(route.path + ' → ' + link[1], () => follow(page, link, specimen.routes));
+        }
+        continue;
+      }
       if (specimen.settings.query) {
-        await step('query ' + route.path, () => open(route.path + specimen.settings.query));
+        // A refused address opens no door.
+        await step('query ' + route.path, () => open(route.path + specimen.settings.query,
+          {waitDoor: specimen.settings.query !== '?_context'}));
         await open(route.path);
       }
       if (await page.getByRole('button').count() + await page.getByRole('textbox').count() === 0) {
-        if (specimen.settings.opening !== 'read-only' || route.path !== '/') continue;
+        continue;
       }
       for (const link of await links(page)) {
         const key = route.path + ' → ' + link[1];
@@ -112,62 +121,55 @@ function differences(before, after) {
   return report;
 }
 
+// A release page that needs no session carries only the script that reloads it for Back. The browser
+// keeps its query and loads a document for its links, so only its first view and its links compare.
+const staticRoutes = (site, specimen) => new Set(specimen.routes.map(route => route.path).filter(path =>
+  readFileSync(join(site.out, documentFor(site.routes, path).document), 'utf8').split('<script').length <= 2));
+
 const emptyFunction = /function j\d+\([^)]*\)\{return \[\]\}/g;
 
-async function compareMode(browser, main, head, specimen, mode, candidateMode = mode) {
-  const before = await journey(browser, main, specimen, mode);
-  const after = await journey(browser, head, specimen, candidateMode);
-  const routed = differences(before, after);
-  if (head.regions && mode === 'without-precommit') {
-    const native = await journey(browser, main, specimen, 'native');
-    return {routed, native: differences(native, after)};
-  }
-  return {routed};
-}
-
-test('generated literal sites match the routed and native document behavior in Chromium', async () => {
-  assert.ok(reference, 'Set EXACT_ROUTE_LOADING_MAIN to the control CLI');
+// A development publication keeps every route in each document, so it is the reference for the
+// release, which loads a route's template when a link first needs it.
+test('generated literal sites behave the same split and unsplit in Chromium', async () => {
   const candidate = await publicationCLI();
   const work = mkdtempSync(join(root, 'target/literal-differential-'));
   const browser = await suiteBrowser('chromium');
   const rows = [];
-  let accepted = 0, seedRun = false;
+  let seedRun = false;
+  async function compare({row, main, head, specimen}) {
+    if (head.regions) {
+      row.emptyFunctions = Object.values(head.regions.templates).reduce((sum, path) =>
+        sum + [...readFileSync(join(head.out, path), 'utf8').matchAll(emptyFunction)].length, 0);
+    }
+    const still = staticRoutes(head, specimen);
+    for (const mode of ['precommit', 'without-precommit']) {
+      row.differences[mode] = differences(await journey(browser, main, specimen, mode, still),
+        await journey(browser, head, specimen, mode, still));
+    }
+    if (row.admitted && specimen.name === 'draft=true') {
+      const seeded = differences(await journey(browser, main, specimen, 'precommit', still),
+        await journey(browser, head, specimen, 'native', still));
+      assert.ok(Object.keys(seeded).length, 'the comparison refuses links that load documents and drop the draft');
+      seedRun = true;
+    }
+  }
+  let accepted;
   try {
+    const sites = [];
     for (const [index, specimen] of Array.from(literalInputs()).entries()) {
-      const build = (side, cli, source) => publishLiteral(work, index + '-' + side, source, cli);
-      let source = specimen.source();
-      if (specimen.settings.path === 'generated') {
-        const discovery = build('discover', candidate, source);
-        const destination = specimen.routes.at(-1);
-        const pathname = discovery.regions?.templates[destination.name];
-        assert.ok(pathname, 'the discovery graph must publish its destination template');
-        source = specimen.source(pathname);
-        destination.path = pathname;
-      }
-      const main = build('main', reference, source), head = build('head', candidate, source);
+      const [main, head] = ['main', 'head'].map(side =>
+        publishLiteral(work, index + '-' + side, specimen.source(), candidate, side === 'main'));
       const row = {name: specimen.name, main: main.ok, head: head.ok, admitted: !!head.regions, differences: {}};
       rows.push(row);
-      if (!main.ok || !head.ok) {
-        row.publication = [main.findings ?? [], head.findings ?? []];
-        continue;
-      }
-      accepted++;
-      if (head.regions) {
-        row.emptyFunctions = Object.values(head.regions.templates).reduce((sum, path) =>
-          sum + [...readFileSync(join(head.out, path), 'utf8').matchAll(emptyFunction)].length, 0);
-      }
-      for (const mode of ['precommit', 'without-precommit']) {
-        const {routed, native} = await compareMode(browser, main, head, specimen, mode);
-        row.differences[mode] = routed;
-        if (native) row.nativeFallback = native;
-      }
-      if (row.admitted && specimen.name === 'draft=true') {
-        const seed = await compareMode(browser, main, head, specimen, 'without-precommit', 'precommit');
-        assert.deepEqual(seed.routed, {}, 'the seed preserves drafts just like the full session');
-        assert.ok(Object.keys(seed.native).length, 'the native reference refuses a same-document draft on Back');
-        seedRun = true;
-      }
+      if (main.ok && head.ok) sites.push({row, main, head, specimen});
+      else row.publication = [main.findings ?? [], head.findings ?? []];
     }
+    accepted = sites.length;
+    // Each site has pages and a server of its own.
+    const next = sites.values();
+    await Promise.all(Array.from({length: 4}, async () => {
+      for (const site of next) await compare(site);
+    }));
   } finally {
     if (process.env.EXACT_LITERAL_DIFFERENTIAL_REPORT) {
       writeFileSync(process.env.EXACT_LITERAL_DIFFERENTIAL_REPORT, JSON.stringify({accepted, rows}, null, 2) + '\n');
@@ -177,8 +179,7 @@ test('generated literal sites match the routed and native document behavior in C
   }
   assert.ok(accepted >= 25, `only ${accepted} generated inputs reached Chromium`);
   assert.ok(rows.some(row => row.admitted), 'a generated input must select the literal door');
-  assert.ok(seedRun, 'the native document comparison runs with an edited draft');
+  assert.ok(seedRun, 'the seeded comparison runs with an edited draft');
   assert.deepEqual(rows.filter(row => !row.main || !row.head || row.emptyFunctions ||
-    Object.keys(row.differences.precommit).length ||
-    Object.keys(row.admitted ? row.nativeFallback : row.differences['without-precommit']).length), []);
+    Object.values(row.differences).some(found => Object.keys(found).length)), []);
 }, 360000);

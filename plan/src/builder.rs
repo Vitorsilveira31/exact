@@ -118,6 +118,24 @@ impl BodyHasher {
 }
 
 impl Plan {
+    /// Give each page chain the identity of its expressions as they now stand. Distinct reads can
+    /// become one, or none, when their values are fixed.
+    pub fn rekey_pages(&mut self) -> Result<(), &'static str> {
+        for i in 0..self.resource_pages.len() {
+            let page = &self.resource_pages[i];
+            let key = crate::bytecode::page_query_key(self, page.resource, page.next_expr)?;
+            let key = key.finish();
+            if self.code(page.query_key_expr) != key {
+                self.resource_pages[i].query_key_expr = Code {
+                    offset: self.code_len() as u32,
+                    len: key.len() as u32,
+                };
+                self.code_mut().extend(key);
+            }
+        }
+        Ok(())
+    }
+
     /// Append a type without interning it. A zero maximum leaves the type unbounded.
     pub fn append_type(&mut self, row: TypesRow, maximum: u32) -> TypesId {
         let index = self.types.len();
@@ -179,6 +197,13 @@ impl PlanBuilder {
             interned,
             ..PlanBuilder::default()
         }
+    }
+
+    /// Redirect code references after rewriting expressions. Page keys depend
+    /// on the revised reads and must agree with them when the plan is validated.
+    pub fn rewrite_code(&mut self, rewrite: &mut dyn FnMut(&mut Code)) -> Result<(), &'static str> {
+        self.plan.each_code_mut(rewrite);
+        self.plan.rekey_pages()
     }
 
     /// Intern a string.

@@ -192,7 +192,7 @@ extension SessionView {
     let ok =
       dismissModal.map { exact_session_dismiss_modal(session, $0.0, $0.1) }
       ?? exact_session_back(session)
-    if !ok { refuse(sessionError()) }
+    guard ok else { return refuse(sessionError()) }
     runPosted()
   }
 }

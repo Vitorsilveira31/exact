@@ -83,19 +83,24 @@ fn a_texts_keyword_height_limit_is_the_height_from_its_ratio() {
 
 /// The limits pass through the ratio to the content width, and a given height replaces it.
 #[test]
-fn a_texts_min_content_width_reads_its_ratio() {
-    let of = |sizes: fn(&mut BoxStyle), ratio_of: (f32, f32), size: [f32; 2]| {
+fn a_texts_content_width_reads_its_ratio() {
+    let of = |width, sizes: fn(&mut BoxStyle), ratio_of: (f32, f32), size: [f32; 2]| {
         let mut s = ratio(Display::Block, ratio_of.0, ratio_of.1);
-        s.size[0] = MIN_CONTENT;
+        s.size[0] = LengthValue::Keyword(width);
         sizes(&mut s);
         assert_boxes(
             block(text(s)),
             &[[0., 0., 320., size[1]], [0., 0., size[0], size[1]]],
         );
     };
-    of(|s| s.min_size[1] = px(67.), (3., 2.), [100.5, 67.]);
-    of(|s| s.max_size[1] = px(20.), (1., 3.), [6.65625, 20.]);
-    of(|s| s.size[1] = px(34.), (1., 2.), [40., 34.]);
+    let [min, max] = [SizeKeyword::MinContent, SizeKeyword::MaxContent];
+    of(min, |s| s.min_size[1] = px(67.), (3., 2.), [100.5, 67.]);
+    of(max, |s| s.min_size[1] = px(67.), (4., 1.), [268., 67.]);
+    of(max, |s| s.size[1] = px(70.), (4., 1.), [280., 70.]);
+    for width in [min, max] {
+        of(width, |s| s.max_size[1] = px(20.), (1., 3.), [6.65625, 20.]);
+        of(width, |s| s.size[1] = px(34.), (1., 2.), [40., 34.]);
+    }
 }
 
 /// A percentage inside waits for the width that its box takes from its content.
@@ -1289,6 +1294,43 @@ fn the_padding_of_text_and_of_a_grid_item_gives_a_width_through_the_ratio() {
             let page = block(node(narrow.clone(), vec![item]));
             let [box_, item] = [[0., 0., 50., height], [0., 0., 60., height]];
             assert_boxes(page, &[[0., 0., 320., height], box_, item]);
+        }
+    }
+}
+
+/// The height that an item with a ratio gets from its row is one for the percentages in it, also
+/// while the columns are sized: the image is not 100px wide then. The boxes are Chromium's.
+#[test]
+fn a_stretched_ratio_gives_its_content_a_height_for_the_columns() {
+    let mut picture = style(Display::Block);
+    picture.size[1] = px(50.);
+    picture.max_size[1] = LengthValue::Percent(0.5);
+    let columns = vec![GridTrackSize::MinContent, GridTrackSize::Auto];
+    let item = |limit, display| {
+        let mut item = style(display);
+        item.aspect_ratio = Some(AspectRatio::new(2., 1.));
+        item.max_size[1] = limit;
+        node(item, vec![image(picture.clone())])
+    };
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = columns;
+    let mut fixed = grid.clone();
+    fixed.grid.rows = vec![GridTrackSize::Length(px(40.))];
+    for display in [Display::Block, Display::Flex] {
+        for (grid, limit, [width, height]) in [
+            (&grid, px(30.), [60., 30.]),
+            (&fixed, LengthValue::Auto, [80., 40.]),
+        ] {
+            let rest = node(style(Display::Block), vec![]);
+            assert_boxes(
+                node(grid.clone(), vec![item(limit, display), rest]),
+                &[
+                    [0., 0., 320., height],
+                    [0., 0., width, height],
+                    [0., 0., width / 2., height / 2.],
+                    [width, 0., 320. - width, height],
+                ],
+            );
         }
     }
 }

@@ -1,14 +1,15 @@
 //! Memory that a layer of the window system shows and the GPU draws into (LLP 1187 D4.2).
 use super::{encode::describe, *};
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
+use objc2_core_graphics::CGColorSpace;
 use objc2_io_surface::{
     IOSurfacePurgeabilityState as Purgeable, IOSurfaceRef, kIOSurfaceBytesPerElement,
     kIOSurfaceColorSpace, kIOSurfaceHeight, kIOSurfacePixelFormat, kIOSurfaceWidth,
 };
 use objc2_quartz_core::CALayer;
 
-/// An sRGB picture of 8-bit blue, green, red and alpha. The host keeps it while a layer or a
-/// texture uses it, and lets the GPU draw into it again only when [`LayerMemory::is_in_use`]
+/// A picture of 8-bit blue, green, red and alpha. The host keeps it while a layer or a texture
+/// uses it, and lets the GPU draw into it again only when [`LayerMemory::is_in_use`]
 /// says that the window system has finished with it.
 #[derive(Clone)]
 pub struct LayerMemory(CFRetained<IOSurfaceRef>);
@@ -31,12 +32,18 @@ impl LayerMemory {
         // SAFETY: Each key has a value of the type that the SDK documents for it.
         let surface = unsafe { IOSurfaceRef::new(wanted.as_ref()) }
             .ok_or("no memory for a layer's picture; fix: reduce its size")?;
-        let space = srgb_space()
-            .and_then(|space| space.property_list())
-            .ok_or("sRGB color space unavailable")?;
-        // SAFETY: The value is a colour space's property list, as the key wants.
-        unsafe { surface.set_value(kIOSurfaceColorSpace, &space) };
         Ok(Self(surface))
+    }
+
+    /// Says which colours its pixels are in, to a layer that it is shown in afterwards. Without this
+    /// they are in those of the layer's window.
+    pub fn label(&self, space: &CGColorSpace) -> Result<(), String> {
+        let space = space
+            .property_list()
+            .ok_or("no description of a color space; fix: use one of a display or a named one")?;
+        // SAFETY: The value is a colour space's property list, as the key wants.
+        unsafe { self.0.set_value(kIOSurfaceColorSpace, &space) };
+        Ok(())
     }
 
     /// Whether the window system, or a layer of this process, still reads it.

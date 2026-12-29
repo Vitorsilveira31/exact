@@ -278,6 +278,78 @@ fn seeded_a_worlds_sweep_that_drops_what_its_search_knew_is_refused() {
     );
 }
 
+/// Two boxes whose near faces are in one plane, the second a thousand units
+/// tall, so that its box, given room by its size, is the first a mover comes to.
+struct Abreast;
+
+impl Game for Abreast {
+    type Args = ();
+    fn registration() -> Registration {
+        registration()
+    }
+    fn setup(w: &mut World, _: &()) {
+        for tall in [0.5, 1000.0] {
+            let half = Vec3::new(0.5, tall, 0.5);
+            let pose = Transform(at(Vec3::new(0.5, 0.0, 0.0)));
+            w.spawn((pose, Collider::new(Shape::Box { half })));
+        }
+    }
+    fn tick(_: &mut World, _: &Input, _: &()) {}
+}
+
+/// The first of two hits at one distance is the lower entity's, by a ray and by
+/// a sweep, though the other's box is come to first.
+fn tied(seeds: &[collide::Seed]) -> Check {
+    let mut sim = Sim::new::<Abreast>((), 1, Identity::default()).map_err(|e| format!("{e:?}"))?;
+    sim.edit(|w| {
+        #[cfg(debug_assertions)]
+        seeds.iter().for_each(|s| collide::inject(w, *s));
+        #[cfg(not(debug_assertions))]
+        let _ = seeds;
+        w.propagate();
+        let ray = Ray {
+            origin: Vec3::new(-5.0, 0.0, 0.0),
+            direction: Vec3::X,
+            max: 20.0,
+            filter: Filter::ALL,
+        };
+        let cast = Cast {
+            shape: Shape::Sphere { radius: 0.25 },
+            pose: at(ray.origin),
+            motion: Vec3::new(20.0, 0.0, 0.0),
+            filter: Filter::ALL,
+        };
+        let view = collide::of(w);
+        let answers = [
+            ("ray", view.raycast_all(&ray), view.raycast(&ray)),
+            ("sweep", view.sweep_all(&cast), view.sweep(&cast)),
+        ];
+        for (what, all, first) in answers {
+            ensure!(
+                all.len() == 2 && all[0].distance == all[1].distance,
+                "the {what} does not hit both boxes at one distance: {all:?}"
+            );
+            ensure!(
+                first == Some(all[0]),
+                "of two hits at one distance the {what}'s first is {first:?}, not {:?}",
+                all[0]
+            );
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn of_two_hits_at_one_distance_the_lower_entitys_is_first() {
+    tied(&[]).unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_the_first_box_come_to_is_refused_at_a_tie() {
+    refused(tied(&[Seed::FirstBoxWins]), "of two hits at one distance");
+}
+
 /// A placed shape's reference twin.
 fn twin(shape: Shape, pose: Pose) -> Ref {
     r::place(&shape, Vec3::ZERO, &pose)

@@ -185,7 +185,7 @@ impl CompactIntrinsicKey {
                 height_known: match flags >> 13 & 3 {
                     0 => HeightKnown::First,
                     1 => HeightKnown::Late,
-                    _ => HeightKnown::Limited,
+                    _ => HeightKnown::Probed,
                 },
             },
         }

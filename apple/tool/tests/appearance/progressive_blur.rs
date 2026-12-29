@@ -96,17 +96,83 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
             "the blur stayed where its box rests",
         ),
         (
+            "view.layer.insertSublayer(picture",
+            "view.contentView.layer.insertSublayer(picture",
+            "the foreground lost its left edge",
+        ),
+        (
+            "if child.isHidden { continue }",
+            "",
+            "observed a scroll in hidden content",
+        ),
+        (
+            "if child.opacity <= 0,",
+            "if false,",
+            "observed a scroll in transparent content",
+        ),
+        (
+            "guard layer.bounds.insetBy",
+            "guard true || layer.bounds.insetBy",
+            "rendered an offscreen layer",
+        ),
+        (
+            "if intersects, let scroll",
+            "if let scroll",
+            "observed a scroll in nested content",
+        ),
+        (
+            "layer.bounds.intersects(layer.clipped(context.boundingBoxOfClipPath))",
+            "true",
+            "observed a scroll in bare content",
+        ),
+        (
+            "area.intersection(path.boundingBoxOfPath.applying(mask.place))",
+            "area",
+            "observed a scroll in clipped content",
+        ),
+        (
+            "if changes, intersects || child.frame.intersects(visible)",
+            "if changes",
+            "looks at rest",
+        ),
+        (
+            "var children = model.sublayers ?? []",
+            "var children = (model.sublayers ?? []).filter { $0.contents == nil }",
+            "inner blur lost the outer blur",
+        ),
+        (
+            "view.layer.presentation()?.bounds.size",
+            "Optional(view.bounds.size)",
+            "blur size",
+        ),
+        (
+            "context.addPath(layer.outline)",
+            "context.addPath(model.outline)",
+            "wrong middle width",
+        ),
+        (
+            "if let color = layer.backgroundColor",
+            "if let color = model.backgroundColor",
+            "wrong middle colour",
+        ),
+        (
+            "animated ? model.presentation() ?? layer : layer",
+            "layer",
+            "wrong middle row",
+        ),
+        ("scrolls.formUnion(nested)", "", "missed nested scroll"),
+        (
             "context.setFillColor(effect.standIn",
             "context.setFillColor(UIColor.clear",
             "the blur lost the glass under it",
         ),
         (
-            "context.addPath(effect.outline)",
+            "context.addPath(effect.outline(layer))",
             "context.addPath(layer.outline)",
             "the blur squared the glass under it",
         ),
         (
-            "(layer.delegate as? UIVisualEffectView)?.outline ?? layer.outline",
+            "(model.delegate as? UIVisualEffectView)?.outline(layer) ?? layer.outline",
             "layer.outline",
             "the blur took red from outside the glass",
         ),

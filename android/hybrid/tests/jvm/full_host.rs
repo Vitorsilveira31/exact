@@ -50,6 +50,7 @@ pub(super) fn check(root: &Path, stage: &TempDir, jdk: &tools::Jdk, run_cp: &std
         "exact.android.AppHttpRequestTest",
         "exact.android.HttpTransportTest",
         "exact.android.images.ImageDiskCacheTest",
+        "exact.android.SourcePicturesTest",
         "exact.android.ListPlacementTest",
     ] {
         run_checked(

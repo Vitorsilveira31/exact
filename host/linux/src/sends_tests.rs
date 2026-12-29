@@ -131,6 +131,31 @@ fn seeded_submission_rechecks_the_lease_after_a_held_send() {
     }
 }
 
+/// LLP 1162.003 D3: pictures have a queue of their own.
+#[test]
+fn a_page_of_pictures_fits_beside_the_waiting_submissions() {
+    let source = crate::reads::pictures::tests::GRID
+        .replace("ORIGIN", &crate::reads::pictures::tests::serve())
+        .replace("range(10)", "range(40)");
+    let plan = contract::compile(&source).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let sends = open_sends(root.path(), &plan, |_| {}).unwrap();
+    let mut host: Host<(), Sends> = Host::boot(plan, "/", (), sends, (400, 480)).unwrap();
+    let (tx, rx) = mpsc::channel();
+    host.wake_with(Box::new(move || {
+        let _ = tx.send(());
+    }));
+    host.settle().unwrap();
+    host.frame().unwrap();
+    while host.text("there").as_deref() != Some("40 of page 0") {
+        let there = host.text("there");
+        rx.recv_timeout(LIMIT)
+            .unwrap_or_else(|_| panic!("{there:?}"));
+        host.settle().unwrap();
+        host.frame().unwrap();
+    }
+}
+
 #[cfg(feature = "commands")]
 #[test]
 fn seeded_guarded_windows_reset_retires_a_waiting_submission() {

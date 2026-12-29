@@ -187,13 +187,14 @@ const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source d
 
 const DROP_ACCEPT: &str = "value.prop.dropAccept";
 
-/// Only expand the link refusal the presenter actually returned. An earlier
-/// packaging error (for example an invalid app id) keeps its own diagnostic.
+/// Report the refusals that name their places, or expand the link refusal the presenter actually
+/// returned. An earlier packaging error (for example an invalid app id) keeps its own diagnostic.
 pub(super) fn linux_findings(
     ctx: &AdmissionContext<'_>,
-    message: &str,
+    refusals: &exact_linux_api::Refusals,
     findings: &mut Vec<Diagnostic>,
 ) -> bool {
+    let message: &str = refusals;
     use exact_linux_api as linux;
     let plan = ctx.plan;
     let has_video = exact_core_link::plan_uses_video(plan);
@@ -216,7 +217,18 @@ pub(super) fn linux_findings(
             (!missing.is_empty() && linux::unsupported(plan, &missing) == message)
                 .then_some((missing, sites))
         }) else {
-            return false;
+            let placed = refusals.list().iter().filter(|r| !r.sites.is_empty());
+            let before = findings.len();
+            findings.extend(placed.map(|refusal| {
+                let ranges = mapped_ranges(ctx, &refusal.sites);
+                host_finding(
+                    refusal.message.clone(),
+                    shared_key(ctx.plan, &refusal.sites),
+                    None,
+                    ranges,
+                )
+            }));
+            return findings.len() > before;
         };
         if let Some(drops) = sites.get_mut(DROP_ACCEPT) {
             // Admission names the `drop` handler, and the repair is for the attribute beside it.
@@ -274,6 +286,23 @@ pub(super) fn linux_findings(
         refusal_ranges(ctx, Some(key), &BTreeSet::new()),
     ));
     true
+}
+
+/// The property or style that all the sites bind. The sides of a shorthand have no common key.
+fn shared_key(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<String> {
+    let key = |site: &AdmissionSite| {
+        let binding = site.binding(plan)?;
+        match binding.style_id() {
+            Some(style) => Some(format!("style.{}", style.name())),
+            None => {
+                exact_schema::PropId::from_wire(binding.id).map(|p| format!("prop.{}", p.name()))
+            }
+        }
+    };
+    let mut keys = sites.iter().map(key);
+    let first = keys.next()??;
+    keys.all(|other| other.as_ref() == Some(&first))
+        .then_some(first)
 }
 
 fn picture_in_picture(key: &str) -> bool {
@@ -371,13 +400,13 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.-exact-detent-change" => "Only iOS reports the selected sheet stop. Remove -exact-detent-change and display the requested stop.",
         "handlers.event.accessibilityfocuschange" => "Only iOS reports accessibility focus. Remove `accessibilityfocuschange` and keep the controls on screen.",
         "handlers.event.truncationchange" => "Remove `truncationchange` here and always offer the full text. The web, iOS, macOS and Android tell whether a text is cut.",
+        "handlers.event.select" => "Remove `select` here. The web reports the selection of any text field with it, and Linux the formats in a `textarea` with `markup=\"markdown\"`.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "handlers.event.scrolldragstart" => "Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag.",
         "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation.",
         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Android, Linux and Windows do. Here use `press` for a tap or `longpress` for a hold.",
         "handlers.event.scrollsnapchange" => "The web, standalone iOS apps, macOS and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
         "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
-        "resource.exactGeometry.visibleKeys" => "Only the web and Android report which rows of a list show. On iOS and macOS, put `intersect` on each row and keep the keys whose last entry had `isIntersecting`. On Linux, `scroll` on the list reports the first row as `firstVisibleKey`.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web, Android and Linux answer what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
@@ -716,7 +745,10 @@ pub(super) fn push_admission_missing(
                 (audio.or_else(|| guidance_for(key, count, sites)))
                     .or_else(|| binding_repair(key).map(String::from))
             };
-            let elsewhere = !matches!(key.as_str(), "command.requestMIDIAccess" | "command.sendMIDI");
+            let elsewhere = !matches!(
+                key.as_str(),
+                "command.requestMIDIAccess" | "command.sendMIDI" | "command.restartSession"
+            );
             let hint = match key.starts_with("command.") && host != "preview" && elsewhere {
                 true => Some(match hint {
                     Some(hint) => format!("{}. {}", hint.trim_end_matches('.'), omit_call(host)),
@@ -772,20 +804,6 @@ pub(super) fn host_finding(
         }
     }
     diag
-}
-
-/// The warning about a translated app whose session never hears the person's languages. `app` names
-/// the kind of app. A language picker still works there.
-pub(super) fn untold_languages(ctx: &AdmissionContext<'_>, app: &str) -> Option<Diagnostic> {
-    let plan = ctx.plan;
-    if plan.locale.is_none() || plan.locales.len() < 2 || plan.chooses_locale() {
-        return None;
-    }
-    let message = format!("{app} does not read the person's languages, so it starts in the same language for everyone. An action that calls `setLocale` works there: add a language picker, or keep one table in strings/. On Linux, an app with a collection starts in the person's language.");
-    let mut warning = Diagnostic::new(ids::CHECK_WARNING, message).actual("strings");
-    let tables = refusal_ranges(ctx, Some("table.locales"), &BTreeSet::new());
-    warning.range = tables.into_iter().next();
-    Some(warning)
 }
 
 pub(super) fn refusal_ranges(

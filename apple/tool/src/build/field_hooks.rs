@@ -92,6 +92,7 @@ impl SwiftHooks {
         self.keyboard_context = self.field && enabled(selection::keyboard_context);
         config.uikit.keyboard_context = self.keyboard_context;
         config.uikit.keyboard_accessory = textarea && enabled(selection::keyboard_accessory);
+        config.uikit.number_field = self.field && enabled(selection::number_field);
         sources.swift(
             config.uikit.keyboard_accessory,
             "keyboard/TextAreaAccessory",

@@ -213,7 +213,11 @@ component App
         for (at, trace) in [(4., "!AT"), (6., "!T")] {
             let mut host = Clocked::new(source, direct);
             host.post(at, "a", press);
-            host.finish(10.);
+            host.time.set(10.);
+            let (mut publish, mut delivered) = (false, at >= 5.);
+            assert!(host.session.run_shown(&mut publish, &mut delivered));
+            assert!(publish);
+            assert_eq!(delivered, at < 5.);
             if let Some(arm) = host.engine().armed_deadline() {
                 host.engine().post_deadline(arm, 10.);
             }

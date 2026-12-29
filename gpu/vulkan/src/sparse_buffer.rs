@@ -9,19 +9,16 @@ impl<M: Mode> GraphicsQueue<M> {
     /// Query the hardware page size in bytes without allocating backing memory.
     /// A temporary buffer with the requested usage is created and released.
     pub fn sparse_buffer_page_size(&mut self, desc: &BufferDesc) -> Result<Option<u64>, String> {
-        self.heed();
+        self.settle();
         self.surface_live()?;
-        if !desc.usage.contains(BufferUsage::STORAGE)
-            || desc.usage.0 & !127 != 0
-            || desc.size == 0
-            || desc.size > self.storage_limits().max_buffer_size
-        {
+        if !desc.usage.contains(BufferUsage::STORAGE) || !desc.is_valid() {
             return Err(
                 "invalid sparse buffer; fix: provide a supported nonempty storage buffer".into(),
             );
         }
+        let size = preflight::buffer_size(desc, self.cx.max_buffer_size)?;
         self.cx
-            .sparse_storage(desc.size.next_multiple_of(4), convert::buffer_usage(desc))
+            .sparse_storage(size, convert::buffer_usage(desc))
             .map(|buffer| buffer.map(|b| b.stride()))
             .map_err(|e| self.stopped(0, e).reason)
     }
@@ -49,7 +46,19 @@ impl<M: Mode> GraphicsQueue<M> {
         budget: usize,
         init: AtlasInit,
     ) -> Result<Option<u64>, String> {
-        self.heed();
+        self.create_sparse_buffer_with_policy(handle, desc, budget, init, SparsePolicy::AllowDense)
+    }
+
+    /// Require sparse backing to refuse a dense fallback before allocation.
+    pub fn create_sparse_buffer_with_policy(
+        &mut self,
+        handle: Handle<Buffer>,
+        desc: BufferDesc,
+        budget: usize,
+        init: AtlasInit,
+        policy: SparsePolicy,
+    ) -> Result<Option<u64>, String> {
+        self.settle();
         let word = init.word();
         let frame = Frame {
             commands: vec![Command::CreateBuffer(handle, desc.clone())],
@@ -61,7 +70,7 @@ impl<M: Mode> GraphicsQueue<M> {
                 "sparse buffers require STORAGE usage; fix: include BufferUsage::STORAGE".into(),
             );
         }
-        let size = desc.size.next_multiple_of(4);
+        let size = preflight::buffer_size(&desc, self.cx.max_buffer_size)?;
         let usage = convert::buffer_usage(&desc);
         let sparse = if budget == 0 {
             None
@@ -79,6 +88,7 @@ impl<M: Mode> GraphicsQueue<M> {
             self.objects.insert(key, Object::Buffer(Rc::new(buffer)));
             Some(stride)
         } else {
+            policy.check_dense()?;
             let buffer = self
                 .cx
                 .buffer(size, usage, ffi::MemoryLocation::GpuOnly)
@@ -125,7 +135,7 @@ impl<M: Mode> GraphicsQueue<M> {
             .ok_or("dense buffer; fix: skip residency updates for dense storage")?
             .pages
             .borrow_mut();
-        let Some((next, clear)) = old.plan(update)? else {
+        let Some(mut plan) = old.plan(update)? else {
             return Ok(AtlasEnqueue::Unchanged);
         };
         let serial = self.reserve_submission()?;
@@ -133,7 +143,7 @@ impl<M: Mode> GraphicsQueue<M> {
         // allocation and binary semaphores must outlive the sparse bind.
         let result = self
             .cx
-            .bind_buffer_pages(&buffer, &old, &next, self.serial)
+            .bind_buffer_pages(&buffer, &plan.remove, &mut plan.add, self.serial)
             .map_err(|e| self.stopped(0, e.into()).reason)
             .and_then(|wait| {
                 self.atlas_work(
@@ -146,8 +156,8 @@ impl<M: Mode> GraphicsQueue<M> {
                         serial,
                         wait,
                         index: handle.index,
-                        word: next.word,
-                        clear,
+                        word: old.word,
+                        clear: std::mem::take(&mut plan.clear),
                     },
                 )
             });
@@ -156,7 +166,7 @@ impl<M: Mode> GraphicsQueue<M> {
             return Err(reason);
         }
         self.cx.sparse_bind_pending.set(false);
-        *old = next;
+        old.commit(plan);
         Ok(AtlasEnqueue::Queued)
     }
 }

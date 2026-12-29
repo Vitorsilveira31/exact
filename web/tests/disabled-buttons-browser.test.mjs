@@ -7,7 +7,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 let sites;
 beforeAll(async () => {
   sites = mkdtempSync(join(tmpdir(), 'exact-disabled-buttons-'));
-  const built = Bun.spawn(['cargo', 'test', '-q', '--locked', '-p', 'exact-static-web', '--test', 'disabled_buttons'], {
+  const built = Bun.spawn(['cargo', 'test', '-q', '--locked', '-p', 'exact-static-web', '--test', 'all', 'disabled_buttons::'], {
     cwd: resolve(import.meta.dir, '../..'), env: {...process.env, EXACT_DISABLED_BUTTONS: sites}, stdout: 'inherit', stderr: 'inherit'
   });
   expect(await built.exited).toBe(0);
@@ -49,7 +49,7 @@ const captions = {
   End: 'right', Left: 'left', Right: 'right', Turns: 'right', Shared: 'center', Again: 'center',
   Stretched: 'center', One: 'center', Two: 'center', Cell: 'center', Sides: 'center', Send: 'center',
   Grows: 'center', Beside: 'center', 'Tall row': 'center', Symbol: 'center', 'Symbol end': 'right',
-  'Symbol right': 'right', 'Symbol turns': 'right', 'May turn': 'center', Fits: 'center', Folds: 'center',
+  'Symbol right': 'right', 'Symbol turns': 'right', 'May turn': 'center', Fits: 'center', Folds: 'right', 'Rtl folds': 'right', 'Rtl changes': 'center',
   'Symbol above': 'center', 'Above end': 'right', 'Good10 minutes': 'center', 'Postpone1 day': 'center',
   Rtl: 'center', 'Rtl start': 'right', 'Rtl left': 'left', 'Rtl symbol end': 'left'
 };
@@ -75,6 +75,11 @@ for (const engine of ['chromium', 'webkit', 'firefox']) for (const mode of ['rel
         const below = room('Bottom', box.bottom - Math.max(...boxes.map(b => b.bottom)));
         // A column has its symbol and each text on a line of its own.
         const lines = style.flexDirection === 'column' ? boxes.map(b => [b]) : [boxes];
+        if (button.textContent.trim().toLowerCase().includes('folds') && lines.length === 1) {
+          const [a, b] = boxes;
+          const gap = Math.max(a.left - b.right, b.left - a.right);
+          if (Math.abs(gap - 6) > 1) throw new Error('symbol gap ' + gap);
+        }
         const places = new Set(lines.map(line => {
           const left = room('Left', Math.min(...line.map(b => b.left)) - box.left);
           const right = room('Right', box.right - Math.max(...line.map(b => b.right)));
@@ -85,10 +90,10 @@ for (const engine of ['chromium', 'webkit', 'firefox']) for (const mode of ['rel
       })));
       expect(await places()).toEqual(captions);
       // The script takes over the published page and leaves each symbol its paths.
-      expect(await page.locator('button svg').count()).toBe(11);
-      expect(await page.locator('button svg path').count()).toBe(11);
+      expect(await page.locator('button svg').count()).toBe(13);
+      expect(await page.locator('button svg path').count()).toBe(13);
       await page.getByText('Hug', {exact: true}).click();
-      expect(await places()).toEqual({...captions, Turns: 'left', 'Symbol turns': 'left', 'May turn': 'right', Shows: 'right'});
+      expect(await places()).toEqual({...captions, Turns: 'left', 'Symbol turns': 'left', 'May turn': 'right', Shows: 'right', 'Rtl changes': 'left'});
     } finally { await browser.close(); }
   }, 60000);
 }

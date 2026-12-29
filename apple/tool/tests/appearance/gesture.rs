@@ -33,6 +33,41 @@ final class GestureShadow: CALayer {
         // Gesture preference
     func tickReorder(_ time: Double) -> Bool { false }
     // Gesture display
+    // Gesture observe
+    func exact_gesture_observe_style(_ raw: GestureInput, _ id: UInt64, _: UInt32, _: Double,
+                                     _: Double, _: Double) -> Bool {
+        raw.bridges[id]!.active = true
+        return true
+    }
+    func finishGestureStyle(_: SessionView?, _: GestureInput, _: UInt64, _: UInt32) -> Bool { false }
+    /// The second spring takes the first one over and comes to rest in a sample of its touch.
+    func checkResults(in host: SessionView, _ done: @escaping () -> Void) {
+        host.views[3] = UIView(frame: host.bounds)
+        let card = GestureProbe(host, 3)
+        card.hostSession = self
+        bridges[3] = card
+        sessionView = host
+        var answers: [Bool] = []
+        for x: Float in [80, 0] {
+            beginMotionResults(host)
+            observe(3, mask: 1, values: [(x, 0)], at: CACurrentMediaTime())
+            MotionResults.of(host).follow(3) { _, finished in
+                answers.append(finished)
+                return true
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            precondition(answers == [false] && self.displayLink != nil)
+            card.active = false
+            card.feed(1)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                precondition(answers == [false, true] && self.displayLink == nil)
+                self.bridges.removeAll()
+                host.views[3] = nil
+                done()
+            }
+        }
+    }
     // Gesture transaction
     // Reorder overlay
     func checkLift(in host: SessionView, _ check: (Bool, String) -> Void) {
@@ -183,6 +218,10 @@ final class GestureShadow: CALayer {
         .replace(
             "// Gesture display",
             section("  func setDisplayLink(", "  func playHaptic("),
+        )
+        .replace(
+            "// Gesture observe",
+            section("  func observe(", "  func scheduleDeadline("),
         )
         .replace("// Gesture transaction", transaction)
         .replace("// Reorder overlay", overlay)

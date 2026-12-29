@@ -487,3 +487,46 @@ fn unstyled_product_refuses_a_plain_table_before_boot() {
     let report = links.admit_linked::<false, PROPERTY_WORDS>(&plan).unwrap();
     assert_eq!(report.missing.get("layout.solver.grid"), Some(&1));
 }
+
+#[test]
+fn text_choices_do_not_allocate_style_values() {
+    let plan = contract::compile(
+        "component App:\n  state on = true\n  view:\n    text (on ? \"Day\" : \"Night\")\n",
+    )
+    .unwrap();
+    let with_styles = state::work_tests::allocations(|| {
+        DYNAMIC.admit(&plan).unwrap().require_supported().unwrap();
+    });
+    let without_styles = state::work_tests::allocations(|| {
+        DYNAMIC
+            .admit_linked::<true, { !BOUND_STYLE }>(&plan)
+            .unwrap()
+            .require_supported()
+            .unwrap();
+    });
+    assert_eq!(with_styles, without_styles);
+}
+
+#[test]
+fn a_fixed_product_names_the_reader_that_a_closed_paint_lacks() {
+    let plan = contract::compile(
+        "component App:\n  state on = true\n  view:\n    view background-color=(on ? \"red\" : \"blue\")\n",
+    )
+    .unwrap();
+    let unread = StyleUnit {
+        parse: |_, _, _| None,
+        ..*DYNAMIC.styles.unwrap()
+    };
+    let links = Links {
+        styles: Some(Box::leak(Box::new(unread))),
+        product: Some(&Product {
+            flex: false,
+            grid: false,
+            buttons: false,
+            bound_edges: &[],
+        }),
+        ..DYNAMIC
+    };
+    let missing = links.admit(&plan).unwrap().missing;
+    assert_eq!(missing.get("style.value-unlinked"), Some(&1), "{missing:?}");
+}

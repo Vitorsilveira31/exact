@@ -16,7 +16,10 @@ pub(super) fn shown(fit: u32) -> exact_painted::Picture {
 }
 
 fn photo(size: [u32; 2], pixels: Vec<u8>) -> Picture {
-    Picture { size, pixels }
+    Picture {
+        size,
+        pixels: pixels.into(),
+    }
 }
 
 pub fn having(photo: &Picture) -> Pictures {
@@ -161,6 +164,55 @@ pub fn made(frame: &Frame) -> [usize; 2] {
         count(frame, |c| matches!(c, Command::CreateTexture(..))),
         count(frame, |c| matches!(c, Command::Destroy(Kind::Texture, _))),
     ]
+}
+
+#[test]
+fn pictures_are_written_a_part_at_a_time() {
+    let mut host = Host::new();
+    let boxes = [
+        image((0., 0., 700., 800.), 1),
+        image((0., 0., 300., 200.), 1),
+    ];
+    let page = lower(
+        &boxes,
+        &[],
+        &having(&halves(4, 2)),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap();
+    host.show(&page, 0);
+    let widths = give(&mut host, 0);
+    assert_eq!(widths.len(), 2);
+    let mut rows: QuickMap<u32, Vec<[u32; 3]>> = QuickMap::default();
+    while let Some(frame) = host.renderer.feed() {
+        assert!(frame.bytes.len() <= 2 << 20);
+        for command in &frame.commands {
+            if let Command::WriteTexture(texture, region, ..) = command {
+                let region = [region.width, region.y, region.y + region.height];
+                rows.entry(texture.index).or_default().push(region);
+            }
+        }
+        let valid = validate_native(&frame, &host.table, |_, _| Ok(())).unwrap();
+        host.table.commit(valid);
+    }
+    let mut rows: Vec<_> = rows.into_values().collect();
+    rows.sort();
+    // 2 MB are 748 rows of 700 pixels, and the rest of the first part's room is for the second.
+    let whole = |parts: &Vec<[u32; 3]>| {
+        assert!(parts[0][1] == 0 && parts.windows(2).all(|two| two[0][2] == two[1][1]));
+        [parts[0][0], parts[parts.len() - 1][2]]
+    };
+    assert_eq!(
+        rows.iter().map(whole).collect::<Vec<_>>(),
+        [[300, 200], [700, 800]]
+    );
+    assert!(rows.iter().any(|parts| parts.len() > 1));
+    // They are drawn, and nothing is written again.
+    let frame = host.draw(0);
+    assert_eq!((made(&frame), uploads(&frame)), ([0, 0], 0));
+    assert_eq!(drawn(&frame).len(), 2);
 }
 
 #[test]

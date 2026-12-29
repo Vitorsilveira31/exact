@@ -1,0 +1,27 @@
+component App:
+  state stacked = false
+  action turn:
+    stacked = !stacked
+  view:
+    column width=320:
+      button "Turn" press=turn testId="turn"
+      column direction="ltr":
+        button width=300 height=64 buttonStyle="bordered" press=turn text-align="start" flex-direction=(stacked ? "column" : "row") testId="ltr-start":
+          image "symbol:star"
+          text "Archive"
+        button width=300 height=64 buttonStyle="bordered" press=turn text-align="center" flex-direction=(stacked ? "column" : "row") testId="ltr-center":
+          image "symbol:star"
+          text "Archive"
+        button width=300 height=64 buttonStyle="bordered" press=turn text-align="end" flex-direction=(stacked ? "column" : "row") testId="ltr-end":
+          image "symbol:star"
+          text "Archive"
+      column direction="rtl":
+        button width=300 height=64 buttonStyle="bordered" press=turn text-align="start" flex-direction=(stacked ? "column" : "row") testId="rtl-start":
+          image "symbol:star"
+          text "Archive"
+        button width=300 height=64 buttonStyle="bordered" press=turn text-align="center" flex-direction=(stacked ? "column" : "row") testId="rtl-center":
+          image "symbol:star"
+          text "Archive"
+        button width=300 height=64 buttonStyle="bordered" press=turn text-align="end" flex-direction=(stacked ? "column" : "row") testId="rtl-end":
+          image "symbol:star"
+          text "Archive"

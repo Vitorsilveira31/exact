@@ -70,6 +70,10 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         tint,
         grow: title_grow,
     } = at;
+    let host = class.cx.and_then(|cx| cx.shortcut_platform);
+    if let Some(badge) = count::badge(child, host) {
+        return badge;
+    }
     if let Node::When {
         tag,
         cond,

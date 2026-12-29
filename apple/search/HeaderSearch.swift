@@ -478,7 +478,7 @@ func prepareHeaderSearch(
       for id in scene.subtree(bars) {
         guard let node = scene.node(id), node.kind == SceneKind.field.rawValue,
           let row: ExactSceneChromeItem = scene.row(id, .chromeitem),
-          row.route == entry.node, bars.contains(row.header)
+          row.route == entry.node, row.flags & (1 << 18) == 0, bars.contains(row.header)
         else { continue }
         let hides = row.flags & (1 << 8) == 0
         if item.hidesSearchBarWhenScrolling != hides {

@@ -46,7 +46,8 @@ fn reading_what_changed_allocates_nothing(
 ) -> Result<(), String> {
     let kinds = vec![Kind::derived::<Place>(Place::ID, "Place", 512)];
     let mut s = Store::new(512, vec![(ListId(3), kinds)]);
-    let entities: Vec<Entity> = (0..2_000u32).map(|i| s.spawn(Place(i))).collect();
+    let n = if cfg!(miri) { 600u32 } else { 2_000 };
+    let entities: Vec<Entity> = (0..n).map(|i| s.spawn(Place(i))).collect();
     let since = s.revision();
     for entity in entities.iter().step_by(7) {
         s.require_mut::<Place>(*entity).0 += 1;
@@ -54,7 +55,7 @@ fn reading_what_changed_allocates_nothing(
     let before = ALLOCATIONS.get();
     let (rows, pages) = read(&s, since);
     let made = ALLOCATIONS.get() - before;
-    if (rows, pages) != (286, 4) {
+    if (rows, pages) != (n.div_ceil(7) as usize, n.div_ceil(512) as usize) {
         return Err(format!("{rows} rows in {pages} pages read as changed"));
     }
     match made {

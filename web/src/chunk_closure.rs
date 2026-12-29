@@ -170,14 +170,88 @@ pub fn missing_session_helpers(
     module_source: &str,
     required: &[&str],
 ) -> Result<Vec<String>, String> {
-    module(module_source, |semantic| {
-        let mut missing = Vec::new();
-        for (name, _) in semantic.scoping().root_unresolved_references() {
-            if required.contains(&name.as_str()) {
-                missing.push(name.as_str().to_owned());
+    module(module_source, |semantic| missing(semantic, required))
+}
+
+fn missing(semantic: &oxc_semantic::Semantic, required: &[&str]) -> Vec<String> {
+    let mut missing = Vec::new();
+    for (name, _) in semantic.scoping().root_unresolved_references() {
+        if required.contains(&name.as_str()) {
+            missing.push(name.as_str().to_owned());
+        }
+    }
+    missing.sort();
+    missing
+}
+
+/// Share large routed actions across state slots. Move only literal addresses
+/// and diagnostic labels to the caller. The values and writes stay in order.
+pub(crate) fn action_call(
+    body: &str,
+    required: &[&str],
+) -> Result<(String, String, String), String> {
+    use oxc_ast::ast::Argument;
+    module(body, |semantic| {
+        let mut params = missing(semantic, required);
+        let unchanged = || {
+            let params = params.join(",");
+            (params.clone(), params, body.to_owned())
+        };
+        if body.len() < super::HOIST_THRESHOLD_BYTES {
+            return unchanged();
+        }
+        let scope = semantic.scoping();
+        let nodes = semantic.nodes();
+        let mut sites = Vec::new();
+        for (name, refs) in scope.root_unresolved_references() {
+            let position = match name.as_str() {
+                "routeLocal" | "routeWrite" => 0,
+                "finite" => 1,
+                _ => continue,
+            };
+            for &id in refs {
+                let node = scope.get_reference(id).node_id();
+                let AstKind::CallExpression(call) = nodes.parent_kind(node) else {
+                    continue;
+                };
+                if call.callee.span() != nodes.kind(node).span() {
+                    continue;
+                }
+                let span = match (position, call.arguments.get(position)) {
+                    (0, Some(Argument::NumericLiteral(n))) => n.span,
+                    // Shared state has one label. Lifted locals have names such as count#2.
+                    (1, Some(Argument::StringLiteral(s))) if s.value.contains('#') => s.span,
+                    _ => continue,
+                };
+                sites.push((span.start as usize, span.end as usize));
             }
         }
-        missing.sort();
-        missing
+
+        // Use first occurrence order so the same pattern shares one body. No other
+        // generated name is a dollar and a digit, and a name this short rarely
+        // costs a handler without a twin any bytes.
+        sites.sort_unstable();
+        let mut args = params.clone();
+        let mut slots = BTreeMap::new();
+        let mut out = String::with_capacity(body.len());
+        let mut from = 0;
+        for (start, end) in sites {
+            let value = &body[start..end];
+            if slots.len() >= 8 && !slots.contains_key(value) {
+                continue;
+            }
+            let at = slots.len();
+            let name = slots.entry(value).or_insert_with(|| {
+                let name = format!("${at}");
+                params.push(name.clone());
+                args.push(value.to_owned());
+                name
+            });
+            out.push_str(&body[from..start]);
+            out.push_str(name);
+            from = end;
+        }
+        out.push_str(&body[from..]);
+        (params.join(","), args.join(","), out)
     })
 }

@@ -1,7 +1,7 @@
 The saved notes page edits a title, sends declared PATCH requests, shows values
 and status, and refreshes a keyed list. It has no routes. Publication succeeds.
-The focused acceptance command is `cargo test -p exact-static-web --test saves`.
-The hourly command is `cargo test -p exact-static-web --test saves saves_hourly_ -- --ignored --nocapture`.
+The focused acceptance command is `cargo test -p exact-static-web --test all saves::`.
+The hourly command is `cargo test -p exact-static-web --test all saves::saves_hourly_ -- --ignored --nocapture`.
 
 The build and the check share the following boundary:
 
@@ -83,7 +83,7 @@ program combination or browser-only fault. Large bounded parallel histories run
 hostlessly: holding their replies on one HTTP origin would exhaust Chrome's
 connection limit before every request can reach the server. The hostless product
 and the complete candidate-history census remain exhaustive. The feed command
-`cargo test -p exact-static-web --test feed feed_hourly_hostless_product -- --ignored --nocapture`
+`cargo test -p exact-static-web --test all feed::feed_hourly_hostless_product -- --ignored --nocapture`
 compares all 38,794 event words and all 3,240 program cases: 40,954 accepted
 schedules and 1,080 named nesting refusals. Its forced-refresh artifact seed
 is exercised by `seeded_feed_hostless_forced_refresh`.

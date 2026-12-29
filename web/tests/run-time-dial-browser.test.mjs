@@ -13,7 +13,7 @@ let directory;
 beforeAll(async () => {
   directory = prebuilt ?? mkdtempSync(join(tmpdir(), 'exact-dial-'));
   if (prebuilt) return;
-  const cargo = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'run_time_dial', '--', '--ignored'], {
+  const cargo = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'all', 'run_time_dial::', '--', '--ignored'], {
     env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_DIAL_OUT: directory },
     stdout: 'inherit', stderr: 'inherit',
   });

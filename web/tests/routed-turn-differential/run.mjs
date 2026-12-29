@@ -105,8 +105,8 @@ export async function browserReload(mode) {
 
 export async function runner(root, fixtures, journeys = []) {
   await Bun.write(resolve(root,'batch.json'), JSON.stringify({fixtures,journeys,reply,width,height}));
-  const cargo = Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','routed_turn_differential',
-    '--','--ignored','--nocapture'], {
+  const cargo = Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all',
+    'routed_turn_differential::','--','--ignored','--nocapture'], {
     env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_ROUTED_TURN_DIR:root},stdout:'inherit',stderr:'inherit',
   });
   if (await cargo.exited) throw Error('The routed-turn fixture publication or runner replay failed');

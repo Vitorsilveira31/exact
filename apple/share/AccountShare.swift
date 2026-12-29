@@ -29,9 +29,12 @@ final class AccountShare: AccountOriginStartup {
     }
   }
 
-  override func mount(_ session: UnsafeMutableRawPointer?, at url: String = "exact3:///") {
+  override func mount(
+    _ session: UnsafeMutableRawPointer?, at url: String = "exact3:///",
+    pictures: ((AnyObject) -> Void)? = nil
+  ) {
     let shared = page
-    super.mount(session, at: shared ?? url)
+    super.mount(session, at: shared ?? url, pictures: pictures)
     // A login shows no view until its records are read.
     guard mounted != nil else { return }
     page = nil

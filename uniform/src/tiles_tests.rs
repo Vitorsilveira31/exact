@@ -87,6 +87,16 @@ impl Window {
         }
     }
 
+    fn hide(&mut self) {
+        self.tiles.hide(&mut Textures {
+            next: &mut self.next,
+            aside: &mut self.aside,
+            takes: self.takes,
+            made: vec![],
+            sides: vec![],
+        });
+    }
+
     /// One refresh with node 5's content moved down. Gives the height of each tile drawn, and the
     /// frame if there was one.
     fn plan(&mut self, scrolled: i32) -> (Vec<u32>, Option<Frame>) {
@@ -101,11 +111,24 @@ impl Window {
         };
         let size = Size { width, height };
         let rests = self.tiles.rests(size, Some([255; 3]), by);
+        let holds = self.tiles.holds(5, by(5));
         let plan = self.tiles.plan(size, Some([255; 3]), by, &mut memory);
         let Textures { made, sides, .. } = memory;
         if rests {
             assert!(plan.frame.is_none() && plan.wanted.is_empty() && plan.free.is_empty());
             assert!((&plan.layers, &plan.parts) == (&self.layers, &self.parts));
+        }
+        if holds {
+            assert!(plan.frame.is_none() && plan.wanted.is_empty() && plan.free.is_empty());
+            // The tiles nearest to what shows come first.
+            let still = |layer: &Layer| {
+                let mut layer = layer.clone();
+                layer.offset = [0; 2];
+                layer.tiles.sort_by_key(|tile| tile.at);
+                layer
+            };
+            let before = self.layers.iter().map(still);
+            assert!(plan.layers.iter().map(still).eq(before));
         }
         let frame = plan.frame.map(|(number, mut frame)| {
             let drawn = sides.iter().map(|(texture, _)| (number, *texture));
@@ -215,17 +238,20 @@ fn rows(count: usize, over: &[Drawing]) -> Page {
 
 /// As many pictures 160 high, one below another, in node 5.
 fn album(count: usize) -> Page {
+    album_of(count, &pictures::having(&halves(4, 2)))
+}
+
+fn album_of(count: usize, having: &Pictures) -> Page {
     let picture = |at: usize| Drawing {
         within: Some(5),
         ..pictures::image((0., at as f32 * 160., 32. + at as f32, 160.), 1)
     };
     let drawings: Vec<_> = (0..count).map(picture).collect();
     let list = clipper(5, (0., 0., 256., 640.), count as f32 * 160.);
-    let having = pictures::having(&halves(4, 2));
     lower(
         &drawings,
         &[list],
-        &having,
+        having,
         &Vectors::default(),
         Scheme::Light,
         1.,
@@ -356,8 +382,8 @@ fn a_steady_scroll_draws_one_tile_at_a_time_before_it_shows() {
         most = most.max(window.layers[0].tiles.len());
         window.done();
     }
-    // Five that show, two ahead and one behind.
-    assert_eq!(most, 8);
+    // Five that show and the next one.
+    assert_eq!(most, 6);
 }
 
 #[test]
@@ -384,7 +410,7 @@ fn a_page_shown_again_draws_the_tiles_that_differ() {
     let changed = |at: usize| window.layers[0].tiles[at].shows != before[0].tiles[at].shows;
     assert_eq!(
         (0..before[0].tiles.len()).map(changed).collect::<Vec<_>>(),
-        [false, true, false, false, false, false]
+        [false, true, false, false, false]
     );
 }
 
@@ -394,18 +420,38 @@ fn a_tile_that_the_system_took_is_drawn_again() {
         let mut window = Window::new(&rows(100, &[]));
         window.takes = takes;
         window.rest(0);
-        assert_eq!(window.aside.len(), 0);
+        // The one after the next is drawn, and no layer has it.
+        assert_eq!(window.aside.len(), 1);
         for refresh in 1..=12 {
             window.rest(-refresh * TILE);
         }
-        // Four rows show, with one behind them and two ahead.
-        assert_eq!(window.textures - window.aside.len(), 7);
+        // Four rows show, and the next one waits.
+        assert_eq!(window.textures - window.aside.len(), 5);
         let drawn: usize = (0..12)
             .rev()
             .map(|refresh| window.rest(-refresh * TILE))
             .sum();
         assert_eq!(drawn > 0, takes);
-        assert!(window.textures - window.aside.len() <= 7);
+        assert!(window.textures - window.aside.len() <= 5);
+    }
+}
+
+#[test]
+fn a_page_that_is_hidden_holds_no_memory_and_shows_the_same_afterwards() {
+    for takes in [false, true] {
+        let mut window = Window::new(&rows(100, &[]));
+        window.takes = takes;
+        window.rest(0);
+        let tiles = |window: &Window| {
+            let tiles = window.layers[0].tiles.iter();
+            tiles.map(|tile| (tile.at, tile.edges)).collect::<Vec<_>>()
+        };
+        let before = tiles(&window);
+        window.hide();
+        window.hide();
+        assert_eq!(window.aside.len(), window.textures);
+        assert_eq!(window.rest(0) > 0, takes);
+        assert_eq!(tiles(&window), before);
     }
 }
 
@@ -524,7 +570,7 @@ fn a_tile_of_one_colour_takes_no_texture() {
     };
     window.tiles.show(&page(&one)).unwrap();
     assert_eq!(window.rest(0), 0);
-    assert_eq!(window.colours(0), [Some([10, 20, 30]); 6]);
+    assert_eq!(window.colours(0), [Some([10, 20, 30]); 5]);
 }
 
 #[test]
@@ -709,6 +755,32 @@ fn a_host_whose_memory_stays_keeps_pictures_and_not_tiles() {
 }
 
 #[test]
+fn a_page_is_lowered_again_only_for_a_late_picture_near_the_screen() {
+    let none = Pictures::default();
+    let page = album_of(20, &none);
+    assert!(page.lacks.len() == 20 && page.items.is_empty());
+    let mut window = Window::new(&page);
+    let size = Size {
+        width: 256,
+        height: 640,
+    };
+    // Every image shows the same source. The first ones are on the screen.
+    let lacks = |window: &Window, having: &Pictures, at: i32, scrolled: i32| {
+        let scroller = |node| [0, if node == 5 { scrolled } else { 0 }];
+        window.tiles.lacks(size, [0, at], having, scroller)
+    };
+    let having = pictures::having(&halves(4, 2));
+    assert!(!lacks(&window, &none, 0, 0));
+    assert!(lacks(&window, &having, 0, 0));
+    // The list ends 3200 down, and two screens are 1280.
+    assert!(lacks(&window, &having, 0, -3200 - 1200));
+    assert!(!lacks(&window, &having, 0, -3200 - 1400));
+    assert!(!lacks(&window, &having, 640 + 1400, 0));
+    window.tiles.show(&album_of(20, &having)).unwrap();
+    assert!(!lacks(&window, &having, 0, 0));
+}
+
+#[test]
 fn a_changed_tile_waits_a_little_for_its_picture() {
     let mut window = Window::new(&album(5));
     window.rest(0);
@@ -805,6 +877,37 @@ fn a_scroll_back_draws_only_what_is_no_longer_kept() {
     // Those near the end are kept, and those before them are drawn again.
     assert_eq!(go(-60 * TILE), 0);
     assert!(go(0) > 40);
+}
+
+#[test]
+fn a_scroll_among_the_same_tiles_needs_no_plan() {
+    let mut window = Window::new(&rows(100, &[]));
+    window.rest(0);
+    assert!(!window.tiles.holds(5, [0, -1]), "the first move");
+    window.rest(-1);
+    // `plan` checks that what holds is the same plan.
+    let held = |window: &mut Window, to: i32| {
+        let holds = window.tiles.holds(5, [0, to]);
+        window.rest(to);
+        holds
+    };
+    let planned = |window: &mut Window, moves: &[i32]| -> Vec<i32> {
+        let moves = moves.iter().copied();
+        moves.filter(|to| !held(window, *to)).collect()
+    };
+    let down: Vec<i32> = (2..3 * TILE).map(|by| -by).collect();
+    // The view's first and last pixels come to other tiles together.
+    assert_eq!(
+        planned(&mut window, &down),
+        [-TILE, -TILE - 1, -2 * TILE, -2 * TILE - 1]
+    );
+    let turn = window.layers[0].offset[1] + 1;
+    assert!(
+        !window.tiles.holds(5, [0, turn]),
+        "the way back has other tiles ahead"
+    );
+    assert!(!window.tiles.holds(5, [1, turn - 1]) && !window.tiles.holds(6, [0, 0]));
+    assert!(window.tiles.scrolls(5) && !window.tiles.scrolls(6));
 }
 
 /// Core Animation could move what a scroller holds, but not under the opacity of what is around.

@@ -1,7 +1,21 @@
 //! The routes of a plan and the policies declared on them.
 use super::*;
 
+impl Plan {
+    /// Whether the bundle needs a webpage origin for Handoff.
+    pub fn publishes_handoff(&self) -> bool {
+        self.route_handoffs.iter().any(|row| row.enabled)
+    }
+}
+
 impl PlanBuilder {
+    /// Record an explicit route choice, including an opt-out.
+    pub fn route_handoff(&mut self, route: RoutesId, enabled: bool) {
+        self.plan
+            .route_handoffs
+            .push(RouteHandoffsRow { route, enabled });
+    }
+
     /// One app-wide query declaration; the lowerer supplies the sorted set.
     pub fn query_param(&mut self, name: &str) {
         let name = self.str(name);

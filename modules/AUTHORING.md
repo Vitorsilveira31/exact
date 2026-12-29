@@ -151,7 +151,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
-| [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
+| [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
@@ -162,9 +162,10 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
-| [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
+| [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
-| [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
+| [`process`](#run-a-command-line-tool) | macOS, Linux | `process.run` and the programs, as in `process.run git node` | None |
+| [`reading-editor`](#put-readings-above-a-sentence) | Standalone iOS | None | None |
 | [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
@@ -326,7 +327,7 @@ context. Avoid logging or saving the prefix.
 
 ### Schedule short sounds
 
-Run `exact module install audio` for standalone iOS, Android or web.
+Run `exact module install audio` for standalone iOS, macOS, Android or web.
 Start from a button press. Put your short samples in `samples.json`,
 an array of base64 strings. Encode each sample as signed little-endian
 16-bit mono PCM at 48 kHz, without a file header. Use standard padded
@@ -425,9 +426,15 @@ report pedals and other controllers.
 
 ### Hear the microphone
 
-Run `exact module install microphone` for Android or web and add
-`media.microphone` to `grants` in `app.json`. For Android, also approve the
-permission there:
+Run `exact module install microphone` for standalone iOS, macOS, Android or web.
+Add `media.microphone` to `grants` in `app.json`. On iOS and macOS, explain
+what the app listens for in `apple.permissions.NSMicrophoneUsageDescription`.
+Open the microphone before starting the take. On iOS, opening it switches
+the audio session to `playAndRecord`, which can stop an existing take.
+Closing restores the previous category. On macOS, switching to another
+app pauses the microphone.
+
+On Android, approve the permission in `app.json` as well.
 
 ```json
 "android": { "permissions": ["android.permission.RECORD_AUDIO"] }
@@ -461,7 +468,9 @@ export async function peak(): Promise<number> {
   HTTPS or localhost. Choose `false` to score a performance. Gain control and noise
   suppression are then off too, and the microphone also hears what the
   speaker plays. `true` removes the app's own sound but changes and delays
-  the rest.
+  the rest. On iOS, scoring uses the built-in microphone or a connected
+  wired or USB input. With echo cancellation on, iOS can also select a
+  Bluetooth headset microphone over the hands-free profile (HFP).
 - `readMicrophone({ overlapMs })` returns what was heard since the last read.
   `samples` holds little-endian 32-bit floats from -1 to 1, in mono. There
   are `sampleRate` of them in a second. Read the rate each time, since it
@@ -471,7 +480,9 @@ export async function peak(): Promise<number> {
 `clockMs` is the time of the first sample on the clock of `startClockMs`
 from `transportTime()`. Sample `i` was heard at
 `clockMs + i * 1000 / sampleRate`. Subtract `startClockMs` to place it in the
-take. `clockMs` is `null` when there are no samples.
+take. `clockMs` is `null` when there are no samples. On iOS and macOS,
+sample times are accurate to about 2 ms on the device clock. This estimate
+excludes the delay between the speaker and the microphone.
 
 A function in `app.ts` keeps nothing between calls. To follow a sound from one
 block into the next, ask for up to 1000 ms that you have already read with
@@ -714,6 +725,73 @@ emits that sample. This can include a later frame. Capture reports
 for pending samples to reach `receive` and releases the encoder's buffers.
 Let `receive` return before waiting for `finish`.
 
+### Include app audio on macOS
+
+The installed module captures video only. To include sound, rename
+`macos/Audio.swift.in` to `macos/Audio.swift`. You can use it with or
+without the HEVC encoder.
+
+In `module.contract`, put
+`enum WindowAudioScope = "application" | "process-tree"` above `module:`
+and `read windowAudioScope() -> WindowAudioScope` under it. Read
+`windowAudioScope()` before opening the picker so you can tell the person
+recording what they will share. Native code can read `WindowAudio.scope`.
+
+The Mac example returns [`"application"`](https://developer.apple.com/videos/play/wwdc2022/10155/).
+The other choice describes [process loopback on Windows](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/).
+Here is a page that shows the scope without starting capture.
+
+```contract
+use WindowAudioScope, windowAudioScope from "local/window-capture"
+
+component App:
+  resource scope = windowAudioScope() as shape WindowAudioScope
+  view:
+    text (match scope {
+      case Ok(value) => match value {
+        case "application" => "Audio from all windows of the selected app",
+        case "process-tree" => "Audio from the selected process and its children"
+      },
+      case Pending => "Checking audio",
+      case Failed(error) => "Audio unavailable"
+    })
+```
+
+In `macos/Provider.swift`, define
+`func receiveAudio(_ sample: WindowAudio.Sample)` at file scope.
+Read the original `sample.buffer` on the audio queue and return promptly.
+Compare `sample.captureTime` with `WindowFrame.captureTime` using `CMTime`.
+Both timestamps come from the same stream but can have different timescales.
+Resizing keeps the same clock. Audio continues while video reports `paused`.
+
+Make these edits in the same file.
+
+- Set `options.capturesAudio = true` in `WindowSize.configuration` so
+  every resize keeps audio on.
+- In `WindowSession`, add this property.
+
+```swift
+private lazy var audio = WindowAudio(active: { [frames] in !frames.ended }, receive: receiveAudio)
+```
+
+- Before `try await stream.startCapture()`, attach the audio output.
+
+```swift
+guard audio.attach(to: stream, filter: filter) else { return stop("audio-unavailable") }
+```
+
+- In `reason(for:)`, after reading `code`, handle a failure to start audio.
+
+```swift
+if code == .failedToStartAudioCapture { return "audio-unavailable" }
+```
+
+Watch the existing `windowCapture` stream for both outputs. They start
+and stop together. If the selected window has no app or the stream cannot
+attach or start its audio output, capture ends with `audio-unavailable`.
+It never switches to system-wide sound or the microphone. A quiet app can
+produce silence. Your app handles gaps, mixing, encoding and files.
+
 ### Move the window and hold its shape
 
 A video app docks its window in a corner, expands it to read a page and
@@ -907,7 +985,7 @@ that connection.
 
 ## Run a command-line tool
 
-Run `exact module install process` for a Linux app. In the `grants` of
+Run `exact module install process` for a Mac or Linux app. In the `grants` of
 `app.json`, name the programs that the app may start, as in
 `"process.run git node"`. A name there matches the same name in a call, and an
 absolute path matches that path. Spaces separate the names, so a path with a
@@ -954,8 +1032,7 @@ component App:
 ```
 
 `run` answers once, when the program has ended. `start` streams the lines while
-the program goes on. Several calls of both can run together. They take these
-arguments:
+the program goes on. Both can run alongside other commands on macOS and Linux.
 
 | Argument | Value |
 | --- | --- |
@@ -989,8 +1066,9 @@ closes, its call is cancelled or the app ends, even in a crash. After two
 seconds, those that still run get `SIGKILL`. A program that moved to a process
 group of its own goes on.
 
-`exact check linux` refuses a `command` in quotes that the grant does not name. A
-computed one fails when the call runs. Granting a program that runs others, such
+For `local/process`, `exact check macos` and `exact check linux` refuse a
+`command` in quotes that the grant does not name. A computed name outside
+the grant fails when the call runs. Granting a program that runs others, such
 as `sh`, `env` or `node`, grants those too.
 
 To write to a program that runs, give `start` an `input` and send texts to that
@@ -1026,7 +1104,8 @@ component App:
 program does not read. `closeInput` ends the input, as Ctrl+D does in a terminal.
 Both take the `command` of the `start` that they belong to, because the grant is
 compared with every call. They take effect in the order in which the page sends
-them.
+them. A full pipe delays writes and closes for that input alone. You can
+still start another command and write to it.
 
 `writeInput` fails if no `start` gave the program an input of that name, if the
 input has ended, or if the program has. When a write finds that the program
@@ -1037,8 +1116,10 @@ need two names. A mutation with `parallel`, as above, lets each write finish
 when the page sends the next one.
 
 The program has no terminal, and some programs then hold their output back until
-they end. Other hosts refuse the module by name. On macOS, start the program from Swift in a module of your own, with
-[`Process`](https://developer.apple.com/documentation/foundation/process).
+they end. On macOS, use direct distribution. With `--profile app-store`,
+both `exact check macos` and `exact build macos` refuse `process.run`
+because the sandbox restricts child programs. Other hosts refuse
+the module by name.
 
 ## Highlight the spoken text
 
@@ -1270,6 +1351,36 @@ and clears a selection in it.
 The [example](schema/src/local/install/reading-text/sentence.contract)
 also hides the readings again. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
+
+To edit the sentence in a standalone iOS app, run
+`exact module install reading-editor`. Give each reading the start
+and exclusive end of its base in UTF-16 code units from the start of
+the sentence. Keep the ranges in order, with no overlap.
+
+```contract
+use reading-editor from "local/reading-editor"
+use ReadingDocument, Reading from "local/reading-editor"
+
+component Editor:
+  state doc = ReadingDocument(text="🌱生の声を生かす", readings=[
+    Reading(start=2, end=3, reading="なま"),
+    Reading(start=6, end=7, reading="い"),
+  ], revision=0)
+  action edit(value: ReadingDocument):
+    doc = value
+  view:
+    reading-editor(document=doc, changed=edit, width="100%", height=180)
+```
+
+Inserting 今 before the first 生 moves both readings. Replacing just
+the second 生 removes only its reading. Undo restores both the text
+and the readings. The editor sends one document when conversion ends.
+
+Store the document you receive, including its revision. To replace it
+from the app, use a higher integer revision. The editor applies that
+replacement after conversion and clears its undo history. If the user
+chooses Undo during conversion, the editor discards the draft and any
+queued replacement, then undoes the last committed edit.
 
 ## Select text in a photo
 
@@ -1892,17 +2003,34 @@ must be listed. An import used only for its type brings in no provider.
   `press` and `change`, are dropped on a covered page. All events are dropped
   when the view is `disabled` or the app sets `inert` on it or around it.
 
-In an async function in `app.ts`, you can await an `async` or `present`
-operation. For example, add `import { describe as describeMeter } from "local/meter"`
-and call `await describeMeter({ label: "A" })`.
+In an async function in `app.ts`, you can await an `async` operation. For
+example, add `import { describe as describeMeter } from "local/meter"` and call
+`await describeMeter({ label: "A" })`.
+
+Call a `present` operation directly from an action in Contract, because the
+press does not carry over to `app.ts`. If the module declares
+`present choose() -> string`, write:
+
+```contract
+use choose from "local/meter"
+
+component App:
+  mutation choice as shape string
+  action pick:
+    send choice = choose()
+  view:
+    button "Choose a meter" press=pick
+```
+
+Importing `choose` in `app.ts` reports `contract-ts-press`.
 
 TypeScript imports use the declared operation name. Since
 `import` is a keyword, give it a local alias with
 `import { import as importWord } from "local/meter"` and call
 `await importWord({ label: "A" })`.
 
-Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
-published values and view bindings in Contract.
+Use `Uint8Array` for bytes. Keep `read` and `present` operations,
+subscriptions, published values and view bindings in Contract.
 
 On iOS and macOS, a Swift operation can throw one of these errors. `exact module
 new` writes the import that they need:
@@ -2519,7 +2647,7 @@ import against its own `packages` list in `app.json` and its own
 
 | Host | Provider entry | Libraries and resources |
 |---|---|---|
-| Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. |
+| Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. The entry can [run the module's provider in Rust](#run-a-provider-in-rust-on-the-web). |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a shared Swift package under `apple/SDK/<Product>/Package.swift` or a platform-specific one under `ios/SDK/` or `macos/SDK/`. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. A view gets its props as strings and sends a record as a `JSONObject`: [Build a widget](#build-a-widget) shows both. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot also use a Rust query worker or custom protocol handlers, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise). |
@@ -2616,6 +2744,8 @@ host builds it when the module has no provider of its own for that host:
 - Linux: no `linux/lib.rs`.
 - Windows: no `windows/lib.rs`.
 
+On the web, [a script in `web/` imports it](#run-a-provider-in-rust-on-the-web).
+
 Delete the files that `exact module new` put there, or keep one to use a
 host’s own language, toolkit or features on that host alone.
 
@@ -2662,7 +2792,8 @@ in a folder of its own, because a change to a file there requires a new
 [native release](#check-an-update). The build uses the dependencies,
 features, patches and `[profile.release]` settings of the manifest. For iOS
 and macOS it compiles the provider as a static library in one codegen unit,
-and for Android, Linux and Windows as a shared library. It ignores the
+for Android, Linux and Windows as a shared library, and for the web as a
+WebAssembly module. It ignores the
 `rustflags`, the compiler and the wrappers of a Cargo configuration. It
 refuses a build script in the provider’s own package, vendored crates, and a
 local crate that only a Cargo configuration names or only a downloaded crate
@@ -2683,47 +2814,58 @@ through another folder and back, as in `../other/../words/list.txt`. If a
 macro reads hidden files or tests of the crate that calls it, give that
 crate a build script, so that an update notices a change to them.
 
-The provider compiles only inside the app, where `super::api` exists. Put
-logic that you want to test with `cargo test` in a crate of its own.
+The provider compiles only inside the app, where `super::api` exists.
+`exact check` does not compile it, so `exact build` or `exact dev` is the
+first to show an error in its Rust. Put logic that you want to test with
+`cargo test` in a crate of its own.
 
 Each session has its own provider, which opens on the first call, runs on
-its own thread and answers one call at a time. On Linux and Windows,
+its own thread and takes one call at a time. On macOS, Linux and Windows,
 [`context.later`](#answer-while-other-calls-run) lets others run meanwhile.
 Stop long work when `context.cancelled()` answers `true`. An `Err` or a panic
 fails the call with the message `native provider declined the request` on iOS and macOS and
 `Android module operation failed` on Android. On Linux and Windows the
 message is the text of the `Err`, or `provider panicked`. The text of a
-panic goes to standard error on iOS, macOS, Linux and Windows. On Android,
+panic goes to standard error on iOS, macOS, Linux and Windows, and to the
+console on the web, where the messages are those of Linux. On Android,
 the host logs a panic that retires the provider under the tag `Exact`. To
 include the line, set a panic hook in the provider. A panic that escapes
 the operation retires the provider, so the module’s remaining calls in that
 session fail too. A panic inside `context.later` fails only that call.
-Save files under
-`context.data_dir()`, which belongs to this module of this app. Create the
-directory first. On Windows, `context.app_window()` is the app’s window, for
+Save files in the module's own folder in this app. `context.data_dir()`
+returns it as `Result<&Path, String>`, and you create it before you write:
+
+```rust
+let folder = context.data_dir()?;
+std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+std::fs::write(folder.join("take.wav"), &bytes).map_err(|e| e.to_string())?;
+```
+
+On Windows, `context.app_window()` is the app’s window, for
 [a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
 
 Arguments and results are those of a Linux operation, as in
 `type Page = { rows: Row[], best: Row? }`. An enum is a Rust `enum`: the choice
-`"read-only"` of `Mode` is `Mode::ReadOnly`. Only Linux and Windows take lists
-and optional values as arguments.
+`"read-only"` of `Mode` is `Mode::ReadOnly`. Only macOS, Linux, Windows and the
+web take lists and optional values as arguments.
 
-On iOS, macOS and Android, `bytes` can also be an argument, a result, or part
+On iOS, macOS, Android and the web, `bytes` can also be an argument, a result, or part
 of a result, as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust
 they are a `Vec<u8>`. Call such an operation from `app.ts`, where they are a
 `Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory. On
 Android that is enough for a photo of 3 MB and an answer of the same size. On
-iOS and macOS, where bytes cross as text, keep each of the two to about 1 MB,
-also for a provider in Swift. Keep a larger file under `context.data_dir()` and
+iOS, macOS and the web, where bytes cross as text, keep each of the two to about
+1 MB, also for a provider in Swift. Keep a larger file in the folder that `context.data_dir()?` gives and
 pass its name. Linux and Windows refuse a module whose operations use `bytes`.
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
-Android, Linux and Windows. Views, published values and
+Android, Linux and Windows, and not on the web. Views, published values and
 `present` operations need a provider in the host’s own folder on every host.
 
 The build needs [Rust](https://rustup.rs) and the target
 `aarch64-apple-ios`, `aarch64-apple-ios-sim` for the simulator,
-`aarch64-apple-darwin` for a Mac or `aarch64-linux-android`. A Linux or
+`aarch64-apple-darwin` for a Mac, `aarch64-linux-android` or, for the web,
+`wasm32-unknown-unknown`. A Linux or
 Windows app builds on that system, for that computer’s own target. Android
 also needs the NDK, where the `cc` crate finds the compiler for C code. An
 Android module can link the [libraries of the
@@ -2802,6 +2944,48 @@ On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
 
+### Run a provider in Rust on the web
+
+Write this line in the module’s `web/index.ts`. The build then compiles
+`rust/lib.rs` to WebAssembly, and Contract and `app.ts` call the module as on the
+other hosts.
+
+```ts
+export * from "exact:rust";
+```
+
+The provider runs in a worker, so the page stays responsive while it works. It
+keeps its fields until the page closes or reloads, and it has nothing but its
+own memory, of at most 256 MiB:
+
+- `context.data_dir()` does not exist. In a provider that also runs elsewhere,
+  put the code that uses it under `#[cfg(not(target_family = "wasm"))]`, and
+  write what the web does under `#[cfg(target_family = "wasm")]`.
+- Files and network requests of the standard library return the error
+  `Unsupported`. `Instant::now`, `SystemTime::now`, `thread::spawn` and
+  `thread::sleep` panic.
+- A panic hook of the provider has to call the hook that `panic::take_hook`
+  returns. Otherwise the console does not get the text of the panic.
+- A crate must not import JavaScript. The build names the import of one that
+  does. Turn off the crate feature that needs it, often named `js`.
+- `context.cancelled()` stays `false` while a call runs. The call completes and
+  its answer is dropped. A cancelled call that still waits never starts.
+- A panic, memory that runs out, or a call that runs for 60 seconds while the
+  page shows ends the module until the page reloads.
+
+To give Rust the time or data from the network, wrap the import. This module
+declares `read due(now: number) -> number`, and its web provider ignores the
+argument of the app:
+
+```ts
+import { implementation as rust } from "exact:rust";
+
+export function implementation() {
+  const module = rust();
+  return { ...module, due: (_, context) => module.due({ now: Date.now() }, context) };
+}
+```
+
 ### Answer while other calls run
 
 A call that takes long holds up the module's next call. Give its work to
@@ -2824,12 +3008,12 @@ fn import(&mut self, context: &Context, args: ImportArgs) -> Result<f64, String>
 }
 ```
 
-On Linux and Windows the work gets a thread of its own, and its result is the
-answer of the call. Share what it needs of the provider with an `Arc`, as `rows`
+On macOS, Linux and Windows the work gets a thread of its own. Its result
+answers the call. Share what it needs of the provider with an `Arc`, as `rows`
 here. When the call is cancelled or the session ends, `cancelled()` answers
 `true` and the page no longer gets the answer. A panic in the work fails that
-call alone. On iOS, macOS and Android the work runs before `later` returns, so
-the module's next call still waits for it. A function that opens a stream
+call alone. On iOS, Android and the web the work runs before `later` returns,
+so the module's next call still waits for it. A function that opens a stream
 cannot use `context.later`. Send values through its `Sender` instead.
 
 ### Send a stream from Rust
@@ -4151,9 +4335,9 @@ and exported view `item-entry`.
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
 
-For a folder hierarchy on iOS or macOS, copy [the outline module](../apps/apple-list/outline/modules/outline/)
+For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in
-`app.json`. The [example](../apps/apple-list/outline/app.contract) imports
+`app.json`. The [example](https://github.com/expo/exact/blob/main/apps/apple-list/outline/app.contract) imports
 `Folder` and `folder-outline`. Give each folder a unique, nonempty ID. Use
 `parent=""` for roots and a parent ID for each child. Keep up to 32 folders
 and 32 expanded IDs. Toggle only the ID the view sends so reopening a folder
@@ -5324,6 +5508,59 @@ On iOS, `bind` on a list needs a standalone app. To try this in Simulator, run
 [links the whole app](https://exact.expo.dev/docs/platforms/ios#link-the-whole-app-from-a-checkout).
 Siri also needs your entity type in the app's App Intents metadata, which Exact
 does not extract from a module yet.
+
+### Embed a child controller on iOS
+
+To put the system dictionary inside a Contract sheet, create a local
+`lookup` module with this `module.contract`.
+
+```text
+module:
+  view word-lookup:
+    prop term: string
+```
+
+Add `"local/lookup"` to `packages` in `app.json`. Import
+`use word-lookup from "local/lookup"` and put
+`word-lookup term=word width="100%" flex=1` in the sheet's column.
+In `modules/lookup/ios/Lookup.swift`, return the controller that supplies
+the view.
+
+```swift
+import ExactAppModules
+import UIKit
+
+final class LookupModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Lookup.tag: Lookup.factory { _, events in Lookup(events: events) }]
+  }
+}
+
+private final class Lookup: LocalLookup_WordLookup {
+  private var dictionary: UIReferenceLibraryViewController?
+  override var viewController: UIViewController? { dictionary }
+
+  override func update(_ props: Props) {
+    if dictionary == nil {
+      dictionary = UIReferenceLibraryViewController(term: props.term)
+    }
+  }
+}
+```
+
+Supply the controller by the end of the first `update(_:)` and keep it
+for the life of the mount. If you supply neither `viewController` nor
+`view`, Exact refuses the mount. If the first update throws, `destroy()`
+still runs, so allow for a controller that was never created.
+
+Exact waits until the widget has a size in the window and its owner is
+on screen or being presented. It then adds the child and sizes its view.
+UIKit forwards appearance callbacks. Closing the route removes the child
+before `destroy()`.
+
+This example looks up one word per sheet visit. If the word arrives
+later, put the widget inside an `if` that waits for a nonempty word.
+Reopening the sheet creates a fresh controller for the new word.
 
 ### Show a hosted page on iOS
 

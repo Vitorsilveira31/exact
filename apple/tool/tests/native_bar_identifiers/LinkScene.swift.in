@@ -10,7 +10,7 @@ func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDr
 }
 
 enum SceneTable { case buttonface, invocation, authored, dialogpart, contextmenu, label, href, site }
-enum SceneRole { case menuitemradio, menu, separator, group, list, none }
+enum SceneRole { case menuitemradio, menuitemcheckbox, menu, separator, group, list, none }
 struct ExactSceneSite { var grouped_edges: UInt32 }
 final class SceneButton: UIButton {
   weak var host: SessionView?
@@ -78,6 +78,8 @@ final class Snapshot {
   var order: UInt32 = 0
   var horizontal = true
   var unnamed = false
+  var commands = false
+  var groupTitle = "Alignment"
   var palette = false
   var center = false
   var persistent = false
@@ -87,7 +89,7 @@ final class Snapshot {
   var swipe: UInt32 = 0
   var parents: [UInt32: Int64] = [:]
   func role(_ id: UInt32) -> SceneRole {
-    if palette && [5, 8, 9].contains(id) { return .menuitemradio }
+    if palette && !commands && [5, 8, 9].contains(id) { return .menuitemradio }
     if id == 14 { return .list }
     if id == 11 { return .separator }
     if id == 20 { return .group }
@@ -107,6 +109,7 @@ final class Snapshot {
     if id == 3 { return decorated ? [14, 12, 13] : [12] }
     if palette {
       if id == 4 { return [20, 6] }
+      if id == 20 && commands && heading != nil { return [15, 5, 8, 9] }
       if id == 20 { return hidden.contains(11) ? [5, 11, 8, 9] : [5, 8, 9] }
       if role(id) == .menuitemradio { return [14] }
     }
@@ -127,7 +130,7 @@ final class Snapshot {
   func explicitLabel(_ id: UInt32) -> String? {
     if palette {
       if unnamed && id == 20 { return nil }
-      return [5: "Left", 8: "Center", 9: "Right", 20: "Alignment", 6: "Reset"][id]
+      return [5: "Left", 8: "Center", 9: "Right", 20: groupTitle, 6: "Reset"][id]
     }
     switch id {
     case 2, 4: return title

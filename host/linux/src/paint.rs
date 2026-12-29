@@ -36,7 +36,7 @@ pub use palette::{Contrast, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
 mod pages;
-#[cfg(feature = "frames")]
+#[cfg(feature = "poses")]
 mod posed;
 #[cfg(feature = "slider")]
 mod slider;
@@ -59,7 +59,7 @@ pub use native::{Label, Native};
 pub use offsets::Effects;
 #[cfg(feature = "pages")]
 pub use pages::PageBox;
-#[cfg(feature = "frames")]
+#[cfg(feature = "poses")]
 pub use posed::Pose;
 #[cfg(feature = "slider")]
 pub(crate) use slider::slider_track;
@@ -191,6 +191,28 @@ pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f
 pub(crate) enum Target {
     Control(usize),
     Scroller(usize),
+    #[cfg(feature = "pointer-events")]
+    Pointer(usize),
+}
+
+/// The upper left corner of a box, and the pose that the frame shows it in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Corner {
+    at: (i32, i32),
+    #[cfg(feature = "poses")]
+    upright: Option<posed::Upright>,
+}
+
+impl Corner {
+    /// A point of the frame as a distance from this corner, without the pose, as `offsetX`
+    /// and `offsetY` give it.
+    pub fn offset(self, x: f32, y: f32) -> [f32; 2] {
+        #[cfg(feature = "poses")]
+        if let Some(upright) = self.upright {
+            return upright.offset(x, y);
+        }
+        [x - self.at.0 as f32, y - self.at.1 as f32]
+    }
 }
 
 /// One painted frame, with what input is aimed at while it is shown.
@@ -204,8 +226,8 @@ pub struct Painted {
     #[cfg(feature = "toggles")]
     pub(crate) labels: Vec<Control>,
     pub scrollers: Vec<Scroller>,
-    /// What each posed box around a control or a scroller lets through of it.
-    #[cfg(feature = "frames")]
+    /// What each posed box around a target lets through of it.
+    #[cfg(feature = "poses")]
     posed: Vec<(Target, posed::Upright)>,
     /// Nodes that listen for the pointer passing over them, in paint order.
     #[cfg(feature = "pointing")]
@@ -253,13 +275,26 @@ impl Painted {
     /// Whether the posed boxes around `_target` show it at this point of the frame. In a turned
     /// box, its rectangle holds more than what shows.
     pub(crate) fn shows(&self, _target: Target, _x: i32, _y: i32) -> bool {
-        #[cfg(feature = "frames")]
+        #[cfg(feature = "poses")]
         for (target, upright) in &self.posed {
             if *target == _target && !upright.contains(_x, _y) {
                 return false;
             }
         }
         true
+    }
+
+    /// The corner of a target whose rectangle is `rect`.
+    pub(crate) fn corner(&self, _target: Target, rect: Rect) -> Corner {
+        Corner {
+            at: (rect.x, rect.y),
+            // The innermost pose closes first.
+            #[cfg(feature = "poses")]
+            upright: self
+                .posed
+                .iter()
+                .find_map(|(target, upright)| (*target == _target).then_some(*upright)),
+        }
     }
 
     /// Keep the allocation of an earlier frame's control list.
@@ -562,7 +597,7 @@ pub struct Effect {
     #[cfg(feature = "frames")]
     pub opacity: Option<f32>,
     /// A place that whole layout pixels cannot give, in place of `dx` and `dy`.
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "poses")]
     pub pose: Option<Pose>,
 }
 
@@ -620,19 +655,25 @@ fn node<'scene, const HARDWARE: bool>(
     let meta = view.companion.node(id);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
-    if snapshot.display_none(id)
-        || navigation.covered(snapshot, id)
-        || (!top_root && (dialog || menu))
-    {
+    // The paint walk stops at hidden ancestors. A lifted layer starts a new walk.
+    let hidden = if top_root {
+        navigation.covered(snapshot, id)
+    } else {
+        navigation.hidden.contains(&id)
+    };
+    if snapshot.display_none(id) || hidden || (!top_root && (dialog || menu)) {
         return;
     }
     out.visited += 1;
     let record = item.node;
     let (change, fill) = sample(id);
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "poses")]
     let mut from = from;
-    #[cfg(feature = "frames")]
-    let layer = (change.pose).map(|pose| posed::open(pose, &record, &mut from, out, native));
+    #[cfg(feature = "poses")]
+    let layer = (change.pose).map(|pose| {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
+        posed::open(pose, &record, &mut from, out, native)
+    });
     #[cfg(feature = "frames")]
     let blank = Paint::default();
     // A background can fade in on a box that has no paint of its own.
@@ -1161,8 +1202,9 @@ fn node<'scene, const HARDWARE: bool>(
             native.focus(&mut out.frame, rect, radii, clip, palette);
         }
     }
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "poses")]
     if let Some(layer) = layer {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
         posed::close(layer, out, native);
     }
 }

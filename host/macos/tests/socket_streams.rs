@@ -238,3 +238,77 @@ mod reader {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_actor_waits_for_the_peers_close_frame() {
+    use socket::*;
+    use std::{net::TcpListener, process::Command};
+
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("actor");
+    assert!(Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-swift-version",
+            "6",
+            "../../apple/streams/ActorSocket.swift",
+            "tests/ActorSocketTest.swift",
+            "-o"
+        ])
+        .arg(&binary)
+        .status()
+        .unwrap()
+        .success());
+    let run = |path: &'static str| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/{path}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut peer = listener.accept().unwrap().0;
+            let request = Request::read(&mut peer).unwrap();
+            assert_eq!(request.path, format!("/{path}"));
+            request
+                .accept(&mut peer, "Sec-WebSocket-Protocol: v2\r\n")
+                .unwrap();
+            if path == "reply" {
+                send(&mut peer, TEXT, &vec![b'x'; 1 << 20]).unwrap();
+                send(&mut peer, 2, &vec![255; 1 << 20]).unwrap();
+            } else if path == "reset" {
+                // Fill every receive before the worker closes and frees its handle.
+                for _ in 0..8 {
+                    send(&mut peer, TEXT, b"x").unwrap();
+                }
+            } else if path == "remote" {
+                send(&mut peer, CLOSE, b"\x0b\xb8remote").unwrap();
+            }
+            let (kind, data) = receive(&mut peer).unwrap();
+            assert_eq!(kind, CLOSE);
+            if path == "reply" {
+                assert_eq!(data, b"\x0b\xb9bye");
+                send(&mut peer, CLOSE, b"\x13\x87end").unwrap();
+            } else if path == "remote" {
+                assert_eq!(data, b"\x0b\xb8remote");
+            } else {
+                assert_eq!(data, 1000u16.to_be_bytes());
+                if path == "reset" {
+                    send(&mut peer, CLOSE, &data).unwrap();
+                }
+            }
+        });
+        let output = Command::new(&binary).arg(url).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        server.join().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run("drop"), "open v2\nfailed\nreleased\n");
+    assert_eq!(
+        run("reply"),
+        "open v2\nmessage 1 1048576 120\nmessage 2 1048576 255\nclose 4999 end\nreleased\n"
+    );
+    assert_eq!(run("remote"), "open v2\nclose 3000 remote\nreleased\n");
+    let full = "message 1 1 120\n".repeat(8);
+    assert_eq!(
+        run("reset"),
+        format!("open v2\n{full}close 1000 \nreleased\n")
+    );
+}

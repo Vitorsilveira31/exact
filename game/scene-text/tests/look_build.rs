@@ -60,7 +60,10 @@ impl Build {
         let output = Command::new("cargo")
             .args(["build", "--manifest-path"])
             .arg(self.root.join("Cargo.toml"))
-            .args(["--workspace", "--message-format=json"])
+            // Both games name their library `shared_picture`. Cargo publishes only the targets
+            // it is asked for, so asking for no library keeps the two off one output file.
+            .args(["--workspace", "--bins", "--examples"])
+            .arg("--message-format=json")
             .args(extra)
             .envs(self.env.iter().cloned())
             .env("CARGO_BUILD_JOBS", "4")
@@ -71,6 +74,9 @@ impl Build {
             .env_remove("RUSTFLAGS")
             .output()
             .unwrap();
+        // Cargo only warns when two targets share an output file, yet one can replace the other.
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("output filename collision"), "{stderr}");
         for line in String::from_utf8_lossy(&output.stdout).lines() {
             if !line.contains("compiler-artifact") {
                 continue;
@@ -300,10 +306,10 @@ fn game_owned_bakes_track_cargo_inputs_and_refuse_foreign_missing_and_stale_file
         .unwrap();
         fs::write(build.root.join(game).join("Cargo.toml"), format!("[package]\nname = \"{game}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\nname = \"shared_picture\"\n[dependencies]\nexact-game-core = {{ path = {:?} }}\n", core)).unwrap();
     }
-    fs::create_dir_all(build.root.join("quiet/src")).unwrap();
-    fs::write(build.root.join("quiet/Cargo.toml"), format!("[package]\nname = \"quiet\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\nexact-game-core = {{ path = {core:?} }}\n")).unwrap();
+    fs::create_dir_all(build.root.join("quiet/examples")).unwrap();
+    fs::write(build.root.join("quiet/Cargo.toml"), format!("[package]\nname = \"quiet\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[[example]]\nname = \"quiet\"\ncrate-type = [\"cdylib\"]\n[dependencies]\nexact-game-core = {{ path = {core:?} }}\n")).unwrap();
     fs::write(
-        build.root.join("quiet/src/lib.rs"),
+        build.root.join("quiet/examples/quiet.rs"),
         r#"
 use exact_game_core::*;
 struct Quiet;

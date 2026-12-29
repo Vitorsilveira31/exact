@@ -64,7 +64,7 @@ impl Page {
         let mut state = super::semantics::button_window(mpsc::channel().0);
         state.name = "Looks".into();
         state.window.set_default_size(400, 300);
-        state.motion = Some(crate::desktop::motion::install(&state.window));
+        state.motion = Some(crate::desktop::motion::install(&state.window, None));
         state.present(frames.next().unwrap()).unwrap();
         state.window.present();
         composition::wait_for_editor_frame(&state.window);

@@ -1,7 +1,7 @@
 //! Sparse images need a queue that can bind pages and defined reads from holes.
 use ash::vk;
-use exact_gpu_device::{AtlasResidency, AtlasTile, Format, Rect, Size};
-use std::collections::{BTreeMap, BTreeSet};
+use exact_gpu_device::{AtlasChanges, AtlasResidency, AtlasTile, AtlasUpdate, Format, Rect, Size};
+use std::collections::BTreeMap;
 
 pub fn supported(
     features: &vk::PhysicalDeviceFeatures,
@@ -38,7 +38,7 @@ pub fn tile_size(
 }
 
 /// Disjoint additions can all read the same tightly packed initialization span.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Default, Debug, PartialEq, Eq)]
 pub struct ImageClear {
     pub texture: u32,
     pub word: u32,
@@ -72,6 +72,7 @@ impl ImageClear {
 pub struct Pages {
     pub state: AtlasResidency,
     slots: BTreeMap<AtlasTile, usize>,
+    free: Vec<usize>,
     stride: u64,
     format: Format,
     word: u32,
@@ -98,69 +99,96 @@ impl Pages {
         (count > budget as u64).then_some(Self {
             state,
             slots: BTreeMap::new(),
+            free: Vec::new(),
             stride,
             format,
             word,
         })
     }
 
-    pub fn clear_except(&self, old: &Self, texture: u32) -> Result<ImageClear, String> {
-        let mut regions = Vec::new();
+    /// Plan against the existing slot map. Untouched slots stay in place.
+    pub fn plan(
+        &mut self,
+        update: AtlasUpdate<'_>,
+        texture: u32,
+    ) -> Result<Option<ImagePlan<'_>>, String> {
+        let Some(changes) = self.state.changes(update)? else {
+            return Ok(None);
+        };
+        let bind = |r: &Rect| {
+            vk::SparseImageMemoryBind::default()
+                .subresource(vk::ImageSubresource::default().aspect_mask(aspect(self.format)))
+                .offset(vk::Offset3D {
+                    x: r.x as i32,
+                    y: r.y as i32,
+                    z: 0,
+                })
+                .extent(vk::Extent3D {
+                    width: r.width,
+                    height: r.height,
+                    depth: 1,
+                })
+        };
+        let remove = changes
+            .removed()
+            .iter()
+            .map(|&tile| bind(&changes.region(tile).unwrap()))
+            .collect();
+        // Recycle this batch's evictions first, then holes from earlier batches.
+        let available = changes
+            .removed()
+            .iter()
+            .rev()
+            .map(|t| self.slots[t])
+            .chain(self.free.iter().rev().copied())
+            .chain(self.slots.len() + self.free.len()..);
+        let mut add = Vec::with_capacity(changes.added().len());
+        let mut regions = Vec::with_capacity(changes.added().len());
         let mut bytes = 0;
-        for &tile in self.state.resident().difference(old.state.resident()) {
-            let rect = self.state.region(tile).unwrap();
+        for (&tile, slot) in changes.added().iter().zip(available) {
+            let rect = changes.region(tile).unwrap();
             let len = (rect.width as usize)
                 .checked_mul(rect.height as usize)
                 .and_then(|n| n.checked_mul(self.format.bytes_per_pixel() as usize))
                 .ok_or("atlas tile too large")?;
             bytes = bytes.max(len);
+            add.push(bind(&rect).memory_offset(slot as u64 * self.stride));
             regions.push(rect);
         }
-        Ok(ImageClear {
-            texture,
-            word: self.word,
-            regions,
-            bytes,
-        })
+        Ok(Some(ImagePlan {
+            changes,
+            slots: &mut self.slots,
+            free: &mut self.free,
+            remove,
+            add,
+            clear: ImageClear {
+                texture,
+                word: self.word,
+                regions,
+                bytes,
+            },
+        }))
     }
+}
 
-    pub fn binds_except(&self, other: &Self) -> Vec<vk::SparseImageMemoryBind> {
-        self.state
-            .resident()
-            .difference(other.state.resident())
-            .map(|&tile| {
-                let r = self.state.region(tile).unwrap();
-                vk::SparseImageMemoryBind::default()
-                    .subresource(vk::ImageSubresource::default().aspect_mask(aspect(self.format)))
-                    .offset(vk::Offset3D {
-                        x: r.x as i32,
-                        y: r.y as i32,
-                        z: 0,
-                    })
-                    .extent(vk::Extent3D {
-                        width: r.width,
-                        height: r.height,
-                        depth: 1,
-                    })
-                    .memory_offset(self.slots[&tile] as u64 * self.stride)
-            })
-            .collect()
-    }
+pub struct ImagePlan<'a> {
+    changes: AtlasChanges<'a>,
+    slots: &'a mut BTreeMap<AtlasTile, usize>,
+    free: &'a mut Vec<usize>,
+    pub remove: Vec<vk::SparseImageMemoryBind>,
+    pub add: Vec<vk::SparseImageMemoryBind>,
+    pub clear: ImageClear,
+}
 
-    pub fn replace(&self, state: AtlasResidency) -> Self {
-        let mut slots = self.slots.clone();
-        slots.retain(|tile, _| state.resident().contains(tile));
-        let used: BTreeSet<_> = slots.values().copied().collect();
-        let free = (0..).filter(|i| !used.contains(i));
-        for (&tile, slot) in state.resident().difference(self.state.resident()).zip(free) {
-            slots.insert(tile, slot);
+impl ImagePlan<'_> {
+    pub fn commit(self) {
+        for tile in self.changes.removed() {
+            self.free.push(self.slots.remove(tile).unwrap());
         }
-        Self {
-            state,
-            slots,
-            stride: self.stride,
-            format: self.format,
-            word: self.word,
+        for &tile in self.changes.added() {
+            let slot = self.free.pop().unwrap_or(self.slots.len());
+            self.slots.insert(tile, slot);
         }
+        self.changes.commit();
     }
 }

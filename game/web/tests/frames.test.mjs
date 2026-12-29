@@ -199,3 +199,28 @@ test('development measures live progress independently of pictures and admitted 
     await assert.rejects(progress(seeded), assert.AssertionError);
   }
 });
+
+test('a page without a shelf finishes texture uploads before reporting the draw', async () => {
+  let chunks = 2;
+  const worker = gameWorker(source, { refusalSource, wasm: () => ({
+    output_staged: () => chunks-- > 0 ? 2 : 0,
+    rebuild: () => { chunks = 2; return 0; },
+  }) });
+  try {
+    await worker.start(true);
+    assert.equal(worker.submits(), 3);
+    worker.raw.destroy();
+    await turns();
+    worker.delay();
+    const id = worker.send('draw', { phase: 1 });
+    for (const kind of ['recover', 'present', 'present', 'present']) {
+      await turns();
+      assert.deepEqual(worker.pending(), [kind]);
+      assert.equal(worker.reply(id), undefined);
+      worker.complete(kind, 'ok');
+    }
+    await turns();
+    assert.equal(worker.submits(), 6);
+    assert(worker.reply(id)?.result?.report);
+  } finally { await worker.stop(); }
+});

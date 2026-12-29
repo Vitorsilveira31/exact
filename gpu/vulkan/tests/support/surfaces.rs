@@ -222,6 +222,80 @@ fn validated_surface_frames() {
     }
 }
 
+#[test]
+#[ignore = "requires a headless surface and synchronization validation"]
+fn validated_surface_sparse_atlas_copy_and_scale() {
+    let mut d = open(true, true);
+    let usage = TextureUsage::RENDER_ATTACHMENT;
+    let format = Format::Rgba8Unorm;
+    let strict = std::env::var("EXACT_VULKAN_REQUIRE_SPARSE").as_deref() == Ok("1");
+    let Ok(tile) = d.atlas_tile_size(format, usage) else {
+        assert!(!strict, "sparse RGBA8 presentation is required");
+        clean(d);
+        return;
+    };
+    let size = Size {
+        width: tile.width * 2,
+        height: tile.height * 2,
+    };
+    let mut atlas = AtlasDesc::color(size);
+    atlas.texture.usage = usage;
+    let texture = Handle::new(0, 1);
+    let backing = d.create_texture_atlas(texture, atlas, 1).unwrap();
+    if backing.tile_size().is_none() {
+        assert!(!strict, "expected sparse presentation, got {backing:?}");
+        clean(d);
+        return;
+    }
+    d.set_atlas_tiles(texture, &[AtlasTile { x: 0, y: 0 }])
+        .unwrap();
+    let surface = SurfaceId(0);
+    let native = d.cx.headless().unwrap();
+    assert!(
+        d.attach_created(
+            surface,
+            size,
+            format,
+            Ok(native),
+            present::Attachment::Window
+        )
+        .unwrap()
+    );
+    let mut commands = vec![Command::CreateTextureView(Handle::new(0, 1), texture)];
+    commands.extend(draw(0, 1, 255));
+    commands.push(present(0));
+    // Equal extents use a transfer source. Scaling samples the same image.
+    for scale in [1, 2] {
+        if scale == 2 {
+            d.resize_surface(
+                surface,
+                Size {
+                    width: size.width * scale,
+                    height: size.height * scale,
+                },
+            )
+            .unwrap();
+            commands = vec![present(0)];
+        }
+        let id = u64::from(scale);
+        d.read_surface(surface, id).unwrap();
+        d.submit(SubmissionId(id), &frame(std::mem::take(&mut commands)));
+        let replies = output(&mut d);
+        committed(&replies, id);
+        let bytes = replies
+            .iter()
+            .find_map(|r| match &r.body {
+                ReplyBody::Readback { bytes, .. } => Some(bytes),
+                _ => None,
+            })
+            .expect("swapchain readback");
+        assert_eq!(bytes[3], 255, "resident tile");
+        assert_eq!(bytes.last(), Some(&0), "unmapped tile");
+    }
+    d.detach_surface(surface).unwrap();
+    clean(d);
+}
+
 /// Presentation copies or samples its source, so a sparse atlas needs those usages even when
 /// its descriptor names only the attachment.
 #[test]

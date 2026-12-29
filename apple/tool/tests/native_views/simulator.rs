@@ -186,6 +186,55 @@ fn a_reader_shows_the_documents_of_an_app() -> exact_apple_tool::Result<()> {
 }
 
 #[test]
+#[ignore = "reads a WebKit selection and the clipboard in an owned simulator"]
+fn a_reader_action_reads_the_current_document() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run_swift, simulator::simctl, strings};
+    let out = tempfile::tempdir()?;
+    let probe = out.path().join("reader");
+    run_swift(
+        &strings(&[
+            "--sdk",
+            "iphonesimulator",
+            "swiftc",
+            "-swift-version",
+            "6",
+            "-target",
+            "arm64-apple-ios17.0-simulator",
+            "-D",
+            "DOCUMENT_READER",
+            "modules/packages/webview/swift/ExactWebView.swift",
+            "apple/reader/ReaderSelection.swift",
+            "apple/tool/tests/reader/Selection.swift",
+            "-o",
+            probe.to_str().unwrap(),
+        ]),
+        out.path(),
+    )?;
+    let mut device = Simulator::named("r1-reader-select")?;
+    let output = device.run_probe(&probe);
+    let copied = simctl(&["pbpaste", &device.id]);
+    device.delete()?;
+    let output = output?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    assert_eq!(copied?, "あの本を読む。");
+    Ok(())
+}
+
+#[test]
+#[ignore = "chooses an action from the system selection menu in an owned simulator"]
+fn a_reader_menu_keeps_copy_and_look_up() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "r1-reader-select",
+        "reader/menu.contract",
+        "testReaderSelection",
+        include_str!("../reader/Menu.swift"),
+    )
+}
+
+#[test]
 #[ignore = "opens the system dictionary of an owned iOS simulator"]
 fn the_system_dictionary_closes_with_its_route() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -771,4 +820,138 @@ fn goal_gauge() -> exact_apple_tool::Result<()> {
         "testGoalGauge",
         include_str!("Goal.swift"),
     )
+}
+
+fn reading_editor_app() -> exact_apple_tool::Result<tempfile::TempDir> {
+    let app = tempfile::tempdir()?;
+    for (name, source) in exact_module_schema::local::install::files("reading-editor")? {
+        let file = app.path().join("modules/reading-editor").join(name);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(file, source)?;
+    }
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.widgets","name":"Widgets"},"packages":["local/reading-editor"]}"#,
+    )?;
+    Ok(app)
+}
+
+#[test]
+fn readings_follow_the_original_replacement_range() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run, strings};
+
+    let temp = reading_editor_app()?;
+    let app = temp.path();
+    let schema = exact_module_schema::local::interface(app, "local/reading-editor").unwrap();
+    let generated =
+        exact_module_schema::codegen::generate_swift6_package(&schema, &["core"], "Foundation")
+            .unwrap();
+    let types = app.join("Types.swift");
+    fs::write(&types, &generated[0].content)?;
+    let bin = app.join("check");
+    run(
+        "xcrun",
+        &strings(&[
+            "swiftc",
+            "-parse-as-library",
+            types.to_str().unwrap(),
+            app.join("modules/reading-editor/ios/ReadingDocument.swift")
+                .to_str()
+                .unwrap(),
+            "apple/tool/tests/native_views/DocumentEdits.swift",
+            "-o",
+            bin.to_str().unwrap(),
+        ]),
+    )?;
+    run(bin.to_str().unwrap(), &[])?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "edits attributed text through a UIKit input method on Simulator"]
+fn reading_editor_preserves_annotations() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run_swift_in, strings};
+
+    let fixture = repo_root().join("apple/tool/tests/native_views");
+    let app = reading_editor_app()?;
+    let entry = app.path().join("app.contract");
+    fs::copy(
+        repo_root().join("modules/schema/src/local/install/reading-editor/readings.contract"),
+        &entry,
+    )?;
+    let product = exact_apple_tool::build::build_simulator_app("reading-editor", &entry)?;
+    let out = product.bundle.parent().unwrap();
+    let probe = out.join("edits");
+    let args = strings(&[
+        "--sdk",
+        "iphonesimulator",
+        "swiftc",
+        "-swift-version",
+        "6",
+        "-parse-as-library",
+        "-target",
+        "arm64-apple-ios17.0-simulator",
+        "-I",
+        ".",
+        "-L",
+        ".",
+        "-lLocalReadingEditor",
+        "-lExactAppModules",
+        "-lExactModules",
+        fixture.join("ReadingEdits.swift").to_str().unwrap(),
+        "-o",
+        probe.to_str().unwrap(),
+    ]);
+    run_swift_in(out, &args, out)?;
+    let mut device = Simulator::named("reading-editor")?;
+    let result = device.run_probe(&probe);
+    device.delete()?;
+    let output = result?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "swipes away a nested UIKit sheet and looks up a second word"]
+fn dictionary_is_a_child_of_each_sheet() -> exact_apple_tool::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let app = temp.path();
+    let module = app.join("modules/lookup");
+    fs::create_dir_all(module.join("ios"))?;
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.lookup","name":"Words"},"packages":["local/lookup"]}"#,
+    )?;
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  view word-lookup:\n    prop term: string\n",
+    )?;
+    fs::write(
+        module.join("ios/Lookup.swift"),
+        include_str!("../navigation/Lookup.swift"),
+    )?;
+    let nested = include_str!("../navigation/nested-sheet.contract")
+        .replace("  action options:", "  state term = \"\"\n  action options:\n    term = term == \"book\" ? \"tree\" : \"book\"")
+        .replace("button press=", "button margin-top=60 press=");
+    let entry = app.join("app.contract");
+    fs::write(
+        &entry,
+        format!("use word-lookup from \"local/lookup\"\n{nested}\n            word-lookup term=term width=\"100%\" flex=1\n"),
+    )?;
+    let product = exact_apple_tool::build::build_simulator_app("lookup-sheet", &entry)?;
+    let test = include_str!("../navigation/LookupSheet.swift")
+        .replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let mut device = Simulator::named_for_automation("lookup-sheet")?;
+    device.install(&product)?;
+    let result = xctest::run_xctest(&device, "testLookupSheet", &test);
+    let log = fs::read_to_string(device.documents(&product)?.join("lookup"));
+    eprintln!("Lookup callbacks {log:?}");
+    device.delete()?;
+    result?;
+    let cycle = "adding\nappeared\nadded\nswipe\ndisappeared\nremoving\nremoved\ndestroy\n";
+    assert_eq!(log?, format!("book\n{cycle}tree\n{cycle}"));
+    Ok(())
 }

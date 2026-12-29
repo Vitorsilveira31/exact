@@ -21,9 +21,11 @@ final class MacCustomFontRegistry {
   }
 
   private static let weightStops: [CGFloat] = [-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62]
+  fileprivate let bundledURLs: Set<URL>
   private let stacks: [UInt32: [Member]]
 
-  init() {
+  private init() {
+    var urls = Set<URL>()
     var parsedFaces: [String: [FaceSpec]] = [:]
     var parsedStacks: [UInt32: [Member]] = [:]
     if let resDir = Bundle.main.resourceURL,
@@ -34,12 +36,14 @@ final class MacCustomFontRegistry {
       for (fam, list) in obj["faces"] as? [String: [[String: Any]]] ?? [:] {
         let specs: [FaceSpec] = list.compactMap { item in
           guard let src = item["source"] as? String else { return nil }
-          let url = resDir.appendingPathComponent(src)
+          // Core Text reports the resolved file URL on the font.
+          let url = resDir.appendingPathComponent(src).resolvingSymlinksInPath()
           guard
             let ds = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
             let d = ds.first,
             let ps = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) as? String, !ps.isEmpty
           else { return nil }
+          urls.insert(url)
           CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
           let w = (item["weight"] as? NSNumber)?.intValue ?? 400
           return FaceSpec(
@@ -78,6 +82,7 @@ final class MacCustomFontRegistry {
         }
       }
     }
+    bundledURLs = urls
     self.stacks = parsedStacks
   }
 
@@ -114,7 +119,11 @@ final class MacCustomFontRegistry {
       case .system(let id): font = system(id)
       case .bundled(let faces):
         guard let best = faces.min(by: { score($0) < score($1) }) else { continue }
-        font = CTFontCreateWithName(best.postScriptName, size, nil)
+        let descriptor = CTFontDescriptorCreateWithNameAndSize(best.postScriptName, size)
+        let axis = min(best.weightMax, max(best.weight, wantWeight))
+        let varied = CTFontDescriptorCreateCopyWithVariation(
+          descriptor, 0x7767_6874 as NSNumber, CGFloat(axis))
+        font = CTFontCreateWithFontDescriptor(varied, size, nil)
       case .family(let name): font = resolveFamily(name, size, weight, slant)
       case .postScript(let name):
         let direct = CTFontCreateWithName(name, size, nil)
@@ -133,6 +142,14 @@ final class MacCustomFontRegistry {
       [kCTFontCascadeListAttribute: cascade] as CFDictionary)
     return CTFontCreateCopyWithAttributes(first, size, nil, desc)
   }
+}
+
+func bundledLineFont(_ font: CTFont) -> Bool {
+  let urls = MacCustomFontRegistry.sharedReadOnly.bundledURLs
+  guard !urls.isEmpty, let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL else {
+    return false
+  }
+  return urls.contains(url)
 }
 
 // Direct measurements have no view. Only the window caches resolved AppKit fonts.

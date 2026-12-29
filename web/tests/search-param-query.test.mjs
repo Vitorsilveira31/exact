@@ -39,7 +39,7 @@ function extractRouteWinKey() {
 }
 
 test('routes.rs searchParam preserves values containing ? and =', () => {
-  expect(routesRs).toContain('query_param(&entry, &name)');
+  expect(routesRs).toContain('query_param(entry, name)');
   const routesExpr = extractSearchParamExpr('entry');
   const url = '/login?next=/search?q=1&token=abc==&expr=a=b&url=https://a.test/?x=1&empty=&flag';
   expect(evalSearchParam(routesExpr, url, 'next')).toBe('/search?q=1');

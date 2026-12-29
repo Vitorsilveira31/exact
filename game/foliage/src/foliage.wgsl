@@ -246,12 +246,14 @@ fn foliage_depth_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) in
     return exact_clip(g.world);
 }
 
+alias shading = f32;
+
 fn fol_shade(in: FoliageOut, front: bool, shadow_sunlit: f32) -> vec4f {
     let d = foliage_payloads[in.payload].v;
-    let toward_sun = d[0].xyz;
+    let toward_sun = vec3<shading>(d[0].xyz);
     let sun_lux = d[0].w;
     let sun_rgb = d[1].rgb;
-    let fill_dir = d[2].xyz;
+    let fill_dir = vec3<shading>(d[2].xyz);
     let fill_lux = d[2].w;
     let fill_rgb = d[3].rgb;
     let zenith = d[4].rgb;
@@ -261,34 +263,34 @@ fn fol_shade(in: FoliageOut, front: bool, shadow_sunlit: f32) -> vec4f {
     let cs0 = d[8];
     let cs1 = d[9];
     let cs2 = d[10];
-    let translucency = d[15].z;
-    let base_col = d[18].rgb;
-    let tip_col = d[19].rgb;
+    let translucency = shading(d[15].z);
+    let base_col = vec3<shading>(d[18].rgb);
+    let tip_col = vec3<shading>(d[19].rgb);
 
-    let t = clamp(in.uv_rand.y, 0.0, 1.0);
-    let r_tint = in.uv_rand.z;
-    let is_head = in.uv_rand.w;
+    let t = clamp(shading(in.uv_rand.y), 0.0, 1.0);
+    let r_tint = shading(in.uv_rand.z);
+    let is_head = shading(in.uv_rand.w);
 
     // Warm golden wheat stem-to-ear colour gradient with organic per-blade variation.
     let patch_wave = 0.84 + 0.30 * sin(in.world.x * 0.14 + in.world.z * 0.09) * cos(in.world.z * 0.11 - in.world.x * 0.06);
-    let var_tint = mix(vec3f(0.76, 0.68, 0.56), vec3f(1.22, 1.14, 0.94), r_tint) * patch_wave;
+    let var_tint = mix(vec3<shading>(0.76, 0.68, 0.56), vec3<shading>(1.22, 1.14, 0.94), r_tint) * shading(patch_wave);
     var albedo = mix(base_col, tip_col, pow(t, 0.85)) * var_tint;
     // Plump seed ear gets slightly brighter warm cream-gold sheen.
-    albedo = mix(albedo, tip_col * vec3f(1.24, 1.16, 0.92), is_head * 0.45);
+    albedo = mix(albedo, tip_col * vec3<shading>(1.24, 1.16, 0.92), is_head * 0.45);
 
     // Rich root-to-tip analytical AO grounds blades into the prairie floor.
     let ao = mix(0.075, 1.0, pow(smoothstep(0.0, 0.76, t), 1.12));
 
-    let raw_n = normalize(in.normal);
+    let raw_n = normalize(vec3<shading>(in.normal));
     let n = select(-raw_n, raw_n, front);
-    let v = fol_toward_eye(in.world);
+    let v = vec3<shading>(fol_toward_eye(in.world));
 
     let tick_hz = max(cs2.z, 1.0);
     let time_s = (f32(exact_globals.time.x) + f32(exact_globals.time.z) / 256.0) / tick_hz;
-    let cloud_t = exact_cloud_transmittance(in.world, toward_sun, time_s, cs0, cs1, cs2);
+    let cloud_t = exact_cloud_transmittance(in.world, d[0].xyz, time_s, cs0, cs1, cs2);
     let sun_vis = shadow_sunlit * cloud_t;
 
-    let pi = 3.14159265;
+    let pi = shading(3.14159265);
     // Two-sided wrapped diffuse + subtle waxy straw sheen.
     let ndl_front = max(dot(n, toward_sun), 0.0);
     let ndl_wrap = clamp(abs(dot(n, toward_sun)) * 0.45 + ndl_front * 0.55 + 0.16, 0.0, 1.0);
@@ -298,17 +300,17 @@ fn fol_shade(in: FoliageOut, front: bool, shadow_sunlit: f32) -> vec4f {
     // Intense backlit golden translucency when looking toward the low golden sun!
     let back_dot = pow(clamp(dot(-v, toward_sun), 0.0, 1.0), 2.4);
     let rim_dot = pow(1.0 - max(abs(dot(n, v)), 0.0), 2.0);
-    let sss_tint = mix(albedo, tip_col * vec3f(1.35, 1.12, 0.62), 0.55);
+    let sss_tint = mix(albedo, tip_col * vec3<shading>(1.35, 1.12, 0.62), 0.55);
     let sss = sss_tint * (translucency * (0.28 + 0.95 * back_dot + 0.25 * rim_dot) * (0.35 + 0.65 * t));
 
-    var c = ((albedo * ndl_wrap + sss) / pi + vec3f(sheen)) * (sun_rgb * sun_lux * sun_vis * ao);
+    var c = vec3f((albedo * ndl_wrap + sss) / pi + vec3<shading>(sheen)) * (sun_rgb * sun_lux * sun_vis * f32(ao));
 
     let fndl = clamp(abs(dot(n, fill_dir)) * 0.6 + 0.25, 0.0, 1.0);
-    c += (albedo / pi) * (fill_rgb * fill_lux * fndl * ao);
+    c += vec3f(albedo / pi) * (fill_rgb * fill_lux * f32(fndl) * f32(ao));
 
-    let sky_hemi = mix(horizon, zenith, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    let hemi = mix(ground_env, sky_hemi, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    c += albedo * hemi * ambient_gain * ao * mix(0.65, 1.0, cloud_t);
+    let sky_hemi = mix(horizon, zenith, clamp(f32(n.y) * 0.5 + 0.5, 0.0, 1.0));
+    let hemi = mix(ground_env, sky_hemi, clamp(f32(n.y) * 0.5 + 0.5, 0.0, 1.0));
+    c += vec3f(albedo) * hemi * ambient_gain * f32(ao) * mix(0.65, 1.0, cloud_t);
 
     return vec4f(min(max(c, vec3f(0.0)), vec3f(65000.0)), 1.0);
 }

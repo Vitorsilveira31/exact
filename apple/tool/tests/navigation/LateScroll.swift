@@ -430,9 +430,15 @@ extension NavigationChecks {
         check(field.text == before + "map" && field.isFirstResponder, "search accepts typing")
         editor = field
       }
-      // A new page takes its safe area one revision after it mounts.
-      @MainActor func clearsBar() -> Bool {
-        !routes || page.contentScrollView(for: .top)?.adjustedContentInset.top == 0
+      var firstRow: CGFloat?
+      @MainActor func rowTop(_ page: UIViewController) -> CGFloat? {
+        guard let row = routeLabel("Search: map", in: page, on: h),
+          let bar = page.navigationController?.navigationBar, row.window === window
+        else { return nil }
+        let top = row.convert(row.bounds, to: window).minY
+        let edge = bar.convert(bar.bounds, to: window).maxY
+        check(top >= edge, "row at \(top) behind bar ending at \(edge)")
+        return top
       }
       @MainActor func record(_ summary: Bool) {
         guard let scene = h.snapshot, let owner = scene.node(UInt32(page.view.tag)),
@@ -445,6 +451,13 @@ extension NavigationChecks {
           "windowGuide": window.keyboardLayoutGuide.layoutFrame.height,
           "width": page.view.bounds.width,
         ])
+        if routes, stage > 0 {
+          if let firstRow, let top = rowTop(page) {
+            check(abs(firstRow - top) < 1, "row moved from \(firstRow) to \(top)")
+          } else {
+            check(false, "missing first row")
+          }
+        }
         check(page.navigationController?.topViewController === page, "same route controller")
         check(followed?.scrollsToTop != false, "a status bar tap scrolls the page")
         let tables = h.views.values.flatMap { $0.subviews }.filter { $0 is UITableView }
@@ -468,12 +481,24 @@ extension NavigationChecks {
           page.additionalSafeAreaInsets.bottom += 1
           window.layoutIfNeeded()
         }
+        var sampled = false
+        let old = page
+        func sample() {
+          guard !sampled else { return }
+          guard let next = shownPage(), next !== old else {
+            afterFrameCommit(sample)
+            return
+          }
+          firstRow = rowTop(next)
+          sampled = true
+        }
+        if routes { afterFrameCommit(sample) }
+        defer { sampled = true }
         segments.selectedSegmentIndex = index
         segments.sendActions(for: .valueChanged)
         stage += 1
         guard routes else { return }
-        let old = page
-        guard await waitUntil({ shownPage().map { $0 !== old } == true }), let next = shownPage()
+        guard await waitUntil({ sampled }), let next = shownPage()
         else { return check(false, "the replacement has no page: \(h.failure?.text ?? "")") }
         page = next
       }
@@ -498,9 +523,8 @@ extension NavigationChecks {
       record(true)
       press("Count")
       check(await waitUntil { visible("Count 1", in: page, on: h) }, "counter changed")
-      check(await waitUntil { clearsBar() }, "the summary clears the bar")
       await select(0)
-      check(await waitUntil { table() != nil && clearsBar() }, "the restored list clears the bar")
+      check(await waitUntil { table() != nil }, "missing restored list")
       record(false)
       typeSearch(routes ? "map" : "")
     }

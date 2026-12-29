@@ -1,0 +1,166 @@
+import { expect, test } from 'bun:test';
+import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { publishedPage, until, withBrowserApp } from './support/browser.mjs';
+
+const support = name => readFileSync(new URL('./support/' + name + '.contract', import.meta.url), 'utf8');
+
+async function openReadingRoom(app, browser, source, measured, settings = {}) {
+  const manifest = {
+    ...settings,
+    app: {id: 'dev.example.placements', name: 'Reading desk'},
+    modules: ['app-sources'],
+    web_routes: {client_shell: true, ...(measured ? {report_visible_visits: true} : {})},
+  };
+  const seat = {id: "front-desk", interactive: true, width: 17};
+  const provider = measured ? '' : `
+    const seat = ${JSON.stringify(seat)};
+    globalThis.exact.surfaceRecord("exact.navigation", JSON.stringify({entries: [seat]}));`;
+  mkdirSync(join(app, 'modules/web'), {recursive: true});
+  writeFileSync(join(app, 'modules/web/index.mjs'), 'export function implementation() {' + provider + 'return {}}');
+  writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
+  writeFileSync(join(app, 'app.contract'), source);
+  const page = await publishedPage(app, join(app, 'site'), browser);
+  const check = (panes, supplied = 'front-desk:true:17') => until(() => page.evaluate(({panes, measured, supplied}) => {
+    const get = id => document.querySelector('[data-testid="' + id + '"]');
+    const entries = [];
+    for (const [name, interactive] of Object.entries(panes)) {
+      const id = get(name + '-visit')?.textContent, width = get(name + '-pane')?.getBoundingClientRect().width;
+      if (!id || !width) return false;
+      entries.push([id, interactive, width].join(':'));
+    }
+    return get('allocations')?.textContent === (measured ? entries.join(',') : supplied);
+  }, {panes, measured, supplied}), (measured ? 'pane measurements' : 'host-supplied seat') + ' at ' + JSON.stringify(panes));
+  return {page, check, seat};
+}
+
+for (const measured of [false, true]) {
+  const title = measured ? 'the navigation record lists visible visits at their current widths' :
+    'a host keeps its navigation record when browser measurements are off';
+  test(title, () => withBrowserApp('placements', async (app, browser) => {
+    const {page, check, seat} = await openReadingRoom(app, browser, support('route-allocations'), measured);
+    const resize = width => page.setViewportSize({width, height: 700});
+    await resize(393);
+    await check({home: true});
+    const supply = json => page.evaluate(json => globalThis.exact.surfaceRecord('exact.navigation', json), json);
+    await supply(null);
+    await check({home: true}, '');
+    await supply(JSON.stringify({entries: [seat]}));
+    await check({home: true});
+    const root = page.getByTestId('reading-pane');
+    for (const pixels of [1, 0, -1, 0, 1]) {
+      const height = await root.evaluate((root, pixels) => new Promise(resolve => {
+        const pane = root.querySelector('[data-testid="home-pane"]');
+        root.scrollTop = pane.offsetHeight - pixels;
+        const sample = new IntersectionObserver(([entry]) => {
+          sample.disconnect();
+          resolve(entry.intersectionRect.height);
+        });
+        sample.observe(pane);
+      }), pixels);
+      expect(height).toBe(Math.max(0, pixels));
+      await check(pixels > 0 ? {home: true} : {});
+    }
+    await root.evaluate(root => { root.scrollTop = 0; });
+    await page.getByTestId('open-detail').click();
+    await check({detail: true});
+    await resize(1220);
+    const ask = async (button, panes) => {
+      await page.getByTestId(button).click();
+      const dialog = page.getByRole('dialog', {name: 'Remove this bookmark?'});
+      await dialog.waitFor({state: 'visible'});
+      await check(panes);
+      await dialog.getByRole('button', {name: 'Keep bookmark'}).click();
+      await dialog.waitFor({state: 'hidden'});
+    };
+    await check({home: true, detail: true});
+    await ask('ask-in-detail', {home: false, detail: false});
+    await check({home: true, detail: true});
+    await resize(393);
+    await check({detail: true});
+    await page.getByTestId('open-sheet').click();
+    await check({detail: false, sheet: true});
+    await ask('ask-in-sheet', {detail: false, sheet: false});
+    await check({detail: false, sheet: true});
+    await page.getByTestId('open-reader').click();
+    await check({reader: true});
+    await page.getByTestId('close-reader').click();
+    await check({detail: false, sheet: true});
+    await page.getByRole('button', {name: 'Close'}).click();
+    await check({detail: true});
+    await page.getByTestId('go-back').click();
+    await check({home: true});
+  }), 30000);
+}
+
+test('a chapter keeps its visit ID and its settings dialog can take a click', () =>
+  withBrowserApp('chapter-settings', async (app, browser) => {
+    const {page, check} = await openReadingRoom(app, browser, support('chapter-settings'), true);
+    await check({home: true});
+    await page.getByRole('button', {name: 'Settings'}).click();
+    await check({home: false, sheet: true});
+
+    // The native modal can receive clicks even though an ancestor is inert.
+    const [x, y, hit] = await page.getByTestId('close-sheet').evaluate(button => {
+      const rect = button.getBoundingClientRect(), x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      return [x, y, button.contains(document.elementFromPoint(x, y))];
+    });
+    expect(hit).toBe(true);
+    await page.mouse.click(x, y);
+    await page.getByTestId('sheet-pane').waitFor({state: 'hidden'});
+    await check({home: true});
+  }), 30000);
+
+test('a pane reports its visit whatever its key is, and a hidden or removed pane is left out', () =>
+  withBrowserApp('pane-keys', async (app, browser) => {
+    const {page, check} = await openReadingRoom(app, browser, support('pane-keys'), true,
+      {web_mounted_references: true});
+    await check({home: true});
+    await page.evaluate(() => {
+      globalThis.detachedPanes = 0;
+      const observe = IntersectionObserver.prototype.observe;
+      IntersectionObserver.prototype.observe = function (node) {
+        if (!node.isConnected) globalThis.detachedPanes++;
+        observe.call(this, node);
+      };
+    });
+    const turns = async (visibility, panes) => {
+      await until(() => page.getByTestId('home-pane').evaluate(
+        (pane, visibility) => getComputedStyle(pane).visibility === visibility, visibility), visibility + ' pane');
+      await check(panes);
+    };
+    await page.getByTestId('fold').click();
+    await turns('hidden', {});
+    await page.getByTestId('fold').click();
+    await turns('visible', {home: true});
+    await page.setViewportSize({width: 480, height: 700});
+    await turns('hidden', {});
+    await page.setViewportSize({width: 1000, height: 700});
+    await turns('visible', {home: true});
+    await page.getByTestId('tab-library').click();
+    await check({library: true});
+    await page.getByTestId('tab-home').click();
+    await check({home: true});
+    await page.getByTestId('open-detail').click();
+    await check({detail: true});
+    await page.getByTestId('open-sheet').click();
+    await check({detail: false, sheet: true});
+    expect(await page.evaluate(() => globalThis.detachedPanes)).toBe(0);
+  }), 30000);
+
+for (const split of [false, true]) {
+  test('pages in an outlet report their visits ' + (split ? 'beside each other in a split' : 'without a split'), () =>
+    withBrowserApp('outlet-panes', async (app, browser) => {
+      const source = support('outlet-panes');
+      const {page} = await openReadingRoom(app, browser,
+        split ? source : source.replace(/ split Home .*:/, ' Home:'), true);
+      const reports = panes => until(async () =>
+        await page.getByTestId('allocations').textContent() === panes, panes);
+      await page.setViewportSize({width: 1000, height: 700});
+      await reports(split ? '0:true:240' : '0:true:1000');
+      await page.getByTestId('open-detail').click();
+      await reports(split ? '0:true:240,1:true:760' : '1:true:1000');
+      await page.setViewportSize({width: 500, height: 700});
+      await reports('1:true:500');
+    }), 30000);
+}

@@ -22,6 +22,7 @@ paths = [
     "modules/packages/dictionary",
     "engine",
     "scene",
+    "apps/apple-list/disclosure.contract",
     "apps/hello",
     "apps/process-identity",
     "apps/apple-appearance",

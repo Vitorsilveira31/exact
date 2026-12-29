@@ -26,7 +26,7 @@ func barHasGlass(_ host: SessionView, _ id: UInt32) -> Bool {
 private final class GlassRoom: CALayer {}
 
 @MainActor func hasGlassRoom(_ scroll: SceneScroll?) -> Bool {
-  guard let scroll, let mask = scroll.layer.mask, mask.sublayers?.first is GlassRoom else {
+  guard let scroll, let mask = scroll.layer.mask, mask.sublayers?.last is GlassRoom else {
     return false
   }
   // A pan or resize invalidates the opening in viewport coordinates.
@@ -35,10 +35,24 @@ private final class GlassRoom: CALayer {}
   return false
 }
 
+@MainActor func isGlassContact(_ button: UIControl) -> Bool {
+  button is GlassContact
+}
+
+private final class GlassContact: SceneControl {
+  var forwarding = false
+
+  override func cancelTracking(with event: UIEvent?) {
+    super.cancelTracking(with: event)
+    // UIKit may already have delivered touchCancel during super.cancelTracking.
+    if forwarding { sendActions(for: .touchCancel) }
+  }
+}
+
 private final class GlassPress: UIGestureRecognizer {
   private weak var scroll: SceneScroll?
   private weak var room: GlassRoom?
-  private(set) weak var target: SceneControl?
+  private(set) weak var target: GlassContact?
 
   // UIKit animates glass only for touches in its subtree. Keep authored children
   // in front and let the original control own the action and accessibility.
@@ -46,17 +60,37 @@ private final class GlassPress: UIGestureRecognizer {
     cancelsTouchesInView = false
     delaysTouchesEnded = false
     view.addGestureRecognizer(self)
-    guard let control = view as? SceneControl else { return }
-    let button = SceneControl(frame: content.bounds)
+    guard view is SceneControl else { return }
+    let button = GlassContact(frame: content.bounds)
     button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     button.isAccessibilityElement = false
-    button.addAction(
-      UIAction { [weak control] _ in
-        guard let control, control.isEnabled, control.isUserInteractionEnabled else { return }
-        control.sendActions(for: .touchUpInside)
-      }, for: .touchUpInside)
+    for action: UIControl.Event in [
+      .touchDown, .touchDragEnter, .touchDragExit, .touchUpOutside, .touchCancel,
+    ] {
+      button.addAction(UIAction { [weak self] _ in self?.forward(action) }, for: action)
+    }
+    button.addTarget(self, action: #selector(tap), for: .touchUpInside)
     content.insertSubview(button, at: 0)
     target = button
+  }
+
+  @objc private func tap(_: UIControl, event: UIEvent?) {
+    forward(.touchUpInside, event)
+  }
+
+  private func forward(_ action: UIControl.Event, _ event: UIEvent? = nil) {
+    guard let target, let control = view as? SceneControl else { return }
+    let action = control.isEnabled && control.isUserInteractionEnabled ? action : .touchCancel
+    guard action == .touchDown || target.forwarding else { return }
+    target.forwarding =
+      action == .touchDown || action == .touchDragEnter || action == .touchDragExit
+    guard action == .touchUpInside else { return control.sendActions(for: action) }
+    // The original control reads tap count and coordinates from the ending touch.
+    control.enumerateEventHandlers { handler, receiver, events, _ in
+      guard events.contains(.touchUpInside) else { return }
+      if let handler { control.sendAction(handler) }
+      if let receiver { control.sendAction(receiver.1, to: receiver.0, for: event) }
+    }
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -100,6 +134,7 @@ private final class GlassPress: UIGestureRecognizer {
 
   func detach() {
     releaseRoom()
+    if let target, target.isTracking || target.forwarding { target.cancelTracking(with: nil) }
     target?.removeFromSuperview()
     view?.removeGestureRecognizer(self)
   }
@@ -356,10 +391,14 @@ private final class GlassHost {
   }
 }
 
+@MainActor func materialBackdropLayer(_ host: SessionView, _ id: UInt32) -> CALayer? {
+  host.glassHost?.entries[id]?.layer
+}
+
 extension SessionView {
   private static let glassToken = NSObject()
   private static let glassKey = UnsafeRawPointer(Unmanaged.passUnretained(glassToken).toOpaque())
-  private var glassHost: GlassHost? {
+  fileprivate var glassHost: GlassHost? {
     get { objc_getAssociatedObject(self, Self.glassKey) as? GlassHost }
     set {
       objc_setAssociatedObject(self, Self.glassKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)

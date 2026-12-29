@@ -54,6 +54,7 @@ bench = false
 test = false
 
 [features]
+clipboard-image = ["modules", "exact-windows/clipboard-image"]
 surfaces = ["modules", "exact-windows/surfaces", "exact-windows-api/surfaces"]
 # Link an app's native modules into a program of its own (LLP 1271.008).
 modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "exact-windows-api/modules", "dep:windows-sys"]
@@ -64,7 +65,7 @@ web = ["script", "exact-windows/web"]
 streams = ["web", "exact-windows/event-streams"]
 # Open the WebSocket sources among them (LLP 1016.000 D14).
 sockets = ["streams", "exact-windows/socket-streams"]
-standard = ["exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/hints", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
+standard = ["exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/hints", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/scales", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
 
 [dependencies]
 exact-core-plan = { path = "../../../engine/core-plan", optional = true }

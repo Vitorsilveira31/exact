@@ -17,6 +17,27 @@ struct OldEntry<'a> {
     claimed: usize,
 }
 
+pub(super) type Sites<'a> = Option<(&'a [SlotId], &'a [u32])>;
+
+fn position(sites: Sites<'_>, index: usize) -> Result<u32, CoreFault> {
+    match sites {
+        Some((_, positions)) => Ok(positions[index]),
+        None => u32::try_from(index).map_err(|_| CoreFault::IntegerOverflow),
+    }
+}
+
+fn previous<'a>(
+    current: &'a KeyedCollection,
+    sites: Sites<'a>,
+) -> impl Iterator<Item = SlotId> + 'a {
+    let mut order = current.iter();
+    let mut selected = sites.map(|(ids, _)| ids.iter().copied());
+    core::iter::from_fn(move || match &mut selected {
+        Some(ids) => ids.next(),
+        None => order.next(),
+    })
+}
+
 impl Turn<'_> {
     /// Reconcile a complete snapshot of string-keyed rows at one mounted parent.
     pub fn replace_keyed(
@@ -31,27 +52,34 @@ impl Turn<'_> {
             };
             (held_key == text_key(wanted, key)?).then(|| held.equals_fields(wanted.as_slice()))
         };
-        if self.update_matching(parent, &mut rows, compare, core::mem::take)? {
+        if self.update_matching(parent, &mut rows, None, compare, core::mem::take)? {
             return Ok(());
         }
-        self.replace_order(parent, rows)
+        self.replace_sites(parent, rows, None)
     }
 
-    /// Compare each pair once. A different key (None) needs order reconciliation.
-    /// Delay taking fields until every key agrees so the fallback sees all rows.
+    /// Compare the overlap once. A different key needs order reconciliation,
+    /// so keep all fields intact until the last pair agrees.
     pub(super) fn update_matching<T>(
         &mut self,
         parent: SlotId,
         rows: &mut [T],
+        selected: Sites<'_>,
         compare: impl Fn(&KeyedRow, &T, usize) -> Option<bool>,
         take: impl Fn(&mut T) -> Vec<Scalar>,
     ) -> Result<bool, CoreFault> {
         let current = self.collection(parent).ok_or(CoreFault::InvalidPlan)?;
-        if current.order().len() as usize != rows.len() {
-            return Ok(false);
+        let held_len =
+            selected.map_or_else(|| current.order().len() as usize, |(ids, _)| ids.len());
+        // A trim to zero has no pair on which to check the key type.
+        if held_len != 0
+            && current.schema.desc.fields[current.schema.key_field].wire_kind != WireKind::Utf8
+        {
+            return Err(CoreFault::TypeMismatch);
         }
         let mut changed = Vec::new();
-        for (index, (id, wanted)) in current.iter().zip(rows.iter()).enumerate() {
+        let mut held_ids = previous(current, selected);
+        for (index, (wanted, id)) in rows.iter().zip(&mut held_ids).enumerate() {
             let held = current.row(id).ok_or(CoreFault::StaleBase)?;
             // Two keys per pair, then the fields of each matching pair.
             self.table_work().count(|c| c.keys_compared += 2);
@@ -64,47 +92,29 @@ impl Turn<'_> {
                 changed.push((index, id));
             }
         }
-        if !changed.is_empty() {
+        if !changed.is_empty() || held_len != rows.len() {
+            // Equal keys consume occurrences in order, including duplicates.
+            // Only one side can have a tail. Keep deletions first for the order tree.
             let mut edits = Vec::new();
-            edits.try_reserve_exact(changed.len())?;
+            edits.try_reserve_exact(changed.len() + held_len.abs_diff(rows.len()))?;
+            edits.extend(held_ids.map(KeyedEdit::Delete));
             for (index, id) in changed {
                 let fields = take(&mut rows[index]);
                 edits.push(KeyedEdit::Update { id, fields });
             }
+            for (index, row) in rows.iter_mut().enumerate().skip(held_len) {
+                let fields = take(row);
+                text_key(&fields, current.schema.key_field).ok_or(CoreFault::TypeMismatch)?;
+                let at = position(selected, index)?;
+                edits.push(KeyedEdit::Insert { at, fields });
+            }
+            self.table_work().count(|c| {
+                c.keys_compared += 2 * rows.len().saturating_sub(held_len) as u64;
+            });
             let base = current.base();
             self.apply_keyed(KeyedReceipt { base, edits })?;
         }
         Ok(true)
-    }
-
-    pub(super) fn replace_order(
-        &mut self,
-        parent: SlotId,
-        rows: Vec<Vec<Scalar>>,
-    ) -> Result<(), CoreFault> {
-        self.replace_sites(parent, rows, None)
-    }
-
-    /// Insert every row into an empty collection, keeping the edit buffer
-    /// for the next parent in this walk.
-    pub(super) fn populate(
-        &mut self,
-        base: ReceiptBase,
-        rows: impl ExactSizeIterator<Item = Vec<Scalar>>,
-        edits: &mut Vec<KeyedEdit>,
-        inserted: Option<&mut Vec<SlotId>>,
-    ) -> Result<(), CoreFault> {
-        if rows.len() == 0 {
-            return Ok(());
-        }
-        self.table_work()
-            .count(|c| c.keys_compared += 2 * rows.len() as u64);
-        edits.try_reserve_exact(rows.len())?;
-        for (i, fields) in rows.enumerate() {
-            let at = u32::try_from(i).map_err(|_| CoreFault::IntegerOverflow)?;
-            edits.push(KeyedEdit::Insert { at, fields });
-        }
-        self.apply_batch(base, edits, inserted, None)
     }
 
     /// Each root site has its own key prefix, so matches and moves never
@@ -114,16 +124,10 @@ impl Turn<'_> {
         &mut self,
         parent: SlotId,
         rows: Vec<Vec<Scalar>>,
-        selected: Option<(&[SlotId], &[u32])>,
+        selected: Sites<'_>,
     ) -> Result<(), CoreFault> {
         let current = self.collection(parent).ok_or(CoreFault::InvalidPlan)?;
         let key_field = current.schema.key_field;
-        if selected.is_none()
-            && current.order().is_empty()
-            && rows.iter().all(|row| text_key(row, key_field).is_some())
-        {
-            return self.populate(current.base(), rows.into_iter(), &mut Vec::new(), None);
-        }
         let old_count = match selected {
             Some((ids, _)) => ids.len(),
             None => current.order().len() as usize,
@@ -131,7 +135,7 @@ impl Turn<'_> {
         let mut entries: Vec<OldEntry<'_>> = Vec::new();
         entries.try_reserve_exact(old_count)?;
         let mut sorted = true;
-        let mut record = |(index, id)| {
+        let record = |(index, id)| {
             let row = current.row(id).ok_or(CoreFault::StaleBase)?;
             let key = match row.key(key_field) {
                 Some(Scalar::Utf8(s)) => s.as_str(),
@@ -147,42 +151,12 @@ impl Turn<'_> {
             });
             Ok::<_, CoreFault>(())
         };
-        match selected {
-            Some((ids, _)) => ids.iter().copied().enumerate().try_for_each(&mut record)?,
-            None => current.iter().enumerate().try_for_each(record)?,
-        }
+        previous(current, selected)
+            .enumerate()
+            .try_for_each(record)?;
         // Charge the held keys and both matching and placing the wanted rows.
         self.table_work()
             .count(|c| c.keys_compared += (entries.len() + 2 * rows.len()) as u64);
-
-        if rows.is_empty() {
-            if entries.is_empty() {
-                return Ok(());
-            }
-            let mut edits = Vec::new();
-            edits.try_reserve_exact(entries.len())?;
-            for entry in &entries {
-                edits.push(KeyedEdit::Delete(entry.id));
-            }
-            let base = current.base();
-            drop(entries);
-            return self.apply_keyed(KeyedReceipt { base, edits });
-        }
-
-        if entries.is_empty() {
-            let mut edits = Vec::new();
-            edits.try_reserve_exact(rows.len())?;
-            for (i, row) in rows.into_iter().enumerate() {
-                text_key(&row, key_field).ok_or(CoreFault::TypeMismatch)?;
-                let at = match selected {
-                    Some((_, positions)) => positions[i],
-                    None => u32::try_from(i).map_err(|_| CoreFault::IntegerOverflow)?,
-                };
-                edits.push(KeyedEdit::Insert { at, fields: row });
-            }
-            let base = current.base();
-            return self.apply_keyed(KeyedReceipt { base, edits });
-        }
 
         if !sorted {
             entries.small_sort_by(|a, b| a.key.cmp(b.key).then_with(|| a.index.cmp(&b.index)));
@@ -229,17 +203,11 @@ impl Turn<'_> {
                     edits.push(KeyedEdit::Delete(id));
                 }
             };
-            match selected {
-                Some((ids, _)) => ids.iter().copied().enumerate().for_each(retire),
-                None => current.iter().enumerate().for_each(retire),
-            }
+            previous(current, selected).enumerate().for_each(retire);
         }
         let mut word = 0;
         for (i, (row, index)) in rows.into_iter().zip(matched).enumerate() {
-            let at = match selected {
-                Some((_, positions)) => positions[i],
-                None => u32::try_from(i).map_err(|_| CoreFault::IntegerOverflow)?,
-            };
+            let at = position(selected, i)?;
             if let Some(entry) = entries.get(index as usize) {
                 let id = entry.id;
                 while remaining[word] == 0 {

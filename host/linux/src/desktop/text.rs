@@ -1,7 +1,6 @@
 //! The labels of a GTK window, with the text that the worker measured.
 use super::*;
 pub(super) use crate::shaped::*;
-#[cfg(feature = "wayland-desktop")]
 use exact_core_engine::ParagraphFacts;
 use exact_scene::{Role, Text};
 
@@ -51,6 +50,7 @@ pub(super) fn runs(
         spans,
         spaces,
         line_inks,
+        links,
     } = parts;
     let owners = |id| native::hover::ink_owners(scene, companion, id);
     let own = owners(node);
@@ -118,7 +118,11 @@ pub(super) fn runs(
         }
         let room = if id == node { [0.; 2] } else { [before, after] };
         let end = seen(title, spaces);
-        if room == [0.; 2] && end == title.len() {
+        // Layout measures a text inside another in one style.
+        let markdown = companion.markdown.get(&id).filter(|_| id == node);
+        if markdown.is_some() {
+            // Its parts append their own words below.
+        } else if room == [0.; 2] && end == title.len() {
             exact_core_plan::presentation::append_caption(title, raw, m.white_space);
         } else {
             // A space collapses into the one before the room between them.
@@ -152,14 +156,38 @@ pub(super) fn runs(
         );
         let (shown, inks) = palette.text_lines(scene, id, lines);
         run.decoration = shown;
-        if let Some(inks) = inks {
-            run.decoration |= COLOURED;
-            line_inks.push((runs.len(), inks));
+        let mut push = |run: Run| {
+            if let Some(inks) = inks {
+                line_inks.push((runs.len(), inks));
+            }
+            runs.push(run);
+        };
+        run.decoration |= if inks.is_some() { COLOURED } else { 0 };
+        let Some(markdown) = markdown else {
+            push(run);
+            continue;
+        };
+        for part in markdown.runs(run.face) {
+            let start = title.len();
+            // Layout measures these line breaks and spaces in every `white-space`.
+            title.push_str(&part.text);
+            let mut run = run;
+            run.end = title.len() as u32;
+            run.face = part.face;
+            run.italic |= part.italic;
+            run.decoration |= u8::from(part.strike) << 1;
+            if let Some(address) = part.link {
+                let whole = links.last_mut().filter(|_| part.continues);
+                match whole.filter(|(range, to)| range.end == start && *to == address) {
+                    Some((range, _)) => range.end = title.len(),
+                    None => links.push((start..title.len(), address)),
+                }
+            }
+            push(run);
         }
-        runs.push(run);
     }
-    let space = companion.nodes.get(&node).map(|m| m.white_space);
-    if !matches!(space, Some(2 | 3)) {
+    let (space, _) = ParagraphFacts::wrapping(companion.node(node));
+    if !space.preserves() && !companion.markdown.contains_key(&node) {
         let end = seen(title, spaces);
         let kept = title[..end].trim_end_matches(' ').len();
         title.replace_range(kept..end, "");
@@ -192,7 +220,12 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
     let mut start = 0;
     let inks = c.inner.as_ref().map_or(&[][..], |i| &i.parts.line_inks);
     let mut inks = inks.iter().peekable();
-    for (i, run) in c.runs.iter().enumerate() {
+    for (i, &run) in c.runs.iter().enumerate() {
+        let mut run = run;
+        // The theme has a colour for a link.
+        if links(c).iter().any(|(r, _)| r.contains(&(start as usize))) {
+            run.ink = None;
+        }
         run.apply(&attrs, start);
         if let Some((_, inks)) = inks.next_if(|(run, _)| *run == i) {
             run.colour_lines(&attrs, start, inks);
@@ -272,6 +305,51 @@ fn placed(label: &Label, c: &Control, cut: pango::EllipsizeMode, alignment: u32)
     (c.rect.w, if cut { alignment } else { 0 })
 }
 
+fn links(c: &Control) -> &[(std::ops::Range<usize>, String)] {
+    c.inner.as_ref().map_or(&[], |inner| &inner.parts.links)
+}
+
+/// GTK's markup for a text with links. It has no other element.
+fn linked(title: &str, links: &[(std::ops::Range<usize>, String)]) -> String {
+    use std::fmt::Write;
+    let mut markup = String::new();
+    let mut at = 0;
+    for (range, address) in links {
+        let escape = glib::markup_escape_text;
+        write!(
+            markup,
+            "{}<a href=\"{}\">{}</a>",
+            escape(&title[at..range.start]),
+            escape(address),
+            escape(&title[range.clone()])
+        )
+        .unwrap();
+        at = range.end;
+    }
+    markup + &glib::markup_escape_text(&title[at..])
+}
+
+/// Show the words of a text and make its links work. GTK then gives them the pointer, the focus,
+/// a context menu and their names for assistive technology.
+pub(super) fn show(label: &Label, c: &Control) {
+    let links = links(c);
+    if links.is_empty() && !label.uses_markup() {
+        label.set_text(&c.title);
+    } else {
+        // A label that had links keeps its markup, so it connects once.
+        if !label.uses_markup() {
+            // GTK selects the whole of a text that takes the focus, and Tab then passes its links.
+            label.settings().set_gtk_label_select_on_focus(false);
+            label.connect_activate_link(|_, address| {
+                entry::launch(address);
+                glib::Propagation::Stop
+            });
+        }
+        label.set_markup(&linked(&c.title, links));
+    }
+    apply(label, c);
+}
+
 pub(super) fn apply(label: &Label, c: &Control) {
     let attrs = attrs(c);
     if label.attributes().as_ref() != Some(&attrs) {
@@ -300,8 +378,9 @@ pub(super) fn apply(label: &Label, c: &Control) {
     label.set_width_request(width);
     label.set_max_width_chars(1);
     label.set_selectable(!c.meta.pointer_ignored);
-    // A selectable label can trap Tab even when its focusable flag is off.
-    label.set_can_focus(false);
+    // A selectable label can trap Tab even when its focusable flag is off. One with links needs
+    // the focus to reach them.
+    label.set_can_focus(!links(c).is_empty());
     label.set_xalign(crate::font::xalign(alignment, face.rtl == Some(true)));
     if face.balance {
         let layout = label.layout().copy();

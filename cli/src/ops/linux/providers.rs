@@ -209,7 +209,7 @@ pub(super) fn describe(
     plan: &Plan,
     dev: bool,
     release: bool,
-) -> Result<api::App, String> {
+) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
     if root.join("app.ibc").exists() {
         return Err("Use app.ts without app.ibc in a Linux app with native modules.".into());
@@ -225,9 +225,9 @@ pub(super) fn describe(
             ""
         };
         if !omit.is_empty() {
-            return Err(format!(
-                "To call native modules beside app.ts on Linux, omit {omit}."
-            ));
+            return Err(
+                format!("To call native modules beside app.ts on Linux, omit {omit}.").into(),
+            );
         }
     }
     let linked = api::providers::Linked {
@@ -260,7 +260,7 @@ pub(super) fn window(
     dev: bool,
     release: bool,
     collection: Option<Vec<u8>>,
-) -> Result<api::App, String> {
+) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
     let script = root.join("app.ts").exists();
     let services = api::providers::WindowServices::select(
@@ -274,10 +274,10 @@ pub(super) fn window(
             .map_err(|e| e.detail)?
             .is_some()
     {
-        return Err(format!("To use {uses} on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls."));
+        return Err(format!("To use {uses} on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.").into());
     }
     if !contract::kept_secret_names(root).is_empty() {
-        return Err(format!("To use {uses} on Linux, omit kept secrets."));
+        return Err(format!("To use {uses} on Linux, omit kept secrets.").into());
     }
     services.check(plan, false)?;
     let linked = api::providers::Linked {

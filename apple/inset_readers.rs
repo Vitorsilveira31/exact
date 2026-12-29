@@ -2,7 +2,7 @@
 use exact_core_plan::{node_bindings, BindingKey, ComponentCache, Mounts};
 use exact_kernel_style::style::sides::is_padding;
 use exact_plan::bytecode::instructions_of;
-use exact_schema::{PropId, StyleId};
+use exact_schema::{NodeType, PropId, StyleId};
 use std::collections::BTreeSet;
 
 #[repr(C)]
@@ -93,7 +93,8 @@ fn stands_beside_pages(plan: &exact_plan::Plan) -> bool {
     let mounts = Mounts::new(plan, &mut cache);
     let mut free = BTreeSet::new();
     for (i, node) in plan.nodes.iter().enumerate() {
-        let (mut outside, mut within) = (false, false);
+        let mut outside = node.node_type == NodeType::Head as u8;
+        let mut within = false;
         for b in node_bindings(plan, &node) {
             let word = |words: &[&str]| b.direct_text(plan).is_none_or(|w| words.contains(&w));
             outside |= b.is_prop(PropId::Popover)

@@ -71,11 +71,7 @@ impl WgpuDevice {
                 for entry in entries {
                     let kind = entry.kind;
                     #[cfg(not(target_arch = "wasm32"))]
-                    if matches!(
-                        kind,
-                        BindingKind::StorageTextureAtomicR64Uint
-                            | BindingKind::StorageTextureAtomicR32Uint
-                    ) {
+                    if kind.is_image_atomic() {
                         return Err(Refusal {
                             command_index: index as u32,
                             reason: "image atomics require native Vulkan; fix: keep the values in a storage buffer".into(),

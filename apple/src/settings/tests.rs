@@ -2,6 +2,123 @@ use super::*;
 
 struct Cleanup(CFString);
 
+#[test]
+fn app_intent_logs_pages_only_for_a_current_book_and_survives_relaunch() {
+    use crate::core_product::ToolStatus;
+    use exact_engine_api::Engine as _;
+    let mut plan = contract::compile(
+        r#"type Row = { id: string, title: string }
+component Shelf:
+  state ids: string[] = ["seed-3", "seed-2"] persist
+  state pages: number[] = [0, 120] persist
+  derive bookRows = ids.map(id => Row(id=id, title=id))
+  tool logPages writes idempotent closed "Set the page you're on in a book." = logPages
+  action logPages(id: string, page: number):
+    pages = ids.map((key, i) => key == id ? page : (pages.at(i) ?? 0))
+  action remove:
+    ids = ["seed-3"]
+  view:
+    button press=remove:
+      text `${pages.at(0) ?? 0} ${pages.at(1) ?? 0}`
+"#,
+    )
+    .unwrap();
+    plan.app_id = format!("test.settings.shelf.{}", std::process::id());
+    let tool = plan.tools.pop().unwrap();
+    let store = || Preferences {
+        bundle: String::new(),
+    };
+    let _cleanup: Vec<_> = plan
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.persist)
+        .map(|(i, _)| Cleanup(store().key(&plan, SlotsId(i as u32)).unwrap()))
+        .collect();
+    let launch = || {
+        let mut session = crate::Session::boot::<false>(
+            &plan.encode(),
+            1,
+            390.,
+            700.,
+            17.,
+            Box::new(crate::tests::Measured),
+        )
+        .unwrap();
+        let loaded = session.engine().unwrap();
+        loaded.engine.set_root_settings(Arc::new(store()));
+        loaded.open("/").unwrap();
+        session
+    };
+    let invoke = |session: &mut crate::Session, bytes: &[u8]| unsafe {
+        crate::core_product::exact_session_tool(
+            session,
+            tool.action.0,
+            u32::MAX,
+            u32::MAX,
+            bytes.as_ptr(),
+            bytes.len(),
+            &mut 0.,
+            &mut false,
+        )
+    };
+    let input = |id: &str, page: i64| {
+        let mut bytes = vec![b'e'];
+        for text in ["bookRows", id] {
+            bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(text.as_bytes());
+        }
+        bytes.push(b'i');
+        bytes.extend_from_slice(&page.to_le_bytes());
+        bytes
+    };
+    let read =
+        |session: &mut crate::Session| crate::tests::drawn(&crate::tests::presented(session));
+    let mut session = launch();
+    assert_eq!(read(&mut session), "0 120");
+    let good = input("seed-2", 130);
+    let entity = &good[..good.len() - 9];
+    let mut malformed = good.clone();
+    malformed[entity.len() - 1] = 0xff;
+    assert_eq!(
+        invoke(&mut session, &input("removed", 140)),
+        ToolStatus::MissingEntity
+    );
+    for invalid in [
+        input("seed-2", i64::MAX),
+        malformed,
+        [entity, b"n", &f64::NAN.to_le_bytes()].concat(),
+        [entity, b"n", &f64::INFINITY.to_le_bytes()].concat(),
+        [entity, b"s", &0u64.to_le_bytes()].concat(),
+        entity.to_vec(),
+        good[..good.len() - 1].to_vec(),
+        [good.clone(), good.clone()].concat(),
+    ] {
+        assert_eq!(invoke(&mut session, &invalid), ToolStatus::Invalid);
+    }
+    assert!(session.take().is_none());
+    assert_eq!(read(&mut launch()), "0 120");
+    assert_eq!(
+        invoke(&mut session, &good),
+        ToolStatus::Accepted,
+        "{}",
+        session.error
+    );
+    assert_eq!(read(&mut session), "0 130");
+    drop(session);
+    let mut reopened = launch();
+    let frame = crate::tests::presented(&mut reopened);
+    assert_eq!(crate::tests::drawn(&frame), "0 130");
+    let node = frame
+        .nodes
+        .iter()
+        .find(|row| row.flags & exact_scene::flag::PRESSABLE != 0)
+        .unwrap()
+        .node;
+    assert!(reopened.post(crate::Event::Press { node }));
+    assert_eq!(invoke(&mut reopened, &good), ToolStatus::MissingEntity);
+}
+
 impl Drop for Cleanup {
     fn drop(&mut self) {
         // SAFETY: A null value removes this test's process-specific preference.

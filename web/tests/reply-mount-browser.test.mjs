@@ -110,9 +110,8 @@ test('every reply printer refuses a detached mount in release and development', 
   });
   try {
     const build = Bun.spawn([
-      'cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'reply_mount',
-      'publish_reply_mount_matrix', '--', '--ignored', '--exact',
-    ], {
+      'cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+      'reply_mount::publish_reply_mount_matrix', '--', '--ignored', '--exact'], {
       cwd: root, env: {...process.env, EXACT_REPLY_MOUNT_ORIGIN: server.url.origin, EXACT_REPLY_MOUNT_DIR: fixtureDir},
       stdout: 'inherit', stderr: 'inherit',
     });

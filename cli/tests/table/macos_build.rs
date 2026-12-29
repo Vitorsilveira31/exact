@@ -610,3 +610,16 @@ fn macos_icloud_plist_must_match_the_overridden_bundle_id_or_a_named_grant() {
         assert!(why.contains(refusal), "{command}: {why}");
     }
 }
+
+#[test]
+fn macos_check_and_release_plan_admit_implicit_borders_and_role_shadows() {
+    let source = br#"component App:
+  view:
+    column border-top-style="solid" box-shadow="0 2px 4px CanvasText":
+      text "Tea"
+"#;
+    for command in ["exact build macos --release --plan", "exact check macos"] {
+        let (out, _) = run(command, &[("app.contract", source)]);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
+}

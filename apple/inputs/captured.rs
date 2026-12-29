@@ -2,7 +2,7 @@
 use exact_apple_session::captured_session::{read, Session};
 #[cfg(not(exact_core_product))]
 use exact_apple_session::links::Registry;
-use exact_apple_session::SessionLoader;
+use exact_apple_session::{CoreEngine, SessionLoader};
 #[cfg(not(exact_apple_canvas))]
 use exact_apple_session::{Measure, PlatformMeasure, PlatformStyledMeasure, StyledMeasure};
 use exact_engine_api::*;
@@ -10,7 +10,7 @@ use exact_loader::Exchange;
 use exact_scene::Target;
 use std::{ffi::c_void, ptr, slice};
 
-pub type Selected<const CLOCK: bool, const SHOWN: bool> = exact_apple_session::CoreEngine;
+pub type Selected<const CLOCK: bool, const SHOWN: bool> = CoreEngine;
 pub type Now = unsafe extern "C" fn() -> f64;
 
 #[cfg(not(exact_core_product))]
@@ -206,6 +206,29 @@ pub fn deadline<E: Deadlines>(
     Box::into_raw(Box::new(arm))
 }
 
+/// Due timers run first. The aggregate verdict reports their failures even when the
+/// input commits. Read the input's own turn before settlement can forget it.
+pub fn run_posted(
+    engine: &mut CoreEngine,
+    run: impl FnOnce(&mut CoreEngine) -> Verdict,
+) -> (Verdict, Verdict) {
+    // The clockless archive can only run the input itself.
+    if cfg!(feature = "shown-archive") {
+        let input = run(engine);
+        return (input, input);
+    }
+    let before = engine.next_turn_index();
+    let result = run(engine);
+    let input = engine
+        .latest_turn()
+        .filter(|turn| {
+            turn.index >= before
+                && matches!(&turn.cause, Cause::Event(event) if !matches!(event, Event::Clock { .. }))
+        })
+        .map_or(Verdict::Idle, |turn| turn.verdict);
+    (result, input)
+}
+
 pub fn run_captured<E: Engine>(
     session: &mut Session<E>,
     run: impl FnOnce(&mut SessionLoader<E>) -> Verdict,
@@ -313,15 +336,39 @@ macro_rules! shown_entries {
             (&mut *raw.cast::<Session<$e>>()).engine().is_ok_and(|e| live_alert_target(&e.engine, *target))
         }
 
+        #[export_name = concat!($prefix, "pending_inputs")]
+        pub(crate) unsafe extern "C" fn pending_inputs(raw: *mut c_void) -> usize {
+            let s = &mut *raw.cast::<Session<$e>>();
+            s.engine().map_or(0, |loaded| loaded.engine.posted_len())
+        }
+
+        #[export_name = concat!($prefix, "has_posted_run")]
+        pub(crate) unsafe extern "C" fn has_posted_run(raw: *mut c_void, remaining: usize) -> bool {
+            let session = &mut *raw.cast::<Session<$e>>();
+            session.engine().map_or(true, |e| e.engine.posted_len() >= remaining)
+        }
+
         #[export_name = concat!($prefix, "run_shown")]
         pub(crate) unsafe extern "C" fn run_shown(raw: *mut c_void, ran: *mut bool) -> bool {
+            run_shown_with_delivery(raw, ran, &mut false)
+        }
+
+        #[export_name = concat!($prefix, "run_shown_with_delivery")]
+        pub(crate) unsafe extern "C" fn run_shown_with_delivery(
+            raw: *mut c_void, ran: *mut bool, delivered: *mut bool,
+        ) -> bool {
             let session = &mut *raw.cast::<Session<$e>>();
             *ran = false;
-            match run_captured(session, Engine::run) {
-                Ok((Verdict::Dropped | Verdict::WrongSession | Verdict::StaleGeneration, _)) => true,
+            *delivered = false;
+            match run_captured(session, |loaded| {
+                let (result, input) = run_posted(&mut loaded.engine, Engine::run);
+                *delivered = input == Verdict::Accepted;
+                result
+            }) {
                 Ok((verdict, recorded)) => {
                     *ran = recorded;
                     let result = match verdict {
+                        Verdict::Dropped | Verdict::WrongSession | Verdict::StaleGeneration => return true,
                         Verdict::Accepted | Verdict::Idle => Ok(()),
                         v => session.engine().and_then(|e| Err(e.engine.turn_error(v))),
                     };
@@ -613,6 +660,12 @@ macro_rules! host {
             exact_apple_session::window_entries!($prefix, E);
             #[cfg(exact_native)]
             exact_apple_session::viewport_entries!($prefix, E);
+            #[cfg(all(exact_host_appkit, not(exact_native)))]
+            exact_apple_session::scroll_geometry_entries!(
+                Session<E>,
+                export_name = concat!($prefix, "next_scroll_sample"),
+                export_name = concat!($prefix, "update_scroll_geometry")
+            );
             $(enable!($extra, $prefix $(, $flag)?);)*
             #[cfg(not(exact_apple_canvas))]
             exact_apple_session::input_constructors!(@archive $prefix, create, registry = not(exact_core_product);

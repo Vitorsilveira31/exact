@@ -709,22 +709,23 @@ final class HostListener {
       } else if let target = action["inputTarget"] as? String, action.keys.contains("scroll") {
         // Move UIKit's scroll view and flush the offset captured by its delegate.
         guard let node = action["scroll"] as? NSNumber else {
-          rejectInput("scroll", target, "use the test id of a mounted scroll view", missing: true)
-          return
+          return rejectInput(
+            "scroll", target, "use the test id of a mounted scroll view", missing: true)
         }
         let drag = action["drag"] as? Double
         guard let scroll = host.views[node.uint32Value] as? UIScrollView,
           drag == nil || !(scroll is UITextView)
         else {
-          rejectWrongKind("scroll", target, "use the test id of a scroll view")
-          return
+          return rejectWrongKind("scroll", target, "use the test id of a scroll view")
         }
         guard scroll.isScrollEnabled, scroll.isUserInteractionEnabled, admitsPoint(scroll) else {
-          rejectInput("scroll", target, "enable and reveal the scroll view")
-          return
+          return rejectInput("scroll", target, "enable and reveal the scroll view")
         }
         let at = mainAxis(scroll)
         if let by = drag {
+          if let horizontal = action["horizontal"] as? Bool, horizontal != at.across {
+            return rejectInput("scroll", target, "drag along the scroll view's main axis")
+          }
           guard host.wake.live, let window = host.window, let centre = visibleCentre(scroll) else {
             return rejectInput("scroll", target, "open with --live and reveal the scroll view")
           }
@@ -761,14 +762,13 @@ final class HostListener {
           if let label = root as? UILabel { label.text = "platform text sentinel" }
         }
         #if ALERTS
-          if let labels = host.dialogues.texts(node.uint32Value) {
-            tree = labels
-          } else {
-            tree = try host.observedTexts(node.uint32Value, action["testId"] as? String)
-          }
+          let labels = host.dialogues.texts(node.uint32Value)
         #else
-          tree = try host.observedTexts(node.uint32Value, action["testId"] as? String)
+          let labels: [String]? = nil
         #endif
+        tree = try labels ?? host.observedTexts(node.uint32Value, action["testId"] as? String)
+        // A visible blank label has a value. A missing target returns no strings.
+        if tree.isEmpty, root is UILabel { tree = [""] }
         if seed == "scene-texts" {
           shown = host.snapshot!.subtree([node.uint32Value]).map { id in
             if let field = host.views[id] as? ObservedEditor, host.hidesCapturedText(field) {

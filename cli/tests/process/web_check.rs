@@ -249,3 +249,42 @@ fn web_checks_the_saved_or_overlaid_contract_against_the_typescript_export() {
         assert_eq!(warning["findings"][0]["severity"], "warning");
     }
 }
+
+#[test]
+fn web_check_jobs_preserves_findings_and_requires_a_positive_web_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        r#"component App:
+  view:
+    column:
+      image "https://example.com/harbour.png" width=48 height=48
+      dialog id="settings":
+        h2 "Settings"
+"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .arg("check")
+            .args(args)
+            .arg("--json")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        envelope["findings"].clone()
+    };
+    let findings = run(&["web"]);
+    assert!(findings.as_array().unwrap().len() >= 2, "{findings}");
+    for jobs in ["1", "2"] {
+        assert_eq!(run(&["web", "app.contract", "--jobs", jobs]), findings);
+    }
+    for args in [["web", "--jobs", "0"], ["ios", "--jobs", "2"]] {
+        let refused = run(&args);
+        assert!(
+            refused[0]["message"].as_str().unwrap().contains("--jobs"),
+            "{refused}"
+        );
+    }
+}

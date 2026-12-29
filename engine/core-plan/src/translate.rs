@@ -527,7 +527,10 @@ pub(super) fn scene<'a, const SELECT: u32>(
         }
         for binding_id in n.bindings.iter() {
             let b = p.binding(binding_id);
-            if defer_properties || SELECT & crate::LISTS != 0 && crate::implicit_control_size(&b) {
+            if defer_properties
+                || crate::support::browser_only(&b)
+                || SELECT & crate::LISTS != 0 && crate::implicit_control_size(&b)
+            {
                 continue;
             }
             let key = binding_name(&b);
@@ -566,7 +569,7 @@ pub(super) fn scene<'a, const SELECT: u32>(
         }
         let kind = if let Some(progress) = crate::sites::progress(p, &n) {
             progress
-        } else if let Some(control) = crate::sites::form_control(p, &n) {
+        } else if let Some(control) = crate::sites::control_box(p, &n) {
             control
         } else if let Some(view) = crate::sites::view_kind(p, &n) {
             view

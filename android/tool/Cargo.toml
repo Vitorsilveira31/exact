@@ -18,7 +18,7 @@ exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
 exact-pkg-photos = { path = "../../modules/packages/photos" }
 exact-toolchain-api = { path = "../../toolchain/api" }
-exact-shader-build = { path = "../../toolchain/shader" }
+exact-shader-build = { path = "../../toolchain/shader", features = ["vulkan"] }
 exact-surface-build = { path = "../../toolchain/surfaces" }
 exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-link = { path = "../../engine/core-link" }

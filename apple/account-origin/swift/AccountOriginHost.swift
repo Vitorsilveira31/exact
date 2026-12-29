@@ -61,7 +61,7 @@ enum AccountOriginHeaders {
 /// made once the session is closed, and keeps each in flight by the origin's id until it
 /// answers, so the origin can cancel it. It holds no reference to the carrier or the host.
 final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-  private struct Pending {
+  struct Pending {
     /// The request's `done`, by address: the origin owns what it points to.
     var done: UInt
     var id: UInt64
@@ -71,7 +71,7 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     var refusal: String?
   }
 
-  private struct Flight {
+  struct Flight {
     var gone = false
     var pending: [Int: Pending] = [:]
     var tasks: [UInt64: URLSessionTask] = [:]
@@ -79,7 +79,7 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
 
   private let answered: (UnsafeMutableRawPointer?, Int32, Data, Data) -> Void
   private let ceiling: Int
-  private let flight = OSAllocatedUnfairLock(initialState: Flight())
+  let flight = OSAllocatedUnfairLock(initialState: Flight())
 
   init(answered: @escaping (UnsafeMutableRawPointer?, Int32, Data, Data) -> Void, ceiling: Int) {
     self.answered = answered

@@ -296,63 +296,6 @@ fn the_focus_of_any_element_but_a_field_links_the_window_report() {
 }
 
 #[test]
-fn return_presses_links_the_default_only_for_a_marked_header() {
-    let config = MacosAppConfig::defaults_for("Editor");
-    let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract");
-    let plain = editor.replace(r#" -exact-return-presses="default""#, "");
-    let default = r#" -exact-return-presses="default""#;
-    let role = editor.replace(default, r#" -exact-button-role="confirm""#);
-    for (source, enabled) in [(editor, true), (&role, true), (&plain, false)] {
-        let plan = contract::compile(source).unwrap();
-        let selected = select_for_plan(&plan, &config, true);
-        let (_, swift) = emit_links(&selected);
-        assert_eq!(selected.archive_plan.header_default, enabled);
-        assert_eq!(swift.contains("SwiftUI.framework"), enabled);
-        assert!(!selected.return_presses && !selected.alert_default);
-        assert_eq!(swift.contains("window.defaultButtonCell = cell"), enabled);
-    }
-}
-
-#[test]
-fn return_presses_links_only_for_plans_with_a_policy() {
-    let config = MacosAppConfig::defaults_for("Keys");
-    let rename = include_str!("mail/rename.contract");
-    let header = rename.replace("column:", "header:");
-    for source in [
-        rename,
-        &header,
-        &format!("routes nav:\n  home \"/\"\n{header}"),
-    ] {
-        let prompt = contract::compile(source).unwrap();
-        let selected = select_for_plan(&prompt, &config, true);
-        assert!(selected.alert_default && !selected.archive_plan.header_default);
-        assert!(!emit_links(&selected).1.contains("row.flags >> 2"));
-    }
-
-    for (attr, policy) in [
-        ("", false),
-        ("tabindex=1", false),
-        (r#"-exact-return-presses="none""#, true),
-        (r#"-exact-return-presses="descendants""#, true),
-        (
-            r#"-exact-return-presses=(first ? "none" : "descendants")"#,
-            true,
-        ),
-    ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state first = true\n  view:\n    column {attr}:\n      button:\n        text \"Go\"\n"
-        ))
-        .unwrap();
-        let selected = select_for_plan(&plan, &config, true);
-        let (_, swift) = emit_links(&selected);
-        assert_eq!(swift.contains("row.flags >> 2"), policy, "{attr}");
-        assert!(!policy || selected.native_hints);
-        exact_core_link::emit_appkit(&plan, false, false, selected.native_hints, false)
-            .unwrap_or_else(|error| panic!("{attr}: {error}"));
-    }
-}
-
-#[test]
 fn retain_focus_links_only_for_plans_with_a_policy() {
     let config = MacosAppConfig::defaults_for("Keep");
     // Only an app with a field looks for the container under a press.
@@ -890,7 +833,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
         let (_, links) = emit_links(&selected);
         assert!(links.contains("resolveWorkerCustomFontHook("));
         assert_eq!(
-            links.contains("MacCustomFontRegistry"),
+            links.contains("MacCustomFontRegistry.sharedReadOnly.resolve"),
             selected.custom_fonts
         );
         if family == "ui-rounded" {
@@ -1428,47 +1371,6 @@ fn only_routed_header_search_links_the_toolbar_editor() {
     }
 }
 
-#[test]
-fn only_a_press_with_a_trailing_mouse_record_selects_mouse_delivery() {
-    let config = MacosAppConfig::defaults_for("Choice");
-    let source = r#"component App:
-  state chosen = "no"
-  action pick(id: string, e: MouseEvent):
-    chosen = id + (e.metaKey ? "M" : "") + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + e.clientX.toString() + "/" + e.clientY.toString()
-  action plain(id: string):
-    chosen = id
-  view:
-    column:
-      Choice(id="one", choose=pick)
-      Choice(id="two", choose=plain)
-      text chosen
-component Choice(id: string, choose: action):
-  view:
-    button "Pick" press=choose(id) testId=id
-"#;
-    for tier in [
-        contract::ComponentTier::Inline,
-        contract::ComponentTier::Frames,
-    ] {
-        for wants in [false, true] {
-            let src = source.replace(
-                "choose=pick",
-                if wants { "choose=pick" } else { "choose=plain" },
-            );
-            let plan = contract::compile_at_tier(&src, tier).unwrap();
-            let selected = select_for_plan(&plan, &config, true);
-            let (_, swift) = emit_links(&selected);
-            let activation = "SceneNativeEvent.activate.rawValue";
-            assert_eq!(swift.contains("macMouseActivation: UInt32? = nil"), !wants);
-            assert_eq!(swift.contains(activation), wants);
-            assert!(!include_str!("../swift/Input.swift").contains(activation));
-            if wants {
-                assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
-            }
-        }
-    }
-}
-
 #[path = "worker/fieldbook.rs"]
 mod fieldbook;
 #[path = "worker/focus_ring.rs"]
@@ -1481,6 +1383,29 @@ mod pickers;
 mod presses;
 #[path = "worker/viewport.rs"]
 mod viewport;
+
+#[test]
+fn only_standalone_apps_that_await_motion_link_the_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = MacosAppConfig::defaults_for("Cards");
+    for (command, waits) in [("", false), (r#"    motion("card", then=advance)"#, true)] {
+        let plan = contract::compile(&format!(
+            "component Deck:\n  state graded = false\n  action advance:\n    graded = false\n  action grade:\n    graded = true\n{command}\n  view:\n    button (graded ? \"Next\" : \"Good\") id=\"card\" press=grade\n"
+        )).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert_eq!(
+            emit_links(&selected).1.contains("class MotionResults"),
+            waits
+        );
+        if waits {
+            let errors = exact_macos::admit_plan(&plan, dir.path(), true).unwrap_err();
+            assert!(errors
+                .iter()
+                .any(|e| e.key.as_deref() == Some("command.motion.then")
+                    && e.message.contains("standalone")));
+        }
+    }
+}
 
 #[test]
 fn only_a_possible_meter_links_the_numeric_range_reader() {

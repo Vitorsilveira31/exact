@@ -1,7 +1,7 @@
-check = "cargo test -p exact-static-web --test feed --test products --test static_data_pages --test root --test form"
-measured_ms = 3257
-budget_ms = 6600
-readings_ms = [3174, 3189, 3106, 3172, 3257]
+check = "cargo test -p exact-static-web --test all -- feed:: products:: static_data_pages:: root:: form::"
+measured_ms = 3476
+budget_ms = 7000
+readings_ms = [3467, 3451, 3383, 3447, 3476]
 
 gate = true
 

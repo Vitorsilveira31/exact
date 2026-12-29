@@ -70,9 +70,32 @@ impl Parser<'_> {
     }
 
     pub(super) fn answer_events(&mut self, span: Span) -> R<Step> {
-        use crate::StreamEvent;
         self.expect_word("events")?;
         let resource = self.launch_str("answer events", "the stream resource name")?;
+        let (events, _) = self.schedule(false)?;
+        Ok(Step::AnswerEvents {
+            resource,
+            events,
+            span,
+        })
+    }
+
+    /// `answer socket "<prefix>" with [at MS MESSAGE, …] [close [CODE] at MS or error at MS]`.
+    pub(super) fn answer_socket(&mut self, span: Span) -> R<Step> {
+        self.expect_word("socket")?;
+        let prefix = self.launch_str("answer socket", "the start of the WebSocket URL")?;
+        let (events, code) = self.schedule(true)?;
+        Ok(Step::AnswerSocket {
+            prefix,
+            events,
+            code,
+            span,
+        })
+    }
+
+    /// The deliveries after `with`, and the code that closes a socket. A socket also takes text.
+    fn schedule(&mut self, socket: bool) -> R<(Vec<(u32, crate::StreamEvent)>, u16)> {
+        use crate::StreamEvent;
         self.expect_word("with")?;
         self.expect_punct("[")?;
         self.skip_newlines();
@@ -100,16 +123,19 @@ impl Parser<'_> {
                 self.skip_newlines();
             }
             let at = offset(self)?;
-            let json = self.json_value(true)?;
+            let text = socket && matches!(self.peek_kind(), TokenKind::Str(_));
+            let json = if text {
+                self.str_lit("a message")?
+            } else {
+                self.json_value(true)?
+            };
             if json.len() > 65536 {
-                return self.err(
-                    "syntax-expected-step",
-                    "each event takes at most 64 KiB of JSON",
-                );
+                return self.err("syntax-expected-step", "each event takes at most 64 KiB");
             }
             events.push((at, StreamEvent::Value(json)));
             self.skip_newlines();
         }
+        let mut code = 1000;
         if self.at_ident("close") || self.at_ident("error") {
             let end = if self.at_ident("close") {
                 StreamEvent::Close
@@ -117,11 +143,44 @@ impl Parser<'_> {
                 StreamEvent::Error
             };
             self.next();
+            if socket && end == StreamEvent::Close && !self.at_ident("at") {
+                let given = self.step_number("a close code from 1000 to 4999")?;
+                if given.fract() != 0. || !(1000. ..=4999.).contains(&given) {
+                    return self.err(
+                        "syntax-expected-step",
+                        "`close` takes a WebSocket close code from 1000 to 4999",
+                    );
+                }
+                code = given as u16;
+            }
             events.push((offset(self)?, end));
         }
-        Ok(Step::AnswerEvents {
-            resource,
-            events,
+        Ok((events, code))
+    }
+
+    /// `expect sent "<prefix>" times == N` or `expect sent "<prefix>" == MESSAGE`.
+    pub(super) fn sent_to_socket(&mut self, span: Span) -> R<Step> {
+        use crate::SocketCheck;
+        let prefix = self.str_lit("the start of the WebSocket URL")?;
+        let times = self.at_ident("times");
+        if times {
+            self.next();
+        }
+        self.expect_punct("==")?;
+        let check = if times {
+            let count = self.step_number("the count of messages")?;
+            if count.fract() != 0. || !(0. ..=f64::from(u32::MAX)).contains(&count) {
+                return self.err("syntax-expected-step", "`times` takes a whole number");
+            }
+            SocketCheck::Times(count as u32)
+        } else if matches!(self.peek_kind(), TokenKind::Str(_)) {
+            SocketCheck::Text(self.str_lit("a message")?)
+        } else {
+            SocketCheck::Json(self.json_value(true)?)
+        };
+        Ok(Step::ExpectSocket {
+            prefix,
+            check,
             span,
         })
     }

@@ -27,6 +27,7 @@ members = [
     "apps/caltrain",
     "apps/caltrain/data",
     "apps/caltrain/logic",
+    "apps/reversi/engine",
     "apps/duo-lab/rust",
     "apps/forma-workload",
     "apps/harness",

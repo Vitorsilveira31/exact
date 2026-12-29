@@ -602,7 +602,25 @@ fn a_thread_the_machine_refuses_leaves_its_files_to_the_calling_thread() {
         repo.write(&format!("apple/refused/f{i:02}.swift"), "let a=1\n");
     }
     repo.commit();
-    let one = checked(&repo, &base, Some(1), &path, crate::tests::FIXTURE_WAIT).unwrap();
+    let tree = git(&repo, &["rev-parse", "HEAD^{tree}"]);
+    let root = repo.directory.path().canonicalize().unwrap();
+    // Before the limit, which each command inherits: `Units::load` runs rustup's `cargo` proxy,
+    // which starts up to eight threads and can wait forever when one is refused.
+    let units = Units::load(&root, None).unwrap();
+    let inputs = inputs::inventory(&root, None).unwrap();
+    let check = |workers| {
+        super::super::format::refusals_with(
+            workers,
+            &root,
+            (&base, &tree),
+            &units,
+            &inputs,
+            Some(Instant::now() + crate::tests::FIXTURE_WAIT),
+            &crate::work::Work::default(),
+            &[("PATH", &path)],
+        )
+    };
+    let one = check(1).unwrap();
     assert_eq!(one.len(), 4, "{one:?}");
     // The address space this process has and a megabyte and a half: a thread's stack is two.
     let pages = fs::read_to_string("/proc/self/statm").unwrap();
@@ -612,7 +630,7 @@ fn a_thread_the_machine_refuses_leaves_its_files_to_the_calling_thread() {
     assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut limits) }, 0);
     let all = std::mem::replace(&mut limits.rlim_cur, size + (3 << 19));
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &limits) }, 0);
-    let found = checked(&repo, &base, Some(4), &path, crate::tests::FIXTURE_WAIT);
+    let found = check(4);
     limits.rlim_cur = all;
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &limits) }, 0);
     assert_eq!(found, Ok(one));

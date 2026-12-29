@@ -12,6 +12,8 @@ pub struct PendingHttp {
     pub id: u64,
     /// The milliseconds the source allows, or 0. The session fills it in when the host asks.
     pub limit: u32,
+    /// The reply is a picture, which the host keeps (LLP 1162.003 D2). Also filled in then.
+    pub picture: bool,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
@@ -23,7 +25,13 @@ pub(crate) struct QueueTransport {
     pub(crate) exchanges: BTreeMap<u64, Exchange>,
     pub(crate) started: Vec<PendingHttp>,
     pub(crate) aborted: Vec<u64>,
+    /// The requests whose picture no resource holds any more.
+    #[cfg(any(exact_source_pictures, not(target_os = "android")))]
+    pub(crate) released: Released,
 }
+
+#[cfg(any(exact_source_pictures, not(target_os = "android")))]
+pub(crate) type Released = std::sync::Arc<std::sync::Mutex<Vec<u64>>>;
 
 impl QueueTransport {
     pub(crate) fn new() -> Self {
@@ -32,6 +40,8 @@ impl QueueTransport {
             exchanges: BTreeMap::new(),
             started: Vec::new(),
             aborted: Vec::new(),
+            #[cfg(any(exact_source_pictures, not(target_os = "android")))]
+            released: Released::default(),
         }
     }
 }
@@ -44,6 +54,7 @@ impl Transport for QueueTransport {
         self.started.push(PendingHttp {
             id,
             limit: 0,
+            picture: false,
             method: request.method.clone(),
             url: request.url.clone(),
             headers: request.headers.clone(),
@@ -79,10 +90,12 @@ fn push_u64(buf: &mut Vec<u8>, v: u64) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 
+const PICTURE: u32 = 1 << 31;
+
 /// Frame requests for the Android transport in one buffer `ExactActivity` reads: a count,
 /// then per request its id, limit, method, URL, headers and body, little-endian, strings and the
-/// body each prefixed with their byte length. A count or length past `u32` is refused by
-/// name, never truncated.
+/// body each prefixed with their byte length. The top bit of the limit marks a picture. A count
+/// or length past `u32` is refused by name, never truncated.
 pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String> {
     fn framed(buf: &mut Vec<u8>, what: &str, len: usize) -> Result<(), String> {
         let n = u32::try_from(len).map_err(|_| format!("http.frame-overflow: {what} is {len}"))?;
@@ -93,7 +106,10 @@ pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String>
     framed(&mut buf, "the request count", requests.len())?;
     for r in requests {
         push_u64(&mut buf, r.id);
-        push_u32(&mut buf, r.limit);
+        push_u32(
+            &mut buf,
+            r.limit & !PICTURE | if r.picture { PICTURE } else { 0 },
+        );
         for (what, text) in [("a method", &r.method), ("a URL", &r.url)] {
             framed(&mut buf, what, text.len())?;
             buf.extend_from_slice(text.as_bytes());
@@ -170,12 +186,13 @@ pub fn encode_http_headers(headers: &[(String, String)]) -> Result<Vec<u8>, Stri
     Ok(buf)
 }
 
-/// Map JNI failure kind integer (`0 = Network`, `1 = Refused`, `2 = Timeout`) matching Apple's
-/// `exact_carrier_failure` (`LLP 1240.001` D4).
+/// Map JNI failure kind integer (`0 = Network`, `1 = Refused`, `2 = Timeout`, `3 = Decode`)
+/// matching Apple's `exact_carrier_failure` (`LLP 1240.001` D4).
 pub fn failure_kind_from_wire(kind: u32) -> FailureKind {
     match kind {
         1 => FailureKind::Refused,
         2 => FailureKind::Timeout,
+        3 => FailureKind::Decode,
         _ => FailureKind::Network,
     }
 }

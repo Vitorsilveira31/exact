@@ -19,7 +19,7 @@ struct TabKeyboardMain {
 
     func run(
       _ name: String, cover: Bool = false, owners: Bool = false, inner: Bool = false,
-      open: Bool = false, _ rest: CGRect
+      open: Bool = false, restored: Bool = false, _ rest: CGRect
     ) {
       ownerViewport = owners
       let session = SessionView(frame: rest)
@@ -44,10 +44,10 @@ struct TabKeyboardMain {
       scene.parents = [1: -1, 10: 1, 2: 1, 3: 2, 4: 2]
       scene.kids = [1: [10, 2], 2: [3, 4]]
       scene.tabBarRow = ExactSceneTabBar(
-        node: 2, outlet: 10, selected_index: 0, hidden: 0, accessory: 0)
+        node: 2, outlet: 10, selected_index: restored ? 1 : 0, hidden: 0, accessory: 0)
       for id: UInt32 in [3, 4] {
         scene.itemRows[id] = ExactSceneTabBarItem(
-          node: id, bar: 2, ordinal: id - 3, flags: id == 3 ? 1 : 0)
+          node: id, bar: 2, ordinal: id - 3, flags: id == (restored ? 4 : 3) ? 1 : 0)
         scene.sideTexts.texts[UInt64(id)] = "4:Page5:house0:"
       }
       session.snapshot = scene
@@ -107,6 +107,16 @@ struct TabKeyboardMain {
         settle(floor - 300)
         expect(bottom(of: tabs.view), rest.maxY, "inside a painted root the tabs end at")
         expect(bottom(of: page), floor - 300, "inside a painted root the page ends at")
+        mount.clipsToBounds = true
+        settle(floor - 300)
+        expect(bottom(of: tabs.view), rest.maxY, "inside a keyboard clip the tabs end at")
+        expect(bottom(of: page), floor - 300, "inside a keyboard clip the page ends at")
+        for offset: CGFloat in [-70, 70] {
+          mount.frame.size.height = session.bounds.height + offset
+          settle(floor - 300)
+          expect(bottom(of: tabs.view), floor - 300 + offset, "at a fixed clip the tabs end at")
+          expect(bottom(of: page), floor - 300 + min(0, offset), "at a fixed clip the page ends at")
+        }
         return
       }
       if open {
@@ -149,6 +159,27 @@ struct TabKeyboardMain {
       let hidden = UINavigationController(rootViewController: UIViewController())
       var slots = tabs.viewControllers ?? []
       if #available(iOS 18.0, *), slots.isEmpty { slots = tabs.tabs.compactMap(\.viewController) }
+      if restored {
+        // The first slot retains the launch size while UIKit resizes the visible second slot.
+        session.frame.size.height -= 199
+        session.layoutTabBarHost()
+        root.layoutIfNeeded()
+        scene.tabBarRow = ExactSceneTabBar(
+          node: 2, outlet: 10, selected_index: 0, hidden: 0, accessory: 0)
+        prepareTabStack(
+          session, 10,
+          [ExactSceneEntry(visit: 2, node: 20, outlet: 10, presented_stack: 1, column: 0)])
+        let first = session.navigation[10]!
+        first.setViewControllers([UIViewController()], animated: false)
+        session.layoutTabBarHost()
+        expect(first.view.frame.height, session.bounds.height, "the incoming stack measures")
+        settle(floor - 300)
+        expect(bottom(of: nav.view), floor - 300, "before selection the old page ends at")
+        session.syncTabBarHost()
+        root.layoutIfNeeded()
+        expect(bottom(of: first.view), floor - 300, "after selection the new page ends at")
+        return
+      }
       let slot = slots[1]
       slot.addChild(hidden)
       slot.view.addSubview(hidden.view)
@@ -230,6 +261,7 @@ struct TabKeyboardMain {
       session.layoutTabBarHost()
       expect(first.view.frame.width, 150, "before its tab is selected a column is as wide as")
     }
+    run("restored", cover: true, restored: true, root.bounds)
     run("inset", root.safeAreaLayoutGuide.layoutFrame)
     run("cover", cover: true, root.bounds)
     run("owners", owners: true, root.bounds)

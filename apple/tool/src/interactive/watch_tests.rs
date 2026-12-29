@@ -234,3 +234,22 @@ fn a_watch_reinstalls_when_only_its_data_crate_changes() {
     assert_eq!(save(), 3);
     assert_eq!(save(), 3);
 }
+
+#[test]
+fn installed_toolchain_explains_the_missing_companion() {
+    if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.app","name":"App"},
+            "watch":{"source":"watch.contract","component":"Wrist","sync":{"state":["sets"]}}}"#,
+    )
+    .unwrap();
+    let path = app.path();
+    let mut watch = WatchApp::default();
+    let line = watch.follow(path, &phone(), path, path, |_| true).unwrap();
+    assert!(line.contains("Exact checkout"), "{line}");
+    assert!(watch.follow(path, &phone(), path, path, |_| true).is_none());
+}

@@ -96,7 +96,7 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
                 let missing = music_without_host(&plan);
                 if !missing.is_empty() {
                     steps.push(format!(
-                        "{file}: no host runs {}. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.",
+                        "{file}: no host runs {}. On standalone iOS, macOS, Android and web, run `exact module install audio` for timed samples. On standalone iOS, Android and web, run `exact module install midi` for notes from a keyboard.",
                         missing.join(", ")
                     ));
                 }

@@ -12,38 +12,9 @@ use exact_plan::{Code, Opcode, Stdlib, TypeKind};
 /// Maximum bytecode instruction count for a proven O(1) scalar leaf binding.
 const MAX_LEAF_OPS: usize = 32;
 
-pub(crate) struct RowPlan {
-    pub(crate) deps: Vec<String>,
-    pub(crate) fast: Vec<usize>,
-    pub(crate) key: Option<String>,
-    pub(crate) dominated: bool,
-}
-
-impl RowPlan {
-    pub(crate) fn new(
-        plan: &Plan,
-        scope: &Scope,
-        deps: Vec<String>,
-        fast: Vec<usize>,
-        development: bool,
-    ) -> Self {
-        let (key, dominated) = if (plan.facts.tx_split || plan.facts.release_single_session)
-            && !development
-            && fast.is_empty()
-        {
-            let key = crate::shapes::inputs(plan, scope, deps.clone());
-            let dominated = scope.enclosing_kept.as_deref() == Some(key.as_str());
-            (Some(key), dominated)
-        } else {
-            (None, false)
-        };
-        Self {
-            deps,
-            fast,
-            key,
-            dominated,
-        }
-    }
+pub(crate) enum RowPlan {
+    Shared(std::rc::Rc<str>),
+    Local(String, Vec<usize>),
 }
 
 /// True when a dynamic scalar value binding in `bindings::wrap` should omit `kept()` wrapping.
@@ -71,18 +42,45 @@ pub(crate) fn elide_value_binding(
             return Ok(true);
         }
     }
-    Ok(is_proven_o1_scalar_leaf(plan, code))
+    let cached =
+        scope.flat && plan.facts.derive_cache.get() && !scope.alternatives && scope.visit.is_none();
+    Ok(scalar_leaf(plan, code, cached).is_some())
 }
 
 /// Statically prove that `code` executes in bounded O(1) time with zero derive/resource calls
 /// and zero recursive composite equality (`equal(listA, listB)`).
 pub(crate) fn is_proven_o1_scalar_leaf(plan: &Plan, code: Code) -> bool {
-    scalar_leaf(plan, code).is_some()
+    scalar_leaf(plan, code, false).is_some()
 }
 
-fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
+fn scalar_leaf(plan: &Plan, code: Code, cached_condition: bool) -> Option<()> {
     let ops = crate::plan::decode(plan, code).ok()?;
     (1..=MAX_LEAF_OPS).contains(&ops.len()).then_some(())?;
+    // A flat row already reads the cached condition. Neither literal adds
+    // another input, so the choice needs no cache entry of its own.
+    if cached_condition && ops[0].op == Opcode::LoadDerive {
+        use Opcode as Op;
+        let literal = |op| matches!(op, Op::Bool | Op::Number | Op::Str | Op::None);
+        let (end, body) = ops[1..].split_last()?;
+        let choice = match body {
+            // An inlined function can bind its argument to a local.
+            [bind, read, inner @ .., drop]
+                if bind.op == Op::BindLocal
+                    && read.op == Op::LoadLocal
+                    && read.args[0] == 0
+                    && drop.op == Op::DropLocal =>
+            {
+                inner
+            }
+            _ => body,
+        };
+        if matches!(choice, [branch, yes, jump, no]
+            if branch.op == Op::JumpIfFalse && jump.op == Op::Jump && end.op == Op::Return
+                && literal(yes.op) && literal(no.op))
+        {
+            return Some(());
+        }
+    }
     let mut remaining = MAX_LEAF_OPS - ops.len();
 
     // Abstract stack tracks whether each value is statically proven to be a primitive scalar
@@ -294,11 +292,25 @@ pub(crate) fn enter_row(
         inner.direct_rows = true;
         return Ok((None, Some(inner)));
     }
-    let rp = crate::bindings::row_plan(plan, id, scope, development)?;
-    // The entry of a native button with no changing inputs can hold its literal caption, so
-    // the caption keeps its DOM key without an entry of its own. A row with a key needs no
-    // such case: `dominated` leaves out a caption whose inputs equal the button's.
-    if !development && rp.key.is_none() && rp.fast.is_empty() && rp.deps.is_empty() {
+    let crate::bindings::RowInputs { deps, fast } = crate::bindings::row_plan(plan, id, scope)?;
+    let keyed = (plan.facts.tx_split || plan.facts.release_single_session)
+        && !development
+        && fast.is_empty();
+    let constant = deps.is_empty() && fast.is_empty();
+    // The same script compares a child with its parent and guards the row at runtime.
+    let inputs = crate::shapes::inputs(plan, scope, deps);
+    if keyed {
+        if scope.enclosing_kept.as_deref() == Some(&inputs) {
+            return Ok((None, None));
+        }
+        let inputs: std::rc::Rc<str> = inputs.into();
+        let mut inner = scope.clone();
+        inner.enclosing_kept = Some(inputs.clone());
+        return Ok((Some(RowPlan::Shared(inputs)), Some(inner)));
+    }
+    let rp = RowPlan::Local(inputs, fast);
+    // Without a key, a button with no changing inputs can still own its literal caption.
+    if !development && constant {
         let site = exact_plan::NodesId(id as u32);
         let node = plan.node(site);
         if node.node_type == exact_kernel_style::NodeType::Control as u8
@@ -311,12 +323,7 @@ pub(crate) fn enter_row(
             return Ok((Some(rp), Some(inner)));
         }
     }
-    let node_scope = rp.key.as_ref().map(|key| {
-        let mut s = scope.clone();
-        s.enclosing_kept = Some(key.clone());
-        s
-    });
-    Ok((Some(rp), node_scope))
+    Ok((Some(rp), None))
 }
 
 pub(crate) fn row_with(
@@ -327,26 +334,27 @@ pub(crate) fn row_with(
     row: String,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
-    if !plan.facts.binding_graph.get() || rp.dominated {
-        return Ok(row);
-    }
-    let RowPlan { deps, fast, .. } = rp;
+    let (inputs, fast): (&str, &[usize]) = match &rp {
+        RowPlan::Shared(inputs) => (inputs, &[]),
+        RowPlan::Local(inputs, fast) => (inputs, fast),
+    };
     let id = format!("'n{id}'");
     if fast.is_empty() {
         let body = if scope.flat { row } else { format!("({row})") };
-        return Ok(crate::bindings::keep(plan, scope, &id, deps, &body, census));
+        return Ok(crate::bindings::keep_with_inputs(
+            plan, scope, &id, inputs, &body, census,
+        ));
     }
     let slots = crate::resource::comma(fast.iter());
-    let deps = crate::shapes::inputs(plan, scope, deps);
     Ok(if scope.flat {
-        let version = census.view_functions.read(plan, scope, &deps);
+        let version = census.view_functions.read(plan, scope, inputs);
         let compute = census
             .view_functions
             .callback(plan, scope, &census.css_sheet, &row);
         let env = crate::shapes::capture(plan, scope);
         format!("leaf({id},k,{version},{compute},[{slots}]{env})")
     } else {
-        format!("leaf({id},k,()=>{deps},()=>({row}),[{slots}])")
+        format!("leaf({id},k,()=>{inputs},()=>({row}),[{slots}])")
     })
 }
 

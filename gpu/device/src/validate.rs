@@ -7,6 +7,13 @@ use crate::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+impl BufferDesc {
+    /// Shared descriptor checks before applying a backend's size limits.
+    pub fn is_valid(&self) -> bool {
+        self.size > 0 && self.usage.0 != 0 && self.usage.0 & !127 == 0
+    }
+}
+
 /// Resolves a byte arena slice without overflow; invalid ranges name their repair.
 pub fn arena(frame: &Frame, range: ByteRange) -> Result<&[u8], String> {
     arena_slice(&frame.bytes, range)
@@ -377,6 +384,25 @@ impl<'a> ValidationView<'a, '_> {
         };
         Ok(entries)
     }
+    pub fn dispatching(&self) -> &'a ComputePipelineDesc {
+        self.0
+            .compute_pipeline
+            .as_deref()
+            .expect("shared dispatch check")
+    }
+    pub fn binding_kind(
+        &self,
+        layout: &Handle<BindGroupLayout>,
+        binding: u32,
+    ) -> Result<BindingKind, String> {
+        self.0
+            .table
+            .binding_layout(layout)?
+            .kinds
+            .get(&binding)
+            .copied()
+            .ok_or_else(|| "undeclared binding".into())
+    }
     pub fn compute_group(&self, slot: u32) -> Result<&'a [Binding], String> {
         let Live::Group(_, entries, ..) = self
             .0
@@ -451,7 +477,7 @@ impl<'a> Validator<'a> {
         match c {
             CreateBuffer(h, d) => {
                 require(
-                    d.size > 0 && d.usage.0 != 0 && d.usage.0 & !127 == 0,
+                    d.is_valid(),
                     "invalid buffer descriptor; fix: supply size and supported usages",
                 )?;
                 self.table.add(Kind::Buffer, h, Live::Buffer(d.clone()))?;
@@ -463,12 +489,17 @@ impl<'a> Validator<'a> {
                 self.table
                     .add(Kind::TextureView, h, Live::View(*t, 0, levels, false))?;
             }
-            CreateSampler(h, _) => {
-                self.table.add(Kind::Sampler, h, Live::Sampler)?;
-            }
-            CreateAnisotropicSampler(h, d, anisotropy) => {
-                check_sampler(d, *anisotropy)?;
-                self.table.add(Kind::Sampler, h, Live::Sampler)?;
+            CreateSampler(h, d) | CreateAnisotropicSampler(h, d, _) => {
+                if let CreateAnisotropicSampler(_, _, anisotropy) = c {
+                    check_sampler(d, *anisotropy)?;
+                }
+                self.table.add(
+                    Kind::Sampler,
+                    h,
+                    Live::Sampler {
+                        comparison: d.compare.is_some(),
+                    },
+                )?;
             }
             CreateShaderModule(h, source, requires) => {
                 self.add_shader(h, Some(*source), *requires)?

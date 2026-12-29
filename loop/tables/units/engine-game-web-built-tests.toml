@@ -1,0 +1,24 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
+check = '''
+failed=0
+for page in 'drift' 'drift --store' 'sounding' 'sounding --store' 'lantern-field' 'easel' 'host-count' 'plant-life' 'look-rows' 'look-literals'; do
+  bun game/web/build.mjs --game $page --check || failed=1
+done
+bun game/fixtures/look-rows/build.mjs --native || failed=1
+bun test --timeout 600000 game/web/tests/bytes.test.mjs game/web/tests/clock-linked.test.mjs game/web/tests/lifecycle-pass.test.mjs game/web/tests/manifest.test.mjs game/web/tests/recovery-model.test.mjs game/web/tests/recovery-pending.test.mjs game/web/tests/unused-bridge.test.mjs game/fixtures/look-rows/tests/bytes.test.mjs game/fixtures/look-rows/tests/refusal.test.mjs || failed=1
+exit $failed
+'''
+
+builds = "The check builds the delivery pages that its tests read, and the look fixture's modules in development and on both toolchains."
+exclusive = ["build-directory", "browser"]
+
+gate = false
+daily = true
+platform = "macos"
+hourly_seconds = 1500.0
+
+requires = ["rustup run nightly-2026-08-21 rustc --print sysroot", "command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Fxq rust-src", "bun game/scripts/optimizer.mjs --check-platform", "test \"$(uname -s)\" != Darwin || test -e \"$(rustup run nightly-2026-08-21 rustc --print sysroot)/lib/rustlib/$(uname -m | sed 's/arm64/aarch64/')-apple-darwin/lib/libLLVM.dylib\" || rustup component list --toolchain nightly-2026-08-21 --installed | grep -Eq '^llvm-tools(-preview)?-'"]
+
+paths = ["game/web", "game/core", "game/render-core", "game/session", "game/store", "game/audio", "game/fixtures/lantern-field", "game/fixtures/easel", "game/fixtures/bridge", "game/fixtures/plant-life", "game/fixtures/look-rows", "game/Cargo.toml", "game/Cargo.lock", "gpu/ring", "rust-toolchain.toml"]
+
+reason = "What a delivered page holds: its recorded size, no development code, the functions it may link, workers that stop at every await, and recovery from a lost device in every order of five events. The tests run even when a page is over its record, and either fails the row."

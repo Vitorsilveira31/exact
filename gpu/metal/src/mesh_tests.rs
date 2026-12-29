@@ -224,9 +224,15 @@ fn native_programs() -> &'static [MeshProgram] {
     })
 }
 
-fn variant() -> BakedMetalVariant {
-    static BAKED: std::sync::OnceLock<BakedMetalVariant> = std::sync::OnceLock::new();
-    BAKED
+fn variant(mode: MetalMathMode) -> BakedMetalVariant {
+    use std::sync::OnceLock;
+    static SAFE: OnceLock<BakedMetalVariant> = OnceLock::new();
+    static FAST: OnceLock<BakedMetalVariant> = OnceLock::new();
+    let baked = match mode {
+        MetalMathMode::Safe => &SAFE,
+        MetalMathMode::DefaultFast => &FAST,
+    };
+    baked
         .get_or_init(|| {
             exact_gpu_bake::bake_metal(
                 "@group(0) @binding(0) var<uniform> params: array<vec4f, 4>;
@@ -240,7 +246,7 @@ fn variant() -> BakedMetalVariant {
                  @fragment fn fs_varying(@location(0) c: vec4f) -> @location(0) vec4f { return c; }",
                 &[],
                 crate::target(),
-                exact_gpu_manifest::MetalMathMode::Safe,
+                mode,
             )
             .unwrap()
         })
@@ -249,13 +255,20 @@ fn variant() -> BakedMetalVariant {
 
 /// A device with `programs` registered, or `None` where Metal has no mesh stages.
 fn mesh_device(programs: impl FnOnce() -> &'static [MeshProgram]) -> Option<MetalDevice> {
+    mesh_device_with_math(programs, MetalMathMode::Safe)
+}
+
+fn mesh_device_with_math(
+    programs: impl FnOnce() -> &'static [MeshProgram],
+    mode: MetalMathMode,
+) -> Option<MetalDevice> {
     let optional = Capabilities::INDIRECT_FIRST_INSTANCE | Capabilities::MULTI_DRAW_INDIRECT_COUNT;
     let supported = MetalDevice::supported_capabilities().unwrap();
     let mut device = MetalDevice::new(Capabilities(supported.0 & optional.0)).unwrap();
     if !device.supports_mesh() {
         return None;
     }
-    let variant = variant();
+    let variant = variant(mode);
     let key = variant.key;
     device.register_shaders(vec![variant]).unwrap();
     // SAFETY: a library Metal accepts holds the functions and bindings NATIVE names.
@@ -316,10 +329,14 @@ fn create(id: u32, edit: impl FnOnce(&mut PipelineDesc), vertex: &str) -> Frame 
 
 /// Every resource the passes below name, then a render pipeline for each pair of entries.
 fn setup(pipelines: &[(&str, &str)]) -> Frame {
+    setup_with_math(pipelines, MetalMathMode::Safe)
+}
+
+fn setup_with_math(pipelines: &[(&str, &str)], mode: MetalMathMode) -> Frame {
     use Command::*;
     let mut commands = vec![CreateBakedShaderModule(
         h(0),
-        variant().key,
+        variant(mode).key,
         Capabilities::default(),
     )];
     for (i, (binding, visibility, kind)) in [
@@ -570,7 +587,7 @@ fn mesh_preflight_refuses_invalid_draws_before_staging() {
     }
 
     // A live pipeline keeps its program, and its checks, once the registration is gone.
-    let key = variant().key;
+    let key = variant(MetalMathMode::Safe).key;
     // SAFETY: an empty registration names no functions.
     assert!(unsafe { device.set_mesh_programs_for_shader(key, key, &[]) });
     let direct = draws(pass(0, Some(1), vec![Draw(span(3), span(1))]));
@@ -632,16 +649,25 @@ fn mesh_pipeline_reflects_but_does_not_build_its_portable_functions() {
 
 #[test]
 fn archive_holds_portable_pipelines_and_loads_beside_mesh_pipelines() {
-    let Some(mut device) = mesh_device(native_programs) else {
+    check_archive(MetalMathMode::Safe);
+}
+
+#[test]
+fn fast_math_archive_loads_beside_mesh_pipelines() {
+    check_archive(MetalMathMode::DefaultFast);
+}
+
+fn check_archive(mode: MetalMathMode) {
+    let Some(mut device) = mesh_device_with_math(native_programs, mode) else {
         return;
     };
     if !device.raw.supportsFamily(MTLGPUFamily::Metal3) {
         return;
     }
-    let frame = setup(&[("vs_mesh", "fs"), ("vs_portable", "fs")]);
+    let frame = setup_with_math(&[("vs_mesh", "fs"), ("vs_portable", "fs")], mode);
     device.install_binary_archive(None).unwrap();
     submit(&mut device, 1, &frame).unwrap();
-    let mut warm = mesh_device(native_programs).unwrap();
+    let mut warm = mesh_device_with_math(native_programs, mode).unwrap();
     assert_eq!(device.hand_archive_to(&mut warm), 1);
     submit(&mut warm, 1, &frame).unwrap();
     // The archive refuses a pipeline it lacks, so the frame above hit it.

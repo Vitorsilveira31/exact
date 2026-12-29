@@ -316,7 +316,7 @@ async function unlockedModules(game) {
     './wire.mjs': 'const BRIDGE = false;\n' + wire.replace('function encode(value, shape, bytes)', 'function encode(value, shape)'),
     './record.mjs': await read('game/web/record.mjs'),
     './refusal.mjs': await read('game/web/refusal.mjs'),
-    './ring/ring.mjs': stripRingFixture(await read('gpu/ring/ring.mjs')).replaceAll('EXACT_GPU_TIMESTAMPS', 'false'),
+    './ring/ring.mjs': stripRingFixture(await read('gpu/ring/ring.mjs')).replace(/\/\* EARLY \*\/.*?\/\* EARLY_END \*\//g, '').replaceAll('EXACT_GPU_TIMESTAMPS', 'false'),
     './ring/command-reader.mjs': (await read('gpu/ring/command-reader.mjs'))
       .replaceAll('EXACT_GPU_MIPS', 'false').replaceAll('EXACT_GPU_COMPUTE', 'false'),
     './ring/reply-schema.mjs': await read('gpu/ring/reply-schema.mjs'),
@@ -331,11 +331,11 @@ const lockCode = /pointerLock|grabPointer|pointerWanted|wantsPointer|devices_(lo
 for (const [page, game, expected] of [
   ['Drift', await readPage('game/web/fixture'), {
     host: '52288cf9e08fd1c06e3d8f30ad31162185ca7e03fbfffae7e251854182fe9a88',
-    worker: '1f881324b9b81a8c8401bb29c325814465e313dddd43d62ca676b8e5fda76e03',
+    worker: 'c8a267ffb5f15fb3891631c1ee8d2a905984e235f386b676c077a0235dad447e',
   }],
   ['device page', { devices: true, startText: '{}' }, {
     host: 'dd62fc8f1a31e11ea25a9baf7f392677c0372e65716b4fbdab37436ff1385a74',
-    worker: '9c0a187e6a6918e48637c7f47cb80ee626830c9132964a1a0a0889fb7097f81d',
+    worker: '36c90554259946de8cf1e7f653a76c62fac406c08e60ed75a035b4865f4ab2b9',
   }],
 ]) {
   for (const [side, anchor, leak] of [

@@ -47,7 +47,7 @@ pub fn format_number(n: f64) -> String {
     exact_num::push_js(n, &mut s);
     s
 }
-use exact_plan::{bytes::Reader, ActionsId, Opcode, Operand, Plan, SlotsId, Stdlib, StrId, Value};
+use exact_plan::{bytes::Reader, ActionsId, Opcode, Plan, SlotsId, Stdlib, StrId, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuestionSite {
@@ -384,6 +384,7 @@ scope_methods! {
     slot(&mut, id: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap>;
     slot_changes(&) -> Option<exact_core_eval::SlotChanges<'_>>;
     derive(&mut, id: u32, pc: usize) -> Result<Value, Trap>;
+    projected_resource(&mut, id: u32, field: u16, pc: usize) -> Result<Value, Trap>;
     resource(&mut, id: u32, part: exact_core_eval::ResourcePart, pc: usize) -> Result<Value, Trap>;
     mutation(&mut, id: usize, failed: bool, pc: usize) -> Result<Value, Trap>;
     resource_failure(&mut, id: usize, pc: usize) -> Result<Value, Trap>;
@@ -457,6 +458,10 @@ pub trait Scope {
     }
     fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
+    }
+    /// Read the record for an immediate field access. The field step still checks it.
+    fn projected_resource(&mut self, id: u32, _field: u16, pc: usize) -> Result<Value, Trap> {
+        self.resource(id, ResourcePart::Value, pc)
     }
     fn resource(&mut self, _index: u32, _part: ResourcePart, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
@@ -647,13 +652,19 @@ impl Step {
     }
 }
 
+#[derive(Default)]
+struct Evaluation {
+    callbacks: Vec<callback::Callback>,
+    fuel: Fuel,
+}
+
 pub struct Frame<'a> {
     steps: &'a [Step],
     pub plan: &'a Plan,
     pub scope: &'a mut dyn Scope,
-    stack: Vec<Value>,
-    locals: Vec<Value>,
-    callbacks: Vec<callback::Callback>,
+    stack: &'a mut Vec<Value>,
+    locals: &'a mut Vec<Value>,
+    callbacks: &'a mut Vec<callback::Callback>,
     fuel: &'a mut Fuel,
     next: usize,
     callback_end: usize,
@@ -670,16 +681,17 @@ impl<'a> Frame<'a> {
         steps: &'a [Step],
         plan: &'a Plan,
         scope: &'a mut dyn Scope,
-        fuel: &'a mut Fuel,
+        scratch: &'a mut Scratch,
+        eval: &'a mut Evaluation,
     ) -> Self {
         Self {
             steps,
             plan,
             scope,
-            stack: Vec::new(),
-            locals: Vec::new(),
-            callbacks: Vec::new(),
-            fuel,
+            stack: &mut scratch.stack,
+            locals: &mut scratch.locals,
+            callbacks: &mut eval.callbacks,
+            fuel: &mut eval.fuel,
             next: 0,
             callback_end: usize::MAX,
             stack_base: 0,
@@ -753,18 +765,11 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
-        let mut fuel = Fuel::default();
-        let mut frame = Frame {
-            stack: core::mem::take(&mut self.stack),
-            locals: core::mem::take(&mut self.locals),
-            ..Frame::new(steps, plan, scope, &mut fuel)
-        };
-        let result = execute(&mut frame)?;
-        frame.stack.clear();
-        frame.locals.clear();
-        self.stack = frame.stack;
-        self.locals = frame.locals;
-        Ok(result)
+        let mut eval = Evaluation::default();
+        let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
+        self.stack.clear();
+        self.locals.clear();
+        result
     }
 }
 
@@ -785,12 +790,13 @@ pub fn run_at_depth(
     scope: &mut dyn Scope,
     depth: usize,
 ) -> Result<Value, Trap> {
-    let mut fuel = Fuel::default();
-    let mut f = Frame {
+    let mut scratch = Scratch {
         stack: Vec::with_capacity(steps.len().min(16)),
-        depth,
-        ..Frame::new(steps, plan, scope, &mut fuel)
+        locals: Vec::new(),
     };
+    let mut eval = Evaluation::default();
+    let mut f = Frame::new(steps, plan, scope, &mut scratch, &mut eval);
+    f.depth = depth;
     execute(&mut f)
 }
 
@@ -801,12 +807,12 @@ pub fn run_with_locals(
     scope: &mut dyn Scope,
     locals: &[Value],
 ) -> Result<Value, Trap> {
-    let mut fuel = Fuel::default();
-    let mut f = Frame {
+    let mut scratch = Scratch {
+        stack: Vec::new(),
         locals: locals.to_vec(),
-        ..Frame::new(steps, plan, scope, &mut fuel)
     };
-    execute(&mut f)
+    let mut eval = Evaluation::default();
+    execute(&mut Frame::new(steps, plan, scope, &mut scratch, &mut eval))
 }
 
 /// Run `steps` while observing marked bytecode offsets (`markers`, ascending) in the outer frame.
@@ -823,13 +829,13 @@ pub fn run_marked<F>(
 where
     F: FnMut(usize, &mut dyn Scope, &[Value], bool) -> Result<Option<Value>, Trap>,
 {
-    let mut fuel = Fuel::default();
-    let mut f = Frame::new(steps, plan, scope, &mut fuel);
+    let (mut scratch, mut eval) = <(Scratch, Evaluation)>::default();
+    let mut f = Frame::new(steps, plan, scope, &mut scratch, &mut eval);
     execute_with(&mut f, |f, step| {
         if f.callbacks.is_empty() {
             if let Ok(index) = markers.binary_search(&(step.pc as u32)) {
                 let binds_id = code.get(step.pc + 1) == Some(&(Opcode::BindLocal as u8));
-                let made = at(index, f.scope, &f.locals, binds_id)?;
+                let made = at(index, f.scope, f.locals, binds_id)?;
                 if binds_id {
                     let key = made.ok_or(Trap::Malformed { pc: step.pc })?;
                     f.stack.push(key);
@@ -843,6 +849,7 @@ where
 
 #[derive(Default)]
 struct Fuel {
+    sizes: bounds::Sizes,
     lists: usize,
     calls: usize,
     /// The deepest derive call since the innermost shared body began.
@@ -939,11 +946,11 @@ pub mod op {
         id: u32,
         depth: usize,
     ) -> Result<Value, Trap> {
-        let mut fuel = Fuel::default();
+        let (mut scratch, mut eval) = <(Scratch, Evaluation)>::default();
         if id as usize >= plan.derives.len() {
             return Err(Trap::Malformed { pc: 0 });
         }
-        let mut frame = Frame::new(&[], plan, scope, &mut fuel);
+        let mut frame = Frame::new(&[], plan, scope, &mut scratch, &mut eval);
         frame.depth = depth;
         derive_value::<false>(&mut frame, id, 0)
     }
@@ -991,24 +998,27 @@ pub mod op {
         }
         let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
         // A derive starts above the caller's values and suspended callbacks.
-        // A trap discards the entire evaluation, including the borrowed storage.
+        // Whoever began the evaluation clears the storage, after a trap too.
         let mut child = Frame {
             stack_base: f.stack.len(),
             locals_base: f.locals.len(),
             callback_base: f.callbacks.len(),
-            stack: core::mem::take(&mut f.stack),
-            locals: core::mem::take(&mut f.locals),
-            callbacks: core::mem::take(&mut f.callbacks),
+            stack: f.stack,
+            locals: f.locals,
+            callbacks: f.callbacks,
+            steps: &body,
+            plan: f.plan,
+            scope: f.scope,
+            fuel: f.fuel,
+            next: 0,
+            done: false,
+            callback_end: usize::MAX,
             depth: f.depth + 1,
             cut,
-            ..Frame::new(&body, f.plan, f.scope, f.fuel)
         };
         let result = execute(&mut child)?;
         child.stack.truncate(child.stack_base);
         child.locals.truncate(child.locals_base);
-        f.stack = child.stack;
-        f.locals = child.locals;
-        f.callbacks = child.callbacks;
         Ok(result)
     }
     // Keep one independently linkable step for each part a product reads or requests.
@@ -1022,7 +1032,6 @@ pub mod op {
         };
     }
     data_steps! {
-        load_resource => resource(ResourcePart::Value),
         pending_resource => resource(ResourcePart::Pending),
         failed_resource => resource(ResourcePart::Failed),
         current_resource => resource(ResourcePart::Current),
@@ -1080,6 +1089,22 @@ pub mod op {
         }
         Err(malformed())
     }
+    pub fn load_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let id = s.operand as u32;
+        if id as usize >= f.plan.resources.len() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        // A callback returns its last value before the enclosing expression resumes.
+        let field = s.operand >> 32;
+        let value = if field != 0 && f.next < f.callback_end {
+            f.scope.projected_resource(id, (field - 1) as u16, s.pc)?
+        } else {
+            f.scope.resource(id, ResourcePart::Value, s.pc)?
+        };
+        f.stack.push(value);
+        Ok(())
+    }
+
     fn resource(f: &mut Frame<'_>, s: &Step, part: ResourcePart) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         f.stack.push(f.scope.resource(index, part, s.pc)?);

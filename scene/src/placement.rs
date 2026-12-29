@@ -112,7 +112,7 @@ impl crate::Snapshot {
 /// bounds at each ancestor would inflate a child under opposite rotations.
 #[derive(Clone, Copy)]
 pub struct Placement {
-    origin: [f64; 2],
+    pub(crate) origin: [f64; 2],
     axes: [f64; 4],
 }
 

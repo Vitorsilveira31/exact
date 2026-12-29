@@ -3,6 +3,7 @@ use crate::{BootInputs, Session};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, Engine, Reply, Ticket, Verdict};
 use std::collections::{btree_map::Entry, BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
 #[cfg(feature = "ibex-carrier")]
@@ -19,6 +20,8 @@ pub trait SourceSession {
     fn take_source_calls(&mut self, now_ms: u64) -> Vec<Call<Capability>>;
     /// Drain revoked tickets once, excluding cancellations already returned by complete_source.
     fn take_source_cancels(&mut self) -> Vec<Ticket>;
+    /// Read every mounted resource of the app's data source again.
+    fn reread_sources(&mut self);
     /// A registered provider can answer a call only on a later turn.
     fn complete_source(&mut self, cap: &Capability, result: SourceResult, now_ms: u64) -> Verdict;
 }
@@ -92,13 +95,25 @@ pub(crate) fn start_provider(
 
 /// Keep the source on one worker. Only the session owner sees capabilities and
 /// queued calls, so a page change can withdraw work before it reaches the worker.
-pub fn query_worker<F>(wake: SourceWake, open: fn() -> F) -> impl FnMut(&mut dyn SourceSession, u64)
+/// `open` gets a wake that asks the session to read its live queries again.
+pub fn query_worker<F>(
+    wake: SourceWake,
+    open: fn(SourceWake) -> F,
+) -> impl FnMut(&mut dyn SourceSession, u64)
 where
     F: FnMut(&str, &[u8]) -> Reply + 'static,
 {
     let (send, jobs) = mpsc::channel::<(String, Vec<u8>)>();
     let (done, replies) = mpsc::channel();
     let notify = wake.clone();
+    let woken = Arc::new(AtomicBool::new(false));
+    let reread: SourceWake = {
+        let (wake, woken) = (wake.clone(), woken.clone());
+        Arc::new(move || {
+            woken.store(true, Ordering::Release);
+            wake();
+        })
+    };
     let unavailable = || {
         Err(CallFailure::new(
             exact_engine_api::CallFailureKind::Unavailable,
@@ -109,7 +124,7 @@ where
         let mut source = None;
         for (name, args) in jobs {
             let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                source.get_or_insert_with(open)(&name, &args)
+                source.get_or_insert_with(|| open(reread.clone()))(&name, &args)
             }));
             let result = match answer {
                 Ok(Reply::Called(result)) => result,
@@ -140,6 +155,12 @@ where
             pending.retain(|call| !revoked.contains(&call.capability.ticket()));
         }
         pending.extend(session.take_source_calls(now));
+        // Wait until no query is out, so that a source which wakes faster than it answers
+        // still gets its answers shown.
+        if active.is_none() && pending.is_empty() && woken.swap(false, Ordering::AcqRel) {
+            session.reread_sources();
+            pending.extend(session.take_source_calls(now));
+        }
         if active.is_none() {
             if let Some(call) = pending.pop_front() {
                 active = Some(call.capability);
@@ -210,6 +231,10 @@ impl SourceSession for Session {
                 .extend(caps.map(|cap| (cap.ticket(), cap)));
         }
         calls
+    }
+
+    fn reread_sources(&mut self) {
+        self.engine.refresh_app_sources();
     }
 
     fn take_source_cancels(&mut self) -> Vec<Ticket> {

@@ -330,3 +330,27 @@ fn a_photo_flies_between_its_two_places_with_the_page() -> Result<()> {
     outcome?;
     deleted
 }
+
+#[test]
+#[ignore = "edits the navigation title on an owned simulator"]
+fn rename_inline_title_keeps_the_deck_across_a_push() -> Result<()> {
+    let name = "b-rename";
+    let source = fixture(
+        name,
+        include_str!("../../../../apps/apple-navigation/title-editor/app.contract"),
+    );
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, name, &source)?;
+    let swift = include_str!("TitleRename.swift").replace("PRODUCT_IDENTIFIER", &app.identifier);
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let outcome = device
+        .install(&app)
+        .and_then(|_| ui::run_xctest(&device, "testTitleRename", &swift));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}

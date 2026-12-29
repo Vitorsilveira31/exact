@@ -48,7 +48,7 @@ component App:
         text "Always dark"
 ```
 
-With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. Host tables on this page cover the first five. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, fonts and lengths, and refuses shadows and motion.
+With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, lengths and [bundled fonts](styles.md#bundled-fonts), and refuses shadows and motion.
 
 To keep an SF Symbol on Apple devices and choose portable artwork for other hosts, add an `icons` block to the design.
 
@@ -72,15 +72,15 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | Length | `12px`, `1rem` | All |
 | Length that names one base length | `corner.card: length = radius.lg`, `card.inset: length = space.xs` | Web and iOS |
 | Number | `0.6`, or a ratio of two `px` lengths with its kind written out: `scale: number = calc(space.row / 4px)` | All, in `opacity`, `flex-grow`, `font-weight` and `line-height` |
-| Box shadow | `box-shadow` | All but Linux |
+| Box shadow | `box-shadow` | All but Linux and Windows |
 | Text shadow | `text-shadow` | Web |
-| Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All (in transitions the host accepts) |
+| Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All but Windows (in transitions the host accepts) |
 | Type | A `font` shorthand, such as `-exact-body/1.35 system-ui` | Web |
-| Family | A font stack, such as `"Georgia", serif` | All |
+| Family | A font stack, such as `"Georgia", serif` | All. On Windows, start the list with a [bundled font](styles.md#bundled-fonts), `system-ui` or `sans-serif`. |
 
-"Web" means that `exact check` refuses the token on iOS, Android, macOS and Linux.
+"Web" means that `exact check` refuses the token on iOS, Android, macOS, Linux and Windows.
 
-In an SVG, only the web and iOS draw a system colour. The other hosts refuse it there, also through a token.
+In an SVG, the web, iOS and macOS draw a system colour written as a literal `fill`, `stroke` or `color`, except that iOS refuses `SelectedItem` and `SelectedItemText`. Android, Linux and Windows refuse a system colour written that way, also through a token. For those hosts, write a hex colour or a pair such as `light-dark(#ffffff, #1c1c1e)`.
 
 iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a label. To share the colour between labels, define a token with a fixed colour for each scheme, such as `ink.shadow = light-dark(#00000066, #000000cc)`, and write `text-shadow="0 1px 3px ink.shadow"` on each label. iOS refuses the colour token if it has `when` lines. See [Cast a shadow from text or artwork](styles.md#cast-a-shadow-from-text-or-artwork).
 

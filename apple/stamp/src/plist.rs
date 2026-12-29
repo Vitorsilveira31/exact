@@ -158,123 +158,6 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "SC_Info",
 ];
 
-const RESERVED_SWIFT_MODULES: &[&str] = &[
-    // Swift keywords rejected by `swiftc -module-name` or ambiguous in module qualification.
-    "Any",
-    "Self",
-    "as",
-    "associatedtype",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "continue",
-    "default",
-    "defer",
-    "deinit",
-    "do",
-    "else",
-    "enum",
-    "extension",
-    "fallthrough",
-    "false",
-    "fileprivate",
-    "for",
-    "func",
-    "guard",
-    "if",
-    "import",
-    "in",
-    "init",
-    "inout",
-    "internal",
-    "is",
-    "let",
-    "nil",
-    "open",
-    "operator",
-    "precedencegroup",
-    "private",
-    "protocol",
-    "public",
-    "repeat",
-    "rethrows",
-    "return",
-    "self",
-    "static",
-    "struct",
-    "subscript",
-    "super",
-    "switch",
-    "throw",
-    "throws",
-    "true",
-    "try",
-    "typealias",
-    "var",
-    "where",
-    "while",
-    // Apple, Swift, and Exact modules imported by the Apple host sources.
-    "AVFAudio",
-    "AVFoundation",
-    "AVKit",
-    "Accelerate",
-    "Accessibility",
-    "ActivityKit",
-    "AppIntents",
-    "AppKit",
-    "AudioToolbox",
-    "AuthenticationServices",
-    "BackgroundTasks",
-    "Builtin",
-    "CoreFoundation",
-    "CoreGraphics",
-    "CoreHaptics",
-    "CoreImage",
-    "CoreMedia",
-    "CoreSpotlight",
-    "CoreText",
-    "CryptoKit",
-    "Darwin",
-    "Dispatch",
-    "ExactAppModules",
-    "ExactBackgroundAdapter",
-    "ExactClipboardAdapter",
-    "ExactClipboardFFI",
-    "ExactMedia",
-    "ExactModules",
-    "ExactRegistration",
-    "ExactTransport",
-    "ExactVectors",
-    "Foundation",
-    "GameController",
-    "ImageIO",
-    "LinkPresentation",
-    "MapKit",
-    "MediaPlayer",
-    "MediaToolbox",
-    "Metal",
-    "MetalKit",
-    "ObjectiveC",
-    "QuartzCore",
-    "SQLite3",
-    "SafariServices",
-    "Security",
-    "Swift",
-    "SwiftUI",
-    "UIKit",
-    "UniformTypeIdentifiers",
-    "WatchConnectivity",
-    "WatchKit",
-    "WebKit",
-    "WidgetKit",
-    "XCTest",
-    "_Concurrency",
-    "_StringProcessing",
-    "_SwiftConcurrencyShims",
-    "os",
-];
-
 fn apfs_fold(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
@@ -340,29 +223,9 @@ pub fn product_name(name: &str) -> String {
     cleaned.to_owned()
 }
 
-/// Derive an NFC-normalized Unicode XID Swift module identifier from `PRODUCT_NAME` for
-/// `swiftc -module-name` and `UISceneDelegateClassName`, replacing other scalars and invalid
-/// leading characters in place with `_`, and disambiguating all-underscore names, Swift
-/// keywords, and host-imported Swift modules.
-pub fn product_module_name(product_name: &str) -> String {
-    let normalized = icu_normalizer::ComposingNormalizer::new_nfc().normalize(product_name);
-    let mut out = String::with_capacity(normalized.len());
-    for (idx, c) in normalized.chars().enumerate() {
-        let ok = if idx == 0 {
-            c == '_' || unicode_ident::is_xid_start(c)
-        } else {
-            c == '_' || unicode_ident::is_xid_continue(c)
-        };
-        out.push(if ok { c } else { '_' });
-    }
-    if out.is_empty() || out.bytes().all(|b| b == b'_') {
-        return "ExactApp".into();
-    }
-    if RESERVED_SWIFT_MODULES.contains(&out.as_str()) {
-        out.push_str("App");
-    }
-    out
-}
+/// The executable and display names can match modules that the SDK imports indirectly.
+/// Use the same private module for Swift compilation and the scene delegate in the plist.
+pub const APP_MODULE: &str = "ExactHost";
 
 /// Return the manifest field path (`app.name` or top-level `name`) that supplied `manifest.name`.
 pub fn manifest_name_key(manifest: &contract::Manifest) -> &'static str {
@@ -418,6 +281,7 @@ pub struct PlistOptions {
     pub query_schemes: Vec<String>,
     pub url_schemes: Vec<String>,
     pub protocol_routes: BTreeMap<String, String>,
+    pub webpage_origin: Option<String>,
     pub start_location: Option<String>,
     pub authentication_schemes: Vec<String>,
     pub allows_local_networking: bool,
@@ -475,6 +339,22 @@ fn invalid_manifest(message: impl Into<String>) -> StampError {
 }
 
 impl PlistOptions {
+    pub fn with_handoff(
+        mut self,
+        manifest: &contract::Manifest,
+        publish: bool,
+    ) -> Result<Self, StampError> {
+        if publish {
+            self.webpage_origin = Some(
+                manifest
+                    .handoff_origin()
+                    .map_err(invalid_manifest)?
+                    .to_owned(),
+            );
+        }
+        Ok(self)
+    }
+
     /// Apply the manifest settings common to linked apps and stamped hosts.
     pub fn with_manifest(mut self, manifest: &contract::Manifest) -> Result<Self, StampError> {
         let ios = &manifest.json["host"]["ios"];
@@ -670,6 +550,18 @@ pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) 
     );
 }
 
+/// Whether a UIKit host can open a second scene of `plan`: a route declares a `window=`
+/// policy, an action calls `openWindow`, or a link asks for a new window. Gates
+/// `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
+pub fn supports_multiple_scenes(plan: &Plan) -> bool {
+    // Without a router there is no other URL to root a second scene at. A product links no
+    // window host then; a development host does, so the plist holds it to the same answer.
+    plan.router.is_some()
+        && (!plan.route_windows.is_empty()
+            || exact_core_link::plan_uses_open_window(plan)
+            || exact_core_plan::native_tables::plan_uses_scene_links(plan))
+}
+
 pub fn render_info_plist(opts: &PlistOptions) -> String {
     let mut w = XmlPlist(String::new());
     w.str_line("CFBundleIdentifier", &opts.bundle_id);
@@ -732,6 +624,9 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         }
         w.0.push_str("</dict>\n");
     }
+    if let Some(origin) = &opts.webpage_origin {
+        w.str_entry("ExactWebpageOrigin", origin);
+    }
     if let Some(start) = &opts.start_location {
         w.str_entry("ExactStartLocation", start);
     }
@@ -790,6 +685,7 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         "BGTaskSchedulerPermittedIdentifiers",
         &opts.background_task_identifiers,
     );
+    w.str_array("ExactAlternateIcons", &opts.alternate_icons);
     if let Some(name) = &opts.asset_icon {
         let mut icons = XmlPlist("<dict><key>CFBundlePrimaryIcon</key><dict>".into());
         icons.str_entry("CFBundleIconName", name);

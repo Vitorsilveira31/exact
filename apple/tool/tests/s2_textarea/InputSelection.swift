@@ -167,6 +167,51 @@ extension TextAreaProbeMain {
           check(host.commits == ["12 かなかな"], "unchanged confirmation \(host.commits)")
           host.commits.removeAll()
         #endif
+        let original = scene.nodes[1]!.flags
+        scene.nodes[1]!.flags =
+          SceneFlag.editable | SceneFlag.fieldPolicy
+          | SceneFlag.fieldEditable | SceneFlag.fieldComputed
+        scene.hints[1]!.editor_events = 2
+        scene.texts[1] = "ab"
+        host.fieldFace(1)
+        select(1, 1)
+        line.insertText("x")
+        edit()
+        settleSelection()
+        check(line.text == "ab", "composition-only field kept a plain edit: \(line.text ?? "")")
+        check(host.commits.isEmpty, "plain edit completed a composition")
+        enum Finish { case disabled, inert, startOnly, delivered }
+        for finish in [Finish.disabled, .inert, .startOnly, .delivered] {
+          scene.hints[1]!.editor_events = finish == .startOnly ? 8 : 2
+          scene.texts[1] = "ab"
+          host.fieldFace(1)
+          select(1, 1)
+          line.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+          edit()
+          line.unmarkText()
+          host.textInputDidChangeSelection(line)
+          if finish == .disabled { scene.nodes[1]!.flags |= SceneFlag.disabled }
+          if finish == .inert { scene.inertIds.insert(1) }
+          scene.texts[1] = "reply"
+          host.fieldFace(1)
+          host.settleFields()
+          check(line.text == "aかb", "assignment ran before compositionend")
+          settleSelection()
+          if finish == .delivered {
+            check(host.commits == ["6 かaかb"], "lost the last candidate: \(host.commits)")
+            // The editor can change before its next edit callback.
+            line.text = "aかxb"
+            host.settleFields()
+          } else {
+            check(host.commits.isEmpty, "unexpected completion for \(finish)")
+          }
+          check(line.text == "reply", "\(finish) lost the assignment: \(line.text ?? "")")
+          host.commits.removeAll()
+          scene.nodes[1]!.flags &= ~SceneFlag.disabled
+          scene.inertIds.remove(1)
+        }
+        scene.nodes[1]!.flags = original
+        scene.hints[1]!.editor_events = 3
         line.text = "前"
         select(1, 1)
         line.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
@@ -198,7 +243,20 @@ extension TextAreaProbeMain {
         host.textInputDidChangeSelection(line)
         settleSelection()
         check(host.commits == ["0 "], "cleared mark \(host.commits)")
-        for (value, data) in [("a😀b", "8 😀"), ("😀b", "0 "), ("a😀", "0 ")] {
+        host.commits.removeAll()
+        line.text = "ab"
+        select(1, 1)
+        line.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        edit()
+        line.insertText("かbか")
+        host.textInputDidChangeSelection(line)
+        settleSelection()
+        check(host.commits == ["14 かbかaかbかb"], "shortened conversion \(host.commits)")
+        for (value, data) in [
+          ("a😀b", "8 😀"), ("😀b", "0 "), ("a😀", "0 "),
+          ("xaかb", "6 か"), ("aかbx", "6 か"), ("aaかb", "6 か"), ("aかbb", "6 か"),
+          ("aかbかb", "6 か"), ("removed", "0 "),
+        ] {
           host.commits.removeAll()
           line.text = "ab"
           select(1, 1)
@@ -208,7 +266,7 @@ extension TextAreaProbeMain {
           line.text = value
           host.textInputDidChangeSelection(line)
           settleSelection()
-          check(host.commits == [data + value], "mark split a surrogate pair \(host.commits)")
+          check(host.commits == [data + value], "wrong committed segment \(host.commits)")
         }
       }
       for edits in [true, false] {

@@ -8,7 +8,7 @@ use crate::no_std_prelude::*;
 use crate::Request;
 use exact_plan::launch_set::{Launch, LaunchBody, LaunchRow, LaunchSet};
 use exact_plan::{Plan, Value};
-use exact_route::{Entry, Route, Router, Table};
+use exact_route::{Entry, Router};
 use exact_sort::SmallSort;
 
 #[inline]
@@ -43,11 +43,8 @@ pub fn requests_for_product<const ROUTED: bool, const TABLES: u128>(
         return Vec::new();
     };
     let set: LaunchSet<String> = LaunchSet::derive(&plan);
-    let path = url.find("://").map_or(url, |i| {
-        url[i + 3..].find('/').map_or("/", |j| &url[i + 3 + j..])
-    });
     let Some((entry, params, route_idx)) = (!set.rows.is_empty())
-        .then(|| top::<ROUTED>(&plan, path))
+        .then(|| top::<ROUTED>(&plan, url))
         .flatten()
     else {
         return Vec::new();
@@ -234,44 +231,25 @@ fn top<const ROUTED: bool>(
     plan: &Plan,
     url: &str,
 ) -> Option<(Option<Entry>, Vec<String>, Option<usize>)> {
+    let url = if url.starts_with('/') || exact_location::is_web_url(url) {
+        url
+    } else if let Some(rest) =
+        exact_location::url::scheme(url).and_then(|(_, s)| s.strip_prefix("//"))
+    {
+        rest.find('/').map_or("/", |i| &rest[i..])
+    } else {
+        url
+    };
     if plan.router.is_none() {
-        return (url == "/").then(|| (None, Vec::new(), None));
+        let opens = url == "/" || exact_location::is_web_url(url);
+        return opens.then(|| (None, Vec::new(), None));
     }
     if !ROUTED {
         return None;
     }
-    let table = Table {
-        routes: plan
-            .routes
-            .iter()
-            .map(|r| Route {
-                name: plan.str(r.name).into(),
-                pattern: plan.str(r.pattern).into(),
-                parent: r.parent.map(|p| p.0 as usize),
-                tab: r.tab,
-                notfound: r.notfound,
-                allowed_values: plan.route_static_pages(r),
-            })
-            .collect(),
-    };
-    let declared: Vec<_> = table
-        .routes
-        .iter()
-        .map(|r| exact_location::Declared {
-            name: &r.name,
-            pattern: &r.pattern,
-            parent: r.parent,
-            tab: r.tab,
-            notfound: r.notfound,
-            pages: r
-                .allowed_values
-                .clone()
-                .map(exact_location::StaticPages::new),
-        })
-        .collect();
+    let table = exact_core_route::route_table(plan);
     let names = table.param_names();
-    let queries: Vec<_> = plan.query_params.iter().map(|q| plan.str(q.name)).collect();
-    let location = exact_location::canonical(&declared, &names, &queries, Some(url)).ok()?;
+    let location = exact_core_route::entry_url(plan, url).ok()?;
     let router = match Router::launch_rooted(&table, &location) {
         (router, None) => router,
         (_, Some(_)) => Router::launch_rooted(&table, "/").0,
@@ -438,6 +416,13 @@ component App:
         const WITHOUT_RESOURCES: u128 = BASE_MASK & !(1 << RESOURCES);
         let preload = requests_for_product::<false, BASE_MASK>(&encoded, "exact3:///");
         assert_eq!(preload.len(), 1);
+        for (url, count) in [("HTTPS://shop.example/a", 1), ("https:foo", 0)] {
+            assert_eq!(
+                requests_for_product::<false, BASE_MASK>(&encoded, url).len(),
+                count,
+                "{url}"
+            );
+        }
         assert!(
             requests_for_product::<false, WITHOUT_RESOURCES>(&encoded, "exact3:///").is_empty()
         );
@@ -450,6 +435,49 @@ component App:
             .iter()
             .any(|(k, v)| k.eq_ignore_ascii_case("accept") && v == "application/json"));
         assert!(requests(b"not a valid plan", "exact3:///").is_empty());
+        // The app has no routes, so a web address opens its one page.
+        assert_eq!(requests(&encoded, "https://shop.example/a?b=1").len(), 1);
+        assert!(requests(&encoded, "/a").is_empty());
+    }
+
+    /// `Open` leaves out a web address's undeclared parameters, and the app's own location is strict.
+    #[test]
+    fn a_web_address_starts_the_requests_of_the_page_that_opens() {
+        let source = r#"routes nav:
+  home "/"
+  item "/item/:id: uint" ?from: string = ""
+  redirect "/old/:id: uint" -> item
+
+type Item = { id: string }
+
+source read(id: string, from: string) -> Item:
+  url "https://shop.example/api/{id}/{from}"
+
+component App:
+  resource item = read(top(nav).params.id, searchParam(top(nav), "from")) when top(nav).name == "item" as shape Item else empty()
+  view:
+    text "ok"
+"#;
+        let encoded = contract::compile(source)
+            .expect("compile contract")
+            .encode();
+        for (url, asked) in [
+            ("/item/7?from=mail", 1),
+            ("https://shop.example/item/7?from=mail", 1),
+            ("https://shop.example/item/7?utm_source=a&from=mail&_gl", 1),
+            ("https://shop.example/old/7?utm_source=a&from=mail", 1),
+            ("https://shop.example/item/seven?utm_source=a&from=mail", 0),
+            ("/item/7?utm_source=a&from=mail", 0),
+            ("https://shop.example/item/7?from=mail&from=ad", 0),
+            ("https://shop.example?next=/item/7?from=mail", 0),
+            ("/?next=https://shop.example/item/7?from=mail", 0),
+            ("item/7?next=https://shop.example/item/7?from=mail", 0),
+        ] {
+            let requests = requests(&encoded, url);
+            assert_eq!(requests.len(), asked, "{url}");
+            let page = |r: &Request| r.url == "https://shop.example/api/7/mail";
+            assert!(requests.iter().all(page), "{url}");
+        }
     }
 
     #[test]

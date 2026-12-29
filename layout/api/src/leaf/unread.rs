@@ -1,8 +1,8 @@
 //! Which measured boxes need no question to their host.
 //!
-//! A box whose style gives both sizes learns from its host only its baseline and how far its lines
-//! reach past it. Its host is asked only where a box around it reads one of the two. An edit after
-//! which another box reads them, or none, lays the measured box out again
+//! A box whose size its style and its parent's give learns from its host only its baseline and how
+//! far its lines reach past it. Its host is asked only where a box around it reads one of the two. An
+//! edit after which another box reads them, or none, lays the measured box out again
 //! ([`SimpleTree::asked_otherwise`]).
 use super::*;
 
@@ -20,6 +20,8 @@ pub(crate) struct Role {
     reads_overflow: bool,
     /// Whether it clips both axes.
     clips: bool,
+    /// Whether it gives its items their heights.
+    is_column: bool,
     position: Position,
 }
 
@@ -39,8 +41,33 @@ impl Role {
             kinds: Self::kinds_of(style, u8::MAX),
             reads_overflow: style.is_scroll_container() || style.establishes_columns(),
             clips: !style.overflow.contains(&Overflow::Visible),
+            is_column: is_column(style),
             position: style.position,
         }
+    }
+
+    /// Whether two styles are the same in all that [`Self::of`] reads, as after most edits. Styles
+    /// with block properties, which can establish columns, are never said to be.
+    #[inline(always)]
+    fn has_same_source(a: &BoxStyle, b: &BoxStyle) -> bool {
+        let grid = |s: &BoxStyle| (s.grid_container.align_items, s.grid_container.justify_items);
+        let own = |s: &BoxStyle| {
+            (
+                s.align_self,
+                s.grid_item.align_self,
+                s.grid_item.justify_self,
+            )
+        };
+        a.display == b.display
+            && a.position == b.position
+            && a.overflow == b.overflow
+            && a.flex_direction == b.flex_direction
+            && a.writing == b.writing
+            && a.align_items == b.align_items
+            && own(a) == own(b)
+            && grid(a) == grid(b)
+            && a.block.is_none()
+            && b.block.is_none()
     }
 
     /// Whether as much is unread in the box as around it, as in most: it neither reads nor hides how
@@ -104,6 +131,12 @@ pub(crate) fn reads_baseline(parent: &BoxStyle, child: &BoxStyle) -> bool {
     Role::kinds_of(child, Role::reads_of(parent)) != 0
 }
 
+/// Whether the style can place the box by its baseline, or those in it.
+pub(crate) fn may_align_baselines(style: &BoxStyle) -> bool {
+    Role::reads_of(style) == Role::ANY
+        || Role::kinds_of(style, Role::FLEX_ALIGNED | Role::GRID_ALIGNED) & !Role::ANY != 0
+}
+
 fn is_baseline(align: GridAlignment) -> bool {
     use AlignSelf::{Baseline, LastBaseline};
     use GridAlignment::{Safe, Standard, Unsafe};
@@ -115,10 +148,32 @@ fn is_baseline(align: GridAlignment) -> bool {
     )
 }
 
-/// Whether every question about the box knows its height. One about its width alone can come before a
-/// percentage has a basis, and its answer would stay.
-fn has_given_height(style: &BoxStyle) -> bool {
+/// Whether the styles of the box and its parent alone tell that its height comes from the layout
+/// around it. Not so for a height in percent, which is `auto` where it has no basis.
+#[inline]
+fn has_given_height(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
     style.size[1].is_nonneg_finite_px()
+        || shares_height(style)
+            && tree
+                .parent(node)
+                .is_some_and(|above| is_column(tree.style(above)))
+}
+
+/// Whether the box takes a share of a column that does not follow its content (CSS Flexbox 1 §4.5,
+/// §7.2).
+#[inline]
+fn shares_height(style: &BoxStyle) -> bool {
+    let is_given = |v: LengthValue| v.is_nonneg_finite_px();
+    (is_given(style.flex_basis) || style.flex_basis.is_percentage())
+        && (is_given(style.min_size[1])
+            || style.min_size[1].is_auto() && style.is_scroll_container())
+        && !matches!(style.position, Position::Absolute | Position::Fixed)
+}
+
+fn is_column(style: &BoxStyle) -> bool {
+    matches!(style.display, Display::Flex | Display::InlineFlex)
+        && style.flex_direction.is_column()
+        && style.writing == Writing::default()
 }
 
 /// What no box reads of those inside a box: nothing, or their baselines and then how far those of
@@ -193,7 +248,7 @@ impl Unread {
 /// Whether nobody reads more of the measured box than its size, where that is given.
 #[inline]
 pub fn is_unread(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
-    has_given_height(style) && !style.leaf_sizing.is_replaced() && tree.is_unread(node)
+    has_given_height(tree, node, style) && !style.leaf_sizing.is_replaced() && tree.is_unread(node)
 }
 
 /// The answer to a question that gives both sizes, where nobody reads more than those.
@@ -228,7 +283,8 @@ impl SimpleTree {
         let mut stack = vec![node];
         while let Some(node) = stack.pop() {
             if self.has_measured_leaf(node) {
-                if has_given_height(self.style(node)) {
+                let style = self.style(node);
+                if style.size[1].is_nonneg_finite_px() || shares_height(style) {
                     found.push((node, self.is_unread_now(node)));
                 }
             } else {
@@ -250,7 +306,11 @@ impl SimpleTree {
 
     /// Whether `node` with this style reads its boxes, or is read, otherwise than now.
     pub(crate) fn reads_otherwise(&self, node: NodeKey, style: &BoxStyle) -> bool {
-        Role::of(self.style(node)) != Role::of(style)
+        let old = self.style(node);
+        let differ = || Role::of(old) != Role::of(style);
+        let same = Role::has_same_source(old, style);
+        debug_assert!(!same || !differ(), "a role reads more of a style");
+        !same && differ()
     }
 
     /// Reports the boxes that are now asked for more or for less than before the edit.

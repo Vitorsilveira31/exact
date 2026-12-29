@@ -232,7 +232,7 @@ final class SessionView: UIView {
   var publication = initialPublication(SessionView.self)
   var acknowledgement: CFRunLoopObserver?
   #if DIALOG_COMMANDS
-    var heldDialogPresses: [() -> Void] = []
+    var heldDialogPresses: [(Bool) -> Void] = []
   #endif
   #if RESIDENT && (DIALOG_COMMANDS || BACK_GUARDS)
     var dialogFeatures = 0
@@ -261,7 +261,12 @@ final class SessionView: UIView {
     #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
       var changeDrafts: [UInt32: FieldChangeDraft] = [:]
     #endif
-    var composingFields: [UInt32: FieldComposition] = [:], postedRuns = 0
+    var composingFields: [UInt32: FieldComposition] = [:]
+  #endif
+  #if FIELD || (CAPTURED_SHOWN && CAPTURED_CLOCK)
+    var postedRuns = 0
+  #else
+    var postedRuns: Int { 0 }
   #endif
   var applyingRevision = false, joinsLayout = false
   #if FIELD_KEYS
@@ -885,6 +890,8 @@ final class SessionView: UIView {
       fieldValues.removeAll()
       dirtyFields.removeAll()
       composingFields.removeAll()
+    #endif
+    #if FIELD || (CAPTURED_SHOWN && CAPTURED_CLOCK)
       postedRuns = 0
     #endif
     detachAllGestureBridges()
@@ -911,6 +918,7 @@ final class SessionView: UIView {
       disposeSplitHost()
       modals.dispose()
       routeDetents.removeAll()
+      disposeWindowHost()
       windowHost = nil
       navigation.values.forEach {
         $0.delegate = nil

@@ -459,7 +459,11 @@ fn dimension_rows() -> Vec<StyleId> {
 fn dimensions_from_the_schema() {
     if std::env::var("EXACT_STRICT_LOCAL_INSETS").as_deref() != Ok("1") {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "dimensions_from_the_schema", "--nocapture"])
+            .args([
+                "--exact",
+                "dimensions::dimensions_from_the_schema",
+                "--nocapture",
+            ])
             .env("EXACT_STRICT_LOCAL_INSETS", "1")
             .status()
             .unwrap();

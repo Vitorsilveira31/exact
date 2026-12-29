@@ -26,6 +26,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "closeEventStreams(host)",
             "closeScreenRequests(host)",
             "closeFoldHost(host)",
+            "disposeDisplayCorner(host)",
             "disposeVideoViews(host)",
             "disposeNativeViews(host)",
             "closeReaders(host)",
@@ -70,6 +71,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
         &[
             "detachPointer(view)",
             "discardRevealTravel(view)",
+            "retireScrollZoom(view, keepingDisplay: departing || held)",
             "retireVideo(host, view, keepingDisplay: departing)",
             "retireNativeView(host, view, keepingDisplay: departing)",
             "retireReader(host, view, keepingDisplay: departing || held)",
@@ -91,6 +93,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "resetRecycledBoxShadow(host, id)",
             "resetRecycledTransform(host, id, view)",
             "resetRecycledScrollEdge(host, id, view)",
+            "resetScrollZoom(view)",
             "resetRecycledRefreshHook(host, id, view)",
         ],
     ),
@@ -107,12 +110,13 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
     ),
     (
         "settleLinkedHosts",
-        "(_ host: SessionView, _ revision: Revision, _ shown: Snapshot, _ changed: @autoclosure () -> Set<UInt32>)",
+        "(_ host: SessionView, _ revision: Revision, _ shown: Snapshot, _ changed: @autoclosure () -> Set<UInt32>, _ placed: @autoclosure () -> Set<UInt32>)",
         &[
             "flushPendingBeginRefreshingHook(host)",
             "applyTransformDeltaHook(host, revision)",
             "syncMotionApplyHook(host, changed())",
             "reapplyMotionTransformsHook(host, revision)",
+            "applyScrollZoom(host, revision, shown, changed().union(placed()))",
             "stageListPlacementsHook(host)",
             "finishRowRasterApply(host, shown)",
             "applySystemBars(host, revision)",

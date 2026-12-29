@@ -188,7 +188,7 @@ component App
             for n in range(ROWS) key=n
               text `Note ${n}`
             text reply
-          button "Open" press=open testId=`open-${e.name}`
+          button "Open" press=open disabled=(reply != "a") testId=`open-${e.name}`
           button "Type" press=type testId=`type-${e.name}`
           button "Rename" press=rename testId=`rename-${e.name}`
           button "Unname" press=unname testId=`unname-${e.name}`
@@ -216,6 +216,13 @@ fn an_edit_beside_native_bars_costs_the_same_in_a_page_of_any_length() {
         assert_ne!(delta.scene.tables().sides.chrome_items, items);
         let work = compare(&mut delta, &mut whole, "type-detail");
         assert_eq!(delta.scene.tables().sides.chrome, bars);
+        // The next bar reads the properties that this edit left behind.
+        let props = |h: &Host| {
+            let nav = h.engine.view.last.as_ref().unwrap().nav.as_ref().unwrap();
+            let props = nav.nodes.values().map(|node| node.props.clone());
+            props.collect::<Vec<_>>()
+        };
+        assert!(props(&delta) == props(&whole));
         work
     });
     assert_eq!(work[0], work[1], "projected, copied, compared and read");
@@ -1240,4 +1247,46 @@ fn a_later_order_paints_on_top_and_takes_the_touch() {
     let row = delta.scene.parent(l).unwrap();
     let (row, _) = delta.scene.row::<exact_scene::PaintOrder>(row).unwrap();
     assert_eq!((row.rank, row.isolated), (0, 1));
+}
+
+#[test]
+fn changing_header_coverage_ranks_only_the_settled_scene() {
+    let source = r#"routes nav
+  home "/"
+component App
+  state shown = true
+  state front = false
+  action change
+    shown = !shown
+    front = !front
+  action raise
+    front = !front
+  view
+    main navigationKey=`${top(nav).id}`
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` navigationBar=(shown ? "auto" : "none")
+          header
+            text "Inbox" role="heading" aria-level=1
+          button "Change" testId="change" press=change
+          button "Raise" testId="raise" press=raise
+          column height=60 position="relative"
+            view position="absolute" width=60 height=60 z-index=(front ? 3 : 0)
+            view position="absolute" width=60 height=60 z-index=1
+          column
+            for i in range(ROWS) key=i
+              view width=80 height=20 position="relative" z-index=1
+"#;
+    let extra = [8, 64].map(|rows| {
+        let plan = contract::compile(&source.replace("ROWS", &rows.to_string())).unwrap();
+        let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+        whole.engine.tests.seed = Seed::FullProjection;
+        let change = compare(&mut delta, &mut whole, "change");
+        assert!(delta.scene.tables().sides.covered.is_empty());
+        let raise = compare(&mut delta, &mut whole, "raise");
+        let restore = compare(&mut delta, &mut whole, "change");
+        assert_eq!(delta.scene.tables().sides.covered.len(), 1);
+        [change[2].abs_diff(raise[2]), restore[2].abs_diff(raise[2])]
+    });
+    // Retrying layout must not add another comparison for every sibling.
+    assert_eq!(extra[0], extra[1]);
 }

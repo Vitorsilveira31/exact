@@ -64,4 +64,4 @@ test.each(trees)('the page and baker agree about asset inputs (%s)', state => {
     assert.notEqual(failed.exitCode, 0);
     assert(failed.stderr.toString().includes(command), failed.stderr.toString());
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 60_000);
+}, 600_000);

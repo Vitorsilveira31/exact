@@ -34,21 +34,15 @@ fn styled(pieces: Vec<exact_markdown::Piece>, style: &ComputedStyle) -> Vec<Owne
         .into_iter()
         .map(|piece| {
             let mut face = font.face;
-            if piece.mono {
-                face.family = 6;
-            }
-            if piece.italic {
-                face.slant = 1;
-            }
+            let (size, weight);
+            (size, weight, face.family, face.slant) = super::piece_face(
+                &piece,
+                (font.points(), font.weight, face.family, face.slant),
+            );
             OwnedTextRun {
                 text: piece.text,
-                // Match the minimum point size in resolveMacFont.
-                size: (font.points() * piece.scale).max(1.0),
-                weight: if piece.weight == 0 {
-                    font.weight
-                } else {
-                    piece.weight
-                },
+                size,
+                weight,
                 face,
                 leading: font.leading(),
                 whitespace,

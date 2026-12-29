@@ -118,7 +118,8 @@ pub struct DialogTailRow {
     pub open: bool,
     #[cfg(any(exact_popovers, not(exact_core_product)))]
     pub popover: bool,
-    /// For a popover with a `position-anchor`: its box, the button that opened it and its area.
+    /// For a popover with a `position-anchor` or a `position-area`: the box that it names, the
+    /// button that opened it and its area.
     /// A box or button that is gone is zero, or [`HOLD`] for a box that leaves with its popover.
     /// For a menu that a finger asked for: `POINT` and two coordinates.
     #[cfg(exact_popover_anchor)]

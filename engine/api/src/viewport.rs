@@ -50,6 +50,8 @@ impl From<[f32; 2]> for ControllerMargins {
 pub struct ScrollMeasurement {
     /// Idle, tracking, interacting, decelerating or animating, in that order.
     pub phase: u8,
+    /// Space occupied by native scrollbars along each axis, in half points.
+    pub gutters: [u8; 2],
     pub adjusted: SafeAreaInsets,
     pub frame: SegmentRect,
     pub content: SegmentRect,

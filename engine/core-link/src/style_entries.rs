@@ -18,8 +18,12 @@ pub(super) fn colour_role(declaration: &Declaration) -> Option<u8> {
 }
 
 /// What a product answers for a kept role: its pair outside every `accent-color`, and how it follows one.
-fn accent_arm(p: &Plan, role: u8) -> Option<String> {
-    let (pair, how) = style::accent_pair(p, role)?;
+fn accent_arm(p: &Plan, role: u8, host: AdmissionHost) -> Option<String> {
+    let (pair, how) = if host == AdmissionHost::AppKit {
+        style::appkit_pair(p, role)?
+    } else {
+        style::accent_pair(p, role)?
+    };
     Some(format!(
         "{role} => Some(({pair:?}, exact_core_plan::paint::AccentUse::{how:?})),"
     ))
@@ -80,6 +84,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         &METRIC_COLUMNS
     };
     let mut arms = BTreeSet::new();
+    let mut mac_inks = std::collections::BTreeMap::new();
     let mut accents = BTreeSet::new();
     let accented =
         styles.paint.is_some_and(|paint| paint.keeps_accent_roles()) && plan_uses_accent_color(p);
@@ -87,6 +92,8 @@ pub(super) fn style_entries<const EMIT: bool>(
         accented
             && if terminal_surface {
                 style::terminal_pair(p, *role).is_some()
+            } else if host == AdmissionHost::AppKit {
+                style::appkit_pair(p, *role).is_some()
             } else {
                 style::accent_pair(p, *role).is_some()
             }
@@ -221,7 +228,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         let mut render_one = |d: Declaration| -> Option<String> {
             body |= matches!(d, Declaration::Set(StyleValue::Rem(_)));
             if let Some(role) = colour_role(&d).filter(follows) {
-                accents.insert(accent_arm(p, role)?);
+                accents.insert(accent_arm(p, role, host)?);
             }
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
@@ -451,7 +458,17 @@ pub(super) fn style_entries<const EMIT: bool>(
                     (Some(_), Some(col)) => &format!("{col:?} {guard}"),
                 };
                 record(index, key, math.as_ref())?;
-                rows.insert((alias, entry));
+                if host == AdmissionHost::AppKit && column.is_none() && id == StyleId::TextColor {
+                    // A shared arm must retain the role for SVG. Publication gives labels its pair.
+                    let key = (alias, format!("{pattern} && {guard}"));
+                    if role {
+                        mac_inks.insert(key, entry);
+                    } else {
+                        mac_inks.entry(key).or_insert(entry);
+                    }
+                } else {
+                    rows.insert((alias, entry));
+                }
             }
             Some(())
         };
@@ -723,6 +740,11 @@ pub(super) fn style_entries<const EMIT: bool>(
         }
         record(index, if paint { "bound paint" } else { "bind" }, None)?;
     }
+    arms.extend(
+        mac_inks
+            .into_iter()
+            .map(|((alias, _), entry)| (alias, entry)),
+    );
     if !EMIT {
         return Some((String::new(), false));
     }
@@ -733,7 +755,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         for text in slices(p, row) {
             let declared = parse_fn(p, &INK, &Value::str(text))?;
             if let Some(role) = colour_role(&declared).filter(follows) {
-                accents.insert(accent_arm(p, role)?);
+                accents.insert(accent_arm(p, role, host)?);
             }
             let value = match declared {
                 Declaration::Set(value) => format!("Set({value:?})"),

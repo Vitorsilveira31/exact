@@ -99,6 +99,8 @@ pub(super) fn inline_each(
     }
     let gate = if keyed_use {
         Gate::Keyed
+    } else if stack && routes::is_outlet_entry(var) {
+        Gate::Visit
     } else if stack || ctx.virtual_panel {
         Gate::Local
     } else {
@@ -415,16 +417,31 @@ pub(super) enum Gate {
     Keyed,
     Row,
     Panel,
+    /// One visit in an `outlet`.
+    Visit,
     Local,
 }
 
 /// Requests retain their separate placement rules for repeated calls.
 pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
     ctx.gates.iter().any(|g| matches!(g, Gate::Keyed))
-        && !ctx
-            .gates
+        && !ctx.gates.iter().any(|g| {
+            matches!(
+                g,
+                Gate::Row | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
+            )
+        })
+}
+
+/// Whether a component here mounts once for each row or visit, in a frame of its own. A visit
+/// has its own entry on the stack, so what surrounds the `outlet` does not matter.
+pub(super) fn framed_row(ctx: &Ctx<'_>) -> bool {
+    let visit = ctx.gates.iter().rposition(|g| matches!(g, Gate::Visit));
+    let inside = &ctx.gates[visit.unwrap_or(0)..];
+    inside.iter().any(|g| matches!(g, Gate::Row | Gate::Visit))
+        && !inside
             .iter()
-            .any(|g| matches!(g, Gate::Row | Gate::Local | Gate::Panel | Gate::Option))
+            .any(|g| matches!(g, Gate::Local | Gate::Panel))
 }
 
 /// A fixed panel needs no gate. Other arms need a root expression.
@@ -660,7 +677,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
 
 /// A lifted action takes its captured props before any argument from the
 /// scheduler. Only actions with captures need a wrapper to supply them.
-fn callback(
+pub(super) fn callback(
     action: &str,
     at: crate::Span,
     subst: &BTreeMap<String, Expr>,
@@ -718,20 +735,40 @@ pub(super) fn lift_tasks(
     child: &mut Subst<'_, Expr>,
     span: crate::Span,
     routed: bool,
+    screen: bool,
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let shown = placement(ctx, span).filter(|_| !routed);
     let Some(shown) = shown else {
         let name = c.declared_name();
         let task = &c.tasks[0].name;
-        let in_row = !routed
-            && ctx
+        let page = ctx.route_entry.is_some();
+        let framed = match page {
+            true => framed_row(ctx),
+            false => ctx
                 .gates
                 .iter()
-                .any(|g| matches!(g, Gate::Row | Gate::Local));
-        let frame = match in_row && c.states.is_empty() {
-            true => format!(" Or declare a `state` in `{name}`, even one that nothing reads: each row then keeps its own tasks."),
-            false => String::new(),
+                .any(|g| matches!(g, Gate::Row | Gate::Local)),
+        };
+        let frame = if screen {
+            let mut remedy = String::new();
+            if c.states.is_empty() {
+                remedy.push_str(&format!(" Or, outside the web, declare a `state` in `{name}` to run tasks on this screen."));
+            }
+            if let Some((option, _, _)) = c.tasks.iter().flat_map(|t| &t.options).next() {
+                remedy.push_str(&format!(
+                    " To keep the task on this screen outside the web, remove `{option}=`."
+                ));
+            }
+            remedy
+        } else if !framed || !c.states.is_empty() {
+            String::new()
+        } else {
+            let (hosts, each) = match page {
+                true => (", outside the web,", "place"),
+                false => ("", "row"),
+            };
+            format!(" Or{hosts} declare a `state` in `{name}`, even one that nothing reads: each {each} then keeps its own tasks.")
         };
         ctx.refuse(
             "syntax-child-request-place",

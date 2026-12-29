@@ -412,6 +412,7 @@ impl<V: ViewStorage> Session<V> {
                 s.devices = Some(devices::installed::<true>(Bindings::new(), &sim));
                 s.restored = Some(devices::restored::<true, V>);
             }
+            s.arriving = renderer.uploading_images();
             s.clock = Clock::rated(sim.world().hz());
             s.clock.seed = s.seed;
             (s.sim, s.renderer, s.origin) = (Some(sim), Some(renderer), Some(origin));
@@ -630,8 +631,9 @@ impl<V: ViewStorage> Session<V> {
         if self.staged && n > 0 {
             return Err(reload::staged_advance_refused());
         }
-        if let Some(arrive) = self.arrive.as_ref().map(|a| a.0).filter(|_| self.arriving) {
-            return arrive(self);
+        if self.arriving {
+            self.step_arrival()?;
+            return Ok(());
         }
         self.follow(devices::DeviceTurn::advancing(n))?;
         if n > 0 {
@@ -795,6 +797,7 @@ impl<V: ViewStorage> Session<V> {
             // The producers' rows are written to the new device before it shows a
             // frame: `start` arrives again, and the clock stops until it has. With
             // nothing to write, the next step ends it.
+            s.arriving |= s.renderer.as_ref().unwrap().uploading_images();
             s.arriving |= s.arrive.is_some() && !s.seeded(Seed::RebuildLeavesGateOpen);
             Ok(())
         })

@@ -42,8 +42,8 @@ test('the awaited prefixes reject both new findings and stale entries', () => {
 const modes = ['release', 'development'];
 const defaultSeeds = 6;
 const cargo = async root => {
-  const child = Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','control_differential',
-    '--','--ignored','--nocapture'], {
+  const child = Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all',
+    'control_differential::','--','--ignored','--nocapture'], {
     env:{...process.env, CARGO_INCREMENTAL:'0', EXACT_CONTROL_DIFFERENTIAL_DIR:root},
     stdout:'inherit', stderr:'inherit',
   });

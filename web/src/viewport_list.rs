@@ -312,17 +312,40 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     let nested =
         (0..plan.regions.len()).any(|id| nested_each(plan, id) && retained_region(plan, id));
     let moved = focused && nested;
-    if moved {
-        source.patch(
-            "unit.start!==cursor)",
-            "unit.start!==cursor&&!viewportHolds(unit,focus??=document.activeElement))",
-        )?;
-    }
     let mut runtime = if plan.facts.flat_view.get() {
         hook(RUNTIME, "inputs.length===old.inputs.length&&inputs.every((value,i)=>cacheEqual(value,old.inputs[i]))", "shapeSameInputs(inputs,old.inputs)")?
     } else {
         RUNTIME.to_owned()
     };
+    if nested {
+        // On a tie, defer the range at the cursor so a rotation moves it once.
+        runtime.patch(
+            "start._viewportEdge=end._viewportEdge=true;",
+            "start._viewportEdge=end;end._viewportEdge=true;",
+        )?;
+        runtime.extend(SHORTER.lines().map(str::trim_start));
+        runtime.patch(
+            "/*viewport.compare*/",
+            pick(plan.facts.development, "$work.domScans+=2;"),
+        )?;
+        let pin = pick(focused, "viewportHolds(cursor,focus)&&(pinned=cursor)||");
+        let place = format!(
+            "cursor?._viewportEdge!==unit.start.previousSibling||{pin}viewportShorter(unit,cursor)"
+        );
+        if focused {
+            // Once a range holds focus, none of its siblings can. Rechecking
+            // its position for each move would walk the same siblings again.
+            source.patch(
+                "parent.firstChild),focus;",
+                "parent.firstChild),focus,pinned;",
+            )?;
+            source.after("unit.start!==cursor", &format!(
+                "&&(cursor===pinned||!viewportHolds(unit.start,focus??=document.activeElement)&&({place}))"
+            ))?;
+        } else {
+            source.after("unit.start!==cursor", &format!("&&({place})"))?;
+        }
+    }
     if plan.facts.adoption.get().is_some_and(|a| a.structural) {
         // A newly marked range can already have siblings on both sides.
         // Find its physical ends before placing the rows in live key order. The walk stops at the
@@ -339,7 +362,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
             source.patch("if(!fresh&&unit.start!==cursor", "if(unit.start!==cursor")?;
         }
     }
-    runtime.push_if(moved, "function viewportHolds(unit,node){return node&&unit.start.compareDocumentPosition(node)&4&&unit.end.compareDocumentPosition(node)&2;}\n");
+    runtime.push_if(moved, "function viewportHolds(start,node){return node&&start.compareDocumentPosition(node)&4&&start._viewportEdge.compareDocumentPosition(node)&2;}\n");
     if !plan.facts.compared_rows.borrow().is_empty() {
         use crate::resource::range_rows::{ATTRIBUTE_KEYS, PRESS, WRITE_KEY};
         source.patch_all(&[
@@ -812,6 +835,21 @@ function viewportOrdered(parent,before,rows){
     rows.every((row,i)=>row.key===before[i].key);
 }
 "#;
+// A slot can itself hold a range. Compare the nodes that would move,
+// stopping as soon as either closing mark is reached.
+const SHORTER: &str = r#"
+function viewportShorter(unit,cursor){
+  const end=cursor._viewportEdge;
+  let node=unit.start;
+  while(cursor!==end){
+    if(node===unit.end)return true;
+    /*viewport.compare*/
+    cursor=cursor.nextSibling;
+    node=node.nextSibling;
+  }
+  return false;
+}
+"#;
 const RUNTIME: &str = r#"
 const viewportRegions=new Map(),viewportJournals=[];
 function viewportBegin(){viewportJournals.push(new Map());}
@@ -819,7 +857,7 @@ function viewportRemember(identity){const journal=viewportJournals.at(-1);if(jou
 function viewportRollback(){const journal=viewportJournals.at(-1);if(!journal)return;for(const [identity,entry]of journal)if(entry)viewportRegions.set(identity,entry);else viewportRegions.delete(identity);journal.clear();}
 function viewportEnd(){const journal=viewportJournals.pop(),parent=viewportJournals.at(-1);if(parent)for(const [identity,entry]of journal)if(!parent.has(identity))parent.set(identity,entry);}
 function viewportForget(identity){viewportRemember(identity);viewportRegions.delete(identity);}
-function viewportList(id,key,inputs,compute){const identity='viewport-list:'+id+'|'+key,old=viewportRegions.get(identity);if(old&&inputs.length===old.inputs.length&&inputs.every((value,i)=>cacheEqual(value,old.inputs[i])))bindingCache.set(identity,old);const value=kept('viewport-list:'+id,key,inputs,compute),entry=bindingCache.get(identity);if(entry!==old){viewportRemember(identity);viewportRegions.set(identity,entry);}return value;}
+function viewportList(id,key,inputs,compute){const identity='viewport-list:'+id+'|'+key,old=viewportRegions.get(identity);if(old&&bindingCache.get(identity)!==old&&inputs.length===old.inputs.length&&inputs.every((value,i)=>cacheEqual(value,old.inputs[i])))bindingCache.set(identity,old);const value=kept('viewport-list:'+id,key,inputs,compute),entry=bindingCache.get(identity);if(entry!==old){viewportRemember(identity);viewportRegions.set(identity,entry);}return value;}
 
 function viewportFlatten(rows){/*viewport.flatten*/return rows.flatMap(row=>row.group?viewportFlatten(row.children):[row]);}
 function viewportCursor(parent,node){while(node&&node!==parent.end&&!node._viewportEdge&&!node.dataset?.k){/*viewport.foreign*/node=node.nextSibling;}return node===parent.end?null:node;}

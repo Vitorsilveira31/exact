@@ -65,7 +65,7 @@ def draw(g):
         L606 5 L606 -75 Z""")
     four = outline("""
         M280 -12 L280 62 L408 318 L490 283 L380 62 L470 62
-        L476 170 L562 178 L562 62 L607 62 L607 -12
+        L470 170 L562 178 L562 62 L607 62 L607 -12
         L562 -12 L562 -75 L470 -75 L470 -12 Z""")
     g['¼'] = join(one, slash, four)
     g['½'] = join(one, slash, two)

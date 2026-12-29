@@ -1,6 +1,8 @@
 //! The text `${x}px ${y}px` evaluated as its two numbers (LLP 1190 C9.2). A list whose rows
 //! move each frame would otherwise write and parse both numbers for every row.
-use super::{execute, Frame, Fuel, Opcode, Plan, Scope, Scratch, Stdlib, Step, StrId, Trap, Value};
+use super::{
+    execute, Evaluation, Frame, Opcode, Plan, Scope, Scratch, Stdlib, Step, StrId, Trap, Value,
+};
 use alloc::vec::Vec;
 use exact_plan::bytecode;
 
@@ -44,18 +46,12 @@ impl Pixels {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Option<[f64; 2]> {
-        let mut fuel = Fuel::default();
-        let mut frame = Frame {
-            stack: core::mem::take(&mut scratch.stack),
-            locals: core::mem::take(&mut scratch.locals),
-            ..Frame::new(&self.0, plan, scope, &mut fuel)
-        };
+        let mut eval = Evaluation::default();
+        let mut frame = Frame::new(&self.0, plan, scope, scratch, &mut eval);
         let y = execute(&mut frame);
         let x = frame.stack.pop();
         frame.stack.clear();
         frame.locals.clear();
-        scratch.stack = frame.stack;
-        scratch.locals = frame.locals;
         match (x, y) {
             (Some(Value::Number(x)), Ok(Value::Number(y))) => Some([x, y]),
             _ => None,

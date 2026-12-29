@@ -293,7 +293,6 @@ fn seeded_actor_retires_all_calls_and_drops_late_replies() {
         let mut a =
             Actor::new(EngineConfig::default(), 1, ExecutionMode::StatefulActor, []).unwrap();
         a.bind(KEY);
-        a.schedule_timer(1, None, "old").unwrap();
         let old = ["first", "second"].map(|s| pending(&mut a, &app, s));
         let mut names = vec!["first", "second"];
         if cause == "retire" {
@@ -308,7 +307,6 @@ fn seeded_actor_retires_all_calls_and_drops_late_replies() {
             names.push(cause);
         }
         assert_eq!(a.live_vm_count(), 0);
-        assert!(a.advance_clock_ms(1).is_empty());
         let stale = &old[0].0;
         let args = Value::list(vec![]).to_bytes();
         assert!(a

@@ -2,6 +2,7 @@ import UIKit
 
 #if BACK_GUARDS && !NAV_CHROME
   extension UINavigationItem {
+    var leadingButtons: [UIBarButtonItem]? { leftBarButtonItems }
     var routeBackAction: UIAction? {
       get { backAction }
       set { backAction = newValue }
@@ -83,7 +84,7 @@ import UIKit
       guard let nav = stack, nav.needsPopDelegate,
         nav.transitionCoordinator == nil, nav.presentedViewController == nil,
         let item = nav.topViewController?.navigationItem, item.routeBackAction == nil,
-        !item.hidesBackButton || item.leftBarButtonItem?.isEnabled == true
+        !item.hidesBackButton || item.leadingButtons?.first?.isEnabled == true
       else { return false }
       if gestureRecognizer === nav.interactivePopGestureRecognizer { return true }
       guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else {

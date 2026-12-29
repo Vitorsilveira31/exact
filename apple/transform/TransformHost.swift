@@ -8,6 +8,8 @@ private func resizeShadows<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CALa
 @inline(__always)
 private func stopShadowPaths(_: some Sequence<CALayer>) {}
 @inline(__always)
+private func materialBackdropLayer(_: some UIView, _: UInt32) -> CALayer? { nil }
+@inline(__always)
 private func resizeGradient<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CALayer] { [] }
 @inline(__always)
 private func stopGradientEnds(_: some Sequence<CALayer>) {}
@@ -524,7 +526,9 @@ private final class PresentationPolicy {
       layers = next
     }
     if !transformsOnly, let background, let target = layers.last {
-      background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled, still: still)
+      background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled, still: still) {
+        watchMotion(host, row.node, $0)
+      }
     }
     if row.transitions == 64 { return }
     // Outer shadows are siblings of the face and play copies of its tracks. A new one joins them.
@@ -550,7 +554,8 @@ private final class PresentationPolicy {
       let now = layer.convertTime(CACurrentMediaTime(), from: nil)
       func update(
         _ key: String, _ value: CGFloat, _ timing: ExactSceneTransitionTiming, layout: Bool = false,
-        restart: Bool = false, reverses: Bool = true, displacement: CGFloat = 0
+        restart: Bool = false, reverses: Bool = true, followsHeight: Bool = false,
+        displacement: CGFloat = 0
       ) {
         let old = values.updateValue(value, forKey: key)
         let name = "exact." + key
@@ -575,8 +580,14 @@ private final class PresentationPolicy {
         if !layout && timing.curve != 5 && from == value { return cancel() }
         let animation = timing.animation(
           key, from: from, to: value, now: now, replacing: layout || !reverses ? nil : previous)
-        layer.add(animation, forKey: name)
+        // Core Animation substitutes the transaction duration for a zero-length reversal.
+        guard animation.duration > 0 else { return cancel() }
+        if timing.delay == 0 && !followsHeight && (transformsOnly || key == "opacity") {
+          animation.beginTime = 0
+        }
         for shadow in mirrors { shadow.add(animation, forKey: name) }
+        watchMotion(host, row.node, animation)
+        layer.add(animation, forKey: name)
       }
       if transformsOnly {
         let scale = CGPoint(x: CGFloat(row.scale), y: CGFloat(row.scale_y))
@@ -597,7 +608,9 @@ private final class PresentationPolicy {
             (keys[4], layer.transform.m42, grows ? row.height_timing : .init()),
           ] {
             let timing = resizes ? size : row.scale_timing
-            update(key, value, timing, restart: changingScale, reverses: reverses)
+            update(
+              key, value, timing, restart: changingScale, reverses: reverses,
+              followsHeight: resizes)
           }
         }
         // A pivot without a scale transition records the scale to tell when it changes.
@@ -649,6 +662,11 @@ private final class PresentationPolicy {
       fills =
         resizeNestedPaint(layers, with: face) + resizeGradient(host, row.node, with: face)
         + resizeShadows(host, row.node, with: face)
+      if let material = materialBackdropLayer(host, row.node) {
+        cancelFoldAnimations(host, material, verticalOnly: row.transitions & 16 == 0)
+        material.followSize(of: face)
+        fills.append(material)
+      }
     }
   }
 }
@@ -669,3 +687,5 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 @_transparent private func faceLayer(_ layers: some BidirectionalCollection<CALayer>)
   -> CALayer?
 { layers.last }
+
+@inline(__always) private func watchMotion(_: some UIView, _: UInt32, _: CAAnimation) {}

@@ -194,10 +194,40 @@ component App:
 }
 
 #[test]
-fn a_clear_bar_draws_the_header_without_its_background() {
+fn a_route_without_a_navigation_bar_keeps_its_content_header() {
+    let source = r#"routes nav:
+  inbox "/"
+  compose "/compose"
+component App:
+  action open:
+    nav = push(nav, "/compose")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      if top(nav).name == "inbox":
+        button "Open editor" press=open
+      else:
+        column navigationKey=`${top(nav).id}` navigationBar="none":
+          header display="flex":
+            text "Editor actions"
+          text "Editor body"
+"#;
+    let render = |source: &str| {
+        let mut d = Driver::launch(source, "/", 320);
+        d.click(5, 5);
+        assert_eq!(d.host.url(), "/compose");
+        d.host.frame().unwrap().ppm()
+    };
+    let header = render(source);
+    let row = render(&source.replace("header", "row"));
+    assert!(header == row, "the content header should paint like a row");
+}
+
+#[test]
+fn navigation_bar_modes_control_the_header_above_a_named_scroll_view() {
     for (look, drawn) in [
         ("auto", true),
         ("opaque", true),
+        ("none", false),
         ("transparent", false),
         ("clear", false),
     ] {
@@ -207,12 +237,18 @@ fn a_clear_bar_draws_the_header_without_its_background() {
 component App:
   view:
     main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
-      column navigationKey=`${{top(nav).id}}` navigationBar="{look}" background-color="#ffffff":
-        header height=60 background-color="#ff0000":
+      column navigationKey=`${{top(nav).id}}` navigationBar="{look}" navigationScroll="body" background-color="#ffffff":
+        header testId="heading" height=60 background-color="#ff0000":
           text "Reading" role="heading" aria-level=2
+        scroll id="body" height=100:
+          text "Page"
 "##
         );
         let mut d = Driver::launch(&source, "/", 320);
+        assert_eq!(
+            d.host.hides(d.host.find("heading").unwrap()),
+            look == "none"
+        );
         let pixel = d.host.frame().unwrap().pixel(300, 50).unwrap();
         assert_eq!(pixel == 0xffff0000, drawn, "{look}: {pixel:x}");
     }
@@ -277,5 +313,5 @@ fn a_sidebar_for_another_host_is_admitted() {
             .unwrap_or_default()
     };
     assert_eq!(refused("tablist", "sidebar-adaptable"), "");
-    assert!(refused("toolbar", "bottom").contains("ToolbarPlacement"));
+    assert!(refused("toolbar", "bottom").contains("`toolbarPlacement`"));
 }

@@ -49,6 +49,31 @@ pub(super) fn record(
     let mut grants = vec![&auth.secret];
     grants.extend(kept.iter().filter(|name| **name != auth.secret));
     grants.dedup();
+    if auth.password {
+        let config = exact_auth_oauth::AuthConfig {
+            grant: exact_auth_oauth::Grant::Password,
+            issuer: auth.issuer.clone(),
+            authorization_endpoint: String::new(),
+            token_endpoint: auth.token_endpoint.clone(),
+            client_id: auth.client_id.clone(),
+            callback_uri: String::new(),
+            scopes: auth.scopes.clone(),
+            access_secret: auth.secret.clone(),
+            token_request: auth
+                .token_request
+                .clone()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| format!("app.json auth.tokenRequest: {e}"))?,
+        };
+        config.validate().map_err(|e| e.to_string())?;
+        let mut record = format!("password {}", serde_json::to_string(&config).unwrap());
+        for grant in grants {
+            record.push('\n');
+            record.push_str(grant);
+        }
+        return Ok(record);
+    }
     let mut fields: Vec<&str> = vec![
         &auth.issuer,
         &auth.authorization_endpoint,
@@ -132,8 +157,8 @@ pub const ACCOUNT_SIGNING_REMEDY: &str =
     "Sign-in unavailable. Sign the app with a provisioning profile for its own Keychain access group.";
 
 impl Account {
-    pub fn callback_scheme(&self) -> &str {
-        self.callback.split_once(':').expect("validated callback").0
+    pub fn callback_scheme(&self) -> Option<&str> {
+        self.callback.split_once(':').map(|(scheme, _)| scheme)
     }
 
     pub fn appkit_sources(&self, sources: &mut Vec<PathBuf>) {
@@ -151,7 +176,7 @@ impl Account {
         *header += C_HEADER;
         *header += super::auth::C_HEADER;
         *swift += &super::auth::hooks(&self.callback);
-        *swift += &hooks(&self.record, self.windows, header);
+        *swift += &hooks(&self.record, self.windows, header, false);
         *swift += include_str!("../../../auth/swift/AccountSigning.swift");
         *swift += &format!("let macAccountSigningRemedy = {ACCOUNT_SIGNING_REMEDY:?}\n");
         *swift += r#"let exact_session_identifiers = exact_account_view_identifiers
@@ -220,8 +245,19 @@ pub fn selected(dir: &Path) -> std::result::Result<Option<String>, String> {
 
 /// The hooks `Links.swift` carries for an account product with `record`. An app with several
 /// `windows` declares their entries too, and `AccountWindows` shows each window's mount itself.
-fn hooks(record: &str, windows: bool, header: &mut String) -> String {
-    let hooks = HOOKS.replace(EXAMPLE, &format!("{record:?}"));
+fn hooks(record: &str, windows: bool, header: &mut String, ios: bool) -> String {
+    let mut hooks = HOOKS.replace(EXAMPLE, &format!("{record:?}"));
+    if record.starts_with("password ") {
+        let sheet = if ios {
+            include_str!("../../../account-origin/swift/PasswordIOS.swift")
+        } else {
+            include_str!("../../../account-origin/swift/PasswordMac.swift")
+        };
+        hooks.push_str(include_str!("../../../account-origin/swift/Password.swift"));
+        hooks.push_str(sheet);
+    } else {
+        hooks.push_str(include_str!("../../../account-origin/swift/Browser.swift"));
+    }
     return_if!(!windows => hooks);
     *header += WINDOWS_HEADER;
     hooks.replace(
@@ -275,26 +311,27 @@ let exact_session_set_modal_bounds = exact_account_view_set_modal_bounds
 let exact_session_url = exact_account_view_url
 @inline(__always) func defersAppSession(_: SessionView.Type) -> Bool { true }
 "#;
-    *swift += &hooks(record, windows, header);
+    *swift += &hooks(record, windows, header, true);
     let unit = root().join("apple/account-origin/swift");
     let scenes = SCENES.into_iter().filter(|_| windows);
     let names = SOURCES.into_iter().chain(scenes);
     sources.extend(names.map(|name| unit.join(format!("{name}.swift"))));
 }
 
-/// Appends the sign-in archive of an app that signs in, unless the app is an account
-/// product, whose own archive carries the sign-in unit: it gets the Security framework the
-/// Keychain store calls and keeps the sign-in hooks' C entry.
+/// An account archive carries the sign-in unit. Both grants use the Keychain.
+/// Only browser sign-in needs the callback entry kept alive.
 pub(super) fn link(
     args: &mut Vec<String>,
     auth: bool,
     origin: Option<&origin::Origin>,
     simulator: bool,
 ) -> Result<()> {
-    return_if!(origin.is_none_or(|origin| origin.account.is_none()) =>
+    let_or_return!(Some(record) = origin.and_then(|origin| origin.account.as_deref()) =>
         super::auth::link(args, auth, simulator));
     args.extend(strings(&["-framework", "Security"]));
-    args.extend(strings(&["-Xlinker", "-u", "-Xlinker", super::auth::START]));
+    if !record.starts_with("password ") {
+        args.extend(strings(&["-Xlinker", "-u", "-Xlinker", super::auth::START]));
+    }
     Ok(())
 }
 

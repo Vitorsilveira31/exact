@@ -52,6 +52,9 @@ func webConfiguration(
 public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   private let policy: ExactWebViewPolicy
   private(set) var detached = false
+  #if READER_ILLUSTRATIONS
+    var images: ReaderImages?
+  #endif
   private var local = false
   /// The address of a local document with scripts. WebKit would treat a sandboxed about:blank
   /// as secure and give it more interfaces.
@@ -129,6 +132,10 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       if reader?.scrollView.delegate === self { reader?.scrollView.delegate = nil }
       reader = nil
     #endif
+    #if READER_ILLUSTRATIONS
+      images?.close()
+      images = nil
+    #endif
     detached = true
     probe &+= 1
     onLoadCommit = nil
@@ -154,7 +161,7 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       toMain: navigationAction.targetFrame?.isMainFrame, current: webView.url)
     #if os(macOS)
       if policy == .allow, navigationAction.navigationType == .linkActivated,
-        let place = Self.fragment(url)?.dropFirst()
+        let place = fragment(url)?.dropFirst()
       {
         reveal(place.removingPercentEncoding ?? "", in: webView)
       }
@@ -162,10 +169,16 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
     return policy
   }
 
-  /// `#note` for `about:blank#note`, empty for the document without scripts itself, and nil for
-  /// any other address. `URL` parses no fragment here.
-  static func fragment(_ url: URL?) -> Substring? {
-    let blank = "about:blank"
+  private var documentAddress: String {
+    #if READER_ILLUSTRATIONS
+      if let images { return images.base.absoluteString }
+    #endif
+    return "about:blank"
+  }
+
+  /// An empty string denotes this document. Only a fragment may follow its address.
+  final func fragment(_ url: URL?) -> Substring? {
+    let blank = documentAddress
     guard let text = url?.absoluteString, text.hasPrefix(blank) else { return nil }
     let rest = text.dropFirst(blank.count)
     return rest.isEmpty || rest.first == "#" ? rest : nil
@@ -177,7 +190,7 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
     guard let url, !detached else { return .cancel }
     // WebKit scrolls to a fragment. The same address without one would load an empty page.
     if local, type == .linkActivated, fromMain, toMain == true,
-      Self.fragment(current) != nil, Self.fragment(url)?.isEmpty == false
+      fragment(current) != nil, fragment(url)?.isEmpty == false
     {
       return .allow
     }
@@ -209,7 +222,7 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
     guard !detached else { return .cancel }
     if local {
       guard initialRequest, mainFrame, type == .other,
-        ["about:blank", Self.scripted].contains(url.absoluteString),
+        [documentAddress, Self.scripted].contains(url.absoluteString),
         let decider = asyncPolicyDecider
       else { return .cancel }
       initialRequest = false
@@ -652,6 +665,9 @@ extension WKWebView {
       }
     }
 
+    #if READER_ILLUSTRATIONS
+      var illustrations: (() -> ReaderImages)?
+    #endif
     private var current: Document?
     private var width: Float = 0
     private var height: Float?
@@ -978,6 +994,11 @@ extension WKWebView {
           return true
         }
       }
+      #if READER_ILLUSTRATIONS
+        gate.images = illustrations?()
+        let illustrated = gate.images != nil
+        let csp = gate.images?.policy ?? csp
+      #endif
       self.gate = gate
       if let receive {
         events = LocalReaderEvents { [weak self] message in
@@ -993,6 +1014,10 @@ extension WKWebView {
           forResource: String(document), withExtension: "html", subdirectory: "WebViews")
         let body = await Task.detached {
           if let url { return try? String(contentsOf: url, encoding: .utf8) }
+          #if READER_ILLUSTRATIONS
+            let source =
+              illustrated ? String(source.drop(while: { $0 != "\n" }).dropFirst()) : source
+          #endif
           return ExactWebViewReader.decode(source)
         }.value
         guard !Task.isCancelled, self?.gate === gate, policy() else { return }
@@ -1002,6 +1027,13 @@ extension WKWebView {
         }
         do {
           let candidate: WKWebView?
+          #if READER_ILLUSTRATIONS
+            var prepared = prepared
+            if let images = gate.images {
+              let view = try await images.view()
+              prepared = { _, _ in view }
+            }
+          #endif
           if let prepared = prepared?(receive != nil, rules) {
             candidate = prepared
           } else {
@@ -1060,7 +1092,11 @@ extension WKWebView {
             #if os(iOS)
               head += ExactWebContentView.head
             #endif
-            view.loadHTMLString("<!doctype html>" + head + body, baseURL: nil)
+            #if READER_ILLUSTRATIONS
+              view.loadHTMLString("<!doctype html>" + head + body, baseURL: gate.images?.base)
+            #else
+              view.loadHTMLString("<!doctype html>" + head + body, baseURL: nil)
+            #endif
             return
           }
           // WebKit runs no script of the host in the first window of a child frame whose own

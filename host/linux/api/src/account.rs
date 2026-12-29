@@ -231,7 +231,7 @@ pub fn describe(
     envelope: Vec<u8>,
     auth: AuthConfig,
     dev: bool,
-) -> Result<(App, Plan), String> {
+) -> Result<(App, Plan), Refusals> {
     prepare(
         root,
         envelope,
@@ -250,7 +250,7 @@ pub fn prepare(
     dev: bool,
     #[cfg(feature = "script")] module: Option<Vec<u8>>,
     streams: &str,
-) -> Result<(App, Plan), String> {
+) -> Result<(App, Plan), Refusals> {
     let project = if dev {
         let path = root.canonicalize().map_err(|e| e.to_string())?;
         Some(format!(

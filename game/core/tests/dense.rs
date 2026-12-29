@@ -10,7 +10,7 @@ mod twins;
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use twins::{Count, Heat, Layout, Twins, LAST, LAYOUTS};
+use twins::{Count, Heat, Layout, Twins, LAST, LAYOUTS, ROWS};
 
 type Check = Result<(), String>;
 
@@ -46,11 +46,12 @@ fn inject(_sim: &Sim, _fault: Option<Fault>) {
 // 1. The same world.
 
 /// The check's ticks; a checkpoint every `EVERY`, all held; a save and load at
-/// `SAVE`; and at `RESTORE` a restore of the checkpoint one `EVERY` before.
-const TICKS: u32 = if cfg!(miri) { 8 } else { 600 };
+/// `SAVE`; and at `RESTORE` a restore of the checkpoint one `EVERY` before, taken
+/// after the load. Under Miri, the fewest ticks that do each.
+const TICKS: u32 = if cfg!(miri) { 4 } else { 600 };
 const EVERY: u32 = if cfg!(miri) { 1 } else { 50 };
-const SAVE: u32 = TICKS / 2;
-const RESTORE: u32 = TICKS * 3 / 4;
+const SAVE: u32 = if cfg!(miri) { 1 } else { TICKS / 2 };
+const RESTORE: u32 = if cfg!(miri) { 3 } else { TICKS * 3 / 4 };
 
 /// `TICKS` ticks of each layout by both forms: equal hashes at every tick, and
 /// after the restore each of the next `EVERY` ticks hashes as it did.
@@ -188,16 +189,19 @@ fn seeded_a_runs_last_row_unmarked_is_seen_by_a_reader() {
 
 // 5. A panic inside the closure.
 
+/// The tick that panics, after this many that do not.
+const PANIC_AT: u32 = if cfg!(miri) { 1 } else { 3 };
+
 /// What a simulation reads after its tick panicked inside the first loop: its
 /// refusal, and the hash a checkpoint taken before still opens to.
 fn after_panic(dense: bool) -> Result<String, String> {
     let layout = Layout {
-        panic_at: 3,
+        panic_at: PANIC_AT,
         ..LAST
     };
     let (a, b) = sims(layout);
     let mut sim = if dense { b } else { a };
-    sim.step(3);
+    sim.step(PANIC_AT as u64);
     let (checkpoint, hash) = (sim.checkpoint(), sim.hash());
     let caught = catch_unwind(AssertUnwindSafe(|| sim.step(1)));
     caught.err().ok_or("the tick did not panic")?;
@@ -300,7 +304,8 @@ fn seeded_a_dense_loop_in_entity_order_under_the_test_is_refused() {
 fn watched(fault: Option<Fault>) -> Check {
     let (mut a, mut b) = sims(LAST);
     inject(&b, fault);
-    let entity = a.world().query::<&twins::Step>().iter().nth(100).unwrap().0;
+    let row = 100 % ROWS as usize;
+    let entity = a.world().query::<&twins::Step>().iter().nth(row).unwrap().0;
     let (ia, ib) = (a.watch::<Count>(entity), b.watch::<Count>(entity));
     a.step(3);
     b.step(3);
@@ -350,17 +355,19 @@ struct Poses;
 impl Game for Poses {
     type Args = Field;
     fn registration() -> Registration {
-        Registration::new().list(twins::list())
+        Registration::new()
+            .page_rows(ROWS as usize)
+            .list(twins::list())
     }
     fn setup(w: &mut World, f: &Field) {
         let mut all = Vec::new();
-        for i in 0..f.pages * 512 {
+        for i in 0..f.pages * ROWS {
             let axis = Vec3::new(0.5, 1.0 + (i % 3) as f32, 0.25).normalize_or_zero();
             let mut pose = Pose::IDENTITY;
             pose.translation = Vec3::new(i as f32 + 0.5, 1.0, -2.0);
             pose.rotation = Quat::from_axis_angle(axis, 0.2 + (i % 7) as f32 * 0.05);
-            let (page, row) = (i / 512, i % 512);
-            let odd = f.odd && row == 77;
+            let (page, row) = (i / ROWS, i % ROWS);
+            let odd = f.odd && row == 77 % ROWS;
             match page {
                 3 if odd => pose.translation.x = -0.0,
                 4 if odd => pose.rotation.w *= 1.01,

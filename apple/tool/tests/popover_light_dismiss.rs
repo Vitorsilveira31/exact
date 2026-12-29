@@ -218,7 +218,7 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
   publishedStacks.append(values)
 }
 typealias DialogCommandSink = @convention(c) (
-  UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32
+  UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32, UnsafePointer<Double>?
 ) -> Void
 func takeDialogCommands(
   _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement,
@@ -754,7 +754,7 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
     }
 
     // W1 seed: dropping presentationControllerWillDismiss leaves Close unposted at dismissal start.
-    let will_block = "  func presentationControllerWillDismiss(_ presentation: UIPresentationController) {\n    let vc = presentation.presentedViewController\n    guard presentation is UIPopoverPresentationController, !hasActiveDismiss(vc),\n      vc.transitionCoordinator?.isInteractive != true,\n      let id = controllerIDs[ObjectIdentifier(vc)], pending?.1 != id, let target = detach(id)\n    else { return }\n    reportStack()\n    retire(target)\n  }";
+    let will_block = "  func presentationControllerWillDismiss(_ presentation: UIPresentationController) {\n    let vc = presentation.presentedViewController\n    guard presentation is UIPopoverPresentationController, !hasActiveDismiss(vc),\n      vc.transitionCoordinator?.isInteractive != true,\n      let id = controllerIDs[ObjectIdentifier(vc)], actionSheetOpeners[id] == nil,\n      pending?.1 != id, let target = detach(id)\n    else { return }\n    reportStack()\n    retire(target)\n  }";
     assert_eq!(dialogs_src.matches(will_block).count(), 1);
     let seed_no_will = dialogs_src.replacen(
         will_block,

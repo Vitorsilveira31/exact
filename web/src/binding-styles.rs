@@ -83,6 +83,7 @@ pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
             | Order
             | Rotate
             | LineHeight
+            | LineClamp
             | FontSize
             | ColumnGap
             | RowGap
@@ -143,7 +144,7 @@ pub(crate) fn static_route_lengths(plan: &Plan, node: &exact_plan::NodesRow, cen
 #[derive(Default)]
 pub(crate) struct Parts {
     pub static_css: Vec<String>,
-    pub live_css: Vec<(u16, String)>,
+    pub live_css: Vec<(u16, super::ValueBinding)>,
     pub declared: StyleMask,
     pub tokens: BTreeMap<&'static str, String>,
     pub link_ink: Option<String>,
@@ -165,6 +166,33 @@ pub(crate) struct Site<'a> {
 }
 
 impl Site<'_> {
+    pub(crate) fn live(
+        &self,
+        plan: &Plan,
+        mut styles: Vec<(u16, super::ValueBinding)>,
+        census: &mut Census,
+    ) -> Vec<String> {
+        styles.sort_by_key(|(id, _)| *id);
+        // Adjacent declarations with the same inputs always change together.
+        // Keep their order and the first cache key. Development counts each read.
+        if !census.development {
+            styles.dedup_by(|(_, later), (_, prev)| {
+                let (Some((_, a)), Some((_, b))) = (&later.cache, &prev.cache) else {
+                    return false;
+                };
+                if a != b {
+                    return false;
+                }
+                prev.js = format!("({})+({})", prev.js, later.js);
+                true
+            });
+        }
+        styles
+            .into_iter()
+            .map(|(_, v)| v.emit(plan, self.scope, census))
+            .collect()
+    }
+
     pub(crate) fn binding(
         &self,
         plan: &Plan,
@@ -222,7 +250,7 @@ impl Site<'_> {
             } else {
                 crate::bindings::value(plan, b.expr, scope, id, css, census)?
             };
-            live_styles.push((b.id, css));
+            live_styles.push((b.id, super::ValueBinding::plain(css)));
             return Ok(());
         }
         if let Some((selector, property)) = crate::projection::styles::part(style) {
@@ -307,7 +335,7 @@ impl Site<'_> {
                 if let Some(css_expr) =
                     crate::motion::dynamic_style(plan, id, b, scope, shaped, census, &site)?
                 {
-                    live_styles.push((b.id, css_expr));
+                    live_styles.push((b.id, super::ValueBinding::plain(css_expr)));
                     return Ok(());
                 }
             }
@@ -391,12 +419,20 @@ impl Site<'_> {
             if let Some(css_expr) =
                 crate::motion::dynamic_style(plan, id, b, scope, shaped, census, &site)?
             {
-                live_styles.push((b.id, css_expr));
+                live_styles.push((b.id, super::ValueBinding::plain(css_expr)));
                 return Ok(());
             }
         }
         let declares =
             |id| mode::style(plan, &plan.node(exact_plan::NodesId(node_site as u32)), id).is_some();
+        // A split template can load without this view's declarations.
+        let share = plan.facts.release_single_session
+            && !plan.facts.tx_split
+            && !census.data_regions
+            && scope.flat
+            && !shaped
+            && !shadow_binding(b)
+            && !exact_plan::bytecode::is_literal(plan, plan.code(b.expr));
         let mut leaf = |value: &exact_plan::Value| {
             // A choice can carry its option on each arm. Only a present arm sets a style.
             let value = match value {
@@ -453,7 +489,12 @@ impl Site<'_> {
             {
                 css.push_str(&artwork::tint(&css));
             }
-            Ok(quote(&css))
+            let css = quote(&css);
+            Ok(if share {
+                census.view_functions.literal(&css)
+            } else {
+                css
+            })
         };
         let css = if let Some(dyn_css) =
             crate::component_factories::dynamic_style(plan, b, scope, &mut leaf)?
@@ -467,6 +508,12 @@ impl Site<'_> {
         if declares_defaults {
             declared.set(style);
         }
+        // A folded choice is still a static declaration. Only live alternatives
+        // take their strings from the view.
+        let css = match css.strip_prefix('\0').and_then(|s| s.strip_suffix('\0')) {
+            Some(folded) if !folded.contains('\0') => folded.to_owned(),
+            _ => css,
+        };
         let literal = serde_json::from_str::<String>(&css).is_ok();
         if let Some(edit) = &mut census.shadow_edit {
             if shadow_binding(b) {
@@ -484,7 +531,7 @@ impl Site<'_> {
         } else {
             live_styles.push((
                 b.id,
-                crate::bindings::value(plan, b.expr, scope, id, css, census)?,
+                super::prepare_value(plan, b.expr, scope, id, css, census)?,
             ));
         }
         Ok(())

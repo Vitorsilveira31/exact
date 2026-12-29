@@ -49,6 +49,10 @@ fn worker_single_line_cache_matches_uncached_coretext_bit_for_bit() {
         "fonts/FaceOptionsStub.swift",
         "tests/swift/NarrowestWidths.swift",
         "tests/swift/MixedLines.swift",
+        "tests/swift/VerticalLines.swift",
+        "vertical/VerticalText.swift",
+        "../host/macos/swift/VerticalMetrics.swift",
+        "../host/macos/swift/VerticalWorker.swift",
         "fonts/NormalBox.swift",
         "worker/NormalLine.swift",
     ] {
@@ -194,6 +198,7 @@ func narrowestFaults() -> [String] {
   defer { macHooks = true }
   return main + mac + narrowestWidthFaults("default worker", WorkerCoreTextMeasurer().measure)
 }
+checkColumns()
 let faults = narrowestFaults() + pillFaults() + mixedLineFaults()
 if !faults.isEmpty {
   fputs(faults.joined(separator: "\n") + "\n", stderr)
@@ -452,6 +457,10 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
                     "FittingWidth",
                     "NarrowestWidths",
                     "MixedLines",
+                    "VerticalLines",
+                    "VerticalText",
+                    "VerticalMetrics",
+                    "VerticalWorker",
                     "NormalBox",
                     "NormalLine",
                     "Scene",

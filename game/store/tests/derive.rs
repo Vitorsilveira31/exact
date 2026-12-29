@@ -167,7 +167,12 @@ fn unwound(dest: Dest, at: u32, fault: Option<Fault>) -> Result<(), String> {
 #[test]
 fn a_copy_that_panics_makes_no_row_present_and_leaves_each_present_row_whole() {
     for dest in [Dest::Absent, Dest::Present, Dest::Shared] {
-        for at in [1, ROWS / 2, ROWS] {
+        // Under Miri, one row that leaves rows written before it and rows not.
+        let rows: &[u32] = match cfg!(miri) {
+            true => &[ROWS / 2],
+            false => &[1, ROWS / 2, ROWS],
+        };
+        for &at in rows {
             unwound(dest, at, None).unwrap_or_else(|why| panic!("{dest:?} at {at}: {why}"));
         }
     }

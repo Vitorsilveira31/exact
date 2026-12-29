@@ -995,7 +995,9 @@ export function tabStopTests({test,tab,afterAll}) {
         try {
           if(wake)await p.navigate(origin+'/');
           else{
-            await p.call('Page.navigate',{url:origin+'/'});
+            // Only split pages always load a module on Home. Hold the other scripts on Search.
+            const path=kind==='routed-split'?'/':'/search';
+            await p.call('Page.navigate',{url:origin+path});
             await fixtureReady(p,'button',`document.readyState!=='loading'&&!!${node('sort')}`);
           }
           await p.evaluate("self.openings=0;document.addEventListener('beforetoggle',e=>{if(e.newState==='open')openings++},true)");
@@ -1039,7 +1041,8 @@ export function tabStopTests({test,tab,afterAll}) {
     assert.match(roving,/new MutationObserver/);
     assert.doesNotMatch(roving,/popoverTargetElement|:popover-open|hidePopover/);
     for(const kind of ['routed-history','local-static','local-live']){
-      const site=join(output,kind,'release'), page=readFileSync(join(site,'index.html'),'utf8');
+      const file=kind==='routed-history'?'search/index.html':'index.html';
+      const page=readFileSync(join(output,kind,'release',file),'utf8');
       const scripts=[...page.matchAll(/<script(?: data-exact-tabs)?>document\.addEventListener\((?:'keydown'|"keydown"),[\s\S]*?<\/script>/g)];
       assert.equal(scripts.length,1,`${kind} emits one arrow helper`);
       const [script]=scripts[0];

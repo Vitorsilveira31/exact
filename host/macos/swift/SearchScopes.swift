@@ -38,12 +38,11 @@ final class MacSearchScopes: NSSegmentedControl, MacFormControl {
   @objc private func choose() {
     guard let host, let scene = host.snapshot else { return }
     let choice = scene.searchChoice(nodeId, generation, selectedSegment) { selectedSegment = $0 }
-    guard let value = choice, isEnabled, let window, window === macInputWindow(host),
-      let session = host.session
+    guard let value = choice, isEnabled, let window, window === macInputWindow(host)
     else { return }
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: nodeId, generation: generation)
-    guard postAppText(session, target, value, scene) else { return }
+    guard postAppText(host, target, value, scene) else { return }
     activateNativeModules(host)
     host.take()
   }

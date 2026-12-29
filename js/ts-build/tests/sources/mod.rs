@@ -327,6 +327,7 @@ export function countLetters(text: string) { return text.length + word.length + 
                 &[],
                 false,
                 None,
+                None,
                 |path| {
                     observed.insert(path.to_owned());
                 },
@@ -411,4 +412,120 @@ export async function countLetters(text: string): Promise<number> {{
         let error = build(types, card, deck, again).unwrap_err();
         assert!(error.message.contains("ExactId_Deck"), "{error}");
     }
+}
+
+#[test]
+fn web_uploads_follow_runtime_http_imports() {
+    let Some(tools) = resolve_tools_or_skip("web_uploads") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let (types, sources) = compile_contract_seam(&corpus_dir("web-fixture").join("app.contract"));
+    let bundle = |id: &str, import: &str, grants: &str| {
+        let code = format!("{import}\nexport const grants = {grants:?}\nexport function countLetters(text: string) {{ return text.length }}");
+        std::fs::write(app.path().join("app.ts"), code).unwrap();
+        exact_js_ts_build::bundle_app_sources(
+            &tools,
+            app.path(),
+            id,
+            &Default::default(),
+            &Default::default(),
+            &types,
+            &sources,
+            &[],
+            false,
+            None,
+            None,
+            |_| {},
+        )
+    };
+    let wildcard = "net.fetch https://*.example.com";
+    let plain = bundle("", "", wildcard).unwrap();
+    for file in plain.values() {
+        let text = std::str::from_utf8(file).unwrap();
+        for marker in ["exactBodyFrom", "indexedDB", "net.fetch", "exact:app-files"] {
+            assert!(!text.contains(marker), "{text}");
+        }
+    }
+    let http = "import { fetch } from 'exact:http'";
+    let error = bundle("", http, "").unwrap_err().to_string();
+    assert!(
+        error.contains("app.id") && error.contains("exact:http"),
+        "{error}"
+    );
+    for grant in [wildcard, "net.fetch https:"] {
+        let error = bundle("org.exact.test", http, grant)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("exact HTTP origin"), "{error}");
+    }
+    // Beside the file store, the sender is the one function that calls the browser's `fetch`.
+    let functions = |import: &str, used: &str| {
+        let code = format!("{import}\nObject.assign(globalThis, {{ used: [{used}] }});");
+        let files = bundle("org.exact.test", &code, "net.fetch self").unwrap();
+        let text = std::str::from_utf8(&files["index.mjs"]).unwrap();
+        text.matches("async function").count()
+    };
+    let store = functions("", "import.meta.storage");
+    assert_eq!(functions(http, "import.meta.storage, fetch"), store + 1);
+    let typed = "import type { fetch } from 'exact:http'";
+    assert_eq!(bundle("", typed, wildcard).unwrap(), plain);
+}
+
+#[test]
+fn a_rust_module_answers_the_sources_that_app_ts_leaves_out() {
+    let Some(tools) = resolve_tools_or_skip("rust_module") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let (types, sources) = compile_contract_seam(&corpus_dir("web-fixture").join("app.contract"));
+    let mut asked = Vec::new();
+    let mut bundle = |code: &str, account| {
+        std::fs::write(app.path().join("app.ts"), code).unwrap();
+        exact_js_ts_build::bundle_app_sources(
+            &tools,
+            app.path(),
+            "org.exact.test",
+            &Default::default(),
+            &Default::default(),
+            &types,
+            &sources,
+            &[],
+            account,
+            Some(&mut |names: &[String]| {
+                asked.push(names.to_vec());
+                Ok(exact_js_ts_build::RustModule {
+                    types: serde_json::json!({"countLetters": [[2], 0]}),
+                    wasm: b"module".to_vec(),
+                    digest: "digest".into(),
+                })
+            }),
+            None,
+            |_| {},
+        )
+    };
+    let exported = "export function countLetters(text: string) { return text.length }";
+    let typescript = bundle(exported, false).unwrap();
+    assert!(!typescript.contains_key("exact-rust.wasm"));
+    assert!(!String::from_utf8_lossy(&typescript["index.mjs"]).contains("WebAssembly"));
+
+    for account in [false, true] {
+        let files = bundle("export const grants = 'net.fetch self'", account).unwrap();
+        assert_eq!(files["exact-rust.wasm"], b"module");
+        let index = std::str::from_utf8(&files["index.mjs"]).unwrap();
+        assert!(index.contains("countLetters") && index.contains("exact-rust.wasm"));
+        assert!(index.contains("sha256-digest"));
+        assert!(!index.contains("__EXACT_"), "{index}");
+        // Each login makes its own module, and signing out ends its work.
+        assert_eq!(index.contains("export async function create("), account);
+        assert_eq!(index.contains("throwIfAborted"), account);
+    }
+    // The build cannot see which names `export *` brings, so it does not guess the language.
+    std::fs::write(app.path().join("sources.ts"), exported).unwrap();
+    let error = bundle("export * from './sources'", false).unwrap_err();
+    let remedy = "export { countLetters } from './sources'";
+    assert!(error.to_string().contains(remedy), "{error}");
+    let named = bundle(remedy, false).unwrap();
+    assert!(!named.contains_key("exact-rust.wasm"));
+    assert_eq!(asked, [["countLetters"], ["countLetters"]]);
 }

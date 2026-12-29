@@ -194,8 +194,14 @@ fn sparse_bind_survives_failed_upload_submission() {
                 Some((handle, format))
             });
         let Some((handle, format)) = atlas else {
+            let messages = d.close_with_validation_messages().unwrap();
+            assert!(messages.is_empty(), "{}", messages.join("\n"));
+            assert!(
+                std::env::var("EXACT_VULKAN_REQUIRE_SPARSE").as_deref() != Ok("1"),
+                "required sparse image unavailable for upload failure test"
+            );
             eprintln!("no sparse color or depth atlas");
-            return;
+            continue;
         };
         eprintln!(
             "testing sparse {format:?} upload failure on {:?}",
@@ -216,6 +222,160 @@ fn sparse_bind_survives_failed_upload_submission() {
         assert!(d.loss.is_some() && d.flight.is_empty());
         // The bind owns its memory and the unconsumed binary signal.
         assert!(d.cx.sparse_bind_pending.get());
+        let messages = d.close_with_validation_messages().unwrap();
+        assert!(messages.is_empty(), "{}", messages.join("\n"));
+    }
+}
+
+/// Run again with `EXACT_VULKAN_PROFILE=vulkan11`: without maintenance4 an
+/// image's size is known only after its creation.
+#[test]
+#[ignore = "requires a Vulkan adapter with sparse images"]
+fn sparse_atlases_share_the_address_space_until_they_complete() {
+    let strict = std::env::var("EXACT_VULKAN_REQUIRE_SPARSE").as_deref() == Ok("1");
+    let mut d = open();
+    let mut atlas = AtlasDesc::color(Size {
+        width: 1,
+        height: 1,
+    });
+    let Ok(tile) = d.atlas_tile_size(atlas.texture.format, atlas.texture.usage) else {
+        assert!(!strict, "required sparse color image unavailable");
+        eprintln!("sparse color images unavailable");
+        return;
+    };
+    let mut fill = |d: &mut VulkanDevice, index, tiles| {
+        atlas.texture.size = Size {
+            width: tile.width * tiles,
+            height: tile.height * tiles,
+        };
+        let atlas = atlas.clone();
+        d.create_texture_atlas_with_policy(
+            Handle::new(index, 1),
+            atlas,
+            1,
+            SparsePolicy::RequireSparse,
+        )
+    };
+    for index in 1..4 {
+        fill(&mut d, index, 4).unwrap();
+    }
+    // 16384 texels a side take 1 GiB of addresses. A device with a small
+    // address space runs out of it here.
+    let tiles = 16384 / tile.width.max(tile.height);
+    let full = (4..8)
+        .find(|&index| fill(&mut d, index, tiles).is_err())
+        .unwrap_or(8);
+    assert!(full > 4, "no large atlas fits");
+    eprintln!("{} large atlases fit", full - 4);
+    let destroy = (4..full).map(|i| Command::Destroy(Kind::Texture, Handle::new(i, 1)));
+    d.submit(SubmissionId(2), &frame(destroy.collect(), vec![]));
+    d.cx.wait(d.serial).unwrap();
+    // The destroyed atlases have completed, but nothing has polled the queue.
+    for index in 4..full {
+        fill(&mut d, index + 8, tiles).unwrap();
+    }
+    let messages = d.close_with_validation_messages().unwrap();
+    assert!(messages.is_empty(), "{}", messages.join("\n"));
+}
+
+#[test]
+#[ignore = "requires a Vulkan adapter with sparse buffers"]
+fn sparse_buffer_calls_release_what_has_completed() {
+    let mut d = open();
+    let desc = BufferDesc {
+        size: 1 << 20,
+        usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
+    };
+    if d.sparse_buffer_page_size(&desc).unwrap().is_none() {
+        assert!(
+            std::env::var("EXACT_VULKAN_REQUIRE_SPARSE").as_deref() != Ok("1"),
+            "required sparse storage buffers unavailable"
+        );
+        eprintln!("sparse storage buffers unavailable");
+        return;
+    }
+    let create = |d: &mut VulkanDevice, index| {
+        d.create_sparse_buffer(Handle::new(index, 1), desc.clone(), 1)
+            .unwrap()
+            .expect("sparse storage")
+    };
+    for (id, probe) in [(2, true), (3, false)] {
+        create(&mut d, id);
+        let destroy = Command::Destroy(Kind::Buffer, Handle::new(id, 1));
+        d.submit(SubmissionId(id.into()), &frame(vec![destroy], vec![]));
+        d.cx.wait(d.serial).unwrap();
+        assert!(!d.retired.is_empty());
+        if probe {
+            d.sparse_buffer_page_size(&desc).unwrap();
+        } else {
+            create(&mut d, id + 8);
+        }
+        assert!(d.retired.is_empty(), "probe = {probe}");
+    }
+}
+
+#[test]
+#[ignore = "requires a Vulkan adapter with sparse buffers"]
+fn sparse_buffer_bind_survives_failed_fill_submission() {
+    for (timeline, evict) in [(true, false), (false, false), (true, true), (false, true)] {
+        let validation = std::env::var_os("EXACT_VULKAN_VALIDATION").is_some();
+        let mut d = VulkanDevice::open(Capabilities::default(), validation, timeline).unwrap();
+        if !timeline {
+            assert_eq!(d.profile().completion, Path::Legacy);
+        }
+        let mut desc = BufferDesc {
+            size: 1 << 20,
+            usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
+        };
+        let Some(stride) = d.sparse_buffer_page_size(&desc).unwrap() else {
+            assert!(
+                std::env::var("EXACT_VULKAN_REQUIRE_SPARSE").as_deref() != Ok("1"),
+                "required sparse storage buffers unavailable"
+            );
+            let messages = d.close_with_validation_messages().unwrap();
+            assert!(messages.is_empty(), "{}", messages.join("\n"));
+            eprintln!("sparse storage buffers unavailable");
+            continue;
+        };
+        desc.size = stride * 2;
+        let handle = Handle::new(0, 1);
+        assert_eq!(
+            d.create_sparse_buffer(handle, desc, 1).unwrap(),
+            Some(stride)
+        );
+        eprintln!(
+            "testing sparse buffer failure (eviction only = {evict}) on {:?}",
+            d.profile().completion
+        );
+        let replace = |d: &mut VulkanDevice, page| {
+            d.enqueue_buffer_pages(
+                handle,
+                BufferPageUpdate::Replace(std::slice::from_ref(&(page..page + 1))),
+            )
+        };
+        for page in [0, 1, 0] {
+            assert_eq!(replace(&mut d, page).unwrap(), AtlasEnqueue::Queued);
+        }
+        d.wait_atlas().unwrap();
+        assert!(d.flight.is_empty() && !d.cx.sparse_bind_pending.get());
+        d.cx.trace.borrow_mut().faults =
+            vec![(Point::Submit, vk::Result::ERROR_OUT_OF_HOST_MEMORY, 1)];
+        let result = if evict {
+            d.enqueue_buffer_pages(handle, BufferPageUpdate::Replace(&[]))
+        } else {
+            replace(&mut d, 1)
+        };
+        assert!(result.is_err());
+        assert!(d.loss.is_some() && d.flight.is_empty());
+        assert!(d.cx.sparse_bind_pending.get());
+        d.cx.trace.borrow_mut().faults.clear();
+        d.recover_device().unwrap();
+        assert_eq!(d.generation(), 2);
+        assert!(!d.cx.sparse_bind_pending.get());
+        assert!(
+            replace(&mut d, 0).is_err(),
+            "stale handle survived recovery"
+        );
         let messages = d.close_with_validation_messages().unwrap();
         assert!(messages.is_empty(), "{}", messages.join("\n"));
     }

@@ -280,7 +280,7 @@ describe('new refuses before it writes, and a refusal leaves nothing behind', ()
     refused({ dir: join(ENGINE, 'game/not-made') }, /is inside the engine's workspace; fix: pass --member, or name a directory outside the engine checkout/);
     assert(!existsSync(join(ENGINE, 'game/not-made')));
     refused({ dir: join(root.dir, 'refused', 'skiff'), member: true }, /a member is a directory under .*game, and .* is not; fix: name one there, or leave --member out/);
-    refused({ dir: join(root.dir, 'refused', 'skiff'), kind: '4d' }, /the engine has no starter "4d"; fix: name one of 2d, 3d with --starter/);
+    refused({ dir: join(root.dir, 'refused', 'skiff'), kind: '4d' }, /the engine has no starter "4d"; fix: name one of 2d, 3d, script with --starter/);
     assert(!existsSync(join(root.dir, 'refused')));
   });
 

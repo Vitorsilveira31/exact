@@ -15,8 +15,9 @@ Run each from this directory. Each forwards to the engine's tool.
 | `./game inspect` | Builds once, renders deterministic offscreen PNGs into `target/inspect/` (`start.png`, `settled.png`, plus any `inspect/*.script` or `--shot NAME:TICKS[:INPUT]`), and prints luminance, clipping, contrast, and pixel-delta diagnostics. |
 | `./game ship` | `test`, `prove`, then the delivery pages, held to their tier and to `page-records.json`; prints the directory to publish. |
 | `./game ship --mac` | On macOS, test and prove a standalone game, then print a Metal preview and a locally signed app zip. |
-| `./game dev` | The loop that reloads a running game. Until it is built, its refusal names the command that builds and serves the page once. |
+| `./game dev` | Serves the game, prints its address and reloads it on each save. With `--stdin` it reloads when it reads `reload` on a line. |
 | `./game guide` | Prints the engine's guide, as it is at this game's engine. Read it before writing. |
+| `./game api [name]` | A type, function or `Type::method` of this game's engine: its path, signature, documentation and the guide's sections on it, with no build. A name it does not have is refused with the nearest. With no name, lists the crates. |
 | `./game engine --at <path>` | Links a checkout of the recorded commit. The `engine` link stays uncommitted. |
 | `./game engine <commit>` | Moves the game to another engine commit, and keeps the move only where `test` and `prove` pass. |
 

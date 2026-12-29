@@ -8,6 +8,8 @@ import Foundation
   /// One search at a time: Apple does not say that Dictionary Services can run several.
   private actor Dictionaries {
     func has(_ term: String) -> Bool {
+      // A newer word cancels the searches that still wait here.
+      guard !Task.isCancelled else { return false }
       let whole = CFRange(location: 0, length: term.utf16.count)
       return DCSCopyTextDefinition(nil, term as CFString, whole) != nil
     }

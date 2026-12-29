@@ -1,0 +1,19 @@
+type Label = {
+  title: string,
+}
+
+component App:
+  state step = 0
+  resource first = greet(step == 3 ? "Replacement" : `${step}`) as shape Label
+  resource next = nearest(first.title) when !pending(first) && !failed(first) as shape Label
+  task timer when step < 3:
+    every(500, replace)
+  action replace:
+    if !pending(first) && !pending(next):
+      step = step + 1
+  view:
+    column:
+      if pending(first):
+        text "Waiting" testId="first"
+      else:
+        text first.title testId="first"

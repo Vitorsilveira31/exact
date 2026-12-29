@@ -243,10 +243,25 @@ show the full syntax, the tables and the registration.
 only what is about to play and crossfades between tracks on a bar or a loop
 boundary.
 
-It renders samples and does not play them. The native window and the web page
-have no setting for it, so your host has to send the samples to its audio
-output. For sound effects and simple loops, use the
-[game's sound bank](../GUIDE.md#11-what-leaves-a-tick) instead.
+For a looping soundtrack, enable the `music` feature on the crate that owns
+your output. Pass the compressed EXM1 bytes as a `Vec<u8>` on the control
+thread. Both hosts keep one decoded block and resample to the opened device
+rate. Changing the route keeps your place in the track.
+
+- With `exact-game-native-sound`, use
+  `let heard = heard.with_music(MusicStream::new(bytes, Gain::UNITY)?);`
+  before installing the window consumer.
+- With `exact-game-audio-player`, use
+  `node.set_music(Some(MusicStream::new(bytes, Gain::UNITY)?));`
+  on your `AudioRenderNode`. Call `node.set_music(None)` to remove it.
+
+Import `MusicStream` from the crate you enabled and `Gain` from
+`exact_game_audio`. The constructor checks the compressed blocks and accepts
+track rates up to 192 kHz. For short effects, use the
+[game's sound bank](../GUIDE.md#11-what-leaves-a-tick).
+
+For scheduled crossfades or a custom output, render the scheduler yourself.
+On the web, supply your own output for the samples.
 
 ```rust
 use exact_game_core::Tick;
@@ -291,8 +306,8 @@ pub fn first_tick(stereo: &[f32]) -> Result<Vec<f32>, BlockError> {
 }
 ```
 
-Encode tracks when you build the game, and give every track the output's sample
-rate, because the crate does not resample. Return an already-fed queue from the
+Encode tracks when you build the game, and use the scheduler's sample
+rate for every track. Return an already-fed queue from the
 queue factory, because `NextBar` and `LoopEnd` create the incoming layer inside
 `render_tick`, after `feed_with` has run; call `feed_with` before each
 `render_tick` to top up active queues. `Transition` is `Now`, `NextBar` or
@@ -300,8 +315,9 @@ queue factory, because `NextBar` and `LoopEnd` create the incoming layer inside
 tracks can overlap during a fade.
 
 A native host that already renders sound with `exact-game-audio-player`
-(`engine/game/player`) can turn on that crate's `music` feature.
-`MusicBridge::render_mixed` then mixes music and effects into one buffer. It
+can turn on that crate's `music` feature.
+`MusicBridge::render_mixed` resamples the scheduler to the player’s rate and
+mixes music and effects into one buffer. It
 clamps the sum once, after the master gain you give the bridge, so leave the
 sound bank's master bus at its default. When the player pauses, music fades out
 with the effects and later continues from the same place.

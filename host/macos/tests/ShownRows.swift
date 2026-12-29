@@ -13,6 +13,8 @@
       host = SessionView()
       host.replaying = true
       list = SceneScrollView(nodeId: id, frame: NSMakeRect(0, 0, 320, number(1)))
+      // The rows fill the list. A legacy track would take part of its width.
+      list.setScrollerStyle(overlay: true, launch: nil)
       list.host = host
       host.views[id] = list
       rows.removeAll()

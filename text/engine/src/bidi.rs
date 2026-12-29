@@ -494,7 +494,6 @@ pub(crate) async fn resolve_steps(
             for &b in chunk {
                 let c = ASCII_BIDI[b as usize];
                 if c == BN {
-                    pure_ltr = false;
                     has_explicit = true;
                 } else if c == L {
                     first_strong = Some(L);
@@ -503,7 +502,7 @@ pub(crate) async fn resolve_steps(
                 original.push(c);
             }
         }
-        if pure_ltr {
+        if pure_ltr && !has_explicit {
             let capacity = if emit_checkpoints { strong_count } else { 0 };
             return resolve_pure_ltr_ascii_steps(bytes, original, capacity, work).await;
         }
@@ -513,7 +512,7 @@ pub(crate) async fn resolve_steps(
         for ch in text.chars() {
             charge!(work);
             let c = char_bidi_class(ch);
-            pure_ltr &= is_pure_ltr_class(c);
+            pure_ltr &= c == BN || is_pure_ltr_class(c);
             if matches!(c, RLE | RLO | RLI | LRE | LRO | LRI | FSI | PDF | PDI | BN) {
                 has_explicit = true;
             } else if matches!(c, L | R | AL) {
@@ -525,14 +524,23 @@ pub(crate) async fn resolve_steps(
         }
     }
     let n = chars.len();
-    if !has_explicit {
+    if pure_ltr || !has_explicit {
         let base = requested.unwrap_or(u8::from(matches!(first_strong, Some(R | AL))));
         assert!(base <= 1);
         let (classes, levels) = if pure_ltr {
-            (
-                crate::work::filled(work, L, n).await,
-                crate::work::filled(work, Some(0), n).await,
-            )
+            let mut classes = crate::work::filled(work, L, n).await;
+            let mut levels = crate::work::filled(work, Some(0), n).await;
+            // X9 removes boundary neutrals, leaving one run at level zero.
+            if has_explicit {
+                for (i, &c) in original.iter().enumerate() {
+                    charge!(work);
+                    if c == BN {
+                        classes[i] = BN;
+                        levels[i] = None;
+                    }
+                }
+            }
+            (classes, levels)
         } else {
             let mut types = crate::work::copied(work, &original).await;
             let dir = direction(base);

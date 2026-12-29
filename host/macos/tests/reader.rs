@@ -445,6 +445,7 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
     let bin = dir.path().join("reader");
     let host = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = false;
+    let pictures = program == "tests/reader/Images.swift";
     let sources: Vec<_> = ["../../modules/packages/webview/swift/ExactWebView.swift"]
         .iter()
         .chain(others)
@@ -478,7 +479,12 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
     .status()
     .unwrap()
     .success());
-    assert!(compile(&[program, "-I"])
+    let mut command = compile(&[program]);
+    if pictures {
+        command.args(["-D", "READER_ILLUSTRATIONS"]);
+    }
+    assert!(command
+        .arg("-I")
         .arg(dir.path())
         .args(&sources)
         .arg("-o")
@@ -486,7 +492,12 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
         .status()
         .unwrap()
         .success());
-    let jail = [ARTIFACT_SANDBOX_CSP, IOS_WK_BLOCK_ALL_RULE_LIST_JSON];
+    let jail = if pictures {
+        use exact_pkg_webview::artifact_jail::{READER_IMAGE_POLICY, READER_IMAGE_RULES};
+        [READER_IMAGE_POLICY, READER_IMAGE_RULES]
+    } else {
+        [ARTIFACT_SANDBOX_CSP, IOS_WK_BLOCK_ALL_RULE_LIST_JSON]
+    };
     Command::new(bin).args(jail).status().unwrap().success()
 }
 
@@ -512,10 +523,7 @@ fn seeded_a_link_scrolls_to_its_place_and_loads_nothing() {
             "rest.isEmpty ? rest : nil",
         ),
         // A link to the empty page itself replaces the document.
-        (
-            "Self.fragment(url)?.isEmpty == false",
-            "Self.fragment(url) != nil",
-        ),
+        ("fragment(url)?.isEmpty == false", "fragment(url) != nil"),
         (
             "webView.scrollToVisible(NSRect(x: 0, y: top, width: 1, height: page.height))",
             "_ = (top, page)",
@@ -702,4 +710,160 @@ fn seeded_reactive_reader_admits_data_but_never_grants_navigation() {
     let unsafe_plan =
         contract::compile(&app.replace("sandbox=\"\"", "sandbox=\"allow-scripts\"")).unwrap();
     assert!(admit_plan(&unsafe_plan, dir.path(), false).is_err());
+}
+
+#[test]
+fn a_reader_binds_only_a_local_image_operation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let package = root.join("modules/library");
+    std::fs::create_dir_all(package.join("macos")).unwrap();
+    std::fs::write(package.join("macos/Library.swift"), "import Foundation").unwrap();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"name":"Book","id":"example.book"},"packages":["local/library"]}"#,
+    )
+    .unwrap();
+    let declaration = "type Illustration = { type: string, body: bytes }\nmodule:\n  async illustration(volume: string, entry: string) -> Illustration\n";
+    let app = r#"use illustration from "local/library"
+component App:
+  state book = "a"
+  view:
+    iframe "data:text/html,Book" sandbox="" fetch=illustration(book)
+"#;
+    let compile = |source: &str, module: &str| {
+        std::fs::write(package.join("module.contract"), module).unwrap();
+        let path = root.join("app.contract");
+        std::fs::write(&path, source).unwrap();
+        contract::compile_path(&path)
+    };
+    let plan = compile(app, declaration).unwrap();
+    let links = |p: &exact_plan::Plan| {
+        emit_links(&select_for_plan(
+            p,
+            &MacosAppConfig::defaults_for("Book"),
+            true,
+        ))
+        .1
+    };
+    let linked = links(&plan);
+    assert!(linked.contains("local/library.illustration") && linked.contains("entry"));
+    assert!(linked.contains("WKURLSchemeHandler"));
+    let plain = links(&frame(r#""data:text/html,Book" sandbox="""#));
+    assert!(!plain.contains("exact-reader") && !plain.contains("WKURLSchemeHandler"));
+    for platform in ["web", "android", "linux", "windows", "ios"] {
+        let host = Some(platform);
+        let errors = contract::CompileSession::for_target(host)
+            .check_target(&root.join("app.contract"), host, &mut Default::default())
+            .err()
+            .unwrap();
+        assert!(
+            errors.iter().any(|e| e
+                .message
+                .contains("Put the pictures into the page as data: addresses on this host.")),
+            "{platform}: {errors:?}"
+        );
+    }
+    let alias = app
+        .replace("illustration from", "illustration as picture from")
+        .replace("illustration(book)", "picture(book)");
+    assert!(links(&compile(&alias, declaration).unwrap()).contains("local/library.illustration"));
+    let mut config = MacosAppConfig::defaults_for("Book");
+    config.prewarm_reader = true;
+    let mixed = app.replace(
+        "    iframe",
+        "    column:\n      iframe \"data:text/html,Cover\" sandbox=\"\"\n      iframe",
+    );
+    let mixed = compile(&mixed, declaration).unwrap();
+    for release in [false, true] {
+        for (p, warm) in [(&plan, false), (&mixed, true)] {
+            let selected = select_for_plan(p, &config, release);
+            assert_eq!(
+                emit_links(&selected)
+                    .1
+                    .contains("class ExactWebViewPreparation"),
+                warm
+            );
+        }
+    }
+    let needs_file = declaration.replace("module:", "module:\n  requires fs.read");
+    std::fs::write(package.join("module.contract"), needs_file).unwrap();
+    std::fs::write(root.join("app.contract"), &alias).unwrap();
+    let errors = contract::preflight(root, Some("macos")).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.code == "manifest-grant-missing" && e.remedy.contains("fs.read app:/tmp")),
+        "{errors:?}"
+    );
+    let send = app
+        .replace("illustration from", "illustration, Illustration from")
+        .replace(
+            "  view:",
+            r#"  mutation copy as shape Illustration
+  action read:
+    send copy = illustration(volume=book, entry="secret.png")
+  view:"#,
+        );
+    assert_eq!(
+        compile(&send, declaration).unwrap_err().id,
+        "contract-module-bytes"
+    );
+    for bad in [
+        "illustration()",
+        "illustration(1)",
+        "illustration(book, book)",
+        "book",
+    ] {
+        assert!(
+            compile(&app.replace("illustration(book)", bad), declaration).is_err(),
+            "{bad}"
+        );
+    }
+    for bad in [
+        declaration.replace("async", "read"),
+        declaration.replace("async", "present"),
+        declaration.replace("body: bytes", "body: string"),
+        declaration.replace("entry: string", "entry: number"),
+    ] {
+        assert!(compile(app, &bad).is_err(), "{bad}");
+    }
+    let scripts = app.replace("sandbox=\"\"", "sandbox=\"allow-scripts\"");
+    assert!(
+        admit_plan(&compile(&scripts, declaration).unwrap(), root, false)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.message.contains("fetch"))
+    );
+    // An app that reads the bytes in TypeScript carries nothing for a reader.
+    let script = root.join("app.ts");
+    std::fs::write(&script, "import {illustration} from 'local/library';").unwrap();
+    let called = compile("component App:\n  view:\n    text \"Book\"\n", declaration).unwrap();
+    assert_eq!(called.modules.len(), 1);
+    let substitute = called.str(called.modules[0].substitute);
+    assert!(!substitute.contains("readerArguments"), "{substitute}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles and runs the WebKit image provider"]
+fn a_reader_fetches_only_visible_images_and_drops_cancelled_reads() {
+    let others = [
+        "../../apple/reader/ReaderLinkGate.swift",
+        "../../modules/packages/webview/swift/reader/ReaderImages.swift",
+    ];
+    let program = "tests/reader/Images.swift";
+    assert!(run_reader(program, &others, ("", "")));
+    for fault in [
+        ("read(String(path))", "read(\"map.png\")"),
+        (
+            "head + body, baseURL: gate.images?.base",
+            r#"head + body.replacingOccurrences(of: "lazy", with: "eager"), baseURL: gate.images?.base"#,
+        ),
+        ("\"image/heic\"", "\"image/heic\", \"text/html\""),
+        ("running[ObjectIdentifier(task)]?.cancel()", ""),
+        ("try Task.checkCancellation()", ""),
+    ] {
+        assert!(!run_reader(program, &others, fault), "{fault:?}");
+    }
 }

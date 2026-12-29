@@ -1,5 +1,8 @@
 //! Owned Vulkan handle wrappers, memory suballocation, and resource/descriptor creation.
 use super::*;
+mod address_space;
+pub(super) use address_space::AddressSpace;
+use address_space::{Reservation, Reserved};
 mod atlas;
 mod buffer_pages;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme, Allocator};
@@ -105,10 +108,28 @@ impl Drop for Memory {
 }
 
 pub(crate) struct Sparse<T> {
+    // The owning image or buffer drops its handle before releasing this charge.
+    _reservation: Reservation,
     pub pages: RefCell<T>,
     unmapped: Owned<vk::Semaphore>,
     bound: Owned<vk::Semaphore>,
     prior: Option<Owned<vk::Semaphore>>,
+}
+
+impl<H: Destroy> Reserved<Owned<H>> {
+    pub(super) fn with_pages<T>(self, pages: T) -> Result<(Owned<H>, Box<Sparse<T>>)> {
+        let cx = &self.handle.cx;
+        let sparse = Sparse {
+            pages: RefCell::new(pages),
+            unmapped: cx.binary()?,
+            bound: cx.binary()?,
+            prior: (cx.semaphore == vk::Semaphore::null())
+                .then(|| cx.binary())
+                .transpose()?,
+            _reservation: self.reservation,
+        };
+        Ok((self.handle, Box::new(sparse)))
+    }
 }
 
 pub(crate) struct Image {
@@ -221,19 +242,12 @@ impl Context {
 
     fn unbound_buffer(
         self: &Rc<Self>,
-        size: u64,
-        usage: vk::BufferUsageFlags,
-        flags: vk::BufferCreateFlags,
+        info: &vk::BufferCreateInfo<'_>,
     ) -> std::result::Result<(Owned<vk::Buffer>, vk::MemoryRequirements, bool), Error> {
-        let info = vk::BufferCreateInfo::default()
-            .flags(flags)
-            .size(size)
-            .usage(usage)
-            .sharing_mode(vk::SharingMode::EXCLUSIVE);
         self.inject(Point::CreateBuffer)?;
         // SAFETY: Checked descriptor and supported usage. The handle is owned before any further work.
         Ok(unsafe {
-            let handle = Owned::new(self.raw.create_buffer(&info, None)?, self);
+            let handle = Owned::new(self.raw.create_buffer(info, None)?, self);
             let mut dedicated = vk::MemoryDedicatedRequirements::default();
             let mut needs = vk::MemoryRequirements2::default().push_next(&mut dedicated);
             self.raw.get_buffer_memory_requirements2(
@@ -254,8 +268,8 @@ impl Context {
         usage: vk::BufferUsageFlags,
         location: MemoryLocation,
     ) -> std::result::Result<Buffer, Error> {
-        let (handle, needs, dedicated) =
-            self.unbound_buffer(size, usage, vk::BufferCreateFlags::empty())?;
+        let info = vk::BufferCreateInfo::default().size(size).usage(usage);
+        let (handle, needs, dedicated) = self.unbound_buffer(&info)?;
         let scheme = if dedicated {
             AllocationScheme::DedicatedBuffer(handle.raw)
         } else {

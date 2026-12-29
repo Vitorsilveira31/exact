@@ -22,14 +22,21 @@ fn history_fixture(prices: bool) {
         let built = super::publish(app, cases.join(name), development);
         if prices && !development {
             let limits: toml::Value = recorded::ratchets();
-            let page = built.result["files"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|f| f["file"] == "index.html")
-                .unwrap();
+            // The session's script is part of the document or a file that it names.
+            let html = std::fs::read_to_string(cases.join(name).join("index.html")).unwrap();
+            let mut page = std::collections::BTreeMap::from([("raw", 0), ("brotli", 0)]);
+            for file in built.result["files"].as_array().unwrap() {
+                let path = file["file"].as_str().unwrap();
+                if path == "index.html" || html.contains(&format!("<script defer src=\"/{path}\""))
+                {
+                    for (metric, size) in &mut page {
+                        *size += file[*metric].as_u64().unwrap();
+                    }
+                }
+            }
+            let page = serde_json::json!(page);
             println!("HISTORY_FIXTURE_BYTES={page}");
-            super::check_cost("history", &limits["history_restoration"], page);
+            super::check_cost("history", &limits["history_restoration"], &page);
         }
     }
     // Only the visits have a key here, so their pane mark stands for their frame.

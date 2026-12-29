@@ -11,6 +11,14 @@ enum Target {
     Test(String),
 }
 
+#[derive(Default)]
+pub struct Orphans {
+    pub tests: BTreeMap<String, &'static str>,
+    pub web: Vec<String>,
+    /// The Cargo commands that the selected tests run.
+    pub cargo: Vec<String>,
+}
+
 // Inspect named Cargo targets, ordinary test declarations, inline and external modules, and
 // literal includes. Macro-generated items, cfg resolution, and arbitrary launch code receive
 // no inference. A test's name is qualified within its file and again in its selected harness.
@@ -18,7 +26,7 @@ pub fn orphans<'a>(
     sources: &BTreeMap<&str, String>,
     manifests: &BTreeMap<&str, String>,
     commands: impl Iterator<Item = &'a str>,
-) -> Result<(BTreeMap<String, &'static str>, Vec<String>), String> {
+) -> Result<Orphans, String> {
     let mut workspaces = BTreeMap::new();
     let selectors: Vec<_> = commands
         .filter(|command| command.contains("cargo") && command.contains("test"))
@@ -104,6 +112,7 @@ pub fn orphans<'a>(
     let mut tests = BTreeMap::new();
     let mut rust_sources = BTreeMap::new();
     let mut launches = Vec::new();
+    let mut cargo = Vec::new();
     let mut visited = BTreeSet::new();
     for (&path, source) in sources.iter().filter(|(p, _)| p.ends_with(".rs")) {
         let parsed = scan.source(path, source)?;
@@ -200,6 +209,12 @@ pub fn orphans<'a>(
                 launches.extend(files.iter().filter_map(|file| join("", file)));
             }
         }
+        for (name, command) in &parsed.cargo {
+            let ignored = parsed.ignored.contains(name);
+            if eligible.iter().any(|selector| selector.matches(&qualified(name), ignored)) {
+                cargo.push((*command).to_owned());
+            }
+        }
         for (inner, manifest_relative, file) in &parsed.includes {
             let base = if *manifest_relative { directory } else { parent };
             if let Some(file) = join(base, file) {
@@ -246,7 +261,7 @@ pub fn orphans<'a>(
             }
         }
     }
-    Ok((tests, launches))
+    Ok(Orphans { tests, web: launches, cargo })
 }
 
 pub fn package_name(manifest: &str) -> Option<&str> {

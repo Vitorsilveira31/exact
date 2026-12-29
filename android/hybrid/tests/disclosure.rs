@@ -27,8 +27,6 @@ const NOTES: &str = r##"component App:
   view:
     column width=300 height=600:
       button "Flip" press=flip testId="flip"
-      text heard testId="heard"
-      text saved testId="saved"
       list height=400 testId="list":
         text "Before" height=300
         details open=expanded toggle=changed STYLE testId="note":
@@ -37,6 +35,8 @@ const NOTES: &str = r##"component App:
           textarea value=draft input=typed change=save aria-label="Note" testId="field"
           button "Clear" press=flip text-align="start" testId="clear"
         text "After" height=600 testId="after"
+      text heard testId="heard"
+      text saved testId="saved"
 "##;
 
 struct App(Session, Mirror, u64);

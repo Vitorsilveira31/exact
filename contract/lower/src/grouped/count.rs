@@ -2,15 +2,12 @@
 //! It is an accessory of the row, before the chevron. It is never the row's value, so the row
 //! keeps its implied chevron, and the title is cut before the count loses a digit.
 
-use super::{actions, cell, hidden, s};
+use super::{actions, cell, hidden, n, s};
 use crate::{row_look::ROW_LOOK, swipe_rows, warnings::class_rows, LowerError};
 use contract_syntax::{platform_view, Attr, Expanded, Expr, File, Node, Span, StyleDecl};
 use exact_plan::page::PLATFORMS;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-
-/// The hosts whose rows place a count.
-const HOSTS: [&str; 4] = ["web", "android", "ios", "macos"];
 
 /// The text that `Count` draws.
 pub(crate) fn text(node: &Node) -> bool {
@@ -44,14 +41,74 @@ pub(super) fn cut(span: Span) -> [Attr; 3] {
     ]
 }
 
-/// Each `Count` that `host` does not place, or that is not the last part of a link's row, at
-/// its call. An arm of `exactPage().platform` counts only on the hosts that show it. Without a
-/// host the place must be right on each of them.
+/// A count (`is`) as the badge that `host` draws in its sidebar, for a host that has one. Its
+/// height is in the `em` of its digits, so it grows with the text size.
+pub(super) fn badge(node: &Node, host: Option<&str>) -> Option<Node> {
+    // The digits' size, the badge's height, its padding, and its ink and fill.
+    let (size, height, padding, ink, fill) = match host? {
+        // The `.indicator` of libadwaita's AdwViewSwitcherSidebar. Its fill is the row's text
+        // colour at 40 %, which is 80 % black in a light window.
+        "linux" => (
+            "0.8333em",
+            "1.6em",
+            6.0,
+            "#ffffff",
+            "light-dark(rgb(0 0 6 / 0.32), rgb(255 255 255 / 0.4))",
+        ),
+        // WinUI's InfoBadge has digits of 11 and a height of 16 beside a title of any size.
+        "windows" => (
+            "0.6875rem",
+            "1.4545em",
+            4.0,
+            "AccentColorText",
+            "AccentColor",
+        ),
+        _ => return None,
+    };
+    if !is(node) {
+        return None;
+    }
+    let mut badge = node.clone();
+    let Node::Element { attrs, span, .. } = &mut badge else {
+        for part in badge.child_lists_mut().flatten() {
+            if let Some(arm) = self::badge(part, host) {
+                *part = arm;
+            }
+        }
+        return Some(badge);
+    };
+    let at = *span;
+    attrs.retain(|a| a.name != "color");
+    attrs.extend([
+        s("color", ink, at),
+        s("background-color", fill, at),
+        s("font-size", size, at),
+        s("height", height, at),
+        s("line-height", height, at),
+        s("min-width", height, at),
+        s("box-sizing", "border-box", at),
+        n("padding-left", padding, at),
+        n("padding-right", padding, at),
+        n("border-radius", 999.0, at),
+        // A host is told only of an alignment that is written.
+        Attr {
+            written: true,
+            ..s("text-align", "center", at)
+        },
+    ]);
+    if host == Some("linux") {
+        attrs.push(n("font-weight", 700.0, at));
+    }
+    Some(badge)
+}
+
+/// Each `Count` that is not the last part of a link's row, at its call. An arm of
+/// `exactPage().platform` counts only on the hosts that show it. Without a `host` the place
+/// must be right on each of them.
 pub(crate) fn refusals(ex: &Expanded, file: &File, host: Option<&str>) -> Vec<LowerError> {
     if !Node::walk(&ex.root.view).any(text) {
         return Vec::new();
     }
-    let elsewhere = host.is_some_and(|host| !HOSTS.contains(&host));
     let hosts = host.as_ref().map_or(&PLATFORMS[..], std::slice::from_ref);
     let mut out: Vec<LowerError> = Vec::new();
     for host in hosts {
@@ -60,17 +117,12 @@ pub(crate) fn refusals(ex: &Expanded, file: &File, host: Option<&str>) -> Vec<Lo
         walk(&view, At::Page, &file.styles, &mut found);
         for (instance, placed) in found {
             let span = ex.instances[instance as usize].call;
-            if placed && !elsewhere || out.iter().any(|refused| refused.span == span) {
+            if placed || out.iter().any(|refused| refused.span == span) {
                 continue;
             }
-            let message = if placed {
-                "`Count` works on the web, Android, iOS and macOS. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image \"symbol:forward-chevron\" alt=\"\"` after it."
-            } else {
-                "Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image \"symbol:forward-chevron\"` can follow it. Elsewhere write a `text`."
-            };
             out.push(LowerError {
                 id: "lower-count",
-                message: message.into(),
+                message: "Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image \"symbol:forward-chevron\"` can follow it. Elsewhere write a `text`.".into(),
                 span,
             });
         }

@@ -845,21 +845,40 @@ fn width_reuse_preserves_the_uncapped_baseline_and_intrinsic_width() {
     assert_eq!(label.0.get(), 5);
 }
 
-/// An image that has not loaded is empty but for the size that its style gives. One of automatic
-/// width, and another source without a ratio or with a baseline, is left to the general solver.
+/// An image that has not loaded is empty but for the size that its style gives, and a video without
+/// a source is 300px by 150px but for that size. A source with a baseline, one that can shrink,
+/// and one of a negative size are left to the general solver.
 #[test]
-fn an_empty_source_measures_as_an_image_that_has_not_loaded() {
-    let mut style = BoxStyle::default();
-    let empty = LeafMetrics::fixed([px(0); 2]);
-    assert_eq!(measure_image(&style, &empty, [None; 2]), None);
-    style.size[0] = LengthValue::Percent(1.);
+fn a_source_without_a_ratio_measures_as_its_natural_size_but_for_a_given_one() {
+    let style = BoxStyle::default();
     let measure = |source: LeafMetrics, known| measure_image(&style, &source, known);
+    let empty = LeafMetrics::fixed([px(0); 2]);
     assert_eq!(measure(empty, [None; 2]), Some([px(0); 2]));
     assert_eq!(measure(empty, [Some(px(30)), None]), Some([px(30), px(0)]));
     assert_eq!(measure(empty, [None, Some(px(30))]), Some([px(0), px(30)]));
     let mut aligned = empty;
     aligned.baseline = Some(px(0));
-    for other in [aligned, LeafMetrics::fixed([px(300), px(150)])] {
+    let shrinking = LeafMetrics {
+        contributions: [MinMaxSizes::fixed(px(0)); 2],
+        ..LeafMetrics::fixed([px(300), px(150)])
+    };
+    for other in [aligned, shrinking] {
         assert_eq!(measure(other, [Some(px(30)), None]), None);
     }
+    struct Negative;
+    impl MeasureLeaf for Negative {
+        fn measure(&self, _: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+            Ok(LeafMetrics::fixed([px(300), px(-150)]))
+        }
+    }
+    assert_eq!(measure_image(&style, &Negative, [Some(px(30)), None]), None);
+    let video = LeafMetrics::fixed([px(300), px(150)]);
+    assert_eq!(
+        measure(video, [Some(px(30)), None]),
+        Some([px(30), px(150)])
+    );
+    assert_eq!(
+        measure(video, [None, Some(px(30))]),
+        Some([px(300), px(30)])
+    );
 }

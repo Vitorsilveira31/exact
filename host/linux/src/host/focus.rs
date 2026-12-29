@@ -3,6 +3,10 @@
 use super::*;
 use exact_scene::{state, Authored};
 
+pub(crate) fn displayed(scene: &exact_scene::Snapshot, node: u32) -> bool {
+    !std::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| scene.display_none(id))
+}
+
 impl<
         C: Calls,
         H: Http,
@@ -103,8 +107,7 @@ impl<
 
     /// Whether neither `node` nor a container around it is `display: none`.
     pub fn displayed(&self, node: u32) -> bool {
-        let scene = &self.snapshot;
-        !std::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| scene.display_none(id))
+        super::displayed(&self.snapshot, node)
     }
 
     /// A section that closes over the focus gives it to its summary, or to nothing while the

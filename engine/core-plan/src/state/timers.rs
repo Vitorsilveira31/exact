@@ -527,16 +527,20 @@ pub(super) fn reconcile<const DATA: bool>(
     let mut mounted = Vec::new();
     let mut last = 0;
     let malformed = |_| ActionError::Trap(Trap::Malformed { pc: 0 });
+    let timers = |use_id| {
+        let def = p.component_use(exact_plan::ComponentUsesId(use_id)).def;
+        let rows = &p.component_def_timers;
+        let at = rows.binary_search_by_key(&def.0, |row| row.def.0).ok()?;
+        let row = &rows[at];
+        let reads = !locals.is_empty()
+            && row.timers.iter().any(|id| {
+                let timer = &p.timers[id.0 as usize];
+                timer.gated || timer.keyed
+            });
+        Some((row, reads))
+    };
     for instances in live {
-        for (address, use_id, context) in instances.component_uses(locals) {
-            let def = p.component_use(exact_plan::ComponentUsesId(use_id)).def;
-            let Ok(at) = p
-                .component_def_timers
-                .binary_search_by_key(&def.0, |row| row.def.0)
-            else {
-                continue;
-            };
-            let row = &p.component_def_timers[at];
+        for (address, row, context) in instances.component_uses(locals, timers) {
             for index in row.timers.start..row.timers.start + row.timers.len {
                 let index = index as usize;
                 let key = (index, address.clone());

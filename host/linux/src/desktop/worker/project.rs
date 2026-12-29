@@ -498,7 +498,7 @@ pub(super) fn project<const MOTION: bool>(
                         inline::spoken(scene, &text, &parts.spaces)
                     };
                 }
-                if !parts.is_empty() || !parts.line_inks.is_empty() {
+                if !parts.is_empty() || !parts.line_inks.is_empty() || !parts.links.is_empty() {
                     for part in &mut parts.spaces {
                         if part.space.height > 0. {
                             part.graphic = drawings.remove(&part.node);
@@ -629,6 +629,7 @@ pub(super) fn project<const MOTION: bool>(
                     && motion.is_none()
                     && !hovered
                     && !owners.contains(&node)
+                    && meta.tab_index.is_none()
                     && !meta.has_hover
                     && !layers::hears_pointer(&meta)
                     && !layers::asks_context(&meta)
@@ -714,8 +715,14 @@ pub(super) fn project<const MOTION: bool>(
                 rect.h += amount;
             }
         }
-        // The text of a button cannot be selected, so a press on it reaches the button.
-        meta.pointer_ignored |= in_button && kind == Kind::Text;
+        // The text of a button cannot be selected and has no links, so a press on it reaches the
+        // button.
+        if in_button && kind == Kind::Text {
+            meta.pointer_ignored = true;
+            if let Some(inner) = &mut inner {
+                inner.parts.links.clear();
+            }
+        }
         if let Some(origin) = offset {
             rect.x -= origin.x;
             rect.y -= origin.y;

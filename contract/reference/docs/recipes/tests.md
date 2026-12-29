@@ -65,7 +65,10 @@ or alternatives such as `in 0 1`. Compare a whole list in order with
 `expect state tags == ["blue", "red"]`. To check that a value is optional,
 write `expect state score == some(5)`. A bare `5` accepts either form.
 
-On iOS, use `clock data` after an input if the next assertion reads its reply.
+To exercise UIKit, mark a test `on ios` and run [`exact test ios`](ios-driving.md).
+Keep it in a separate file from tests that need the hostless clock.
+
+In hostless tests, use `clock data` after an input if the next assertion reads its reply.
 Use `clock settle` after a sheet, alert or push. Test the refusal too. Pin
 `epoch` and `time-zone` so the test can advance the clock deterministically.
 Give every screen its own IDs. Tap a tab before reading its contents.

@@ -154,7 +154,12 @@ final class SessionView: UIView {
     _ target: NativeTarget, _ kind: SceneNativeEvent, request: UInt64, value: String
   ) -> Bool {
     if kind == .selectionchange { selections.append((target.target.node, request, value)) }
-    if kind == .compositionend { commits.append("\(request) \(value)") }
+    if kind == .compositionend {
+      guard let hints = snapshot?.hints[target.target.node], hints.editor_events & 2 != 0 else {
+        return false
+      }
+      commits.append("\(request) \(value)")
+    }
     if kind == .markedinput { posts.append((target.target, value, .marked)) }
     return true
   }

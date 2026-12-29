@@ -17,7 +17,7 @@ final class SceneBoxView: NSView {
   }
   var headerFace = MacHeaderFace()
   var childContainer: NSView?
-  let isPressable = false, isFocusableNode = false, listensKey = false
+  var isPressable = false, isFocusableNode = false, listensKey = false
   let pointerTarget = MacPointerTarget()
   let hitSlop = NSEdgeInsets()
 }
@@ -47,6 +47,7 @@ enum SceneFlag {
   static let layoutRtl: UInt32 = 1 << 18
 }
 final class Snapshot {
+  var zoom: Float = 4
   var entries: [InspectorEntry] = []
   var header = (revision: UInt64(1), session: UInt64(1), generation: UInt32(1))
   var generation: UInt32 = 1

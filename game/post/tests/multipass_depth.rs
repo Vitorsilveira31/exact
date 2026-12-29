@@ -3,7 +3,7 @@
 //! preservation, `single` fallback depth binding, odd dimensions, and combined chains.
 #![cfg(not(target_arch = "wasm32"))]
 
-use exact_game_core::math::{Pose, Quat, Vec3};
+use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::*;
 use exact_game_mesh::{Mesh, Meshes, Model, ModelId, Part, Vertex};
 #[cfg(debug_assertions)]
@@ -93,17 +93,6 @@ pub(super) fn box_model(colour: [u8; 4]) -> Model {
             pose: Pose::IDENTITY,
             tint: [255; 4],
         }],
-    }
-}
-
-pub(super) fn look_at(eye: Vec3, target: Vec3) -> Pose {
-    let back = (eye - target).normalize_or_zero();
-    let right = Vec3::Y.cross(back).normalize_or_zero();
-    let up = back.cross(right);
-    Pose {
-        translation: eye,
-        rotation: Quat::from_columns(right, up, back),
-        scale: Vec3::ONE,
     }
 }
 
@@ -231,13 +220,13 @@ impl Game for MultiPassGame {
         let args = *w.resource::<Args>();
         let cam = match args.scene {
             Scene::SilhouettePersp => Camera::new(
-                look_at(Vec3::new(0.0, 0.0, 3.0), Vec3::new(0.0, 0.0, -1.5)),
+                Pose::looking_at(Vec3::new(0.0, 0.0, 3.0), Vec3::new(0.0, 0.0, -1.5), Vec3::Y),
                 Lens::perspective(0.75, 0.1),
             ),
             Scene::SilhouetteOrthoNeg900 => Camera::new(Pose::IDENTITY, Lens::orthographic(2.4)),
             Scene::WideOrtho => Camera::new(Pose::IDENTITY, Lens::orthographic(100.0)),
             Scene::VarianceCorner => Camera::new(
-                look_at(Vec3::new(0.0, 1.8, 2.4), Vec3::new(0.0, 0.3, 0.0)),
+                Pose::looking_at(Vec3::new(0.0, 1.8, 2.4), Vec3::new(0.0, 0.3, 0.0), Vec3::Y),
                 Lens::perspective(0.75, 0.1),
             ),
         };

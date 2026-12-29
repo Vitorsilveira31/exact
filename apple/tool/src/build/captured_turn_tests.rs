@@ -21,6 +21,34 @@ fn drive_links((header, swift): &(String, String)) -> (bool, bool) {
 }
 
 #[test]
+fn shown_run_binding_matches_the_host_and_clock() {
+    for clock in [false, true] {
+        for appkit in [false, true] {
+            let (mut header, mut swift) = (String::new(), String::new());
+            let inputs = CapturedInputs { clock, shown: true };
+            if appkit {
+                inputs.emit_appkit(&mut header, &mut swift, LinkSelection::default());
+            } else {
+                inputs.emit(&mut header, &mut swift, LinkSelection::default());
+            }
+            let receipts = clock || appkit;
+            assert_eq!(header.contains("_has_posted_run("), clock && !appkit);
+            for (name, selected) in [
+                ("run_shown", !receipts),
+                ("run_shown_with_delivery", receipts),
+            ] {
+                assert_eq!(header.contains(&format!("_{name}(")), selected, "{name}");
+                assert_eq!(
+                    swift.contains(&format!("let exact_session_{name} =")),
+                    selected,
+                    "{name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn viewport_updates_follow_the_publisher_that_queued_the_press() {
     for (companion, prefix) in [
         (true, "exact_images_clock_shown_"),
@@ -30,6 +58,7 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
             true,
             LinkSelection {
                 native: true,
+                motion: true,
                 navigation: true,
                 back_history: true,
                 companion,
@@ -38,6 +67,9 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
         );
         for entry in [
             "press",
+            "pending_inputs",
+            "has_posted_run",
+            "run_shown_with_delivery",
             "traverse",
             "update_owner",
             "update_owner_with_keyboard",
@@ -51,6 +83,7 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
             "resize_placed_chain",
             "resize_native",
             "keyboard_settled",
+            "display_corner",
         ] {
             assert!(header.contains(&format!(" {prefix}{entry}(")), "{entry}");
             assert!(
@@ -214,13 +247,14 @@ fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() 
         } else {
             "create_in_app"
         };
-        for name in "target_id set_modal_bounds update_owner update_owner_with_keyboard
+        for name in
+            "allows_handoff target_id set_modal_bounds update_owner update_owner_with_keyboard
         update_controller update_controller_regions update_controller_chain
         next_view_geometry update_view_geometry next_scroll_sample update_scroll_geometry
         scroll_terms scroll_padding scroll_clearance navigation_clearance take_window_intent
         sync_auth_fence restoration_ticket export_nav restore_nav"
-            .split_ascii_whitespace()
-            .chain([constructor])
+                .split_ascii_whitespace()
+                .chain([constructor])
         {
             alias(&bindings, name, &format!("exact_clock_shown_{name}"));
         }

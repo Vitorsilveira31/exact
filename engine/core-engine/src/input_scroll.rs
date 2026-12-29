@@ -356,8 +356,49 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .or_else(|| Self::swipe_toggle(session, id))
     }
 
+    /// How far a scroller's content has travelled across and down.
+    pub(crate) fn travel(
+        session: &Session<DATA, SELECT>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        id: exact_core::SlotId,
+    ) -> [f64; 2] {
+        #[allow(unused_mut)]
+        let mut travelled = Self::travel_along(session, numbers, id);
+        #[cfg(not(exact_core_product))]
+        if let Some(style) = session.core().computed_style(id) {
+            travelled[usize::from(style.horizontal_scroll())] += numbers.crossed(id);
+        }
+        travelled
+    }
+
+    fn travel_along(
+        session: &Session<DATA, SELECT>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        id: exact_core::SlotId,
+    ) -> [f64; 2] {
+        if let Some((at, _)) = session.observed_window_position(id) {
+            return if session.lists_across(id) {
+                [at, 0.]
+            } else {
+                [0., at]
+            };
+        }
+        let offset = numbers.scroll_offset(id);
+        let core = session.core();
+        let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
+            return [0., offset];
+        };
+        if !Self::scrolls_across(&style, &port) {
+            [0., offset]
+        } else if style.scrolls_left() {
+            // The children lie to the right of the left edge that a host scrolls from.
+            [port.horizontal_maximum - offset, 0.]
+        } else {
+            [offset, 0.]
+        }
+    }
+
     /// Content that overflows on one side only cannot move along the other.
-    #[cfg(any(exact_scroll_metrics, not(all(exact_core_product, exact_core_no_std))))]
     pub(crate) fn scrolls_across(
         style: &exact_core::style_ir::ComputedStyle,
         port: &exact_core::layout_seam::ScrollPort,
@@ -714,8 +755,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[allow(unused_mut)]
         let mut horizontal = style.horizontal_scroll();
         #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
-        if self.follows_content(session, id) {
-            horizontal = Self::scrolls_across(&style, &port);
+        {
+            // Looking up who hears the scroller is only worth its cost where the axes differ.
+            let across = Self::scrolls_across(&style, &port);
+            if across != horizontal && self.follows_content(session, id) {
+                horizontal = across;
+            }
         }
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.

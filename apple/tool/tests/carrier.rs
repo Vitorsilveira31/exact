@@ -451,6 +451,7 @@ int probe_release_count(void);
 int probe_last_status(void);
 uint32_t probe_last_failure_kind(void);
 const char *probe_last_failure_msg(void);
+const char *probe_protocol(void);
 "#;
     let stubs_c = r#"#include <stdlib.h>
 #include <string.h>
@@ -469,13 +470,13 @@ static int g_poll_count = 0, g_poll_on_freed = 0;
 static int g_deliver_count = 0, g_deliver_on_freed = 0, g_release_count = 0;
 static int g_last_status = 0;
 static uint32_t g_last_failure_kind = 99;
-static char g_last_failure_msg[256] = "";
+static char g_last_failure_msg[256] = "", g_protocol[16] = "";
 
 void probe_reset(void) {
     g_freed = false; g_pending_req = NULL; g_pending_cancel = 0; g_retired = 0;
     g_poll_count = 0; g_poll_on_freed = 0; g_deliver_count = 0;
     g_deliver_on_freed = 0; g_release_count = 0; g_last_status = 0;
-    g_last_failure_kind = 99; g_last_failure_msg[0] = '\0';
+    g_last_failure_kind = 99; g_last_failure_msg[0] = '\0'; g_protocol[0] = '\0';
 }
 void probe_mark_freed(bool freed) { g_freed = freed; }
 void probe_enqueue_request(uint64_t ticket, const char *url) {
@@ -495,6 +496,7 @@ int probe_release_count(void) { return g_release_count; }
 int probe_last_status(void) { return g_last_status; }
 uint32_t probe_last_failure_kind(void) { return g_last_failure_kind; }
 const char *probe_last_failure_msg(void) { return g_last_failure_msg; }
+const char *probe_protocol(void) { return g_protocol; }
 
 void exact_carrier_poll(void *s, void *ctx, void (*start)(void *, void *, uint32_t), void (*abort_fn)(void *, uint64_t)) {
     (void)s; g_poll_count++;
@@ -518,7 +520,9 @@ const uint8_t *exact_carrier_header_value(const void *raw, size_t i, size_t *len
 void *exact_carrier_response(uint16_t status) {
     FakeReply *r = (FakeReply *)calloc(1, sizeof(FakeReply)); r->status = status; return r;
 }
-void exact_carrier_header(void *r, const char *n, const char *v) { (void)r; (void)n; (void)v; }
+void exact_carrier_header(void *r, const char *n, const char *v) {
+    (void)r; if (strcmp(n, ":protocol") == 0) strncpy(g_protocol, v, sizeof(g_protocol) - 1);
+}
 void exact_carrier_body(void *r, const uint8_t *b, size_t n) { (void)r; (void)b; (void)n; }
 void *exact_carrier_failure(const char *msg, uint32_t kind) {
     FakeReply *r = (FakeReply *)calloc(1, sizeof(FakeReply));
@@ -601,6 +605,8 @@ do {{
     check(probe_deliver_count() == 1, "uppercase HTTP did not deliver")
     check(probe_last_status() == 200, "uppercase HTTP status \(probe_last_status()) msg=\(String(cString: probe_last_failure_msg()))")
     check(changed == 1, "uppercase HTTP changed=\(changed)")
+    // CarrierProtocol.swift, for an app with a `live` read.
+    check(String(cString: probe_protocol()) == "http/1.1", "protocol=\(String(cString: probe_protocol()))")
     check(probe_release_count() == 1, "uppercase HTTP release=\(probe_release_count())")
     check(c.violations.isEmpty, "uppercase HTTP violations: \(c.violations)")
     c.close()
@@ -746,6 +752,7 @@ print("CARRIER PROBE OK")
     )
     .unwrap();
     let bin = dir.join("probe");
+    let carrier = |name| format!("{}/apple/transport/{name}.swift", root().display());
     exact_apple_tool::run_swift(
         &[
             "swiftc".into(),
@@ -763,10 +770,9 @@ print("CARRIER PROBE OK")
             root().join("apple/include").display().to_string(),
             "-I".into(),
             root().join("apple/transport").display().to_string(),
-            root()
-                .join("apple/transport/Carrier.swift")
-                .display()
-                .to_string(),
+            carrier("Carrier"),
+            carrier("CarrierProtocol"),
+            carrier("ReplyProtocol"),
             dir.join("main.swift").display().to_string(),
             stub_obj.display().to_string(),
             "-o".into(),

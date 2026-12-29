@@ -7,6 +7,7 @@ use super::{
     shadows, strings, ComponentTypes, Ref, Scope, Shapes, Stdlib, Ty, TypeError, Types,
 };
 use contract_syntax::inline::calls::{shown, MARK};
+use contract_syntax::inline::visit_visible::VISIT_VISIBLE;
 use contract_syntax::{
     one_spelling_edit, Action, Component, Expanded, Expr, Node, Span, Stmt, UnOp,
 };
@@ -165,6 +166,13 @@ pub(super) fn infer_call(
         }
         split_name(route, name, shapes)?;
         return Ok(Ty::Bool);
+    }
+    if name == VISIT_VISIBLE && !shapes.fns.contains_key(name) {
+        return err(
+            "type-visit-visible",
+            "`visitVisible()` takes no arguments and is read only in the `when` of a `task` or of a request, in the component of a page or one that the page uses. The root component is not a page",
+            span,
+        );
     }
     if name == "path" && !shapes.fns.contains_key(name) {
         routes::check_path(args, span, scope, shapes)?;

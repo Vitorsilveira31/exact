@@ -1,6 +1,6 @@
 use crate::sha256;
 pub use exact_gpu_device::ScalarKind;
-use exact_gpu_device::{ShaderEntryReflection, ShaderReflection, Stages, VertexLayout};
+use exact_gpu_device::{ShaderEntryReflection, ShaderKey, ShaderReflection, Stages, VertexLayout};
 
 /// Descriptor set and binding numbers are the reflected WGSL group and binding.
 pub const VULKAN_SHADER_ABI: &str = "vulkan-1.1/spirv-1.3/one-entry-point-modules/naga-30.0.2/spirv-tools-2025.1/restrict/negative-viewport/wgsl-invariance/typed-vertex-inputs";
@@ -19,6 +19,11 @@ const CAPABILITIES: [u32; 12] = [1, 9, 29, 43, 44, 49, 50, 51, 4433, 4434, 5301,
 /// Returns `true` when `words` declares any F16 or 16-bit storage SPIR-V capability.
 pub fn spirv_uses_f16(words: &[u32]) -> bool {
     uses_capability(words, |c| F16_CAPABILITIES.contains(c))
+}
+
+/// Whether SPIR-V requires 16-bit access to a storage or uniform buffer.
+pub fn spirv_uses_half_buffers(words: &[u32]) -> bool {
+    uses_capability(words, |c| matches!(*c, 4433 | 4434))
 }
 
 /// Int64 and Int64Atomics both require the native visibility path.
@@ -245,6 +250,37 @@ impl StageInterface {
     }
 }
 
+// SPIR-V logical layout (§2.4). Skip the preamble, entry points,
+// execution modes and source and name instructions.
+fn processed_offset(words: &[u32]) -> usize {
+    let mut i = 5.min(words.len());
+    while let Some(&op) = words.get(i) {
+        let count = (op >> 16) as usize;
+        if !matches!(op & 0xffff, 2..=8 | 10..=17 | 331) || count == 0 || count > words.len() - i {
+            break;
+        }
+        i += count;
+    }
+    i
+}
+
+fn fallback_note(key: ShaderKey) -> [u32; 20] {
+    // OpModuleProcessed carries a NUL-terminated string padded to whole words.
+    let mut words = [0; 20];
+    words[0] = (20 << 16) | 330;
+    let mut bytes = [0; 76];
+    bytes[..10].copy_from_slice(b"exact-f32 ");
+    let hex = b"0123456789abcdef";
+    for (pair, byte) in bytes[10..].chunks_exact_mut(2).zip(key.0) {
+        pair[0] = hex[usize::from(byte >> 4)];
+        pair[1] = hex[usize::from(byte & 15)];
+    }
+    for (word, chunk) in words[1..].iter_mut().zip(bytes.as_chunks::<4>().0) {
+        *word = u32::from_le_bytes(*chunk);
+    }
+    words
+}
+
 impl BakedVulkanShader {
     /// Resolve the named stage for render preflight. A module can admit two layouts
     /// that serve different vertex entries.
@@ -282,6 +318,25 @@ impl BakedVulkanShader {
             ));
         }
         Ok((entry, interface))
+    }
+
+    /// The bake records the portable key once, in the first module's debug
+    /// section. OpModuleProcessed is covered by the validator and the seal.
+    pub fn record_fallback(&mut self, key: ShaderKey) -> Result<(), String> {
+        let words = self
+            .modules
+            .first_mut()
+            .ok_or("missing half shader module; fix: rebake")?;
+        let at = processed_offset(words);
+        words.splice(at..at, fallback_note(key));
+        self.manifest_sha256 = self.digest();
+        Ok(())
+    }
+
+    pub fn names_fallback(&self, key: ShaderKey) -> bool {
+        self.modules
+            .first()
+            .is_some_and(|words| words[processed_offset(words)..].starts_with(&fallback_note(key)))
     }
 
     /// Returns `true` when any SPIR-V module in this artifact declares an F16/16-bit capability.
@@ -347,7 +402,10 @@ impl BakedVulkanShader {
             if entry.name.is_empty()
                 || entry.name.as_bytes().contains(&0)
                 || entry.stage == Stages::VertexFragment
-                || entry.bindings.iter().any(|b| b.visibility != entry.stage)
+                || entry.bindings.iter().any(|b| {
+                    b.visibility != entry.stage
+                        || (b.kind.is_image_atomic() && entry.stage != Stages::Compute)
+                })
                 || !entry.bindings.windows(2).all(|w| slot(&w[0]) < slot(&w[1]))
             {
                 return Err("invalid Vulkan stage map; fix: rebake".into());

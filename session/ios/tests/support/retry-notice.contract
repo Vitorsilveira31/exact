@@ -1,0 +1,20 @@
+type Label = {
+  title: string,
+}
+
+component App:
+  state started = false
+  state ready = false
+  resource greeting = greet("Retry") when ready as shape Label
+  action start:
+    started = true
+  task timer when started:
+    after(250, release)
+  action release:
+    ready = true
+  view:
+    column:
+      button press=start testId="start":
+        text "Start"
+      if ready && !pending(greeting):
+        text greeting.title testId="greeting"

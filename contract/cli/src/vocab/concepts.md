@@ -783,8 +783,9 @@ component App
 - A new key in `Card() key=x` restarts state and timers. A keyed row keeps its
   timers as it moves. An unkeyed child hidden by `if` or view `match` stops its
   timer, not its state.
-- A route's screen, tab panel or option arm cannot own a task. Put task and
-  state in the root. A screen reads them by `inject`.
+- On native hosts, a screen with local state can run a timer per visit.
+  Use `when visitVisible()` to pause it while covered. On the web, keep
+  the task and state in the root and pass them to the screen with `inject`.
 
 More: `contract vocab timers timer-in-a-component`
 

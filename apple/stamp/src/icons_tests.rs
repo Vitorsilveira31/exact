@@ -166,3 +166,21 @@ fn a_launch_colour_ios_already_draws_adds_nothing() {
         assert_eq!(launch_colour(&manifest), None, "{manifest}");
     }
 }
+
+#[test]
+fn watch_uses_only_the_primary_icon() {
+    let app = tempfile::tempdir().unwrap();
+    let png = opaque(1024).encode_png().unwrap();
+    std::fs::write(app.path().join("primary.png"), &png).unwrap();
+    let manifest = json!({
+        "icons":[{"src":"primary.png","sizes":"1024x1024"}],
+        "alternate_icons":[{"name":"Alt","icons":[{"src":"missing.png"}]}]
+    });
+    assert!(catalog(app.path(), &manifest, false)
+        .unwrap_err()
+        .contains("missing.png"));
+    assert_eq!(
+        watch_catalog(app.path(), &manifest).unwrap(),
+        [("AppIcon", png)]
+    );
+}

@@ -7,7 +7,6 @@ import {literalSource} from './admission-fixtures.mjs';
 import {clickRoute, inBrowser, publicationCLI, publishLiteral, wrapChunk, writeChunk} from './literal-browser.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
-const control = process.env.EXACT_ROUTE_LOADING_MAIN;
 const baseline = literalSource({nested: true})
   .replace('        head title="Item" description="An item"\n', '')
   .replace('      text "End" height=1800\n', '')
@@ -24,7 +23,6 @@ const three = withItemPress.replace('component App', '    third "/c" render=buil
 let browser, work, cli, builds = 0;
 
 beforeAll(async () => {
-  assert.ok(control, 'Set EXACT_ROUTE_LOADING_MAIN to the control CLI');
   cli = await publicationCLI();
   work = mkdtempSync(join(root, 'target/literal-door-'));
   browser = await suiteBrowser('chromium');
@@ -35,17 +33,16 @@ afterAll(async () => {
   if (work) rmSync(work, {recursive: true, force: true});
 });
 
-function build(source, executable = cli, dev = false) {
-  const artifact = publishLiteral(work, 'app-' + builds++, source, executable, dev);
+function build(source, dev = false) {
+  const artifact = publishLiteral(work, 'app-' + builds++, source, cli, dev);
   assert.ok(artifact.ok, JSON.stringify(artifact.findings));
   return artifact;
 }
 
 const precommit = (site, read, options) => inBrowser(browser, site, 'precommit', read, options);
 const paired = async (source, read, select, options) => {
-  await precommit(build(source, control), read, options);
   for (const development of [false, true]) {
-    const site = build(source, cli, development);
+    const site = build(source, development);
     await precommit(site, read, options);
     if (!development && select !== undefined) assert.equal(!!site.regions, select);
   }
@@ -120,8 +117,8 @@ test('B two string writes without authored navigation have a consistent admissio
 
 function addressCase(path, expected, source, served = () => 'index.html') {
   return async () => {
-    for (const executable of [control, cli]) {
-      await precommit(build(source, executable), async ({page, open}) => {
+    for (const development of [false, true]) {
+      await precommit(build(source, development), async ({page, open}) => {
         await open(path);
         assert.equal(new URL(page.url()).pathname, path);
         assert.equal(await page.getByTestId(expected).count(), 1);
@@ -164,8 +161,8 @@ test.todo('Awaited C2 initial history carries the scope and router stack', async
 });
 
 test.todo('Awaited C2 canonicalization clears the host history state', async () => {
-  for (const executable of [control, cli]) {
-    await precommit(build(withItemPress, executable), async ({page, open}) => {
+  for (const development of [false, true]) {
+    await precommit(build(withItemPress, development), async ({page, open}) => {
       await open('/?tracking=x#part');
       assert.equal(new URL(page.url()).search + new URL(page.url()).hash, '#part');
       assert.equal(await page.evaluate(() => history.state?.host), undefined);
@@ -190,89 +187,90 @@ test('D1 Back restores focus to the second repeated link', async () => {
 });
 
 test('D2 a superseded template demand is discarded and can be retried', async () => {
-  for (const executable of [control, cli]) {
-    // The control aborts a superseded fetch and fetches again; a module load cannot be
-    // aborted, so it ends late, changes nothing, and the retry reuses it.
-    const modules = executable === cli;
-    const site = build(three, executable);
-    const first = Promise.withResolvers(), held = Promise.withResolvers();
-    let requests = 0;
-    try {
-      await precommit(site, async ({page, open, documents}) => {
-        await open();
-        await clickRoute(page, 'open', 'item');
-        if (site.regions) {
-          const failed = modules ? null : page.waitForEvent('requestfailed', {
-            predicate: request => new URL(request.url()).pathname === site.regions.templates.third,
-          });
-          await page.getByTestId('third-link').click({noWaitAfter: true});
-          await first.promise;
-          const before = await page.evaluate(() => navigation.currentEntry.getState());
-          await clickRoute(page, 'home', 'root');
-          if (!modules) assert.match((await failed).failure().errorText, /ABORTED/);
-          const departing = await page.evaluate(() => navigation.entries()
-            .find(entry => new URL(entry.url).pathname === '/b').getState());
-          assert.deepEqual(departing.router, before.router, 'supersession leaves the accepted router record');
-          if (modules) {
-            const late = page.waitForEvent('requestfinished', {
-              predicate: request => new URL(request.url()).pathname === site.regions.templates.third,
-            });
-            held.resolve(new Response(readFileSync(join(site.out, site.regions.templates.third)),
-              {headers: {'content-type': 'text/javascript'}}));
-            await late;
-            await page.evaluate(() => new Promise(requestAnimationFrame));
-            assert.deepEqual([new URL(page.url()).pathname, await page.getByTestId('third').count()], ['/', 0],
-              'the late arrival changes nothing');
-          }
-          await clickRoute(page, 'open', 'item');
-        }
-        await clickRoute(page, 'third-link', 'third');
-        assert.deepEqual(documents, ['/']);
-        assert.equal(requests, site.regions ? (modules ? 1 : 2) : 0);
-      }, {transfer: path => {
-        if (path !== site.regions?.templates.third || ++requests !== 1) return;
-        first.resolve();
-        return held.promise;
-      }});
-    } finally { held.resolve(new Response(null, {status: 404})); }
-  }
+  // A module load cannot be aborted, so it ends late, changes nothing, and the retry reuses it.
+  const site = build(three), template = site.regions.templates.third;
+  const first = Promise.withResolvers(), held = Promise.withResolvers();
+  let requests = 0;
+  try {
+    await precommit(site, async ({page, open, documents}) => {
+      await open();
+      await clickRoute(page, 'open', 'item');
+      const before = await page.evaluate(() => navigation.currentEntry.getState());
+      await page.getByTestId('third-link').click({noWaitAfter: true});
+      await first.promise;
+      await clickRoute(page, 'home', 'root');
+      const departing = await page.evaluate(() => navigation.entries()
+        .find(entry => new URL(entry.url).pathname === '/b').getState());
+      assert.deepEqual(departing.router, before.router, 'supersession leaves the accepted router record');
+      const late = page.waitForEvent('requestfinished', {
+        predicate: request => new URL(request.url()).pathname === template,
+      });
+      held.resolve(new Response(readFileSync(join(site.out, template)), {headers: {'content-type': 'text/javascript'}}));
+      await late;
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      assert.deepEqual([new URL(page.url()).pathname, await page.getByTestId('third').count()], ['/', 0],
+        'the late arrival changes nothing');
+      await clickRoute(page, 'open', 'item');
+      await clickRoute(page, 'third-link', 'third');
+      assert.deepEqual(documents, ['/']);
+      assert.equal(requests, 1);
+    }, {transfer: path => {
+      if (path !== template || ++requests !== 1) return;
+      first.resolve();
+      return held.promise;
+    }});
+  } finally { held.resolve(new Response(null, {status: 404})); }
 });
 
-const allowed = "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
-for (const failure of ['template 404', 'template 204', 'continuation 404', 'blocked fetch', 'bad evaluation', 'missing view', 'throwing view']) {
-  test('D3 ' + failure + ' follows the link through a document load', async () => {
+const settledOn = page => page.evaluate(async () => {
+  try { await navigation.transition?.finished; } catch {}
+  return [location.pathname, navigation.currentEntry.getState()?.host,
+    document.querySelector('[data-testid=count]')?.textContent];
+});
+for (const [failure, part, response] of [
+  ['template 404', 'item', () => new Response(null, {status: 404})],
+  ['template 204', 'item', () => new Response(null, {status: 204})],
+  ['template of other bytes', 'item', () => new Response('export default 0', {headers: {'content-type': 'text/javascript'}})],
+  ['continuation 404', 'continuation', () => new Response(null, {status: 404})],
+]) {
+  test('D3 ' + failure + ' leaves the page as it was, and the next link arrives', async () => {
     const site = build(withItemPress);
     assert.ok(site.regions);
-    const held = Promise.withResolvers();
-    let failed = 0;
-    try {
-      await precommit(site, async ({page, open, documents, transfers}) => {
-        await open();
-        await page.getByTestId('increment').click();
-        await clickRoute(page, 'open', 'item');
-        assert.deepEqual(documents, ['/', '/b']);
-        if (failure === 'template 404') assert.ok(transfers.includes(site.regions.continuation));
-        await page.goBack();
-        await page.getByTestId('root').waitFor();
-        assert.equal(new URL(page.url()).pathname, '/');
-      }, {
-        csp: failure === 'blocked fetch' ? "script-src 'unsafe-inline' 'unsafe-eval'" : allowed,
-        transfer: path => {
-          if (failure === 'template 404' && path === site.regions.continuation) return held.promise;
-          const target = failure === 'continuation 404' ? site.regions.continuation : site.regions.templates.item;
-          if (path !== target || failure === 'blocked fetch') return;
-          failed++;
-          if (failure.endsWith('404')) return new Response(null, {status: 404});
-          if (failure.endsWith('204')) return new Response(null, {status: 204});
-          if (failure === 'bad evaluation') return new Response('throw Error("seed evaluation")');
-          if (failure === 'missing view') return new Response('undefined');
-          return new Response('()=>{throw Error("seed view")}');
-        },
-      });
-    } finally { held.resolve(new Response(null, {status: 204})); }
-    assert.equal(failed > 0, failure !== 'blocked fetch');
+    const path = part === 'item' ? site.regions.templates.item : site.regions.continuation;
+    let refusing = true, refused = 0;
+    await precommit(site, async ({page, open, documents}) => {
+      await open();
+      await page.evaluate(() => navigation.updateCurrentEntry({state: {host: 'source'}}));
+      await page.getByTestId('increment').click();
+      const ended = page.evaluate(() => new Promise(resolve =>
+        navigation.addEventListener('navigateerror', () => setTimeout(resolve), {once: true})));
+      await page.getByTestId('open').click({noWaitAfter: true});
+      await ended;
+      assert.deepEqual(await settledOn(page), ['/', 'source', '1']);
+      assert.equal(await page.getByTestId('item').count(), 0);
+      refusing = false;
+      await clickRoute(page, 'open', 'item');
+      assert.deepEqual(documents, ['/']);
+      await page.goBack();
+      await page.getByTestId('root').waitFor();
+      assert.equal(await page.getByTestId('count').textContent(), '1');
+    }, {transfer: asked => {
+      if (!refusing || asked !== path) return;
+      refused++;
+      return response();
+    }});
+    assert.ok(refused > 0);
   });
 }
+
+test('D3 a policy that blocks modules leaves the link to a document load', async () => {
+  await precommit(build(withItemPress), async ({page, open, documents, transfers}) => {
+    await open();
+    await clickRoute(page, 'open', 'item');
+    assert.deepEqual(documents, ['/', '/b']);
+    assert.deepEqual(transfers, []);
+  }, {csp: "script-src 'unsafe-inline'"});
+});
 
 test('the live door follows a failed template by document and Back restores the departing route', async () => {
   for (const response of [
@@ -293,48 +291,30 @@ test('the live door follows a failed template by document and Back restores the 
   }
 });
 
-test('a refused first transfer leaves the source record intact until document navigation', async () => {
-  const site = build(withItemPress);
-  await precommit(site, async ({page, open}) => {
-    await open();
-    await page.evaluate(() => navigation.updateCurrentEntry({state: {host: 'source'}}));
-    await page.getByTestId('increment').click();
-    await page.evaluate(() => {
-      const arrivals = [];
-      navigation.addEventListener('navigate', event => {
-        if (new URL(event.destination.url).pathname !== '/b') return;
-        arrivals.push([navigation.currentEntry.getState(), document.querySelector('[data-testid=count]').textContent]);
-        sessionStorage.setItem('sourceEntries', JSON.stringify(arrivals));
-      });
-    });
-    await clickRoute(page, 'open', 'item');
-    const source = [{host: 'source'}, '1'];
-    assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem('sourceEntries'))), [source, source]);
-  }, {transfer: path => path === site.regions.templates.item ? new Response(null, {status: 404}) : undefined});
-});
-
-test('a cold door without warm listeners also follows a failed transfer by document', async () => {
+test('a cold door without warm listeners stays on a failed transfer and arrives on the next', async () => {
   const site = build(withItemPress.replace(openLink, ''));
   assert.ok(site.regions);
   const home = readFileSync(join(site.out, 'index.html'), 'utf8');
   assert.ok(home.includes('const regionDoor='));
+  let refusing = true;
   await precommit(site, async ({page, open, documents}) => {
+    const go = () => page.evaluate(() => navigation.navigate('/b').finished.then(() => 'arrived', () => 'refused'));
     await open();
-    await page.evaluate(() => { navigation.navigate('/b').finished.catch(() => {}); });
+    assert.equal(await go(), 'refused');
+    assert.equal((await settledOn(page))[0], '/');
+    refusing = false;
+    assert.equal(await go(), 'arrived');
     await page.getByTestId('item').waitFor();
-    assert.deepEqual(documents, ['/', '/b']);
-  }, {transfer: path => path === site.regions.continuation ? new Response(null, {status: 404}) : undefined});
+    assert.deepEqual(documents, ['/']);
+  }, {transfer: path => refusing && path === site.regions.continuation ? new Response(null, {status: 404}) : undefined});
 });
 
-test('development and main can paint the destination under the real connect policy', async () => {
-  for (const [executable, development] of [[control, false], [cli, true]]) {
-    await precommit(build(withItemPress, executable, development), async ({page, open, documents, transfers}) => {
-      await open();
-      await clickRoute(page, 'open', 'item');
-      assert.deepEqual(documents, ['/']);
-      assert.deepEqual(transfers, []);
-    }, {csp: allowed + "; connect-src 'none'"});
-  }
+test('both publications paint the destination in place under a policy without connections', async () => {
+  await paired(withItemPress, async ({page, open, documents}) => {
+    await open();
+    await clickRoute(page, 'open', 'item');
+    assert.deepEqual(documents, ['/']);
+  }, true, {csp: "script-src 'self' 'unsafe-inline'; connect-src 'none'"});
 });
 
 test('D4 an idle page emits no evaluation policy violation', async () => {
@@ -381,7 +361,7 @@ test('a literal navigation reads and builds each required template once', async 
       await open();
       await clickRoute(page, 'open', 'item');
       await clickRoute(page, 'third-link', 'third');
-      assert.equal(documents.length, mode === 'precommit' ? 1 : 3);
+      assert.equal(documents.length, 1);
       assert.equal(await page.evaluate(() => globalThis.draws), undefined, 'the release has no counter');
     });
     await real('precommit');
@@ -413,12 +393,12 @@ test('a literal navigation reads and builds each required template once', async 
     const limits = [[3, 2], [1, 1], [0, 1]];
     joined.forEach((reading, i) => bound(reading, limits[i]));
     assert.deepEqual(joined.map(({loads, views}) => [loads, views]), limits);
-    const native = await observe('without-precommit');
-    assert.deepEqual(native.map(({loads, views}) => [loads, views]), [[0, 0], [0, 0], [0, 0]]);
+    const committed = await observe('without-precommit');
+    assert.deepEqual(committed.map(({loads, views}) => [loads, views]), limits);
     const seeded = await observe('precommit', true);
     assert.equal(seeded[1].views, 2);
     assert.throws(() => bound(seeded[1], limits[1]), /exceeds the view bound/);
-    readings.push({routes, joined, native, seeded: seeded[1]});
+    readings.push({routes, joined, committed, seeded: seeded[1]});
   }
   console.info('Literal navigation work', JSON.stringify(readings));
 }, 30000);

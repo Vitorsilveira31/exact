@@ -1,4 +1,4 @@
-check = "cargo test -p exact-static-web --test grouped_list"
+check = "cargo test -p exact-static-web --test all grouped_list::"
 
 gate = false
 

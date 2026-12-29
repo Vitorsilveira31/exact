@@ -503,6 +503,7 @@ mod tests {
             "engine/core",
             "engine/core-engine",
             "painted",
+            "web",
         ] {
             let dir = root.join(package);
             let tests = dir.join("tests");

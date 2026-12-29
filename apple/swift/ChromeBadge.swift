@@ -108,7 +108,7 @@ private struct BarFace: Equatable {
 @MainActor
 private final class BarBadge {
   static let key = unsafeBitCast(BarBadge.self, to: UnsafeRawPointer.self)
-  let title: String?
+  var title: String?
   let image: UIImage?
   var face: BarFace
   init(_ item: UIBarButtonItem, _ face: BarFace) {
@@ -116,6 +116,20 @@ private final class BarBadge {
     image = item.image
     self.face = face
   }
+}
+
+// Replacing the item while UIKit tracks a press interrupts the action.
+@MainActor
+func relabelBadge(
+  _ item: UIBarButtonItem?, _ change: @autoclosure () -> (label: String, fallback: String)?
+) -> Bool {
+  guard let item, item.primaryAction != nil, item.menu == nil,
+    let badge = objc_getAssociatedObject(item, BarBadge.key) as? BarBadge,
+    let change = change()
+  else { return false }
+  badge.title = change.fallback
+  item.accessibilityLabel = change.label
+  return true
 }
 
 // A plan without materials omits GlassHost and the material table.

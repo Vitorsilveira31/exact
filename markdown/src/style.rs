@@ -590,6 +590,24 @@ pub fn style(source: &str, reveal: Option<Range>) -> Styled {
     style_with(source, reveal, &Atoms::default())
 }
 
+/// [`style`] for an editor that draws nothing in place of a block's marker:
+/// the ones it would hide stay visible as [`MARKER`](crate::MARKER) spans.
+/// Markers inside a line still hide away from `reveal`.
+pub fn style_with_block_markers(source: &str, reveal: Option<Range>) -> Styled {
+    let offsets = Offsets::new(source);
+    let mut blocks = block::scan(source);
+    for (_, kind) in blocks.iter_mut().flat_map(|b| &mut b.markers) {
+        if *kind == MarkerKind::Hide {
+            *kind = MarkerKind::Ordered;
+        }
+    }
+    let atoms = Atoms::default();
+    let reveal = reveal.map(|r| offsets.range8(r));
+    let scope = 0..source.len();
+    let analysis = analyze(source, &scope, reveal, &atoms, blocks, true, true);
+    styled(source, &offsets, analysis, &atoms)
+}
+
 // Disjoint atoms end in source order. Only the first to reach r.end can contain r.
 fn in_atom(found: &[atoms::Found], r: &B) -> bool {
     let i = found.partition_point(|a| a.range.end < r.end);

@@ -3,6 +3,8 @@ import Foundation
 
 // Products with a synchronous session constructor supply the concrete hook in Links.swift.
 @inline(__always) private func deliverySessionRefusal<T>(_ plan: T) -> String? { nil }
+@inline(__always) private func deliveryScriptRefusal<T>(_ plan: T, _ script: () -> Data?) -> String?
+{ nil }
 @inline(__always) private func deliveryPlanFiles<T>(_: T) -> [String] { [] }
 
 /// Coordinates cancellation from `DeliveryHost.close()` into any active `BoundedDeliveryFetcher`.
@@ -525,6 +527,11 @@ public final class DeliveryHost: @unchecked Sendable {
         }
         while exact_delivery_is_staged(h), let data = files[plan],
           let refusal = host.planFilesRefusal(h) ?? deliverySessionRefusal(data)
+            ?? deliveryScriptRefusal(
+              data,
+              {
+                files["app.ibc"] ?? (try? readAssets(h, ["app.ibc"]))?["app.ibc"]
+              })
         {
           NSLog("ExactDelivery: session refused the update: %@", refusal)
           guard exact_delivery_reject_launch(h) else { throw Self.lastErr(h) }

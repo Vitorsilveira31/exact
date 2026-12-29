@@ -301,7 +301,7 @@ fn stamp(
 
 #[test]
 #[ignore = "links the simulator SDK with and without a Swift provider"]
-fn module_sdk_runs_app_code_alone_and_adopts_a_launch_provider() {
+fn prebuilt_module_sdk_runs_app_code_alone_and_adopts_a_launch_provider() {
     let dir = root().join(format!("target/module-startup-{}", std::process::id()));
     let app = dir.join("app");
     let received = serve(&app, SHOUT);

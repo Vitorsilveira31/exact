@@ -247,15 +247,14 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
 "#,
     );
 
-    // Format-7 encode
-    let _ = writeln!(w, "    /// Canonical Format-7 encoding: 24-byte prefix, `app_id`, `header_mask`-first conditional header + optional `EXT_FEATURES`, `pool_mask`, strictly ascending sparse `(table_id:8, row_count:24)` directory, then fixed-width rows for present tables only. Deterministic for equal plans.");
-    let _ = writeln!(w, "    pub fn encode(&self) -> Vec<u8> {{");
+    let _ = writeln!(w, "    fn encode_header(&self) -> (Writer, u8) {{");
     let _ = writeln!(w, "        let mut w = Writer::default();");
     let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(FORMAT_VERSION); w.u64(FORMAT_DIGEST); w.u64(self.kernel_schema_digest);");
     let _ = writeln!(w, "        w.string(&self.app_id);");
+    let _ = writeln!(w, "        let tables = self.populated_tables_mask();");
     let _ = writeln!(
         w,
-        "        let req_opt_tables = self.populated_tables_mask() & table_id::OPTIONAL_MASK;"
+        "        let req_opt_tables = tables & table_id::OPTIONAL_MASK;"
     );
     let _ = writeln!(
         w,
@@ -305,53 +304,22 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         w,
         "        if self.compiler_identity != 0 {{ w.u64(self.compiler_identity); }}"
     );
+    let _ = writeln!(w, "        (w, tables.count_ones() as u8)");
+    let _ = writeln!(w, "    }}");
+
+    // Format-7 encode
+    let _ = writeln!(w, "    /// Canonical Format-7 encoding: 24-byte prefix, `app_id`, `header_mask`-first conditional header + optional `EXT_FEATURES`, `pool_mask`, strictly ascending sparse `(table_id:8, row_count:24)` directory, then fixed-width rows for present tables only. Deterministic for equal plans.");
+    let _ = writeln!(w, "    pub fn encode(&self) -> Vec<u8> {{");
+    let _ = writeln!(
+        w,
+        "        let (mut w, table_count) = self.encode_header();"
+    );
     let _ = writeln!(w, "        let pool_mask = (!self.strings.is_empty() as u8) | ((!self.code.is_empty() as u8) << 1) | ((!self.data.is_empty() as u8) << 2);");
     let _ = writeln!(w, "        w.u8(pool_mask);");
     let _ = writeln!(w, "        if !self.strings.is_empty() {{ w.u32(self.strings.len() as u32); for s in &self.strings {{ w.string(s); }} }}");
     let _ = writeln!(w, "        if !self.code.is_empty() {{ w.u32(self.code_len() as u32); w.extend_with(|buf| self.code.write_all(buf)); }}");
     let _ = writeln!(w, "        if !self.data.is_empty() {{ w.u32(self.data.len() as u32); w.bytes(&self.data); }}");
-    let _ = writeln!(w, "        let mut table_count = 0u8;");
-    for t in &schema.tables {
-        let _ = writeln!(
-            w,
-            "        if !self.{}.is_empty() {{ table_count += 1; }}",
-            t.name
-        );
-    }
-    let _ = writeln!(w, "        w.u8(table_count);");
-    for t in &schema.tables {
-        let i = t.wire_id;
-        let _ = writeln!(
-            w,
-            "        if !self.{}.is_empty() {{ let n = self.{}.len(); assert!(n <= MAX_TABLE_ROWS as usize, \"table `{}` exceeds Format-7 24-bit row limit\"); w.u32((({i}u32) << 24) | (n as u32)); }}",
-            t.name, t.name, t.name
-        );
-    }
-    for t in schema.tables.iter().filter(|t| !t.fields.is_empty()) {
-        let _ = writeln!(w, "        if !self.{}.is_empty() {{", t.name);
-        let _ = writeln!(w, "        for r in self.{}.iter() {{", t.name);
-        for f in &t.fields {
-            let stmt = match parse_codec(&f.codec) {
-                Codec::U8 => format!("w.u8(r.{});", f.name),
-                Codec::U16 => format!("w.u16(r.{});", f.name),
-                Codec::U32 => format!("w.u32(r.{});", f.name),
-                Codec::I32 => format!("w.i32(r.{});", f.name),
-                Codec::F64 => format!("w.f64(r.{});", f.name),
-                Codec::Bool => format!("w.u8(r.{} as u8);", f.name),
-                Codec::Str => format!("w.u32(r.{}.0);", f.name),
-                Codec::Enum(_) => format!("w.u8(r.{} as u8);", f.name),
-                Codec::Idx(_) => format!("w.u32(r.{}.0);", f.name),
-                Codec::Opt(_) => format!("w.u32(r.{}.map_or(u32::MAX, |v| v.0));", f.name),
-                Codec::Range(_) => format!("w.u32(r.{f}.start); w.u32(r.{f}.len);", f = f.name),
-                Codec::Code | Codec::Bytes => {
-                    format!("w.u32(r.{f}.offset); w.u32(r.{f}.len);", f = f.name)
-                }
-            };
-            let _ = writeln!(w, "            {stmt}");
-        }
-        let _ = writeln!(w, "        }}");
-        let _ = writeln!(w, "        }}");
-    }
+    write_tables(w, schema, false);
     let _ = writeln!(w, "        w.into_vec()");
     let _ = writeln!(w, "    }}");
 
@@ -465,60 +433,9 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         w,
         "        if !whole {{ values.iter_mut().for_each(|v| *v = false); }}"
     );
-    let _ = writeln!(w, "        let mut w = Writer::default();");
-    let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(FORMAT_VERSION); w.u64(FORMAT_DIGEST); w.u64(self.kernel_schema_digest);");
-    let _ = writeln!(w, "        w.string(&self.app_id);");
     let _ = writeln!(
         w,
-        "        let req_opt_tables = self.populated_tables_mask() & table_id::OPTIONAL_MASK;"
-    );
-    let _ = writeln!(
-        w,
-        "        let mut header_mask = if req_opt_tables != 0 {{ HEADER_EXT_FEATURES }} else {{ 0u8 }};"
-    );
-    for (bit, f) in opt_headers.iter().enumerate() {
-        let mask = 1u8 << bit;
-        if f.codec == "string" {
-            let _ = writeln!(
-                w,
-                "        if !self.{}.is_empty() {{ header_mask |= {mask:#04x}u8; }}",
-                f.name
-            );
-        } else {
-            let _ = writeln!(
-                w,
-                "        if self.{}.is_some() {{ header_mask |= {mask:#04x}u8; }}",
-                f.name
-            );
-        }
-    }
-    let _ = writeln!(
-        w,
-        "        if self.compiler_identity != 0 {{ header_mask |= HEADER_COMPILER_IDENTITY; }}"
-    );
-    let _ = writeln!(w, "        w.u8(header_mask);");
-    for f in opt_headers {
-        if f.codec == "string" {
-            let _ = writeln!(
-                w,
-                "        if !self.{}.is_empty() {{ w.string(&self.{}); }}",
-                f.name, f.name
-            );
-        } else {
-            let _ = writeln!(
-                w,
-                "        if let Some(v) = self.{} {{ w.u32(v.0); }}",
-                f.name
-            );
-        }
-    }
-    let _ = writeln!(
-        w,
-        "        if req_opt_tables != 0 {{ Self::write_ext_features(&mut w, req_opt_tables); }}"
-    );
-    let _ = writeln!(
-        w,
-        "        if self.compiler_identity != 0 {{ w.u64(self.compiler_identity); }}"
+        "        let (mut w, table_count) = self.encode_header();"
     );
     let _ = writeln!(w, "        let mut ids = vec![0u32; self.strings.len()];");
     w.push_str(
@@ -551,57 +468,96 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         }
 "#,
     );
-    let _ = writeln!(w, "        let mut table_count = 0u8;");
-    for t in &schema.tables {
-        let _ = writeln!(
-            w,
-            "        if !self.{}.is_empty() {{ table_count += 1; }}",
-            t.name
-        );
-    }
+    write_tables(w, schema, true);
+    let _ = writeln!(w, "        (w.into_vec(), values)");
+    let _ = writeln!(w, "    }}");
+}
+
+fn write_tables(w: &mut String, schema: &Schema, structure: bool) {
     let _ = writeln!(w, "        w.u8(table_count);");
+    if !structure {
+        let _ = writeln!(w, "        let mut row_bytes = 0usize;");
+    }
     for t in &schema.tables {
         let i = t.wire_id;
+        let name = &t.name;
+        let width = row_width(t);
+        let _ = writeln!(w, "        if !self.{name}.is_empty() {{");
+        let _ = writeln!(w, "            let n = self.{name}.len();");
+        if !structure {
+            let _ = writeln!(w, "            assert!(n <= MAX_TABLE_ROWS as usize, \"table `{name}` exceeds Format-7 24-bit row limit\");");
+        }
+        let _ = writeln!(w, "            w.u32((({i}u32) << 24) | (n as u32));");
+        if !structure && width > 0 {
+            let _ = writeln!(w, "            row_bytes += {width} * n;");
+        }
+        let _ = writeln!(w, "        }}");
+    }
+    if !structure {
         let _ = writeln!(
             w,
-            "        if !self.{}.is_empty() {{ w.u32((({i}u32) << 24) | (self.{}.len() as u32)); }}",
-            t.name, t.name
+            "        w.extend_with(|bytes| bytes.reserve_exact(row_bytes));"
         );
     }
     for t in schema.tables.iter().filter(|t| !t.fields.is_empty()) {
-        let _ = writeln!(w, "        if !self.{}.is_empty() {{", t.name);
         let _ = writeln!(w, "        for r in self.{}.iter() {{", t.name);
-        for f in &t.fields {
-            if f.name == "value" && (t.name == "theme" || t.name == "theme_slices") {
-                let _ = writeln!(
-                    w,
-                    "            if self.names_property(r.value) {{ w.string(self.str(r.value)); }}"
-                );
-                continue;
-            }
-            let stmt = match parse_codec(&f.codec) {
-                Codec::U8 => format!("w.u8(r.{});", f.name),
-                Codec::U16 => format!("w.u16(r.{});", f.name),
-                Codec::U32 => format!("w.u32(r.{});", f.name),
-                Codec::I32 => format!("w.i32(r.{});", f.name),
-                Codec::F64 => format!("w.f64(r.{});", f.name),
-                Codec::Bool => format!("w.u8(r.{} as u8);", f.name),
-                Codec::Str => format!("w.u32(ids[r.{}.0 as usize]);", f.name),
-                Codec::Enum(_) => format!("w.u8(r.{} as u8);", f.name),
-                Codec::Idx(_) => format!("w.u32(r.{}.0);", f.name),
-                Codec::Opt(_) => format!("w.u32(r.{}.map_or(u32::MAX, |v| v.0));", f.name),
-                Codec::Range(_) => format!("w.u32(r.{f}.start); w.u32(r.{f}.len);", f = f.name),
-                Codec::Code | Codec::Bytes => {
-                    format!("w.u32(r.{f}.offset); w.u32(r.{f}.len);", f = f.name)
-                }
-            };
-            let _ = writeln!(w, "            {stmt}");
+        if structure && matches!(t.name.as_str(), "theme" | "theme_slices") {
+            // Only a property name survives in place of a design value.
+            let value = t.fields.iter().position(|f| f.name == "value").unwrap();
+            write_fields(w, &t.fields[..value], structure);
+            let _ = writeln!(
+                w,
+                "            if self.names_property(r.value) {{ w.string(self.str(r.value)); }}"
+            );
+            write_fields(w, &t.fields[value + 1..], structure);
+        } else {
+            write_fields(w, &t.fields, structure);
         }
         let _ = writeln!(w, "        }}");
-        let _ = writeln!(w, "        }}");
     }
-    let _ = writeln!(w, "        (w.into_vec(), values)");
-    let _ = writeln!(w, "    }}");
+}
+
+// One append per fixed-width row, with offsets resolved in the generator.
+fn write_fields(w: &mut String, fields: &[super::Field], structure: bool) {
+    if fields.is_empty() {
+        return;
+    }
+    let mut assignments = String::new();
+    let mut at = 0;
+    for f in fields {
+        let name = &f.name;
+        let codec = parse_codec(&f.codec);
+        let mut put = |value: String, width: usize| {
+            let end = at + width;
+            let _ = writeln!(
+                assignments,
+                "            bytes[{at}..{end}].copy_from_slice(&({value}).to_le_bytes());"
+            );
+            at = end;
+        };
+        let width = super::codec_width(&codec);
+        match codec {
+            Codec::Bool | Codec::Enum(_) => put(format!("r.{name} as u8"), width),
+            Codec::Str if structure => put(format!("ids[r.{name}.0 as usize]"), width),
+            Codec::Str | Codec::Idx(_) => put(format!("r.{name}.0"), width),
+            Codec::Opt(_) => put(format!("r.{name}.map_or(u32::MAX, |v| v.0)"), width),
+            Codec::Range(_) | Codec::Code | Codec::Bytes => {
+                let first = if matches!(codec, Codec::Range(_)) {
+                    "start"
+                } else {
+                    "offset"
+                };
+                put(format!("r.{name}.{first}"), 4);
+                put(format!("r.{name}.len"), 4);
+            }
+            Codec::U8 | Codec::U16 | Codec::U32 | Codec::I32 | Codec::F64 => {
+                put(format!("r.{name}"), width)
+            }
+        }
+    }
+    let _ = writeln!(w, "            let mut bytes = [0u8; {at}];");
+    w.push_str(&assignments);
+    let _ = writeln!(w, "            w.bytes(&bytes);");
 }
 
 pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {

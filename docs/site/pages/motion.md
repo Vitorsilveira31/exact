@@ -2,7 +2,7 @@
 
 A style value is the target, and motion says how the view reaches it. `transition` animates a change from one value to the next, `keyframes` play a sequence of values, and `gesture` lets a finger move a view directly.
 
-In the host tables (which leave out Windows, where `exact check` refuses all motion), "Yes" means the host plays it, "Refused" means `exact check` refuses it, and "Not yet" means that `exact check` accepts it but the host does not play it yet. [Contract elements and styles on the web](../../@main/web/ELEMENTS-AND-STYLES.md) lists what the web prints for each style.
+In the host tables (which leave out Windows, where `exact check` refuses motion), "Yes" means the host plays it, "Refused" means `exact check` refuses it, and "Not yet" means that `exact check` accepts it but the host does not play it yet. [Contract elements and styles on the web](../../@main/web/ELEMENTS-AND-STYLES.md) lists what the web prints for each style.
 
 ## Animate a change with `transition`
 
@@ -45,6 +45,7 @@ component Card:
 | `steps()`, `step-start`, `step-end` or `linear()` easing | Yes | Refused | Refused | Refused on the properties it plays | Yes |
 
 - `scale` takes one factor for both axes, or one for each: `scale="1 0.5"` halves the height. A template computes them, as in ``scale=`${progress} 1` ``. Use one number on a box with a `gesture` and in an `:active` block. A factor of zero hides the box, and it takes no press.
+- Windows applies `scale` immediately and accepts only `transition="none"`. `exact check windows` refuses `scale` on or around a text field, a slider, a `scroll`, a list, an `iframe`, a `canvas` or an element with a sticky or fixed `position`. A `dialog` cannot have `scale`. A scale on an outer box leaves the dialog and its contents unchanged.
 - `transform` takes CSS's list of 2D functions, for a shear or for functions in another order: `transform="skewX(-3deg) scaleY(1.06)"`. A box takes up to 8 of `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `skew()`, `skewX()`, `skewY()` and `matrix()`, as a literal or a choice between literals. They apply after the box's own `translate`, `rotate` and `scale`, around `transform-origin`. A press lands where the box is drawn. Give both ends of a transition the same functions in the same order, or `none`. For a percentage, use the `translate` property. Every host draws a list that is only `translate()`, `rotate()` and `scale()`, each at most once and in that order, when nothing else transforms the box: no `translate`, `rotate` or `scale` of its own and no transition of `transform`. The web and Linux draw the others, and `exact check` refuses them for other hosts. There, use the three properties by name.
 - macOS animates `scale` when the box keeps its size, or when the same list names `rotate` or `height`. It hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
 - macOS turns a box about its center, also while the box moves, scales or changes size. Each property keeps its own timing, and any of them can be a spring.
@@ -117,7 +118,7 @@ component Deck:
       button "Next card" id="next" press=grade
 ```
 
-The web runs it. For the other hosts `exact check` refuses it (`command.motion.then`). There, run the action from a [timer](contract.md#timers) of the length that the motion declares.
+The web, Linux and standalone iOS and macOS apps run it. `exact check` refuses it on Android and Windows, in an iOS or macOS app with a `collection`, and in an iOS app with a `canvas` drawer. There, call the action directly if it can run before the motion ends.
 
 - It waits for every `transition`, finite `animation`, layout change and exit animation that the action starts or redirects on that element, and for a spring until it rests.
 - It does not wait for an animation without an end, for a motion that was already under way, or for another element.
@@ -733,7 +734,7 @@ component Counter:
 | `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Yes |
 
 - iOS, macOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. Linux follows the `transition`, and changes at once without one. The control keeps its resting touch area. On a Mac, a press shows while the mouse button is down, not for a key.
-- On iOS, a link dims while it is held, unless it has `:active` rows of its own.
+- On iOS, a link dims while it is held, unless its `:active` block styles the link or [a child it names](styles.md#a-child-in-its-parents-state).
 - A Mac plays cues on a trackpad with haptic feedback, and other hardware does nothing. macOS has three patterns: `selection`, `impact-light` and `impact-soft` play [`alignment`](https://developer.apple.com/documentation/appkit/nshapticfeedbackmanager/feedbackpattern), the other impacts play `generic`, and `success`, `warning` and `error` play `levelChange`. The same holds for the `haptic` action.
 - On Android, a control with `:active` paint, on itself or on [a child that it names](styles.md#a-child-in-its-parents-state), or with `-exact-press-opacity` plays that in place of the default ripple. Inside a `scroll` or `list`, the press waits a moment so that a scroll does not set it off. A quick tap still reaches the full effect. A link inside a paragraph keeps the ripple, and so does a control with glass or an opaque gradient whose `:active` changes only the fill. A native view that draws on its own surface, such as a camera preview, neither scales nor fades with a pressed control around it. A `video` or `iframe` scales with the control and does not fade.
 
@@ -1118,7 +1119,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion` | Linux and Windows | `motion(transition="none")`. |
-| `command.motion.then` | All but the web | `motion("card", then=advance)`. |
+| `command.motion.then` | Android, iOS and macOS apps with a `collection`, and iOS apps with a `canvas` drawer | `motion("card", then=advance)`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate`, `scale` or `translate` but cannot play. |

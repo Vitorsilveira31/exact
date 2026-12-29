@@ -122,7 +122,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             .lines()
             .filter_map(|path| path.rsplit('/').next())
             .filter(|name| {
-                ["App", "Image", "Media", "Playback"]
+                ["App", "Image", "Media", "Playback", "SourcePictures"]
                     .iter()
                     .any(|start| name.starts_with(start))
                     || name.ends_with("Host.kt")

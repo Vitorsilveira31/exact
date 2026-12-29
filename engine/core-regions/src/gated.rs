@@ -302,7 +302,7 @@ impl<G: Gate> Walk<'_, G> {
                     this.previous,
                     this.writes,
                     context,
-                    prefix.clone(),
+                    &prefix,
                     frame.value.cloned(),
                     frame.index,
                     Some(at.region),
@@ -395,7 +395,7 @@ impl<G: Gate> Walk<'_, G> {
     ) -> Result<(), Trap> {
         let p = self.p;
         if reads_later(p, &p.node(NodesId(id))) {
-            self.live.bind(path.clone(), id, context);
+            self.live.bind(&path, id, context);
         }
         run.charge(p, path.len(), 0)?;
         let mut node = self.node(id, path, scope, run)?;
@@ -581,9 +581,8 @@ impl<G: Gate> Walk<'_, G> {
                         let mut guard = split_rows.then(|| forest.empty_guard(i, p)).flatten();
                         let spec = &p.regions[i as usize];
                         let is_when = spec.kind == RegionKind::When;
-                        // A match can bind a new value even if it selects the same arm.
                         let forward =
-                            split && (is_when || forest.forwards(ArmsId(spec.arms.start)));
+                            split && (condition || forest.forwards(ArmsId(spec.arms.start)));
                         let watch_row = is_when.then_some(self.row_region).flatten();
                         region.visit(
                             p,
@@ -625,6 +624,14 @@ impl<G: Gate> Walk<'_, G> {
                                     self.first_branch = None;
                                 } else {
                                     self.first_branch.get_or_insert(branch);
+                                }
+                                if forward && spec.kind == RegionKind::Match {
+                                    let (parts, _) = frame.outer.siblings().unwrap();
+                                    parts.bind_match(
+                                        position,
+                                        frame.value,
+                                        exact_core_eval::equivalent,
+                                    );
                                 }
                                 frame.forward_siblings = forward;
                                 let at = Arm {

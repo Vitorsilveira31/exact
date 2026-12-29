@@ -27,7 +27,7 @@ impl ReaderProjection {
         self.for_each_in(Members::Pane, f);
     }
     /// Visit the nodes with an `id`.
-    pub(crate) fn for_each_named(&self, f: impl FnMut(&TextNode)) {
+    pub fn for_each_named(&self, f: impl FnMut(&TextNode)) {
         self.for_each_in(Members::Named, f);
     }
     fn for_each_in(&self, set: Members, mut f: impl FnMut(&TextNode)) {

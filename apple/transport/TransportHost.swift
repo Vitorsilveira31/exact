@@ -5,7 +5,7 @@ final class TransportOwner {
   let carrier = URLCarrier(queue: .main)
   var persistKept = false
   private var keptWriteSeq: UInt64 = 0
-  private let keptQueue = DispatchQueue(label: "exact.kept.io", qos: .utility)
+  fileprivate let keptQueue = DispatchQueue(label: "exact.kept.io", qos: .utility)
   #if DEVELOPMENT
     var launch: LaunchObservation?
   #endif
@@ -109,11 +109,11 @@ extension SessionView {
   }
 }
 
-@MainActor func prepareAppTransport(_ screen: ScreenController) {
+@MainActor func prepareAppTransport(_ screen: ScreenController, restartingAt path: String? = nil) {
   if screen.shouldAttachTransport() {
-    let count = CommandLine.arguments.contains("--two") ? 2 : 1
+    let count = path == nil && CommandLine.arguments.contains("--two") ? 2 : 1
     var owners: [TransportOwner] = []
-    if count == 1, screen.isPrimaryScene,
+    if path == nil, count == 1, screen.isPrimaryScene,
       let delegate = UIApplication.shared.delegate as? TransportAppDelegate,
       let early = delegate.takeEarlyTransport()
     {
@@ -127,11 +127,11 @@ extension SessionView {
       if count == 1, let owner = screen.launchTransports.first {
         if let planData = prepareScreenDeliveryPlan(screen) {
           screen.preloadedPlanData = planData
-          owner.carrier.preload(planData: planData, location: screen.location)
+          owner.carrier.preload(planData: planData, location: path ?? screen.location)
         } else {
           owner.carrier.preload(
             planURL: Bundle.main.url(forResource: "hello", withExtension: "plan"),
-            location: screen.location)
+            location: path ?? screen.location)
         }
       }
     #endif
@@ -172,3 +172,8 @@ func pumpAppTransport(_ view: SessionView) {
 private func prepareScreenDeliveryPlan<T: UIViewController>(_: T) -> Data? { nil }
 
 private func linkSourcePictures<T>(_ view: SessionView, _ transport: T) {}
+
+@MainActor func answerCache(_ view: SessionView) -> (DispatchQueue, URL)? {
+  guard let owner = view.transport, let url = TransportOwner.keptFileURL() else { return nil }
+  return (owner.keptQueue, url)
+}

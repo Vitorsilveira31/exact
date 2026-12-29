@@ -8,7 +8,7 @@ extension ExactMacAppDelegate {
     func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(8)
       while !ready() {
-        if Date() > deadline { fatalError("\(label): \(page())") }
+        if Date() > deadline { fatalError("\(label): \(page()) \(events())") }
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
@@ -17,8 +17,24 @@ extension ExactMacAppDelegate {
     }
     until("search field") { search()?.window === window && find("find") != nil }
     if !window.isKeyWindow { window.becomeKey() }
-    guard host.focusMacNodeById(find("find")!, notifyEngine: true), let field = search(),
-      let editor = field.currentEditor() as? NSTextView
+    func events() -> String { find("events").flatMap { host.snapshot?.text($0) } ?? "" }
+    guard host.focusMacNodeById(find("body")!, notifyEngine: true),
+      host.focusMacNodeById(find("find")!, notifyEngine: true)
+    else { fatalError("the search did not take focus from the body") }
+    until("both ends of the move to search") { events() == ">find<body" }
+    guard host.focusMacNodeById(find("plain")!, notifyEngine: true),
+      let item = window.toolbar?.items.last as? NSSearchToolbarItem
+    else { fatalError("no toolbar search") }
+    item.beginSearchInteraction()
+    until("search from a field without a listener") { events() == ">find<body<plain" }
+    for (id, expected) in [("unlock", "<unlock"), ("back", ">find<back")] {
+      let before = events()
+      let button = host.views[find(id)!]!
+      precondition(window.makeFirstResponder(button) && window.firstResponder === button)
+      item.beginSearchInteraction()
+      until("search from \(id)") { events() == before + expected }
+    }
+    guard let field = search(), let editor = field.currentEditor() as? NSTextView
     else { fatalError("the search did not start an edit") }
     editor.setSelectedRange(NSRange(location: 4, length: 3))
     editor.setMarkedText(

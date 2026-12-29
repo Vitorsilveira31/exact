@@ -25,8 +25,12 @@ func exact_session_native(
   return true
 }
 
-func exact_session_run_shown(_ session: UnsafeMutableRawPointer, _ ran: inout Bool) -> Bool {
-  true
+func exact_session_run_shown_with_delivery(
+  _ session: UnsafeMutableRawPointer, _ ran: inout Bool, _ delivered: inout Bool
+) -> Bool {
+  ran = true
+  delivered = true
+  return true
 }
 
 // Each way that a followed reveal can end, with AppKit's own clip animation.

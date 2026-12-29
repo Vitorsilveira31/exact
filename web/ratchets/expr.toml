@@ -19,7 +19,9 @@
 # The fixed GET and independent gate leave room for HTTP refusal reasons.
 # Remeasured on the unchanged page: the compressed ceilings were short by 52
 # (document) and 60 (script) bytes, while the raw ones held.
-raw = 19382
-brotli = 4731
-script = 19045
-script_brotli = 4655
+# A lookup by one compared field uses the array's own `find`: fewer raw bytes, and a
+# compressed page 14 bytes above the previous record. Measured: 19186 / 4745, 18849 / 4661.
+raw = 19186
+brotli = 4745
+script = 18849
+script_brotli = 4661

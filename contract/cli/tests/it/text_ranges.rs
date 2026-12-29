@@ -298,3 +298,28 @@ fn a_dynamic_dialog_command_still_lowers_on_the_web() {
 "#;
     assert_eq!(refused(source, "web").2, "");
 }
+
+#[test]
+fn a_passive_reader_gives_its_menu_button_a_selection() {
+    let source = r#"component App:
+  state chapter = "data:text/html;charset=utf-8,%3Cp%3EHello%3C/p%3E"
+  state marked = ""
+  action mark(s: Selection):
+    marked = `${s.start}-${s.end}: ${s.text}`
+  view:
+    column:
+      iframe src=chapter id="chapter" sandbox="" width="100%" height=600 title="Chapter"
+      button "Mark Read" aria-controls="chapter" -exact-menu="selection" press=mark
+      text marked
+"#;
+    assert_eq!(refused(source, "ios").2, "");
+    for host in ["macos", "windows", "android", "web", "linux"] {
+        assert!(refused(source, host).2.contains("-exact-menu"), "{host}");
+    }
+    for invalid in [
+        source.replace("sandbox=\"\"", "sandbox=\"allow-scripts\""),
+        source.replace("controls=\"chapter", "controls=\"other"),
+    ] {
+        assert!(refused(&invalid, "ios").2.contains("-exact-menu"));
+    }
+}

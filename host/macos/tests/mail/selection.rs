@@ -268,6 +268,40 @@ fn a_composition_tells_appkit_its_start_once() {
 }
 
 #[test]
+#[ignore = "moves the focus between AppKit controls on both owners"]
+fn each_appkit_focus_event_names_the_other_element() {
+    let page = include_str!("../../../../apple/tool/tests/fields/focus-pairs.contract");
+    // Only an app with a virtualized list runs its engine on a worker.
+    let page = page.replacen(
+        "component App\n",
+        "component App\n  state rows = range(80)\n",
+        1,
+    ) + r#"      list virtualized=true listStyle="none" height=80 estimated-item-height=40
+        for i in rows key=`r${i}`
+          text `Row ${i}`
+      button "Panel" popovertarget="panel" testId="panelButton"
+      column id="panel" popover="manual" width=260 height=180
+        button "Start" id="start" testId="start" press=end
+        column focusin=gained focusout=lost
+          input id="destination" testId="destination" aria-label="Destination"
+          button "Done" id="done" popovertarget="panel" popovertargetaction="hide" testId="done"
+      button "Options" commandfor="sheet" command="show-modal" testId="options"
+      dialog id="sheet" aria-label="Options" width=300 height=200:
+        button "From" id="from" testId="from" press=end
+        input id="to" testId="to" aria-label="To" focus=gained
+"#;
+    let glass = page.replace("width=300", r#"width=300 backgroundMaterial="glass""#);
+    for (worker, fixture) in [(false, page), (true, glass)] {
+        super::exercise_list_fixture(
+            worker,
+            "FocusPairs",
+            &fixture,
+            include_str!("FocusPairsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "disables a toolbar search from the start of a composition on both owners"]
 fn a_search_that_its_start_disables_tells_the_end() {
     for worker in [false, true] {
@@ -404,4 +438,101 @@ fn vertical_input() {
             include_str!("VerticalWindow.swift"),
         );
     }
+}
+
+#[test]
+#[ignore = "runs a linked direct AppKit session with a live clock"]
+fn a_due_timer_can_retire_a_mac_field_or_button() {
+    super::exercise_list_fixture(
+        false,
+        "InputReceipt",
+        r#"component App:
+  state draft = ""
+  state step = 0
+  action next:
+    step = step + 1
+    draft = "closed"
+  action edit(value: string):
+    draft = value
+  action send:
+    draft = "sent"
+  action refuse:
+    step = 1 / (step - step)
+  task alarm when step < 5 key=step:
+    after(60000, next)
+  view:
+    column:
+      input value=draft input=edit disabled=(step >= 1) aria-label="Name" testId="draft"
+      if step < 2:
+        button "Send" press=send testId="send"
+      input value=draft submit=send disabled=(step >= 3) aria-label="Subject" testId="subject"
+      input value="" paste=send disabled=(step >= 4) aria-label="Body" testId="body"
+      input value="" paste=refuse aria-label="Paste" testId="paste"
+      text `${draft} ${step}` testId="label"
+"#,
+        r#"extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let host = sessionView, !macCoreOffMain, let session = host.session else {
+      fatalError("missing direct session")
+    }
+    func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
+    func check(_ step: Int, _ confirmed: Bool) {
+      let label = host.snapshot!.text(id("label"))
+      precondition(!confirmed && label == "closed \(step)", "step \(step) confirmed=\(confirmed) label=\(label)")
+    }
+    precondition(host.deliverFieldText(nodeId: id("draft"), value: "first"))
+    precondition(host.snapshot?.text(id("label")) == "first 0")
+    precondition(exact_session_live_clock(session, { macHostNowMs() + 120_000 }))
+    check(1, host.deliverFieldText(nodeId: id("draft"), value: "late"))
+    precondition(exact_session_live_clock(session, { macHostNowMs() + 240_000 }))
+    check(2, host.performAccessiblePress(id("send")))
+    precondition(exact_session_live_clock(session, { macHostNowMs() + 360_000 }))
+    check(3, host.deliverFieldSubmit(nodeId: id("subject")))
+    precondition(exact_session_live_clock(session, { macHostNowMs() + 480_000 }))
+    let scene = host.snapshot!
+    let body = scene.node(id("body"))!
+    let target = ExactSceneTarget(
+      revision: scene.header.revision, node: body.node, generation: body.generation)
+    let delivered = postAppNativeEvent(
+      session, target, SceneNativeEvent.paste.rawValue, PastedFile.payload([], "body"), scene)
+    host.take()
+    check(4, delivered)
+    precondition(exact_session_live_clock(session, { macHostNowMs() + 600_000 }))
+    check(5, host.post(paste: "text", PasteHTML(), files: [], to: host.snapshot!.node(id("paste"))!))
+  }
+}"#,
+    );
+}
+
+#[test]
+#[ignore = "moves between buttons in an AppKit window without text fields"]
+fn focus_pairs_without_fields() {
+    super::exercise_list_fixture(
+        false,
+        "ButtonFocus",
+        r#"component App
+  state log = ""
+  action enter(e: FocusEvent)
+    log = (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  view
+    column focusin=enter
+      button "First" id="first" tabindex=0 testId="first"
+      button "Last" id="last" tabindex=0 testId="last"
+      text log testId="log"
+"#,
+        r#"extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView else { fatalError("missing window") }
+    if !window.isKeyWindow { window.becomeKey() }
+    func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
+    for name in ["first", "last"] {
+      let button = host.views[id(name)]!
+      precondition(window.makeFirstResponder(button) && window.firstResponder === button)
+    }
+    precondition(host.snapshot?.text(id("log")) == "first+")
+  }
+}"#,
+    );
 }

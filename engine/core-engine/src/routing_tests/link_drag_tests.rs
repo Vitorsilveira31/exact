@@ -341,3 +341,64 @@ fn a_private_item_declares_a_literal_type_and_no_public_field() {
         assert!(message.contains(said), "{fields}: {message}");
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn dragend_reports_only_the_drop_that_the_engine_accepted() {
+    use exact_scene::{DragOffer, NativeEvent::*, Target};
+    let plan = contract::compile(r#"component App:
+  state trail = ""
+  state cards: string[] = []
+  action receive(e: DragEvent):
+    cards = cards.concat(e.items.map((it) => it.data))
+    trail = trail + e.dropEffect
+  action finish(e: DragEvent):
+    trail = trail + "/" + e.dropEffect
+  view:
+    column:
+      link testId="card" href="/" draggable=true dataTransfer=DataTransfer(type="x-exact/card", data="a", effectAllowed="move") dragend=finish:
+        text "Card"
+      view testId="deck" drop=receive dropAccept="x-exact/card" dropReject=cards:
+        text trail testId="trail"
+"#).unwrap();
+    let (mut h, _) = host(&plan);
+    let card = h.node("card");
+    let deck = h.node("deck");
+    let row = h.scene.row::<DragOffer>(card).unwrap().0;
+    assert_eq!((row.moves, row.drag_end), (1, 2));
+    let revision = h.scene.header.revision;
+    for (id, kind, request, value) in [
+        (deck, LocalDrop, 7, "move\nx-exact/card\n1\n2\n3\n4\na"),
+        (deck, LocalDrop, 8, "move\nx-exact/card\n1\n2\n3\n4\na"),
+        (card, DragEnd, 0, "8\nx-exact/card"),
+        (card, DragEnd, 0, "7\nx-exact/card"),
+        (card, DragEnd, 0, "none\nx-exact/card"),
+    ] {
+        let generation = h.scene.item(id).unwrap().node.generation;
+        let input = Box::new(Event::Native {
+            target: Target::new(revision, id, generation),
+            kind,
+            request,
+            value: value.into(),
+        });
+        let event = h
+            .engine
+            .admit_shown_input(
+                Event::Shown {
+                    revision,
+                    generation,
+                    input,
+                },
+                true,
+            )
+            .unwrap();
+        assert_eq!(h.engine.post(event), Verdict::Queued);
+        h.engine.run();
+    }
+    h.apply(&Op::Present);
+    let trail = h.node("trail");
+    assert_eq!(
+        h.scene.row::<exact_scene::Text>(trail).unwrap().1,
+        "move/none/move/none"
+    );
+}

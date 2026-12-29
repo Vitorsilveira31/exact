@@ -239,6 +239,11 @@ impl<'a> Lines<'a> {
 #[derive(Default)]
 pub(crate) struct Selections {
     program: Option<exact_plan::Plan>,
+    // Both walks inspect the selection program. A route can leave out
+    // the app module, which changes whether the program needs turns.
+    module: crate::app_data::esm::AppModule,
+    transactional: std::cell::OnceCell<bool>,
+    reached: std::cell::OnceCell<std::sync::Arc<crate::active::Reached>>,
     rows: BTreeMap<usize, serde_json::Map<String, serde_json::Value>>,
 }
 
@@ -289,7 +294,7 @@ pub(crate) fn sites(
     }
     let mut programs = Selections {
         program: table.selection_program()?,
-        rows: BTreeMap::new(),
+        ..Default::default()
     };
     let mut sites = plan
         .nodes
@@ -466,7 +471,7 @@ fn style_origins(
 /// Read a compiler decision through the page's expression emitter.
 pub(crate) fn selection_expression(
     page: &crate::plan::Plan,
-    selections: &Selections,
+    selections: &mut Selections,
     id: usize,
     scope: &crate::expr::Scope,
 ) -> Result<Option<String>, String> {
@@ -478,7 +483,13 @@ pub(crate) fn selection_expression(
         .as_ref()
         .ok_or("missing selection program")?;
     let mut projected = crate::plan::Plan::new(plan);
-    projected.facts.app_module = page.facts.app_module.clone();
+    if selections.module == page.facts.app_module {
+        projected.facts.app_module = std::mem::take(&mut selections.module);
+        projected.facts.transactional = std::mem::take(&mut selections.transactional);
+        projected.facts.reached = std::mem::take(&mut selections.reached);
+    } else {
+        projected.facts.app_module = page.facts.app_module.clone();
+    }
     let lower = |code: &serde_json::Value| {
         let pair: [u32; 2] = serde_json::from_value(code.clone()).map_err(|e| e.to_string())?;
         crate::expr::lower(
@@ -532,5 +543,8 @@ pub(crate) fn selection_expression(
             guards.join(",")
         ));
     }
+    selections.module = projected.facts.app_module;
+    selections.transactional = projected.facts.transactional;
+    selections.reached = projected.facts.reached;
     Ok(Some(format!("JSON.stringify({{{}}})", rows.join(","))))
 }

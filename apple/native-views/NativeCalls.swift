@@ -30,7 +30,14 @@ extension SessionView {
           #if os(macOS)
             let foreground = view.window != nil
           #else
-            let foreground = view.window != nil || (gesture && view.views[node]?.window != nil)
+            var window = view.window
+            if gesture && window == nil {
+              window = view.views[node]?.window
+              #if NAVIGATION
+                window = window ?? view.modals.presentedWindow
+              #endif
+            }
+            let foreground = window?.windowScene?.activationState == .foregroundActive
           #endif
           let context = CallContext(
             sessionId: sessionID, generation: generation, owner: owner, requestId: ticket,

@@ -133,3 +133,12 @@ fn an_accent_role_marks_its_paint_and_the_same_literal_pair_does_not() {
     );
     assert_eq!(literal.top_light, role.top_light);
 }
+
+#[test]
+fn appkit_distinguishes_a_role_from_its_literal_pair() {
+    let pair = [0xffffffff, 0x1c1c1eff];
+    assert_eq!(appkit_colour(25, pair), [25 << 8, 0]);
+    assert_eq!(appkit_colour(0, pair), pair);
+    assert_eq!(appkit_colour(0, [25 << 8, 0]), [0; 2]);
+    assert_eq!(appkit_colour(0, [25 << 8, 1]), [25 << 8, 1]);
+}

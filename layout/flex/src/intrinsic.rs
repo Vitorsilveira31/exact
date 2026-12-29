@@ -28,7 +28,9 @@ impl Intrinsic {
     ) -> Result<Self, UnitDiagnostic> {
         let space = input.content_space();
         let style = ctx.tree.style(node);
-        let c = Container::new(style, &space, ctx.tree.calc_table())?.on_page(ctx.tree, node);
+        let calc = ctx.tree.calc_table();
+        let mut c = Container::new(style, &space, calc)?.on_page(ctx.tree, node);
+        c.height_known = input.height_known.inside(style, calc);
         input.max_content_only &= c.main == 1
             || style.flex_wrap == FlexWrap::Nowrap
             || !has_negative_margin(ctx.tree, ctx.tree.children(node));
@@ -217,7 +219,7 @@ impl Intrinsic {
                                 ctx.tree,
                                 node,
                                 &space,
-                                HeightKnown::First,
+                                self.c.height_known,
                             ))
                         };
                         item.question(s, kind)
@@ -225,10 +227,6 @@ impl Intrinsic {
                     // A lower bound for each minimum keeps the minimum sums lower bounds
                     // and leaves the maximum sums exact. Only keywords read the minimum.
                     if let QuestionKind::Intrinsic(input) = &mut question.kind {
-                        input.height_known = self
-                            .input
-                            .height_known
-                            .inside(parent, ctx.tree.calc_table());
                         input.max_content_only = self.input.max_content_only
                             && !parent.uses_intrinsic_keyword(0)
                             && item.max_content_suffices(s, &self.c);
@@ -264,7 +262,8 @@ impl Intrinsic {
                 || (self.has_baseline_item && !self.has_column_child))
         {
             if !self.measuring_columns {
-                let space = self.input.content_space();
+                let mut space = self.input.content_space();
+                space.late_block = self.c.height_known == HeightKnown::Late;
                 self.measuring_columns = true;
                 return FrameStep::Ask(Question {
                     node: ctx.node,
@@ -905,10 +904,13 @@ fn simple_flex_intrinsic(
             None
         };
         let auto_min = is_row && cs.automatic_content_minimum(0);
+        // An automatic minimum is at most the item's own size (CSS Flexbox 1 §4.5), which a flex
+        // basis can go below.
+        let sized = !auto_min || cbasis.is_none();
         let can_skip = csize.is_some()
+            && sized
             && !cinfo.has_leaf
-            && cinfo.hints.intrinsic_depends_on_block == 0
-            && (!is_row || !auto_min);
+            && cinfo.hints.intrinsic_depends_on_block == 0;
         let clamp_c = |v: U| v.min(cmax.unwrap_or(U::MAX)).max(cmin);
 
         // Without a flex basis below it, such an item takes its max-content width for both.
@@ -937,8 +939,6 @@ fn simple_flex_intrinsic(
                 if !cs.leaf_sizing.is_replaced() && !is_simple_leaf(cs, src.as_ref()) {
                     return None;
                 }
-                // An automatic minimum is at most the item's own size.
-                let sized = !(is_row && auto_min) || cbasis.is_none();
                 let known_x = csize.filter(|_| sized).map(clamp_c);
                 if let Some(kw) = known_x {
                     MinMaxSizes::fixed(kw)

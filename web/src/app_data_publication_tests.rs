@@ -697,6 +697,44 @@ fn app_sources_watch_missing_packages_after_type_errors() {
 }
 
 #[test]
+fn rust_sources_watch_a_workspace_above_the_app() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let app = root.join("app");
+    copy_fixture(&app, RESOURCE);
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"],"rust":{"module":{"package":"letters"}}}"#,
+    )
+    .unwrap();
+    fs::write(app.join("app.ts"), "export {}").unwrap();
+    fs::create_dir_all(app.join("logic/src")).unwrap();
+    let write = |path: &str, text: &str| fs::write(root.join(path), text).unwrap();
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app/logic\"]\nresolver = \"2\"\n",
+    );
+    write("app/logic/Cargo.toml", "[package]\nname = \"letters\"\n");
+    write("app/logic/src/lib.rs", "compile_error!(\"not yet\");");
+    let options = Build {
+        app,
+        out: root.join("out"),
+        development: true,
+        fragment: None,
+    };
+    let (error, paths) = crate::DevSession::default().build_observed(&options);
+    let mut found = error.findings.iter();
+    assert!(
+        found.any(|d| d.message.contains("not yet")),
+        "{:?}",
+        error.findings
+    );
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        assert!(paths.contains(&root.join(file)), "missing watch for {file}");
+    }
+}
+
+#[test]
 fn seeded_app_sources_reject_unchecked_inputs_before_publication() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");

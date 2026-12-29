@@ -818,6 +818,8 @@ impl World<DeviceEvent> for HostedWorld {
         }
         if !self.session.arrived() {
             self.session.advance(0).map_err(session_refusal)?;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.session.reuse(std::mem::take(out));
             *out = self.session.upload().map_err(session_refusal)?;
             answer.next = Next::Frame;
             return Ok(answer);

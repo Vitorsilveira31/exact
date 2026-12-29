@@ -1402,6 +1402,19 @@ component A
   view
     text s.a
 ---
+== type-restart-session
+routes nav:
+  home "/"
+  login "/login"
+component App:
+  action signOut:
+    restartSession(path("login"))
+  action leave:
+    signOut()
+    blur()
+  view:
+    button "Leave" press=leave
+---
 == type-unknown-command
 # An action body's call names a host command; any other name is a no-op on every host.
 component A
@@ -5319,3 +5332,34 @@ component App:
     list id="words" virtualized=true height=120 estimated-item-height=40:
       for word in ["A", "B"] key=word:
         text word
+---
+== type-visit-visible
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text (visitVisible() ? "Shown" : "Covered")
+---
+== syntax-visit-visible
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      Clock()
+      outlet
+component Home:
+  view:
+    Clock()
+component Clock:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  task clock when visitVisible():
+    every(1000, beat)
+  view:
+    text `${beats}`

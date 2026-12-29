@@ -1337,6 +1337,21 @@ fn an_edit_shows_in_a_text_as_wide_as_all_its_words() {
     }
 }
 
+/// A row shrinks such a text to its longest word.
+#[test]
+fn an_edit_shows_in_the_longest_word_of_a_text_as_wide_as_all_its_words() {
+    let [unbroken, broken] = wrapping_columns::UNBROKEN;
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        let mut s = style(display);
+        s.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+        let narrow = sized(px(60.), LengthValue::Auto);
+        let tree = block(vec![node(narrow, vec![row(vec![text(s, unbroken)])])]);
+        let edits = [broken, unbroken, broken].map(|words| Edit::Text(3, words));
+        assert_fresh(tree.clone(), &edits);
+        assert_kept(&tree, &edits);
+    }
+}
+
 /// The last edit lays out a box twice in one turn. The text in it keeps no answer from before the
 /// edit.
 #[test]

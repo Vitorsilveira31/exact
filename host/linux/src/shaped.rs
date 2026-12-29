@@ -98,7 +98,7 @@ pub(crate) const COLOURED: u8 = 4;
 pub(crate) struct Run {
     pub end: u32,
     pub face: ParagraphFacts,
-    italic: bool,
+    pub italic: bool,
     /// The lines as in `text_decoration_line`, and [`COLOURED`].
     pub decoration: u8,
     pub ink: Option<u32>,
@@ -364,6 +364,10 @@ impl StyledPlatform for Measurer {
     // The painter of a frame places no room beside a run.
     #[cfg(target_os = "linux")]
     fn measures_room(&self) -> bool {
+        cfg!(feature = "desktop")
+    }
+    #[cfg(target_os = "linux")]
+    fn styles_markdown(&self) -> bool {
         cfg!(feature = "desktop")
     }
 

@@ -24,6 +24,21 @@ export async function appShortcuts(build, visit, engine, dev) {
     await press(['Space'], [2,1,0]);
     await press(['Tab','Shift+Tab','Space'], [2,2,0]);
     await field.focus();
+    const scans = await field.evaluate(input => {
+      const query = Element.prototype.querySelectorAll;
+      let scans = 0;
+      Element.prototype.querySelectorAll = function(selector) {
+        if (selector.includes('aria-keyshortcuts')) scans++;
+        return query.call(this, selector);
+      };
+      try {
+        input.dispatchEvent(new KeyboardEvent('keydown', {key:'a', bubbles:true}));
+        return scans;
+      } finally {
+        Element.prototype.querySelectorAll = query;
+      }
+    });
+    expect(scans).toBe(0);
     await page.keyboard.type('a b');
     expect(await field.inputValue()).toBe('a b');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');

@@ -90,6 +90,10 @@ component App:
     let words = "row padding=8:\n          text \"No connection\"";
     let named = [("lower-row-above-tabs".to_string(), 17)];
     assert_eq!(app("", words), named);
+    assert_eq!(
+        warned(include_str!("../../../../apps/duo-lab/favorites.contract")),
+        []
+    );
     // A bar that the app draws itself covers nothing.
     assert_eq!(app(" appearance=\"none\"", words), []);
     for quiet in [

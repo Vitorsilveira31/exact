@@ -304,6 +304,9 @@ fn pages_named_by_one_state_are_named_without_headings_and_when_kept() {
         warned(&siblings),
         [(SCREEN.to_string(), line_of(&siblings, "if wide || page"))]
     );
+    // The phases of a panel that keeps its height beside the page.
+    let panel = chain.replace("height=\"100%\"", "flex-shrink=0");
+    assert_eq!(warned(&panel), []);
     // Two pages are judged as any swap: no heading, no warning.
     let two = pages(&format!(
         "if page == \"browse\"\n{BROWSE}elif page == \"detail\"\n{ITEM}"

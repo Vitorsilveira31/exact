@@ -137,6 +137,26 @@ const fontLabel = `component App:
       text reports testId="log"
 `;
 
+// At 12px a line, the card has room for 9 lines when it is 120px high and for 17 at 220px.
+const card = `component App:
+  state high = 120
+  state measured = 0
+  state reports = ""
+  derive lines = floor((measured - 10) / 12)
+  action resized(w: number, h: number):
+    measured = h
+  action record(cut: bool):
+    reports = \`\${reports}\${cut},\`
+  action toggle:
+    high = high == 120 ? 220 : 120
+  view:
+    column:
+      column width=200 height=high flex-shrink=0 resize=resized:
+        text "1\\n2\\n3\\n4\\n5\\n6\\n7\\n8\\n9\\n10\\n11\\n12" testId="question" white-space="pre-line" font-size=10 line-height=1.2 line-clamp=max(9, min(17, lines)) truncationchange=record
+      text reports testId="reports"
+      button "Resize" press=toggle
+`;
+
 const frames = page => page.evaluate(() => new Promise(done =>
   requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
@@ -183,6 +203,25 @@ export function registerTruncation(publish, visit, settled, build) {
           await frames(page);
           const reports = await page.locator('[data-testid^="report-"]').allTextContents();
           expect(reports).toEqual(cases.map(row => String(row[2])));
+        }, undefined, browser);
+      } finally {
+        await browser.close();
+      }
+    });
+    test(`a line clamp follows the measured height in ${engine}`, async () => {
+      const browser = await suiteBrowser(engine);
+      try {
+        await visit(publish('cut-card-' + engine, card, false), async (page, url) => {
+          await page.goto(url.href);
+          const question = () => page.getByTestId('question').evaluate(n =>
+            [getComputedStyle(n).webkitLineClamp, n.offsetHeight]);
+          let reports = '';
+          for (const [cut, ...shown] of [[true, '9', 108], [false, '17', 144], [true, '9', 108]]) {
+            if (reports) await page.getByRole('button', {name: 'Resize'}).click();
+            reports += `${cut},`;
+            await settled(page, 'reports', reports);
+            expect(await question()).toEqual(shown);
+          }
         }, undefined, browser);
       } finally {
         await browser.close();

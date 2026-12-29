@@ -1,5 +1,3 @@
-//! `env(-exact-display-corner-radius)`: iOS refuses the name, because its host does not report
-//! the corner. The other targets take the fallback until a host reports one.
 use contract::{compile, compile_path_ported_for_target};
 
 fn app(style: &str) -> String {
@@ -9,7 +7,7 @@ fn app(style: &str) -> String {
 }
 
 #[test]
-fn ios_names_the_radius_it_does_not_report() {
+fn all_hosts_admit_the_display_radius_and_its_fallback() {
     let files = crate::diagnostics::App::new("display-corner");
     for (index, style) in [
         r#"border-radius="env(-exact-display-corner-radius, 0px)""#,
@@ -27,7 +25,7 @@ fn ios_names_the_radius_it_does_not_report() {
     {
         let source = app(style);
         let path = files.write(&format!("app{index}.contract"), &source);
-        for target in ["android", "web", "linux", "macos", "windows"] {
+        for target in ["ios", "android", "web", "linux", "macos", "windows"] {
             let compiled = compile_path_ported_for_target(&path, target);
             let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
                 panic!("{style} for {target}: {:?}", compiled.err());
@@ -36,16 +34,8 @@ fn ios_names_the_radius_it_does_not_report() {
             let missing = links.admit_on(host, &plan, |_, _| {}).unwrap().missing;
             assert!(missing.is_empty(), "{style} for {target}: {missing:?}");
         }
-        let errors = compile_path_ported_for_target(&path, "ios").err().unwrap();
-        assert_eq!(errors.len(), 1, "{style}: {errors:?}");
-        let message = &errors[0].message;
-        for part in ["`env(-exact-display-corner-radius)`", "`border-radius=44`"] {
-            assert!(message.contains(part), "{style}: {message}");
-        }
-        assert!(errors[0].span.line > 0, "{style}");
-        // A saved plan without its sources is refused too.
         let saved = compile(&source).unwrap_or_else(|e| panic!("{style}: {e}"));
-        assert!(contract::check_plan_target(&saved, "ios", None, &path).is_err());
+        assert!(contract::check_plan_target(&saved, "ios", None, &path).is_ok());
     }
     // The name as the text of an app reads nothing.
     let plain = app(r#"border-radius=4 aria-label="env(-exact-display-corner-radius)""#);

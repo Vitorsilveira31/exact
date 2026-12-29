@@ -250,6 +250,17 @@ impl<'a> Blit<'a> {
             if t.desc.samples != SampleCount::One {
                 self.end();
                 clear_multisample(self.scope, t, count)?;
+            } else if let Some(atlas) = &t.sparse {
+                // Unmapped tiles already read as zero.
+                let resident = atlas.residency.resident();
+                if !resident.is_empty() {
+                    let blit = self.get(count)?;
+                    for &tile in resident {
+                        let rect = atlas.residency.region(tile).unwrap();
+                        clear_atlas_tile(blit, zeros, &t.raw, t.desc.format, rect);
+                        count.sparse_discard_tiles(1);
+                    }
+                }
             } else {
                 clear_texture_mip(self.get(count)?, zeros, t, level);
             }
@@ -1320,6 +1331,25 @@ fn discarded_remove(discarded: &mut Vec<(u32, u32)>, key: (u32, u32)) -> bool {
         false
     }
 }
+pub(super) fn clear_atlas_tile(
+    blit: &ProtocolObject<dyn MTLBlitCommandEncoder>,
+    buffer: &ProtocolObject<dyn MTLBuffer>,
+    texture: &ProtocolObject<dyn MTLTexture>,
+    format: Format,
+    rect: Rect,
+) {
+    ffi::TextureCopy {
+        buffer,
+        offset: 0,
+        pitch: (format.row_bytes(rect.width) as usize).next_multiple_of(256),
+        texture,
+        rect,
+        layer: 0,
+        level: 0,
+    }
+    .encode(blit, false);
+}
+
 pub(super) fn clear_texture_mip(
     blit: &ProtocolObject<dyn MTLBlitCommandEncoder>,
     zeros: &ProtocolObject<dyn MTLBuffer>,

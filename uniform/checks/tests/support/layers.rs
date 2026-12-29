@@ -2,13 +2,16 @@
 use super::device::open;
 use exact_gpu_device::*;
 use exact_uniform::{Page, Picture, Renderer, Tiles};
-use exact_uniform_apple::layers::Host;
+use exact_uniform_apple::{
+    display::{DISPLAY_WGSL, srgb},
+    layers::Host,
+};
 use objc2::{
     rc::Retained,
     runtime::{AnyObject, ProtocolObject},
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGColor, CGColorSpace, kCGColorSpaceSRGB};
+use objc2_core_graphics::{CGColor, CGColorSpace};
 use objc2_foundation::{NSDictionary, NSString};
 use objc2_metal::*;
 use objc2_quartz_core::{
@@ -29,7 +32,17 @@ pub struct Layers {
 impl Layers {
     /// Layers for a white screen of `size` pixels, `scale` of them to a point.
     pub fn open(size: [u32; 2], scale: u32) -> Self {
-        let (device, [key, _]) = open();
+        Self::on(&srgb(), false, size, scale)
+    }
+
+    /// The same on a display with the colours of `space`, and whether tiles are drawn in them.
+    pub fn on(space: &CGColorSpace, converted: bool, size: [u32; 2], scale: u32) -> Self {
+        let (mut device, [key, _]) = open();
+        let target = exact_gpu_metal::target();
+        let math = exact_gpu_manifest::MetalMathMode::Safe;
+        let display = exact_gpu_bake::bake_metal(DISPLAY_WGSL, &[], target, math).unwrap();
+        let shader = display.reflection.key;
+        device.register_shaders(vec![display]).unwrap();
         let gpu = MTLCreateSystemDefaultDevice().unwrap();
         let queue = gpu.newCommandQueue().unwrap();
         let [width, height] = size.map(|side| side as usize);
@@ -62,7 +75,6 @@ impl Layers {
 
         // SAFETY: The keys are Core Animation's own, and each value has the type of its key.
         let renderer = unsafe {
-            let space = CGColorSpace::with_name(Some(kCGColorSpaceSRGB)).unwrap();
             let keys: [&NSString; 2] = [kCARendererColorSpace, kCARendererMetalCommandQueue];
             let values: [&AnyObject; 2] = [space.as_ref(), queue.as_ref()];
             let options = NSDictionary::from_slices(&keys, &values);
@@ -76,6 +88,9 @@ impl Layers {
         let [width, height] = size;
         let mut host = Host::new(device, root);
         host.fit(Size { width, height }, scale_by);
+        if converted {
+            host.show_on(space, shader);
+        }
         Self {
             host,
             tiles: Tiles::new(Renderer::new(key, Format::Bgra8Unorm, 1)),

@@ -14,7 +14,7 @@ import WebKit
     let policy = await super.decision(
       url, type, fromMain: fromMain, toMain: toMain, current: current)
     if policy == .cancel, !detached, type == .linkActivated, fromMain, toMain == true,
-      Self.fragment(current) != nil, let url, let scheme = url.scheme?.lowercased(),
+      fragment(current) != nil, let url, let scheme = url.scheme?.lowercased(),
       scheme == "http" || scheme == "https",
       let host = url.host, !host.isEmpty, waiting.count < 64
     {

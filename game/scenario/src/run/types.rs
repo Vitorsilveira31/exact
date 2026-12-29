@@ -1,6 +1,6 @@
 use exact_game_core::{Entity, InputKind, Owner, Player, PointerPhase, Read};
 use exact_game_render_core::Seen;
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 /// A condition's answer and the value useful when a wait misses.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,9 +17,10 @@ impl ConditionValue {
     }
 }
 /// A named, read-only Rust observation of a world. The callback receives no
-/// writer, so an expectation cannot advance or edit its simulation.
+/// writer, so an expectation cannot advance or edit its simulation. It may capture
+/// what it compares with.
 ///
-/// ```compile_fail,E0308
+/// ```compile_fail,E0631
 /// use exact_game_core::World;
 /// use exact_game_scenario::{Condition, ConditionValue};
 ///
@@ -31,13 +32,16 @@ impl ConditionValue {
 #[derive(Clone)]
 pub struct Condition {
     name: String,
-    check: fn(&Read<'_>) -> ConditionValue,
+    check: Arc<dyn Fn(&Read<'_>) -> ConditionValue + Send + Sync>,
 }
 impl Condition {
-    pub fn new(name: impl Into<String>, check: fn(&Read<'_>) -> ConditionValue) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        check: impl Fn(&Read<'_>) -> ConditionValue + Send + Sync + 'static,
+    ) -> Self {
         Self {
             name: name.into(),
-            check,
+            check: Arc::new(check),
         }
     }
     pub fn name(&self) -> &str {

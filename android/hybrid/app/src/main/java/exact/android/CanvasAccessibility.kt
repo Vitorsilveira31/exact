@@ -412,19 +412,20 @@ internal class CanvasAccessibility(
         if (NODE_VIEWS) nodeViews.clear()
         view.getLocationOnScreen(screenLoc)
         val hasActiveModal = scene.hasActiveModalEntry()
+        val covers = AccessibilityOcclusion(view.height / density, gestures::transformFor)
         val onlyRoot = view.renderRootOverride
         if (onlyRoot != 0) {
             val root = scene.nodes[onlyRoot]
             if (root != null && !scene.isEffectivelyAxHidden(onlyRoot)) {
                 val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
                 val shifted = Matrix().apply { preTranslate(-root.shownX - colX - scene.transforms.dx(root), -root.shownY - scene.transforms.dy(root)) }
-                collectAx(root, shifted, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, hasActiveModal, allowDialogRoot = true)
+                collectAx(root, shifted, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, hasActiveModal, covers, allowDialogRoot = true)
             }
         } else {
             val identity = Matrix()
             for (rootId in scene.roots) {
                 val root = scene.nodes[rootId] ?: continue
-                collectAx(root, identity, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, hasActiveModal)
+                collectAx(root, identity, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, hasActiveModal, covers)
             }
         }
         // A handle's move targets are read when its node is; they last while it is exposed.
@@ -473,7 +474,7 @@ internal class CanvasAccessibility(
                     nowMs = SystemClock.uptimeMillis(),
                     renderRootOverride = view.renderRootOverride,
                     readingRank = liveReadingRank,
-                    transformFor = gestures::transformFor,
+                    transformFor = covers.transformFor,
                 ) { _, _ -> false }
             }
             liveBaselineInitialized = true
@@ -576,6 +577,7 @@ internal class CanvasAccessibility(
         clipB: Int,
         axParent: Int,
         hasActiveModal: Boolean,
+        covers: AccessibilityOcclusion,
         allowDialogRoot: Boolean = false,
     ) {
         if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == gestures.hiddenReorderRowId) return
@@ -633,11 +635,12 @@ internal class CanvasAccessibility(
             vt / density,
             vr / density,
             vb / density,
-            gestures::transformFor,
+            covers.transformFor,
             view.height / density,
             rootOverride = view.renderRootOverride,
             hiddenReorderRowId = if (EXACT_NATIVE_VIEWS_ENABLED) gestures.hiddenReorderRowId else 0,
             forAccessibility = true,
+            covers = covers,
         )
 
         val nextAxParent = if (expose && hasView && !stops) {
@@ -685,8 +688,8 @@ internal class CanvasAccessibility(
             nodeMatrix
         }
         for (cid in if (PAINT_ORDER) node.readingChildren else node.children) {
-            val child = scene.nodes[cid] ?: continue
-            collectAx(child, childMatrix, effAlpha, nextClipL, nextClipT, nextClipR, nextClipB, nextAxParent, hasActiveModal)
+            val child = scene.nodeById(cid) ?: continue
+            collectAx(child, childMatrix, effAlpha, nextClipL, nextClipT, nextClipR, nextClipB, nextAxParent, hasActiveModal, covers)
         }
     }
 
@@ -824,7 +827,7 @@ internal class CanvasAccessibility(
             info.isEnabled = !origNode.isDisabled
             info.className = "android.widget.TextView"
             info.liveRegion = liveRegionModeOf(origNode)
-            info.text = snap.text
+            info.text = if (TEXT_LANGUAGE) scene.spokenLiveText(origNode, snap.text, gestures::transformFor) else snap.text
             return info
         }
         refresh()

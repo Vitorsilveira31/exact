@@ -67,13 +67,31 @@ func exact_session_press(
 @MainActor func setViewportAck(_ host: SessionView, _ handler: SceneAckHandler?) {
   host.acknowledgeViewport = handler
 }
+@MainActor func settleSheetReturn(_ host: SessionView, _ accepted: Bool) {
+  if accepted { host.sheets.append(host.snapshot!.header.revision) }
+}
+@MainActor func completeModuleCommands(_ host: SessionView, _ accepted: Bool) {
+  if accepted {
+    host.modules.append(host.snapshot!.header.revision)
+    host.onModule?(host)
+  }
+}
 @MainActor func observeLaunchCommit(_: SessionView, _: UInt64) {}
 @MainActor func settleBarSelection(_: SessionView, _: Bool) {}
 @MainActor func settleLeavingField(_ host: SessionView, through: UInt64, next: Bool) {
   if !next { host.holdingField = false }
 }
 
+@MainActor func tapFrame(_ host: SessionView, _: UnsafeMutableRawPointer) -> Int {
+  host.consumed
+}
+@MainActor func tapApplied(_ host: SessionView, _ through: Int) {
+  host.released = through
+}
+
 final class SessionView: UIView {
+  var consumed = 0
+  var released = 0
   var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(bitPattern: 1)
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
@@ -88,6 +106,36 @@ final class SessionView: UIView {
   var holdingField = false
   var nextError = ""
   var onLayout: (() -> Void)?
+  private var onCommands: ((SessionView) -> Void)?
+  private var onBlur: ((SessionView) -> Void)?
+  var onModule: ((SessionView) -> Void)?
+  var sheets: [UInt64] = []
+  var modules: [UInt64] = []
+  var completed = 0
+
+  func acknowledgeBlur(
+    after commands: @escaping (SessionView) -> Void = { _ in },
+    resign: @escaping (SessionView) -> Void
+  ) {
+    onCommands = commands
+    onBlur = resign
+    acknowledgeViewport!(acknowledgement, .beforeWaiting)
+  }
+
+  func finishFieldCommands(
+    _: UnsafeMutableRawPointer, _: ExactSceneAcknowledgement,
+    pending: ArraySlice<(UInt32, UInt32)>?, blur: inout UInt32?
+  ) -> Bool {
+    guard let commands = onCommands else { return false }
+    onCommands = nil
+    commands(self)
+    blur = 0
+    return true
+  }
+
+  func applyFocusCommand(_ kind: UInt32, _ id: UInt32) {
+    if kind == 3 && id == 0 { onBlur?(self) }
+  }
 
   override func layoutIfNeeded() {
     super.layoutIfNeeded()
@@ -108,12 +156,13 @@ final class SessionView: UIView {
   func captureViewportFrame(_: UInt64) {}
   func notifyLateScrollFrame() {}
   func notifyCanvasRefused(_: Error) {}
-  func notifyCanvasImageMountAcknowledged() {}
+  func notifyCanvasImageMountAcknowledged() { completed += 1 }
   func followHref(_: UInt32) -> Bool { false }
   func drainWorldCommands() {}
   func drainWindowIntents() {}
   func sessionError() -> String { nextError }
   func refuse(_: String) {}
+  func listPostsClose() -> Bool { false }
   func recordListCloseWake() {}
 }
 
@@ -178,8 +227,10 @@ struct AckReentryProbeMain {
 
     // A failed empty turn must leave placedViewport at the last known mounted size.
     host.viewport = CGSize(width: 500, height: 700)
+    host.consumed = 1
     host.nextError = "simulated-empty-error"
     host.take()
+    let emptyRelease = host.released
     host.nextError = ""
     check(
       host.placedViewport == CGSize(width: 669, height: 951),
@@ -189,6 +240,7 @@ struct AckReentryProbeMain {
     host.viewport = CGSize(width: 466, height: 678)
     host.shouldThrowOnApply = true
     host.holdingField = true
+    host.consumed = 2
     nextRevisions = [3]
     host.take()
     check(refusedRevisions == [3], "throwing apply did not refuse revision 3")
@@ -196,6 +248,62 @@ struct AckReentryProbeMain {
     check(
       host.placedViewport == CGSize(width: 669, height: 951),
       "refused revision overwrote placedViewport")
+
+    check(
+      emptyRelease == 1 && host.released == 2,
+      "failed take and refused apply released inputs through \(emptyRelease) and \(host.released)")
+
+    // An earlier command can retire the session or install the next frame.
+    for replaceSession in [true, false] {
+      let page = SessionView()
+      nextRevisions = [4, 5]
+      page.take()
+      page.acknowledgeBlur { page in
+        if replaceSession {
+          page.session = UnsafeMutableRawPointer(bitPattern: 2)
+        } else {
+          page.acknowledgement = nil
+          page.take()
+        }
+      } resign: { _ in
+        fail("stale frame blurred a replacement")
+      }
+      check(
+        page.acknowledgement != nil && page.acknowledgeViewport != nil, "lost replacement frame")
+    }
+
+    let page = SessionView()
+    nextRevisions = [6, 7]
+    page.take()
+    page.acknowledgeBlur { page in
+      check(
+        page.acknowledgement == nil && page.acknowledgeViewport == nil,
+        "blur ran before the frame was released")
+      page.take()
+      page.session = nil
+    }
+    check(page.snapshot?.header.revision == 7, "blur did not take the keyboard layout")
+    check(page.completed == 0, "blur completed work on a retired session")
+
+    // The keyboard can take and acknowledge its layout before resignation returns.
+    let editor = SessionView()
+    nextRevisions = [8, 9]
+    editor.take()
+    editor.acknowledgeBlur { $0.take(resizingDialog: true) }
+    check(
+      editor.sheets == [8, 9] && editor.modules == [8, 9],
+      "wrong completion order: sheet \(editor.sheets), modules \(editor.modules)")
+
+    // A command that replaces the frame must keep the new responder.
+    let replacement = SessionView()
+    nextRevisions = [10, 11]
+    replacement.take()
+    replacement.onModule = { host in
+      host.onModule = nil
+      host.take(resizingDialog: true)
+    }
+    replacement.acknowledgeBlur { _ in fail("blur outlived its command batch") }
+    check(replacement.modules == [10, 11], "missing replacement frame")
 
     print("ACK_REENTRY_PASSED")
     exit(0)

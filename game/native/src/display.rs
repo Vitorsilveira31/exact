@@ -320,7 +320,7 @@ enum Replacement {
 /// the window. The surface keeps what it needs of the device alive by reference.
 pub struct Gpu<D: Screen = DefaultScreen> {
     device: D,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     held_window: Option<Arc<winit::window::Window>>,
     submission: u64,
     /// The window's renewal and the state of its request.
@@ -378,7 +378,7 @@ impl<D: Screen> Gpu<D> {
         let window = window.map(|renewal| (renewal, Replacement::Current));
         let (submission, lost, configured, seed) = (0, (false, false, 0), 0, None);
         Gpu {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             held_window: None,
             device,
             submission,
@@ -392,7 +392,7 @@ impl<D: Screen> Gpu<D> {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(crate) fn held_window(mut self, window: Option<Arc<winit::window::Window>>) -> Self {
         self.held_window = window;
         self
@@ -502,6 +502,10 @@ struct TimingBatch {
 }
 
 impl<D: Screen> Display for Gpu<D> {
+    fn capabilities(&self) -> Capabilities {
+        self.device.capabilities()
+    }
+
     fn target_format(&self) -> exact_gpu_device::Format {
         self.device.target_format()
     }
@@ -669,7 +673,7 @@ impl<D: Screen> Display for Gpu<D> {
     }
 
     fn resize(&mut self, pixels: [u32; 2]) -> Result<(), String> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Some(window) = &self.held_window {
             let size = winit::dpi::PhysicalSize::new(pixels[0], pixels[1]);
             if window.inner_size() != size {

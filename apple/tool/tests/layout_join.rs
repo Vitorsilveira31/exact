@@ -395,6 +395,36 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
             "stale acknowledgement observer acknowledged revision 2 prematurely",
         ),
         (
+            "blur_replaced_session",
+            "self.session != session || self.acknowledgement !== observer",
+            "self.acknowledgement !== observer",
+            "lost replacement frame",
+        ),
+        (
+            "blur_replaced_observer",
+            "self.session != session || self.acknowledgement !== observer",
+            "self.session != session",
+            "lost replacement frame",
+        ),
+        (
+            "blur_superseded_by_module",
+            ", self.snapshot?.header.revision == h.revision",
+            "",
+            "blur outlived its command batch",
+        ),
+        (
+            "blur_before_release",
+            "self.acknowledgement = nil",
+            "if let blur { self.applyFocusCommand(3, blur) }\n      self.acknowledgement = nil",
+            "blur ran before the frame was released",
+        ),
+        (
+            "blur_retired_session",
+            "guard self.session == session else { return }",
+            "",
+            "blur completed work on a retired session",
+        ),
+        (
             "refused_apply_placed_viewport",
             "placedViewport = priorPlaced",
             "_ = priorPlaced",
@@ -540,4 +570,32 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
             out.status
         );
     }
+}
+
+#[test]
+fn display_corner_follows_the_page_between_windows() {
+    let apple = repo_root().join("apple");
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("Corner");
+    compile_swift(
+        &sim_sdk(),
+        &sim_target(),
+        &[
+            &apple.join("swift/Viewport.swift"),
+            &apple.join("display-corner/DisplayCorner.swift"),
+            &apple.join("tool/tests/navigation/DisplayCornerProbe.swift"),
+        ],
+        &[],
+        &bin,
+    );
+    let Some(sim) = acquire_simulator() else {
+        eprintln!("no iOS Simulator runtime available; verified compilation only");
+        return;
+    };
+    let out = run_on_sim(&sim, &bin);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

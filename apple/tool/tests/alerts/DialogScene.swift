@@ -32,14 +32,17 @@ func takeDialogCommands(
   _ session: UnsafeMutableRawPointer,
   _ ack: UnsafeMutablePointer<ExactSceneAcknowledgement>,
   _ ctx: UnsafeMutableRawPointer?,
-  _ recv: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void
+  _ recv:
+    @convention(c) (
+      UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32, UnsafePointer<Double>?
+    ) -> Void
 ) -> Bool {
   let bridge = Unmanaged<DialogCommandBridge>.fromOpaque(session).takeUnretainedValue()
   let items = bridge.queued
   bridge.queued.removeAll()
-  for (node, opens) in items { recv(ctx, node, opens ? 1 : 2, 0, 0, 0) }
+  for (node, opens) in items { recv(ctx, node, opens ? 1 : 2, 0, 0, 0, nil) }
   for (node, code, generation, source, mount) in bridge.popovers {
-    recv(ctx, node, code, generation, source, mount)
+    recv(ctx, node, code, generation, source, mount, nil)
   }
   bridge.popovers.removeAll()
   return true
@@ -89,7 +92,7 @@ final class Snapshot {
     case .dialogpart: return parts[id] as? T
     case .invocation: return invocations[id] as? T
     case .paint: return paint[id] as? T
-    case .paintorder: return nil
+    case .paintorder, .nativeviewdata, .authored, .cliprect: return nil
     }
   }
 }

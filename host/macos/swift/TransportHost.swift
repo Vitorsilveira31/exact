@@ -6,7 +6,7 @@ import Foundation
 final class MacTransportHost {
   let carrier = URLCarrier(queue: .main)
   private var persistKept = false
-  private let keptQueue = DispatchQueue(label: "exact.macos.kept.io", qos: .utility)
+  fileprivate let keptQueue = DispatchQueue(label: "exact.macos.kept.io", qos: .utility)
 
   func attach(session: UnsafeMutableRawPointer, host: SessionView, persistKept: Bool = false) {
     self.persistKept = persistKept
@@ -90,4 +90,10 @@ final class MacTransportHost {
   deinit {
     carrier.close()
   }
+}
+
+@MainActor func answerCache(_ view: SessionView) -> (DispatchQueue, URL)? {
+  guard let owner = view.transportStorage as? MacTransportHost, let url = MacTransportHost.keptURL()
+  else { return nil }
+  return (owner.keptQueue, url)
 }

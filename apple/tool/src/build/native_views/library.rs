@@ -134,11 +134,16 @@ pub(super) struct Built {
 }
 
 impl Library {
+    pub(super) fn has_streams(&self) -> bool {
+        !self.streams.is_empty()
+    }
+
     pub(super) fn new(
         schema: &ModuleSchema,
         host: Target,
         directory: PathBuf,
         inputs: BTreeSet<PathBuf>,
+        programs: &[&str],
     ) -> Result<Self, String> {
         Ok(Self {
             streams: schema
@@ -147,16 +152,18 @@ impl Library {
                 .map(|s| (s.name.clone(), s.contract))
                 .collect(),
             provider: Provider::new(directory, inputs)?,
-            api: codegen::generate_rust_provider(schema, host).map_err(|error| {
-                let folder = host.as_str();
-                format!("{error}. To keep the declaration, add a Swift provider in {folder}/")
-            })?,
+            api: codegen::generate_rust_provider_with_programs(schema, host, programs).map_err(
+                |error| {
+                    let folder = host.as_str();
+                    format!("{error}. To keep the declaration, add a Swift provider in {folder}/")
+                },
+            )?,
         })
     }
 
     fn header(&self, module: &str) -> String {
         let mut header = HEADER.to_owned();
-        if !self.streams.is_empty() {
+        if self.has_streams() {
             header.push_str(STREAM_HEADER);
         }
         header.replace("ModuleName", module)
@@ -170,7 +177,7 @@ impl Library {
         let mut source = SWIFT
             .replace("moduleName", module)
             .replace("module-folder", &self.provider.package());
-        if !self.streams.is_empty() {
+        if self.has_streams() {
             let mut cases = String::from("switch name {\n");
             let mut latest = false;
             for (name, contract) in &self.streams {
@@ -244,7 +251,7 @@ impl Library {
             minimum,
             module,
             &object,
-            !self.streams.is_empty(),
+            self.has_streams(),
         )?;
         let mut link = vec![object.display().to_string()];
         // A library name such as -language-mode can also be a Swift driver option.
@@ -281,7 +288,7 @@ impl Library {
             "-Ccodegen-units=1".into(),
             format!("--print=native-static-libs={}", libraries.display()),
         ];
-        if !self.streams.is_empty() {
+        if self.has_streams() {
             entry.push_str(STREAM_ENTRY);
             sources.extend([
                 ("stream.rs", build::STREAM),

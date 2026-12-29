@@ -11,6 +11,21 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   var edgeLayers: MacBorderLayers?
   private var boxPaint: SceneTextView.LabelPaint?
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
+
+  override func layout() {
+    super.layout()
+    edgeLayers?.layout(self)
+  }
+
   // A box can change while the glyphs and their ink stay the same.
   private func setBoxPaint(_ paint: ExactScenePaint?) {
     guard !macPaintMatches(boxPaint?.row, paint) else { return }
@@ -216,6 +231,12 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   // Over the uniform renderer's drawing, only what covers its glyphs is drawn, with new ones.
   private var draws: Bool { !macosIsUniform || selectedRange != nil || textMark.range != nil }
 
+  private func glyphInk(_ drawing: NSAppearance) -> CGColor {
+    guard let ink else { return macLabelInk(drawing) }
+    return macSelectionColour(self, ink.0, ink.1)
+      ?? packedCGColor(macAppearanceIsDark(drawing) ? ink.1 : ink.0)
+  }
+
   private func renderGlyphs(in ctx: CGContext, drawing: NSAppearance) {
     guard draws, !decodedLines.isEmpty, let session = host?.session else { return }
     let dark = macAppearanceIsDark(drawing)
@@ -235,7 +256,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
       ctx.fillPath()
       ctx.restoreGState()
     }
-    let inkCG = ink.map { packedCGColor(dark ? $0.1 : $0.0) } ?? macLabelInk(drawing)
+    let inkCG = glyphInk(drawing)
     // Keep the same stroke weight in the backing bitmap and direct drawing.
     ctx.saveGState()
     defer { ctx.restoreGState() }
@@ -286,7 +307,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     guard !decodedLines.isEmpty, let session = host?.session else { return clearDisplay() }
     if presentMacGlyphNumber(
       self, session,
-      ink.map { packedCGColor(macAppearanceIsDark(drawing) ? $0.1 : $0.0) } ?? macLabelInk(drawing))
+      glyphInk(drawing))
     {
       return clearDisplay()
     }

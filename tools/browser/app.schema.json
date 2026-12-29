@@ -29,6 +29,59 @@
       "description": "On iOS and Android, keep a foreground push quiet when navigate matches the visible route's path and query.",
       "x-ios-impact": "native-binary"
     },
+    "notification_actions": {
+      "type": "object",
+      "description": "The buttons of a push on iOS, by the category that the push names. A press sends one POST with the app closed.",
+      "x-ios-impact": "native-binary",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "buttons", "unconfirmed"],
+        "properties": {
+          "url": {
+            "type": "string",
+            "pattern": "^(https://[^/?#@\\\\{}\\s]+|http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?)(/[^#\\\\{}\\s]*)?$",
+            "description": "The fixed address that answers. Plain HTTP reaches only a server on the same Mac as the Simulator."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "value"],
+              "properties": {
+                "name": { "type": "string", "pattern": "^[A-Za-z0-9-]+$" },
+                "value": {
+                  "type": "string",
+                  "pattern": "^([^{}\\u0000-\\u001f\\u007f]|\\{secret:[a-z0-9._-]+\\})*$",
+                  "description": "Text, in which {secret:name} stands for a value that app.ts keeps with exact:secrets."
+                }
+              }
+            }
+          },
+          "buttons": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "title"],
+              "properties": {
+                "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$" },
+                "title": { "type": "string", "pattern": "\\S" }
+              }
+            }
+          },
+          "unconfirmed": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "What the person reads when no reply says whether the answer arrived."
+          }
+        }
+      }
+    },
     "toolchain": {
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$",
@@ -375,6 +428,7 @@
       "additionalProperties": false,
       "properties": {
         "client_shell": { "type": "boolean", "description": "Publish one shared document for client routes." },
+        "report_visible_visits": { "type": "boolean", "description": "Let the browser supply exact.navigation with the ID, width and interactivity of each visible visit on a linked app-sources page." },
         "transition": { "type": "string", "enum": ["fade", "slide"], "description": "Move between visits in one web client shell. fade cross-fades on every visit. slide moves one web client shell stack on push, Back and Forward." },
         "external_paths": {
           "type": "array",
@@ -1347,6 +1401,7 @@
         "sources": {
           "type": "array",
           "minItems": 1,
+          "maxItems": 32,
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         }
@@ -1482,6 +1537,18 @@
         }
       },
       "x-ios-impact": "native-binary"
+    },
+    "handle_links": {
+      "deprecated": true,
+      "not": {},
+      "x-hint": "List the web addresses that open the app in host.android.appLinks and host.ios.associatedDomains.",
+      "x-ios-impact": "metadata-only"
+    },
+    "link_scopes": {
+      "deprecated": true,
+      "not": {},
+      "x-hint": "List the web addresses that open the app in host.android.appLinks and host.ios.associatedDomains.",
+      "x-ios-impact": "metadata-only"
     },
     "shortcuts": {
       "type": "array",
@@ -2296,6 +2363,12 @@
               "x-ios-impact": "metadata-only"
             },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "widgetBundle": {
+              "description": "The Swift WidgetBundle source folder relative to app.json.",
+              "type": "string",
+              "minLength": 1,
+              "x-ios-impact": "metadata-only"
+            },
             "appGroups": {
               "description": "App Groups for the signed Mac app. A group. identifier requires a provisioning profile. A team prefix must match the signer.",
               "type": "array",
@@ -2474,6 +2547,42 @@
               "pattern": "^assets/.+\\.(png|webp|xml)$",
               "x-hint": "Name a .png or .webp picture or a vector drawable in .xml under assets/.",
               "description": "The small icon of the app's notifications. Android draws its opaque parts in one color."
+            },
+            "appLinks": {
+              "type": "array",
+              "description": "The web addresses that open the installed app. Android asks each host for /.well-known/assetlinks.json before it opens the app.",
+              "items": {
+                "type": "object",
+                "required": ["host"],
+                "additionalProperties": false,
+                "properties": {
+                  "host": {
+                    "type": "string",
+                    "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]([a-z0-9-]*[a-z0-9])?$",
+                    "x-hint": "Write the host in lowercase without a scheme, a port or a wildcard, such as www.example.com."
+                  },
+                  "pathPrefixes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "The paths that open the app, by how they start. Without pathPrefixes and paths, every address of the host does.",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^/([A-Za-z0-9._~-]+/)*$",
+                      "x-hint": "Start and end the prefix with a slash, such as /items/. Between slashes, use letters, digits, periods, underscores, tildes and hyphens."
+                    }
+                  },
+                  "paths": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "Single paths that open the app.",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^/([A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$",
+                      "x-hint": "Start the path with a slash, such as /about. Between slashes, use letters, digits, periods, underscores, tildes and hyphens."
+                    }
+                  }
+                }
+              }
             },
             "id": {
               "deprecated": true,

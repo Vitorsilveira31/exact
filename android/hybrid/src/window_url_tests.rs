@@ -106,6 +106,9 @@ component App:
         ("/notes/seven", "/"),
         ("/notes/7?gone=1", "/"),
         ("//elsewhere", "/"),
+        ("https://notes.example/notes/7?utm_source=mail", "/notes/7"),
+        ("https://notes.example/gone", "/"),
+        ("https://notes.example", "/"),
     ] {
         assert_eq!(open(routed, url).as_deref(), Ok(opened), "{url}");
     }

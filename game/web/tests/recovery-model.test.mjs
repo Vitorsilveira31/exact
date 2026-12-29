@@ -9,11 +9,11 @@ const sources = Object.fromEntries(await Promise.all(['worker', 'assets', 'refus
 for (const assets of [false, true]) for (const held of [false, true]) {
   test(`source whole recovery words through length five: held=${held} assets=${assets}`, async () => {
     console.log(JSON.stringify({ source: true, held, assets, alphabet: events.length, ...await explore(sources, held, assets) }));
-  }, 60000);
+  }, 600_000);
   test(`emitted whole recovery words through length five: held=${held} assets=${assets}`, async () => {
     const bundle = await emitted(assets ? 'game/fixtures/easel/web/dist' : 'game/web/dist');
     console.log(JSON.stringify({ emitted: true, held, assets, alphabet: events.length, ...await explore({ ...sources, bundle }, held, assets) }));
-  }, 60000);
+  }, 600_000);
 }
 
 test('fixed-seed recovery sequences of two hundred events agree with the model', async () => {

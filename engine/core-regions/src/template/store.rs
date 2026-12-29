@@ -1,5 +1,5 @@
 //! Lazy, deduplicated lowering storage for [`super::Forest`].
-use crate::mounted::{body_hash, FastMap};
+use crate::mounted::FastMap;
 use alloc::rc::Rc;
 use alloc::{string::String, vec::Vec};
 use exact_core::keyed::schedule::{mark_visited, MAX_KEYED_DEPTH};
@@ -318,6 +318,9 @@ impl ExecBody {
         match self {
             Self::Literal(code) => eval_literal(p, *code),
             Self::Direct(load, None) => load.run(p, scope, depth),
+            Self::Direct(load @ DirectOp::Resource(id, ResourcePart::Value), Some(i)) => {
+                op::record_field(&scope.projected_resource(*id, *i, 0)?, *i, load.len())
+            }
             Self::Direct(load, Some(i)) => {
                 op::record_field(&load.run(p, scope, depth)?, *i, load.len())
             }
@@ -365,7 +368,7 @@ impl StepArena {
         if let Some(&id) = self.by_span.get(&key) {
             return Ok(id);
         }
-        let hash = body_hash(&bytes);
+        let hash = bytes.digest();
         if let Some(&id) = self.by_hash.get(&hash) {
             if p.code_at(self.bodies[id as usize].0) == bytes {
                 self.by_span.insert(key, id);

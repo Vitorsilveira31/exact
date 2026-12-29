@@ -22,7 +22,8 @@ func applyWorkerDialog(_ host: SessionView, _ update: AppWindowUpdates.Update) {
     dialogs.applyDialogCommands([
       MacDialogCommand(
         target: update.arg, action: update.value, generation: update.generation,
-        source: update.source, sourceGeneration: update.sourceGeneration)
+        source: update.source, sourceGeneration: update.sourceGeneration,
+        sourceRect: update.sourceRect)
     ])
   } else {
     dialogs.resolveClose(

@@ -92,7 +92,13 @@ fn host_sharing(session: u64, source: &str, sources: &'static str) -> Host {
     let batch = engine.take_calls();
     assert_eq!(batch.len(), 2);
     let scope = actor::Scope::default();
-    let actor = actor::Actor::new(actor::Sources(sources), scope.clone(), &code).unwrap();
+    let actor = actor::Actor::new(
+        actor::Sources(sources),
+        scope.clone(),
+        &code,
+        mpsc::channel().0,
+    )
+    .unwrap();
     assert_eq!(actor.vm.live_vm_count(), 0);
     let runtime = Runtime {
         http: Default::default(),
@@ -744,8 +750,14 @@ fn seeded_data_actor_http_settles_callers_when_a_reset_precedes_the_request() {
         download: None,
     };
     let actor = &mut h.jobs.actor;
-    *actor = actor::Actor::new(actor::Sources("count"), h.scope.clone(), &[]).unwrap();
-    actor.configure_http(&sender, mpsc::channel().0);
+    *actor = actor::Actor::new(
+        actor::Sources("count"),
+        h.scope.clone(),
+        &[],
+        mpsc::channel().0,
+    )
+    .unwrap();
+    actor.configure_http(&sender);
     h.runtime.ibex =
         exact_js_ibex::IbexAppCarrier::from_bytes(&plan(), http_code(), Default::default())
             .and_then(|ibex| ibex.with_http_transport(std::sync::Arc::new(sender)));
@@ -762,7 +774,7 @@ fn seeded_data_actor_http_settles_callers_when_a_reset_precedes_the_request() {
         .calls
         .insert(ticket.id, (ticket, cap.clone(), "count".into()));
     h.scope.invalidate();
-    let answers = actor.drain(token, cap.clone(), &lease, &h.jobs.dispatch);
+    let (answers, _) = actor.drain(token, cap.clone(), &lease, &h.jobs.dispatch);
     let [(answered, Reply::Called(Err(error)))] = answers.as_slice() else {
         panic!("the caller still waits: {answers:?}")
     };
@@ -791,3 +803,56 @@ fn seeded_data_actor_http_reset_cancels_the_active_task_and_blocks_redirects() {
     }
     assert!(scope.capture().http_owner().is_some());
 }
+
+const TIMERS: &str = r#"
+let n = 0, id;
+const run = () => {
+  if (++n < 4) return;
+  __exact_turn_host("@actor.clear", id);
+  __exact_turn_host("local/probe#wait", "{}");
+};
+export function count(input) {
+  if (input === "set") id = __exact_turn_host("@actor.set", 5, true, run);
+  return n;
+}
+export function __exactLocalPump() { return false; }
+export function plain() { return 1; }
+"#;
+
+#[test]
+fn a_waiting_worker_runs_the_timers_of_its_actor() {
+    use std::time::Duration;
+    let batch = host(1, TIMERS).batch;
+    let (wake, woken) = signal();
+    let worker = Worker::start(
+        BootBytes::from(plan().as_slice()),
+        compile_module("app.ts", TIMERS).unwrap().bytes,
+        String::new(),
+        wake,
+        actor::Sources("count"),
+    )
+    .unwrap();
+    let limit = Duration::from_secs(10);
+    let ask = |input| {
+        let mut call = batch.iter().find(|c| c.source == "count").unwrap().clone();
+        call.args = Value::list(vec![Value::str(input)]).to_bytes();
+        let calls = Request::Calls(vec![call], worker.scope.capture());
+        worker.requests.send(calls).unwrap();
+        worker.replies.recv_timeout(limit).unwrap().remove(0).1
+    };
+    assert_eq!(ask("set"), value(0.));
+    // Only the last turn dispatches work to the UI.
+    worker.nested.recv_timeout(limit).unwrap();
+    assert_eq!(ask("read"), value(4.));
+    drop(worker);
+    // Two calls and one dispatch.
+    for _ in 0..3 {
+        assert!(!woken.recv_timeout(limit).unwrap());
+    }
+    assert_eq!(
+        woken.recv_timeout(limit),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+}
+
+mod sockets;

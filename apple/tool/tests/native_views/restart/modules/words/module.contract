@@ -1,0 +1,5 @@
+module:
+  stream words(account: string): string latest-value
+  async readWord() -> string
+  async editWord() -> unit
+  async releaseWork() -> unit

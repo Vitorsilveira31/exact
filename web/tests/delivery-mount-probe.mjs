@@ -565,10 +565,9 @@ export function registerMountTests({test, modes, withDeliveryPage, get, frames})
           siblings.push(await read(size, {fixture: 'mount-sibling', indexed: true, strips: false}));
           wide.push(await read(size, {fixture: 'mount-split', wide: true, indexed: true}));
         }
-        expect(small[1].back.comparisons).toBe(small[0].back.comparisons);
-        for (const {size, back} of siblings) {
-          expect(back.resolutionReads + back.comparisons).toBeLessThanOrEqual(2 * size + 64);
-        }
+        // In both lists the rows follow every restored target.
+        const reads = ({back}) => back.resolutionReads + back.comparisons;
+        for (const [few, many] of [small, siblings]) expect(reads(many)).toBe(reads(few));
         expect(wide.flatMap(countFailures)).toEqual([]);
         console.log(`BACK_RESOLVER ${mode} ${JSON.stringify({small, siblings, wide})}`);
       }, 120000);

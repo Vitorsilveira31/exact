@@ -166,6 +166,12 @@ impl<'a> Validator<'a> {
                             && (!d.format.is_depth() || d.samples == SampleCount::One),
                         "texture sample type; fix: bind single-sample depth views as DepthTexture",
                     )?;
+                    if *kind == BindingKind::Texture {
+                        require(
+                            d.format != Format::R32Uint,
+                            "uint texture format; fix: bind R32Uint as TextureUint",
+                        )?;
+                    }
                     if matches!(kind, BindingKind::TextureArray | BindingKind::Texture3d) {
                         require(
                             !matches!(d.format, Format::R32Uint | Format::R32Float),
@@ -181,7 +187,13 @@ impl<'a> Validator<'a> {
                     BindingResource::Sampler(s),
                     BindingKind::Sampler | BindingKind::ComparisonSampler,
                 ) => {
-                    self.table.get(Kind::Sampler, s)?;
+                    let Live::Sampler { comparison } = self.table.get(Kind::Sampler, s)? else {
+                        unreachable!()
+                    };
+                    require(
+                        *comparison == (*kind == BindingKind::ComparisonSampler),
+                        "sampler kind mismatch; fix: match sampler comparison to the layout",
+                    )?;
                 }
                 _ => crate::validate_compute::validate_compute_binding(
                     &self.table,

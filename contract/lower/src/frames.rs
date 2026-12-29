@@ -9,7 +9,8 @@ use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr};
 
 /// What only an `iframe` takes. A `canvas` takes `capture` too.
-const FRAME_ONLY: [&str; 13] = [
+const FRAME_ONLY: [&str; 14] = [
+    "fetch",
     "partition",
     "messageOrigins",
     "zoom",
@@ -226,5 +227,54 @@ pub(crate) fn check_command(
             *at,
         ),
         _ => Ok(()),
+    }
+}
+
+impl crate::Lowerer<'_> {
+    /// The native props record carries the arguments of the operation. Its answer stays in Swift.
+    pub(crate) fn reader_fetch(
+        &mut self,
+        a: &Attr,
+        scope: &contract_types::Scope,
+        mut locals: u16,
+    ) -> Result<exact_plan::BindingsRow, LowerError> {
+        if self.cx.shortcut_platform.is_some_and(|p| p != "macos") {
+            return err("lower-attr-value", "This host cannot use `fetch=` on an iframe. Put the pictures into the page as data: addresses on this host.", a.span);
+        }
+        let Expr::Call(record, ..) = &a.value else {
+            return err(
+                "lower-attr-value",
+                "Use an imported image operation for `fetch=`.",
+                a.span,
+            );
+        };
+        let Some(name) = record
+            .strip_suffix("__options")
+            .filter(|name| self.b.plan().module_named(name).is_some())
+        else {
+            return err(
+                "lower-attr-value",
+                "Use an imported image operation for `fetch=`.",
+                a.span,
+            );
+        };
+        let Some(schema) = self.prop_schema(&contract_types::Ty::Record(record.clone()), 0) else {
+            return err(
+                "lower-attr-value",
+                "Use arguments the provider can read as JSON.",
+                a.span,
+            );
+        };
+        let mut asm = exact_plan::asm::Asm::new();
+        asm.str(self.b.str(name));
+        asm.str(self.b.str(&schema.to_string()));
+        asm.list(2);
+        crate::expr::compile(self, &mut asm, &a.value, scope, &mut locals)?;
+        asm.native_props(1);
+        Ok(crate::prop_row(
+            exact_kernel_style::PropId::NativeViewProps,
+            self.b.code(asm),
+            a.written,
+        ))
     }
 }

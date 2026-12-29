@@ -12,7 +12,10 @@ use exact_plan::Plan;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+#[cfg(exact_confirm_leave)]
+mod departure;
 mod guards;
+mod visit_visible;
 
 struct FixedPlatform;
 impl StyledPlatform for FixedPlatform {

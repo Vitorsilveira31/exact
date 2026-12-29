@@ -5,6 +5,7 @@ mod collection_checks;
 mod collection_port;
 mod compiled_components;
 mod control_names;
+mod data_grants;
 mod declarative_routing_1209;
 mod incremental_session;
 mod llp1245_wave2;

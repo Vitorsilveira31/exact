@@ -11,6 +11,8 @@
 //! is (LLP 1133.004 D5), its arguments rewritten the same way; an event is
 //! bound by `name=action` on the root (`module_events.rs`).
 
+mod illustrations;
+
 use crate::CompileError;
 use contract_syntax::scope::{Kind, Scope};
 use contract_syntax::{Expr, Field, File, ModuleDecl, ModuleKind, ShapeDecl, Span, Stmt, TypeExpr};
@@ -112,6 +114,7 @@ pub(crate) fn desugar(
         text_only,
     };
     crate::shape_schema::tool_inputs(file, &surfaces.shapes, &surfaces.field_defaults);
+    illustrations::bind(file, &modules, &surfaces, &mut errors);
     for c in &mut file.components {
         for r in &mut c.resources {
             if let Some(p) = &r.placeholder {
@@ -211,6 +214,17 @@ fn stmts(
                 };
                 if matches!(m.kind, ModuleKind::Event | ModuleKind::Surface) {
                     errors.push(event_kind(m, *span));
+                    continue;
+                }
+                if m.data_only {
+                    errors.push(error(
+                        "contract-module-bytes",
+                        format!(
+                            "Use `{}` only in `fetch=`. Contract cannot store its bytes.",
+                            m.declared
+                        ),
+                        *span,
+                    ));
                     continue;
                 }
                 // Recording starts need a press. A unit mutation lets the action
@@ -848,7 +862,9 @@ pub(crate) fn programs(
     let hosts = crate::preflight::selected_targets(manifest, target);
     let granted: Vec<_> = local::programs(manifest).collect();
     // The check of the package reports a missing grant and hosts that run no program.
-    if granted.is_empty() || !(hosts.is_empty() || hosts.contains(&"linux")) {
+    if granted.is_empty()
+        || !(hosts.is_empty() || hosts.contains(&"linux") || hosts.contains(&"macos"))
+    {
         return Ok(());
     }
     let mut errors = Vec::new();

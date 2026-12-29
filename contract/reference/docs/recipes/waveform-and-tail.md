@@ -63,6 +63,6 @@ test "a note shows its waveform, its duration and its tail":
 - The tail is a second `svg` beside the bubble, whose corner on that side is nearly square
   (`4px`), so the two meet without overlapping. Theirs: the `svg` before the bubble, the small corner bottom-left,
   and the mirrored path `M8 0 C8 6 6 11 0 13 H8 Z`.
-- Android, macOS, Linux and Windows refuse a role such as `-exact-fill` as an `svg` paint. Use a
-  colour, or `light-dark(light, dark)` to follow dark mode. The bubble uses the same pair as its
+- Android, Linux and Windows refuse a system colour such as `-exact-fill` as a literal `svg` paint. Use a
+  hex colour, or `light-dark(light, dark)` to follow dark mode. The bubble uses the same pair as its
   tail.

@@ -126,6 +126,7 @@ struct State {
     derive_runs: core::cell::Cell<usize>,
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
+    project_fields: bool,
     order_members: bool,
     visit_inputs: Option<visits::Reader>,
     schedule: bool,
@@ -310,12 +311,15 @@ mod streams;
 pub use geometry::{
     geometry_auxiliary, geometry_bar, geometry_bar_guide, geometry_chrome, geometry_hierarchy,
     geometry_insets, geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking,
-    geometry_scroll_phase, geometry_size_classes, geometry_view, reads_resource, GeometryInsets,
-    NativeBand, NativeReport, NativeSnapshot, ReservedRegion, ViewSample,
+    geometry_scroll_phase, geometry_size_classes, geometry_tab_accessory,
+    geometry_tab_presentation, geometry_view, reads_resource, GeometryInsets, NativeBand,
+    NativeReport, NativeSnapshot, ReservedRegion, ViewSample,
 };
 pub use splits::OwnerBlock;
 mod timers;
 mod turns;
+#[cfg(exact_visit_visible)]
+mod visible;
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     fn position(&self) -> Option<RegionPosition> {
@@ -439,7 +443,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     ));
                 }
             }
-            s.invoke(action, &args, context, |_, _| Ok(()))
+            s.invoke_input(action, &args, context)
         })
     }
 
@@ -597,7 +601,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// sampled when the turn began.
     pub fn set_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
-        self.write_slot(slot, value, now)
+        self.write_slot(slot, value, now, false)
+    }
+
+    /// Only user navigation consults the editor. Reset and restoration use set_route.
+    #[cfg(exact_confirm_leave)]
+    pub fn move_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
+        let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
+        self.write_slot(slot, value, now, true)
     }
 
     /// One turn that writes a slot for the host.
@@ -606,12 +617,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         slot: SlotsId,
         value: Value,
         now: Option<f64>,
+        _user_move: bool,
     ) -> Result<(), ActionError> {
         self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle(
                 &Context::default(),
                 |_, _| {
                     Ok(ActionIntents {
+                        #[cfg(exact_confirm_leave)]
+                        user_move: _user_move,
                         writes: vec![(slot, value)],
                         ..ActionIntents::default()
                     })
@@ -856,6 +870,8 @@ struct Prepared {
 
 #[derive(Default)]
 struct ActionIntents {
+    #[cfg(exact_confirm_leave)]
+    user_move: bool,
     #[cfg(exact_route_results)]
     result: Option<results::Intent>,
     #[cfg(exact_list_selection)]
@@ -1010,6 +1026,7 @@ struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     state: &'a State,
     siblings: Option<Box<Siblings<Value>>>,
     deriving: u32,
+    project_fields: bool,
     selecting: bool,
     questions: Option<&'a BTreeMap<usize, exact_core_data::Question>>,
     changes: &'a BTreeMap<usize, Value>,
@@ -1027,6 +1044,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             context: Default::default(),
             siblings: None,
             deriving: u32::MAX,
+            project_fields: false,
             selecting: false,
             questions: None,
             turn: Default::default(),
@@ -1355,6 +1373,9 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             }
         }
         self.slot(derived.slot, pc)
+    }
+    fn projected_resource(&mut self, id: u32, field: u16, pc: usize) -> Result<Value, Trap> {
+        self.read_projection(id, field, pc)
     }
     fn resource(
         &mut self,

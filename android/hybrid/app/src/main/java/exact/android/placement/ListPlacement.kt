@@ -20,7 +20,7 @@ internal object PlacementNative {
     @JvmStatic external fun scale(h: Long, density: Float)
     @JvmStatic external fun answer(
         h: Long, revision: Long, node: Int, generation: Int,
-        sequence: Int, epoch: Int, run: Int, applied: Float, offset: Float, cancelled: Boolean,
+        sequence: Int, epoch: Int, run: Int, applied: Float, offset: Float, cancelled: Boolean, now: Long,
     )
     @JvmStatic external fun scroll(
         h: Long, revision: Long, node: Int, generation: Int,
@@ -40,7 +40,7 @@ internal data class ListReport(
         if (sequence == null) {
             PlacementNative.scroll(h, revision, id, generation, offset, maximum, live, completed, now)
         } else {
-            PlacementNative.answer(h, revision, id, generation, sequence, epoch, run, applied, offset, cancelled)
+            PlacementNative.answer(h, revision, id, generation, sequence, epoch, run, applied, offset, cancelled, now)
         }
     }
 

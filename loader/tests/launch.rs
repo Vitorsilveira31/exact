@@ -866,8 +866,23 @@ fn compared(a: &Value, b: &Value, op: exact_plan::Opcode) -> Plan {
     use exact_plan::{asm::Asm, builder::PlanBuilder, Stdlib, TypeKind};
     let mut builder = PlanBuilder::new(0, 1);
     let string = builder.primitive(TypeKind::String);
+    let number = builder.primitive(TypeKind::Number);
     let unit = builder.constant(&Value::Unit);
-    let router = builder.record("Router", &[("tab", string)]);
+    let params = builder.record("Params", &[("id", string)]);
+    let entry = [
+        ("id", number),
+        ("name", string),
+        ("url", string),
+        ("tab", string),
+        ("params", params),
+        ("fragment", string),
+    ];
+    let entry = builder.record("Entry", &entry);
+    let stack = builder.list(entry);
+    let tab = builder.record("Tab", &[("name", string), ("stack", stack)]);
+    let tabs = builder.list(tab);
+    let router = [("tab", string), ("tabs", tabs), ("next", number)];
+    let router = builder.record("Router", &router);
     let nav = builder.slot("nav", router, unit);
     builder.set_router(nav);
     let home = builder.route("home", "/", None, false, false);

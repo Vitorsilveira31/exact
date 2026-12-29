@@ -122,7 +122,14 @@ final class MapSurface: ExactNativeInstance {
         failures.append("native safe area")
       }
       let mid = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
-      if window.hitTest(mid, with: nil) !== surface { failures.append("overlay blocked the map") }
+      guard let hit = window.hitTest(mid, with: nil) as? UIButton, hit === surface else {
+        finish("overlay blocked the map")
+        return
+      }
+      var received = false
+      hit.addAction(UIAction { _ in received = true }, for: .touchUpInside)
+      hit.sendActions(for: .touchUpInside)
+      if !received { failures.append("map control missed the press") }
     }
     guard let plain = window.hitTest(CGPoint(x: 63, y: 133), with: nil) as? UIButton,
           let trail = window.hitTest(CGPoint(x: 108, y: 191), with: nil) as? UIButton else {
@@ -133,7 +140,7 @@ final class MapSurface: ExactNativeInstance {
     if step == 0 { originalTrail = trail }
     if originalTrail !== trail { failures.append("conditional button remounted") }
     if trail.configuration?.title != "Trail"
-        || (open ? trail.currentImage != nil : !shows("map.fill", on: trail, tint: tint)) {
+        || (open ? trail.configuration?.image != nil : !shows("map.fill", on: trail, tint: tint)) {
       failures.append("title and conditional symbol")
     }
     let glyph = UIImage.SymbolConfiguration(font: .systemFont(ofSize: 24, weight: .bold))
@@ -158,8 +165,8 @@ final class MapSurface: ExactNativeInstance {
         failures.append("\(name) title ink at step \(step)")
       }
     }
-    if park.currentTitle != "Park" || park.titleLabel?.font != UIFont.systemFont(ofSize: 14, weight: .regular)
-        || (open ? park.currentImage != nil : !shows("map.fill", on: park)) {
+    if park.titleLabel?.text != "Park" || park.titleLabel?.font != UIFont.systemFont(ofSize: 14, weight: .regular)
+        || (open ? park.configuration?.image != nil : !shows("map.fill", on: park)) {
       failures.append("unavailable symbol changed the title at step \(step)")
     }
     guard let more = window.hitTest(CGPoint(x: 56, y: 316), with: nil) as? UIButton,
@@ -185,7 +192,7 @@ final class MapSurface: ExactNativeInstance {
       return
     }
     let textSize = caption.intrinsicContentSize
-    if bare.currentTitle != (open ? "Select All" : "Select")
+    if title.text != (open ? "Select All" : "Select")
         || bare.bounds.width < title.intrinsicContentSize.width
         || bare.bounds.width - title.intrinsicContentSize.width > 1
         || title.bounds.height > title.font.lineHeight + 1
@@ -222,12 +229,21 @@ final class MapSurface: ExactNativeInstance {
   }
 
   private func shows(_ name: String, on button: UIButton, tint: UIColor? = nil) -> Bool {
-    guard let icon = button.configuration?.image ?? button.currentImage, let symbol = UIImage(systemName: name, compatibleWith: button.traitCollection)
-    else { return false }
-    let expected = tint.map { symbol.withTintColor($0, renderingMode: .alwaysOriginal) } ?? symbol
-    guard icon.isEqual(expected),
-          let face = button.imageView, face.image != nil,
+    guard let config = button.configuration, let icon = config.image,
+          let symbol = UIImage(systemName: name, compatibleWith: button.traitCollection),
+          let face = button.imageView, face.image != nil, face.alpha > 0,
           !face.isHidden, !face.bounds.isEmpty else { return false }
+    // A trait change can leave two equivalent symbols with different image identities.
+    func glyph(_ image: UIImage) -> Data? {
+      UIGraphicsImageRenderer(size: symbol.size).image { _ in
+        image.withTintColor(.black, renderingMode: .alwaysOriginal).draw(at: .zero)
+      }.pngData()
+    }
+    guard let expected = glyph(symbol), glyph(icon) == expected else { return false }
+    if let tint {
+      guard let ink = config.imageColorTransformer?(.black).resolvedColor(with: button.traitCollection),
+            ink.isEqual(tint) else { return false }
+    }
     return button.bounds.contains(face.convert(face.bounds, to: button))
   }
 

@@ -1,11 +1,32 @@
 import Foundation
 
-private func measure(
-  _ text: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
-  _ metrics: UnsafeMutablePointer<ExactSceneMetrics>?
-) {
-  metrics?.pointee = ExactSceneMetrics(
-    width: min(Float(count) * size / 2, width), height: size, baseline: size * 0.8)
+private func measurements() {
+  func measure(_ words: [String], _ offer: Float) -> ExactSceneMetrics {
+    var bytes = [UInt8]()
+    let runs = words.map { word in
+      var run = ExactSceneMeasureRun()
+      run.style.size = 16
+      run.text_offset = UInt32(bytes.count)
+      run.text_count = UInt32(word.utf8.count)
+      bytes += word.utf8
+      return run
+    }
+    var paragraph = ExactSceneMeasureParagraph()
+    var result = ExactSceneMetrics(width: .nan, height: .nan, baseline: .nan)
+    measureText(runs, runs.count, &paragraph, bytes, bytes.count, offer, &result)
+    return result
+  }
+  let word = measure(["Workout"], .infinity).width
+  let tagged = measure(["Workout" + String(UnicodeScalar(0xfdd1)!) + "en"], .infinity).width
+  let narrow = measure(["Workout now"], -0.0)
+  let pair = measure(["Workout", " now"], .infinity)
+  let empty = measure([], 100)
+  precondition(word > 0 && tagged == word && narrow.width == word)
+  precondition(pair.width > word)
+  for size in [empty, narrow, pair] {
+    precondition(size.width.isFinite && size.height.isFinite && size.baseline.isFinite)
+  }
+  precondition(watchProgress(1_500_000) == 1)
 }
 
 /// Milliseconds since the check began. Only the check moves it.
@@ -66,9 +87,10 @@ private func snapshots() throws {
 @main
 enum Conformance {
   @MainActor static func main() async throws {
+    measurements()
     try snapshots()
     let plan = URL(fileURLWithPath: CommandLine.arguments[1])
-    let driver = WatchDriver(plan: plan, measure: measure)
+    let driver = WatchDriver(plan: plan, measure: measureText)
     let size = WatchSize(width: 184, height: 224, font: 17)
     let initial = try await driver.send(.size(size))!
     precondition(initial.items.map(\.title) == ["Laps: 0", "Add", "Reset"])
@@ -99,16 +121,19 @@ enum Conformance {
     _ = try await driver.send(.shown(resized.ack))
     let last = try await driver.send(.press(resized.items[2].target!))!
     precondition(last.items[0].title == "Laps: 0" && !last.items[2].enabled)
-    let styled = WatchDriver(plan: URL(fileURLWithPath: CommandLine.arguments[2]), measure: measure)
-    do {
-      _ = try await styled.send(.size(size))
-      preconditionFailure("The watch silently discarded the authored text colour")
-    } catch let refusal as WatchRefusal {
-      precondition(refusal.description.contains("unstyled"))
-    }
+    let styled = WatchDriver(
+      plan: URL(fileURLWithPath: CommandLine.arguments[2]), measure: measureText)
+    let sets = try await styled.send(.size(size))!
+    precondition(sets.items.count == 4)
+    precondition(sets.items[3].symbol == "heart.fill" && sets.items[3].colour == 0xff77_00ff)
+    precondition(sets.items[0].weight == 700 && sets.items[0].colour == 0xff77_00ff)
+    precondition(sets.items[1].progress == 0.25)
+    _ = try await styled.send(.shown(sets.ack))
+    let more = try await styled.send(.press(sets.items[2].target!))!
+    precondition(more.items[1].progress == 0.5)
     // An app that opens knows the time, so its first timer can end at a Unix time.
     let alarm = WatchDriver(
-      plan: URL(fileURLWithPath: CommandLine.arguments[4]), measure: measure,
+      plan: URL(fileURLWithPath: CommandLine.arguments[4]), measure: measureText,
       clock: { elapsed }, date: date)
     _ = try await alarm.send(.size(size))
     var due = await alarm.due()
@@ -119,7 +144,7 @@ enum Conformance {
     due = await alarm.due()
     precondition(due.wait == .infinity && due.haptics == [7])
     let workout = WatchDriver(
-      plan: URL(fileURLWithPath: CommandLine.arguments[3]), measure: measure,
+      plan: URL(fileURLWithPath: CommandLine.arguments[3]), measure: measureText,
       clock: { elapsed }, date: date)
     var played: [WatchCue] = []
     var cues = WatchCues { played.append($0) }
@@ -196,6 +221,7 @@ enum Conformance {
     precondition(due.haptics.isEmpty)
     let renewed = try await send(.press(running.items[2].target!))!
     precondition(renewed.items[0].title == "Set 1 · 5 reps")
-    print("watch counter, style refusal, offline workout, timed rest and phone state passed")
+    print(
+      "watch counter, styled list and progress, offline workout, timed rest and phone state passed")
   }
 }

@@ -1,7 +1,7 @@
 check = """
 status=0
 bun test web/tests/events-browser.test.mjs web/tests/finite-browser.test.mjs web/tests/pointer-samples-browser.test.mjs || status=$?
-cargo test -p exact-static-web --test form -- form_uses_the_runner_answers_in_chromium --exact --ignored --nocapture || status=$?
+cargo test -p exact-static-web --test all form::form_uses_the_runner_answers_in_chromium -- --exact --ignored --nocapture || status=$?
 exit "$status"
 """
 

@@ -21,6 +21,7 @@ pub(super) fn requirements(
     let delivery = dir.join("delivery.json").is_file();
     for (selected, binding) in [
         (app.packages.selected(), "packages"),
+        (app.packages.mac_widgets.is_some(), "widgets"),
         (!app.resources.is_empty(), "resources"),
         (app.origin_envelope.is_some(), "origin"),
         (worlds, "worlds"),

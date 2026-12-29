@@ -138,8 +138,8 @@ impl Session {
         if self.staged && n > 0 {
             return Err(crate::reload::staged_advance_refused());
         }
-        if let Some(arrive) = self.arrive.as_ref().map(|a| a.0).filter(|_| self.arriving) {
-            arrive(self)?;
+        if self.arriving {
+            self.step_arrival()?;
             return Ok(0);
         }
         self.follow(devices::DeviceTurn::advancing(n))?;

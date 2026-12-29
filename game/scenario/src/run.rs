@@ -7,6 +7,8 @@ use exact_game_core::{
 use exact_game_render_core::Renderer;
 use exact_game_replay::{first_divergence, replay_recording, Capsule, Recorder, Replay};
 
+#[cfg(debug_assertions)]
+mod heard;
 mod observe;
 mod replay;
 mod rollback;
@@ -135,6 +137,8 @@ struct Runner {
     journal_start: usize,
     samples: Vec<Sample>,
     #[cfg(debug_assertions)]
+    heard: heard::Heard,
+    #[cfg(debug_assertions)]
     fault: Option<ScenarioFault>,
 }
 
@@ -234,6 +238,8 @@ impl Runner {
             journal_start,
             samples: Vec::new(),
             #[cfg(debug_assertions)]
+            heard: Default::default(),
+            #[cfg(debug_assertions)]
             fault: scenario.fault,
         })
     }
@@ -282,6 +288,12 @@ impl Runner {
         report.stopped_at = self.sim.tick();
         report.stopping_save = self.sim.save();
         report.journal = self.journal;
+        #[cfg(debug_assertions)]
+        {
+            self.heard.gather(&self.sim);
+            let passed = stopped.map_or(scenario.lines.len(), |at| at - 1);
+            report.warnings = self.heard.report(&scenario.lines[..passed]);
+        }
         report
     }
 
@@ -548,6 +560,8 @@ impl Runner {
             ));
         }
         let kept: Vec<_> = self.views.iter().map(View::keep).collect();
+        #[cfg(debug_assertions)]
+        self.heard.gather(&self.sim);
         let previous = std::mem::replace(&mut self.sim, loaded);
         let mut views: Vec<View> = self.specs.iter().map(ViewStart::make).collect();
         for ((view, kept), old) in views.iter_mut().zip(kept).zip(&self.views) {

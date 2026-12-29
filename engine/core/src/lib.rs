@@ -293,6 +293,21 @@ impl CoreSession {
     pub fn reader(&self) -> ReaderProjection {
         self.scene.reader.clone()
     }
+    /// Test the layout parents in the current reader, nearest first. Each borrowed
+    /// row supplies both the next link and the data for the predicate.
+    pub fn any_parent(&self, node: &TextNode, mut accepts: impl FnMut(&TextNode) -> bool) -> bool {
+        let mut parent = node.layout.and_then(|l| l.parent);
+        while let Some(id) = parent.take() {
+            if self.scene.reader.prior_row(id, |row| {
+                parent = row.layout.and_then(|l| l.parent);
+                accepts(row)
+            }) == Some(true)
+            {
+                return true;
+            }
+        }
+        false
+    }
     /// The border paint and scroll bounds the reader's record of a node carries, where it
     /// has either.
     pub fn reader_extended(&self, id: SlotId) -> Option<layout_seam::Extended> {

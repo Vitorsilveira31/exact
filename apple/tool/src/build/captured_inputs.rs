@@ -9,6 +9,7 @@ pub struct CapturedInputs {
 
 #[derive(Default)]
 pub struct LinkSelection {
+    pub motion: bool,
     pub native: bool,
     pub reports: bool,
     pub development: bool,
@@ -98,6 +99,20 @@ impl CapturedInputs {
     }
 
     pub fn emit(self, header: &mut String, swift: &mut String, links: LinkSelection) {
+        self.emit_for_host(header, swift, links, false);
+    }
+
+    pub fn emit_appkit(self, header: &mut String, swift: &mut String, links: LinkSelection) {
+        self.emit_for_host(header, swift, links, true);
+    }
+
+    fn emit_for_host(
+        self,
+        header: &mut String,
+        swift: &mut String,
+        links: LinkSelection,
+        appkit: bool,
+    ) {
         // Each entry pairs its Swift namespace with the C prefix that implements it.
         let session = ("session", Self::session_prefix(Some(self), links.worker));
         let images = ("images", Self::publisher(true));
@@ -108,6 +123,19 @@ impl CapturedInputs {
         let inspect = links.inspect || links.development;
         // Workers accept posted input. Viewport and decision queries are synchronous.
         let posted = links.native && self.shown;
+        let receipts = self.clock || appkit;
+        let counted = self.shown && self.clock && !appkit;
+        if counted {
+            // Geometry reports and native views need only the publication result.
+            *swift += r#"@inline(__always) func exact_session_run_shown(_ session: UnsafeMutableRawPointer, _ publish: inout Bool) -> Bool {
+  var delivered = false
+  return exact_session_run_shown_with_delivery(session, &publish, &delivered)
+}
+"#;
+        }
+        if counted && links.worker {
+            *swift += "@inline(__always) func exact_session_has_posted_run(_: UnsafeMutableRawPointer, _: Int) -> Bool { false }\n";
+        }
         let direct = links.native && !links.worker;
         let live_routes = direct && links.live_routes;
         let bytes_in = "void *, const uint8_t *, size_t";
@@ -132,6 +160,7 @@ impl CapturedInputs {
             (navigation, session, "attach_inspector", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
             (navigation, session, "set_sheet_interaction", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
             (navigation, session, "set_modal_bounds", "int32_t", "void *, uint32_t, float, float"),
+            (navigation, session, "allows_handoff", "bool", "void *"),
             (navigation, session, "target_id", "const uint8_t *", length_out),
             (navigation, session, "sync_auth_fence", "bool", "void *"),
             (navigation, session, "take_window_intent", "uint32_t", "void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *"),
@@ -165,7 +194,10 @@ impl CapturedInputs {
             (self.clock, session, "deadline", "bool", "void *, double, double *, double *, ExactArmedDeadline **"),
             (self.clock, publisher, "wake", "bool", "void *, const ExactArmedDeadline *, double, bool *"),
             (direct && self.shown, session, "alert_target", "bool", "void *, const ExactSceneTarget *"),
-            (self.shown, publisher, "run_shown", "bool", "void *, bool *"),
+            (self.shown && links.motion && !links.worker, publisher, "pending_inputs", "size_t", "void *"),
+            (counted && !links.worker, publisher, "has_posted_run", "bool", "void *, size_t"),
+            (self.shown && !receipts, publisher, "run_shown", "bool", "void *, bool *"),
+            (self.shown && receipts, publisher, "run_shown_with_delivery", "bool", "void *, bool *, bool *"),
             (self.shown, publisher, "shown_identity", "ExactShownIdentity *", "void *"),
             (self.shown, publisher, "press", "bool", "void *, const ExactSceneTarget *, const ExactShownIdentity *, bool *"),
             (self.shown, publisher, "text", "bool", "void *, const ExactSceneTarget *, const ExactShownIdentity *, const uint8_t *, size_t, bool *"),
@@ -181,6 +213,9 @@ impl CapturedInputs {
             let symbol = format!("{prefix}{name}{access}{pair}");
             *header += &format!("{result} {symbol}({args});\n");
             *swift += &format!("let exact_{namespace}_{name} = {symbol}\n");
+        }
+        if self.shown && links.motion && !links.worker {
+            *swift += "@MainActor func pendingTapInputs(_ host: SessionView, _ raw: UnsafeMutableRawPointer) -> Int? { exact_session_pending_inputs(raw) }\n";
         }
         super::measured::bind(header, swift, |kind, _| {
             use super::measured::Measured::*;
@@ -205,7 +240,7 @@ pub(super) struct DialogEntries {
 
 pub(super) fn dialog_header(header: &mut String, prefix: &str) {
     header.push_str(&format!(
-        "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t));\n\
+        "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, const double *));\n\
          void {prefix}set_presented_dialogs(void *, const uint32_t *, size_t, const void *);\n"
     ));
 }
@@ -265,6 +300,7 @@ pub(super) struct FieldEntries {
     pub submit: bool,
     /// A number pad has no Next key, so its toolbar carries one.
     pub next: bool,
+    pub number: bool,
     pub prompt_return: bool,
     pub completion: bool,
     pub commands: bool,
@@ -398,6 +434,8 @@ pub(super) fn emit_field_entries(
     sources.push(root.join("apple/swift/Field.swift"));
     sources.swift(true, "keyboard/LeavingField");
     sources.swift(fields.submit, "swift/FieldSubmit");
+    sources.swift(fields.submit || fields.number, "keyboard/FieldAccessory");
+    sources.swift(fields.number, "keyboard/NumberSign");
     if fields.canvas && fields.commands {
         sources.swift(true, "swift/FieldFocus");
         sources.focus(true);
@@ -444,6 +482,9 @@ pub(super) fn emit_field_entries(
     }
     *swift += "extension SessionView { @inline(__always) func discardFieldDraft<T>(_ id: T, retainingCapture: Bool) {} }\n";
     if !fields.submit {
+        if fields.number {
+            *swift += "let nextFieldTitle: String? = nil\n";
+        }
         *swift += "extension SessionView { func returnField(_ field: TextInputView) -> Bool { fieldCompletion(field, .returnKey) } }\n";
         *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: TextInputView) {}; func clearRecycledFieldSubmit(_ field: UITextField) {} }\n";
         return;

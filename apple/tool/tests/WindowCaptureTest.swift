@@ -13,7 +13,11 @@ struct WindowCaptureState: Sendable {
 
 private protocol SCContentSharingPickerObserver {}
 private protocol SCStreamDelegate {}
-private protocol SCStreamOutput {}
+private protocol SCStreamOutput: AnyObject, Sendable {
+  func stream(
+    _ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType
+  )
+}
 
 @MainActor private final class SCContentSharingPicker {
   static let shared = SCContentSharingPicker()
@@ -38,40 +42,66 @@ private protocol SCStreamOutput {}
   }
 }
 
-private struct SCContentFilter: Sendable {
+struct SCContentFilter: Sendable {
+  enum Audio { case off, on, missingOwner, refused, failedStart }
+  struct Window { let owningApplication: Int? }
   var style = SCShareableContentStyle.window
-  let includedWindows = [1]
+  var audio = Audio.off
+  var includedWindows: [Window] { [Window(owningApplication: audio == .missingOwner ? nil : 1)] }
   let pointPixelScale: Float = 2
   let contentRect = CGRect(x: 0, y: 0, width: 960, height: 540)
 }
 
-@MainActor private final class SCStream {
+@MainActor final class SCStream {
   static let starts = AsyncStream<SCStream>.makeStream()
   let sizes = AsyncStream<CGSize>.makeStream()
   private var resize: CheckedContinuation<Void, Error>?
   private var frames: WindowFrames!
+  private let audio: SCContentFilter.Audio
+  private var sound: (any SCStreamOutput)?
+  private var soundQueue: DispatchQueue?
   weak var lastImage: CVPixelBuffer?
   var stopped = false
 
   @available(macOS 15.2, *)
-  init(filter: SCContentFilter, configuration: SCStreamConfiguration, delegate: WindowSession) {
-    precondition(
-      filter.style == .window && !configuration.capturesAudio && !configuration.includeChildWindows)
+  fileprivate init(
+    filter: SCContentFilter, configuration: SCStreamConfiguration, delegate: WindowSession
+  ) {
+    audio = filter.audio
+    precondition(filter.style == .window && !configuration.includeChildWindows)
+    precondition(configuration.capturesAudio == (audio != .off) && !configuration.captureMicrophone)
+    precondition(!configuration.excludesCurrentProcessAudio)
     precondition(configuration.width == 1920 && configuration.height == 1080)
     precondition(configuration.minimumFrameInterval == .zero)
   }
-  func addStreamOutput(
-    _ frames: WindowFrames, type: SCStreamOutputType, sampleHandlerQueue: DispatchQueue
+  fileprivate func addStreamOutput(
+    _ output: any SCStreamOutput, type: SCStreamOutputType, sampleHandlerQueue: DispatchQueue
   ) throws {
-    precondition(type == .screen && sampleHandlerQueue === frames.input)
-    self.frames = frames
+    if type == .screen {
+      frames = output as? WindowFrames
+      precondition(sampleHandlerQueue === frames.input)
+    } else {
+      precondition(type == .audio && audio != .off && sound == nil)
+      precondition(sampleHandlerQueue !== frames.input && sampleHandlerQueue !== frames.output)
+      if audio == .refused { throw CancellationError() }
+      sound = output
+      soundQueue = sampleHandlerQueue
+    }
   }
-  func startCapture() async throws { Self.starts.continuation.yield(self) }
+  func startCapture() async throws {
+    precondition(audio != .missingOwner && (sound == nil) == (audio == .off))
+    if audio == .failedStart {
+      throw NSError(
+        domain: SCStreamErrorDomain, code: SCStreamError.failedToStartAudioCapture.rawValue)
+    }
+    Self.starts.continuation.yield(self)
+  }
   @available(macOS 15.2, *)
   func updateConfiguration(_ options: SCStreamConfiguration) async throws {
     precondition(!stopped && resize == nil)
     precondition(options.minimumFrameInterval == .zero && options.queueDepth == 5)
-    precondition(!options.capturesAudio && !options.includeChildWindows)
+    precondition(options.capturesAudio == (audio != .off) && !options.includeChildWindows)
+    precondition(!options.captureMicrophone && !options.excludesCurrentProcessAudio)
     try await withCheckedThrowingContinuation {
       resize = $0
       sizes.continuation.yield(CGSize(width: options.width, height: options.height))
@@ -154,6 +184,7 @@ private final class Probe: WindowFrameConsumer {
     precondition(frame.texture.width == 1920 && frame.texture.height == 1080)
     let pixel = number(frame.texture)
     precondition(frame.captureTime == CMTime(value: pixel, timescale: 60))
+    _ = Unmanaged.passRetained(frame.keep()!).autorelease()
     received.continuation.yield(pixel)
     precondition(resume.wait(timeout: .now() + 5) == .success)
   }
@@ -214,6 +245,7 @@ private final class Probe: WindowFrameConsumer {
     try source.send(1)
     let first = await received.next()
     precondition(first == 1)
+    let firstReleased = { [weak image = source.lastImage] in image == nil }
     try source.send(2)
     try source.send(3)
     try source.send(4, .idle)
@@ -222,7 +254,7 @@ private final class Probe: WindowFrameConsumer {
     precondition(running?.state == "running" && running?.skipped == 2)
     probe.resume.signal()
     let newest = await received.next()
-    precondition(newest == 5)
+    precondition(newest == 5 && firstReleased())
     let stillBorrowed = { [weak image = source.lastImage] in image != nil }
     try source.send(6)
     try source.send(0, .blank)

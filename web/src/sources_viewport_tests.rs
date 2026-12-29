@@ -160,10 +160,13 @@ fn viewport_paint_guard_is_a_standalone_script() {
     let compiled =
         contract::compile(include_str!("../tests/fixtures/viewport/data.contract")).unwrap();
     let plan = Plan::new(&compiled);
-    let guarded = paint_guard(true, plan.viewport_reads(), false).unwrap();
+    let guarded = paint_guard(true, plan.viewport_reads(), false, false).unwrap();
     assert!(guarded.starts_with("<script>"));
     assert!(guarded.ends_with("</script>"));
-    let seed = paint_guard(false, plan.viewport_reads(), false).unwrap_err();
+    assert!(!guarded.contains("content-visibility"));
+    let large = paint_guard(true, plan.viewport_reads(), false, true).unwrap();
+    assert!(large.contains("content-visibility:hidden"));
+    let seed = paint_guard(false, plan.viewport_reads(), false, false).unwrap_err();
     assert!(seed.contains("publish a standalone document"));
 }
 #[test]

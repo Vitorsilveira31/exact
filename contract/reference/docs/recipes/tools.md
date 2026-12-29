@@ -120,7 +120,7 @@ keeps the code of all its routes in each page. Without one, a page carries none 
 
 ## Use the action on iOS
 
-For a single-window app targeting iOS 17 or later, use a local action with one string input and a numeric result. Set `"doors": ["apple"]` and include an `apple` object. Omit `apple.tool`.
+For a single-window app targeting iOS 17 or later, use a local action with at least one argument. For example, to set a page in a book, give the action a string ID and a number. Set `parameters.id.entity` to the book entity offered by your widget and `parameters.page.type` to `"integer"`. The intent checks that the book still exists before it runs the action. Omit `returns` unless you want to return a number. Set `"doors": ["apple"]` and include an `apple` object. Omit `apple.tool`.
 
 For a missing name, set `parameters.name.prompt` to `"What should we add?"`. To offer to open the app when `fails when lastFailed` reports a failure, set `apple.openOnFailure` to `true`. The action runs once. To add a shortcut, give `apple.phrases` a phrase such as `"Add an item with ${applicationName}"` and set `apple.systemImage` to an SF Symbol such as `"cart"`.
 

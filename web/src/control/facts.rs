@@ -25,12 +25,16 @@ pub(super) fn listened(lowered: &Plan, node: &exact_plan::NodesRow) -> bool {
 }
 
 impl Inert {
+    pub(crate) fn modal(plan: &Plan) -> Self {
+        Self::Modal(crate::focus::pages(plan).map(|pages| pages.covered))
+    }
+
     pub(crate) fn for_plan(plan: &Plan) -> Self {
         let hosted = plan.facts.route_options.hosted;
         let can_block = hosted || crate::plan::has_prop(plan.bindings.iter(), PropId::Inert);
         let inert = |id| props::has_prop(plan, id, PropId::Inert);
         if can_block && holds_dialog(plan, hosted, inert) {
-            Self::Modal(crate::focus::pages(plan).map(|pages| pages.covered))
+            Self::modal(plan)
         } else {
             Self::Ancestors
         }

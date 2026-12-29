@@ -32,7 +32,18 @@ impl<M: Mode> GraphicsQueue<M> {
         atlas: AtlasDesc,
         budget: usize,
     ) -> Result<AtlasBacking, String> {
-        self.heed();
+        self.create_texture_atlas_with_policy(handle, atlas, budget, SparsePolicy::AllowDense)
+    }
+
+    /// Require sparse backing to refuse a dense fallback before allocation.
+    pub fn create_texture_atlas_with_policy(
+        &mut self,
+        handle: Handle<Texture>,
+        atlas: AtlasDesc,
+        budget: usize,
+        policy: SparsePolicy,
+    ) -> Result<AtlasBacking, String> {
+        self.settle();
         atlas.validate()?;
         #[cfg(target_os = "android")]
         if self.layer_memory.contains_key(&handle.index) {
@@ -60,6 +71,7 @@ impl<M: Mode> GraphicsQueue<M> {
                 encode::Work::Commands,
             ),
             Err(reason) => {
+                policy.check_dense()?;
                 let texture = ImageTexture::new(&self.cx, &desc, 1, false, None)
                     .map_err(|e| self.stopped(0, e).reason)?;
                 let work = if word == 0 {
@@ -128,12 +140,11 @@ impl<M: Mode> GraphicsQueue<M> {
             .as_ref()
             .ok_or("texture is not a sparse atlas")?;
         let mut old = sparse.pages.borrow_mut();
-        let Some(state) = old.state.plan(update)? else {
+        let Some(mut plan) = old.plan(update, handle.index)? else {
             return Ok(AtlasEnqueue::Unchanged);
         };
 
-        let next = old.replace(state);
-        let clear = next.clear_except(&old, handle.index)?;
+        let clear = std::mem::take(&mut plan.clear);
         let empty = Frame {
             commands: vec![],
             bytes: vec![],
@@ -141,7 +152,7 @@ impl<M: Mode> GraphicsQueue<M> {
         let serial = self.reserve_submission()?;
         let result = self
             .cx
-            .bind_image_pages(image, &old, &next, self.serial)
+            .bind_image_pages(image, &mut plan.remove, &mut plan.add, self.serial)
             .map_err(|e| self.stopped(0, e.into()).reason)
             // Eviction-only updates need a serial too. Destroying the atlas
             // must retire its image, memory and semaphores behind the bind.
@@ -162,7 +173,7 @@ impl<M: Mode> GraphicsQueue<M> {
             return Err(reason);
         }
         self.cx.sparse_bind_pending.set(false);
-        *old = next;
+        plan.commit();
         self.replay_state.invalidate();
         Ok(AtlasEnqueue::Queued)
     }

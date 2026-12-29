@@ -185,7 +185,9 @@ clear-ground = []
 # A frame records where it was drawn on, for a painter that uses its memory again.
 drawn-tiles = []
 # Frames that another Rust program draws into its own picture (LLP 1231 D2).
-frames = ["clear-ground", "dialogs", "smooth-pictures", "web-links", "dep:pango", "dep:pangocairo", "exact-core-engine/painted-motion"]
+frames = ["clear-ground", "dialogs", "poses", "smooth-pictures", "web-links", "dep:pango", "dep:pangocairo"]
+# Boxes drawn away from their layout, such as those with a `scale`.
+poses = ["exact-core-engine/painted-motion"]
 reorder-steps = []
 signed-updates = ["desktop", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "exact-delivery/refusals", "dep:serde_json", "rustix/process", "dep:sha2"]
 signed-network = ["signed-updates", "http-tls"]
@@ -222,6 +224,12 @@ providers = ["desktop", "services", "dep:exact-fs", "dep:qrcodegen", "exact-linu
 services = ["dep:exact-js-value", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules", "exact-engine-origin?/app-modules"]
 facts = ["exact-linux-api/facts"]
 queries = ["facts", "dep:exact-engine-carrier", "exact-linux-api/queries"]
+# Kept secrets for the live queries (LLP 1231.000 D28), over a store that the host gives.
+query-needs = ["queries", "dep:exact-secrets"]
+# The same over the desktop keyring.
+query-secrets = ["query-needs", "exact-secrets/linux-service"]
+# The files of the app for the live queries.
+query-files = ["queries", "exact-engine-carrier/files"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
 query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
 commands = ["context-menus", "dep:exact-stdlib", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/contact-input", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]
@@ -252,7 +260,7 @@ documents = ["script", "dep:sha2"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["full-screen", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-core-layout", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["full-screen", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-core-layout", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 # The read carrier without a desktop presenter (LLP 1197 D1).

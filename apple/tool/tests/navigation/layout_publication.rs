@@ -3,7 +3,23 @@ use std::path::{Path, PathBuf};
 
 /// Changes to a layout's publication that the probe must refuse.
 /// Each seed targets its own case when an earlier check would fail first.
-const SEEDS: [(&str, &str, &str, &str, &str, Option<&str>); 19] = [
+const SEEDS: [(&str, &str, &str, &str, &str, Option<&str>); 25] = [
+    (
+        "late_replacement",
+        "ContentOwners.swift",
+        "if replacement { host.publishLayout() }",
+        "",
+        "replacement waited for the next turn",
+        Some("replacement"),
+    ),
+    (
+        "early_replacement",
+        "ContentOwners.swift",
+        "replacement = report.pending && report.lastLayout == nil",
+        "if report.pending && report.lastLayout == nil { host.publishLayout(); return false }",
+        "replacement skipped a pushing owner",
+        Some("replacement"),
+    ),
     (
         "field_revision",
         "Viewport.swift",
@@ -139,6 +155,38 @@ const SEEDS: [(&str, &str, &str, &str, &str, Option<&str>); 19] = [
         "(last.0, last.1) != (view.bounds.size, view.safeAreaInsets)",
         "the changed margins waited for the next turn",
         Some("rotating"),
+    ),
+    (
+        "late_push",
+        "ContentOwners.swift",
+        "return !nav.viewControllers.contains(leaving)",
+        "return true",
+        "a reused page waited for Back during a push",
+        Some("back"),
+    ),
+    (
+        "late_resized_page",
+        "ContentOwners.swift",
+        "last.0 == content.bounds.size,",
+        "",
+        "a resized page waited for its bar during Back",
+        Some("back"),
+    ),
+    (
+        "early_returning_page",
+        "ContentOwners.swift",
+        "layout && !awaitsBar(content, report)",
+        "layout",
+        "the returning page published the insets of another bar",
+        Some("back"),
+    ),
+    (
+        "early_page_in_back",
+        "ContentOwners.swift",
+        "if host.awaitsBar(content, report) { continue }",
+        "",
+        "a keyboard change during Back published the insets of another bar",
+        Some("back"),
     ),
     (
         "late_arranged_pane",

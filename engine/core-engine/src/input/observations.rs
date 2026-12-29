@@ -1,4 +1,4 @@
-//! A measurement names the applied site. Only the live clip fraction comes from AppKit.
+//! Apple hosts report the live clip fraction and whether tightening saved a line at the applied site.
 use super::*;
 use exact_core::SlotId;
 use exact_plan::{EventKind, NodesId};
@@ -75,6 +75,10 @@ fn arguments(kind: EventKind, site: Site, value: &str) -> Option<Vec<Value>> {
         }
         EventKind::Truncationchange if site.truncation != 0 && value.is_empty() => {
             Some(vec![Value::Bool(site.truncation == 2)])
+        }
+        #[cfg(any(exact_host_appkit, target_os = "ios"))]
+        EventKind::Truncationchange if site.truncation == 2 && value == "0" => {
+            Some(vec![Value::Bool(false)])
         }
         EventKind::Intersect if site.intersect != 0 && value.len() <= 32 => {
             let (inside, number) = value.split_once(',')?;

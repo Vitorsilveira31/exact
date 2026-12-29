@@ -314,7 +314,7 @@ pub(super) fn page_request_template(
     plan: &Plan,
     development: bool,
     delivery: bool,
-    [managed, bare, draft, preparation, hydrate]: [bool; 5],
+    [bare, draft, preparation, hydrate]: [bool; 4],
 ) -> String {
     let writes = delivery && !sources::read_only(plan);
     let handlers = delivery && !plan.mutation_failures.is_empty();
@@ -352,11 +352,10 @@ pub(super) fn page_request_template(
         // A live read's own ask is wanted without being the slot's active request.
         // Any other resource owns at most one pending request.
         "live" => crate::live_reads::enabled(plan),
-        // Host-managed pages and writes that can land later need the scheduler.
+        // Only a follow-up action or a queued send can become due.
         "scheduled" => {
             writes
-                && (managed
-                    || handlers
+                && (handlers
                     || crate::admission::auth::declared(plan)
                     || sources::queued(plan)
                     || plan.mutations.iter().any(|m| m.then.is_some()))
@@ -423,7 +422,13 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
         "writes",
         "reads",
     ];
-    select(source, &choices.map(|choice| (choice, needs(choice))))
+    let choices = choices.map(|choice| (choice, needs(choice)));
+    if choices.contains(&("scheduled", true)) {
+        let body = crate::events::compact_script(include_str!("mutation-land.js"));
+        select(&source.replace("/*landing.body*/", &body), &choices)
+    } else {
+        select(source, &choices)
+    }
 }
 
 /// The transaction with every record and queue, for a page that sends writes or only reads.
@@ -1026,9 +1031,8 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
     }
     js.push_str("const hostStyleSchema={");
     let rows = entries.iter().filter(|(id, ..)| match id {
-        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd => {
-            bound.has(*id)
-        }
+        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd
+        | TouchCallout => bound.has(*id),
         _ => true,
     });
     for (idx, (id, val, css)) in rows.enumerate() {

@@ -346,7 +346,10 @@ extension SessionView: UIScrollViewDelegate {
         completed = true
       }
     }
-    if allowQuiet, !completed, node.flags & SceneFlag.scrollChanges == 0, let session {
+    let predict =
+      allowQuiet && !reports.applying
+      && node.flags & (SceneFlag.scrollChanges | SceneFlag.scrollCompletion) == 0
+    if allowQuiet, !completed, let session {
       var q = reports.quiet[id]
       if q?.revision != header.revision || q?.bounds != scroll.bounds.size {
         var (lo, hi) = (0.0, 0.0)
@@ -354,7 +357,7 @@ extension SessionView: UIScrollViewDelegate {
         q = (header.revision, scroll.bounds.size, ok ? lo : 1, ok ? hi : -1)
         reports.quiet[id] = q
       }
-      let lead = abs(delta) > 40 ? delta * (abs(delta) > port * 0.25 ? 4.5 : 2.0) : 0
+      let lead = predict && abs(delta) > 40 ? delta * (abs(delta) > port * 0.25 ? 4.5 : 2.0) : 0
       let projected = offset + lead
       if let q, offset >= q.lo && offset <= q.hi && projected >= q.lo && projected <= q.hi,
         !listCoastHook(self, id, node.generation, offset, lead)
@@ -371,9 +374,6 @@ extension SessionView: UIScrollViewDelegate {
     let rawLead =
       fast && (axis.across || !listGestureHook(self, id, node.generation)) ? delta * 1.15 : 0
     let clampedLead = max(-port * 0.85, min(port * 0.85, rawLead))
-    let predict =
-      allowQuiet && !reports.applying
-      && node.flags & (SceneFlag.scrollChanges | SceneFlag.scrollCompletion) == 0
     let reportOffset = predict ? max(0, min(axis.maximum, offset + clampedLead)) : axis.offset
     reports.settleWork.removeValue(forKey: id)?.cancel()
     reports.skipped.remove(id)

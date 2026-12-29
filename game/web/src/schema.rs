@@ -1,5 +1,6 @@
 //! Native-only generator for a web page's `examples/schema.rs` output.
 mod page;
+use crate::{Capabilities, WebGame};
 use exact_game_core::{data::Shape, Data, Game, Publication};
 use page::{render_page, shape, shape_with_caps};
 use std::collections::BTreeSet;
@@ -10,12 +11,23 @@ pub fn render<G: Game>(seed: u64) -> Result<String, String> {
     render_page::<G>(seed, G::Args::shape(), false)
 }
 
+/// Whether `G` registers a shader with a half precision form, for a build that asks `--shading`.
+pub fn half_precision<G: WebGame>() -> bool {
+    let mut renderer = G::renderer(Capabilities::SHADER_F16, 1, 0);
+    G::producers(&mut renderer);
+    renderer.has_half_shader()
+}
+
+fn emit<G: WebGame>(page: Result<String, String>) {
+    if std::env::args().nth(1).as_deref() == Some("--shading") {
+        return println!("{}", half_precision::<G>());
+    }
+    println!("{}", page.unwrap_or_else(|refused| panic!("{refused}")));
+}
+
 /// Prints the page schema module to stdout, panicking on any id collision.
-pub fn print<G: Game>(seed: u64) {
-    println!(
-        "{}",
-        render::<G>(seed).unwrap_or_else(|refused| panic!("{refused}"))
-    );
+pub fn print<G: WebGame>(seed: u64) {
+    emit::<G>(render::<G>(seed));
 }
 
 type Rows = Vec<(&'static str, Shape)>;
@@ -86,12 +98,8 @@ impl<'a> Bridge<'a> {
     }
 
     /// Print only after all declarations and sidecar ids have passed validation.
-    pub fn print<G: Game>(&self, seed: u64) {
-        println!(
-            "{}",
-            self.render::<G>(seed)
-                .unwrap_or_else(|refused| panic!("{refused}"))
-        );
+    pub fn print<G: WebGame>(&self, seed: u64) {
+        emit::<G>(self.render::<G>(seed));
     }
 }
 

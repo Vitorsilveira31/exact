@@ -114,3 +114,26 @@ fn seeded_observers_are_refused() {
         assert!(!output.status.success(), "{seeded}");
     }
 }
+
+#[test]
+fn restart_decodes_one_route_and_waits_for_the_last_cache_write() {
+    let transport = include_str!("../transport/TransportHost.swift");
+    let prepare = &transport[transport
+        .find("@MainActor func prepareAppTransport")
+        .unwrap()
+        ..transport.find("func installAppTransport").unwrap()];
+    let result = compile_and_run(
+        "restart",
+        &[
+            ("Prepare.swift", prepare),
+            ("Route.swift", include_str!("../restart/Route.swift")),
+            (
+                "WorkerRestart.swift",
+                include_str!("../../host/macos/swift/WorkerRestart.swift"),
+            ),
+            ("Check.swift", include_str!("screen/Restart.swift")),
+        ],
+        &["-D", "DEVELOPMENT"],
+    );
+    assert!(result.status.success(), "{result:?}");
+}

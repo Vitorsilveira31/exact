@@ -85,6 +85,18 @@ extension ExactMacAppDelegate {
       }
       last = windows.findWindow(sessionId: id, targetId: nil)!.sessionView!
     }
+    press("inbox", in: last)
+    until("replacement main") { windows.liveCount == 2 }
+    let inbox = windows.findWindow(sessionId: 8, targetId: nil)!.sessionView!
+    until("replacement page") { inbox.firstFrameTime != nil }
+    press("inbox", in: last)
+    until("second link") { macLocalTurnsSettled(last) }
+    precondition(windows.liveCount == 2, "second link left \(windows.liveCount) windows")
+    precondition(
+      windows.findWindow(sessionId: 0, targetId: "exact:window:main") === inbox.window,
+      "lost replacement main")
+    press("done-0", in: inbox)
+    until("inbox closed") { inbox.retired && windows.liveCount == 1 }
     press("done-0", in: last)
     until("last window") { last.retired && windows.liveCount == 0 }
     NotificationCenter.default.removeObserver(watch)

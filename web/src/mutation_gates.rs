@@ -24,7 +24,7 @@ fn arithmetic(plan: &Plan) -> bool {
     crate::active::extend_async_inputs(plan, &mut codes);
     let derives = plan.derives.iter().filter(|d| d.owner.is_none());
     codes.extend(derives.map(|d| d.body));
-    crate::derive::summarize(plan, codes).arithmetic
+    plan.any_instruction(codes, crate::derive::arithmetic)
 }
 
 pub(crate) fn can_cycle_gates(plan: &Plan) -> bool {

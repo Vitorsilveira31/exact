@@ -43,9 +43,8 @@ beforeAll(async () => {
   temp = mkdtempSync(resolve(tmpdir(), 'exact-list-decl-'));
   const proc = Bun.spawn(
     [
-      'cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'list_decl',
-      'export_publications_for_browser_suite', '--', '--exact', '--ignored', '--nocapture',
-    ],
+      'cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+      'list_decl::export_publications_for_browser_suite', '--', '--exact', '--ignored', '--nocapture'],
     {
       cwd: root,
       env: { ...process.env, CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '8', EXACT_LIST_DECL_OUT: temp },

@@ -1,6 +1,6 @@
 use exact_plan::EventKind;
 
-/// What a document without scripts reports (LLP 1253.002 D2). It has no base URL. Its blocked
+/// What a document without scripts reports (LLP 1253.002 D2). It hides the private base URL. Its blocked
 /// links count from one, and request zero says that its process ended.
 #[cfg(any(exact_reader_links, exact_reader_lost))]
 pub(super) fn reader_navigation(request: u64, value: &str) -> (EventKind, exact_plan::Value) {

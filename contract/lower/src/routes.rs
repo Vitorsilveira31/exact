@@ -370,6 +370,11 @@ impl Lowerer<'_> {
             {
                 self.b.route_window(id, policy);
             }
+            if let Some(field) = row.fields.iter().find(|f| f.name == "handoff") {
+                if let Expr::Bool(enabled, _) = field.value {
+                    self.b.route_handoff(id, enabled);
+                }
+            }
             let map_kind =
                 |k: &contract_syntax::RouteParamKindAst| -> (exact_plan::RouteParamKind, String) {
                     match k {
@@ -754,7 +759,7 @@ fn route_policy(
             // `empty=`, `pending=`, `window=`, `detents=`, `android.detents=`) or `scroll=`.
             (
                 "pages" | "scroll" | "restore" | "detents" | ANDROID_DETENTS | "sizing" | "-exact-sheet-placement" | "undimmed" | "edgeAttached" | "scrollExpands" | "widthFollowsPreferredContentSize" | "width" | "minWidth" | "minPane" | "maxPane"
-                | "empty" | "pending" | "window",
+                | "empty" | "pending" | "window" | "handoff",
                 _,
             ) => {
                 continue;
@@ -763,7 +768,7 @@ fn route_policy(
             ("activate", _) => "`activate` is a word: idle, never or interaction".to_owned(),
             ("paint", _) => "`paint` is a word: settled or boot".to_owned(),
             (other, _) => format!(
-                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `restore=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `-exact-sheet-placement=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, or `window=`"
+                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `restore=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `-exact-sheet-placement=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, `handoff=`, or `window=`"
             ),
         };
         return err(

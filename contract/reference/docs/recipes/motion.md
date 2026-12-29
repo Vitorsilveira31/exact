@@ -80,8 +80,8 @@ component App:
 - **JS target:** bound exit/layout values must be binding literals.
 - **Stagger:** use delays. 
 - **After a motion:** `motion("card", then=advance)` in the action that starts it runs `advance`
-  once, also when nothing plays, and never after another action turns the motion around. Web only.
-  On another host use gated `after(ms, action)`.
+  once, also when nothing plays, and never after another action turns the motion around. It works on
+  the web, on Linux and in standalone iOS and macOS apps.
 - **Reduced motion:** gate on `exactViewport()`; drive `prefer prefers-reduced-motion reduce`.
 - **Check:** `clock settle` ends it; `screenshot .exact/m.png over 600 every 50` films it.
 

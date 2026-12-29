@@ -854,7 +854,13 @@ impl Loader<'_, '_> {
                         }
                         return Err(unknown(u, n, from));
                     }
-                    if let Some(m) = self.data_only(unique, &found) {
+                    if let Some(m) = self.data_only(unique, &found).filter(|m| {
+                        !m.substitute.contains(r#""readerArguments":"#)
+                            || !self.units[index].file.authored_attributes().any(|word| {
+                                let a = word.attribute();
+                                a.name == "fetch" && matches!(&a.value, contract_syntax::Expr::Call(name, ..) if name == n.local())
+                            })
+                    }) {
                         // These declarations still identify the reached operation when
                         // admission reports its other refusals.
                         let error = if m.substitute.contains(r#""bytes":true"#) {

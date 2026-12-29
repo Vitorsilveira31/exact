@@ -616,15 +616,27 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
     count: &mut impl FnMut(String, AdmissionSite),
 ) {
     let across = window && runs_across(p, port);
-    for i in 0..p.nodes.len() {
-        let id = NodesId(i as u32);
-        if !ancestors(p, id).any(|n| n == port) {
+    // A child belongs to the same list as its parent. The plan may put the
+    // parent later, in which case follow the remaining ancestors directly.
+    let mut inside = Vec::with_capacity(p.nodes.len());
+    for (i, node) in p.nodes.iter().enumerate() {
+        let parent = crate::sites::enclosing_row(p, &node);
+        let root = parent == Some(port);
+        let member = root
+            || parent.is_some_and(|n| {
+                inside
+                    .get(n.0 as usize)
+                    .copied()
+                    .unwrap_or_else(|| ancestors(p, n).any(|a| a == port))
+            });
+        inside.push(member);
+        if !member {
             continue;
         }
-        if !images && p.node(id).node_type == NodeType::Image as u8 {
+        let id = NodesId(i as u32);
+        if !images && node.node_type == NodeType::Image as u8 {
             count("list.row-image".into(), AdmissionSite::Node(id));
         }
-        let root = crate::sites::enclosing(p, id) == Some(port);
         for (site, key, b) in written_styles(p, id) {
             // A shorthand can vary horizontally and leave both vertical arms equal.
             let inset = |text: &str| {
@@ -711,4 +723,39 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
             count(reason.into(), site);
         }
     }
+}
+
+#[test]
+fn rows_are_found_whatever_the_order_of_the_nodes() {
+    use NodeType::{Image, List, View};
+    let mut b = exact_plan::builder::PlanBuilder::new(1, 1);
+    // Node 1 is listed before both its parent and the list. Node 5 is beside the list.
+    for (order, (kind, parent)) in [
+        (View, None),
+        (Image, Some(3)),
+        (List, Some(0)),
+        (View, Some(2)),
+        (Image, Some(3)),
+        (Image, Some(0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let parent = parent.map(NodesId);
+        b.node(kind as u8, parent, None, order as u32, &[], &[], None);
+    }
+    let p = b.finish().unwrap();
+    let mut found = Vec::new();
+    row_geometry::<false>(
+        &p,
+        NodesId(2),
+        false,
+        false,
+        None,
+        &|_, _| false,
+        &mut |_, site| {
+            found.push(site);
+        },
+    );
+    assert_eq!(found, [1, 4].map(|i| AdmissionSite::Node(NodesId(i))));
 }

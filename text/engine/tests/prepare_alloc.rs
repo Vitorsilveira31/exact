@@ -24,6 +24,9 @@ fn multiline_ltr_resolves_without_extra_bidi_buffers() {
         assert_eq!(plain, cost(&text.replace(' ', "\n")));
         assert!(plain.0 <= if text.is_ascii() { 3 } else { 4 });
     }
+    let joined = "👩\u{200d}🔬".repeat(64);
+    let (_, allocations, _, _) = measure(|| exact_text::bidi::resolve(&joined, None));
+    assert!(allocations <= 4, "{allocations} allocations");
 }
 
 #[test]

@@ -213,3 +213,48 @@ fn a_stale_row_is_refused_by_name() {
         "{refusal}"
     );
 }
+
+/// A producer that declares the alias, with an error on its fourth line.
+struct Halved;
+impl Producer for Halved {
+    fn register(&mut self, r: &mut Registrar<'_>) {
+        r.name("halved");
+        r.displayed_tick();
+        r.shader(
+            "alias shading = f32;\n@vertex\nfn halved() -> @builtin(position) vec4f {\n    \
+             return nothing;\n}\n",
+        );
+        r.shader_part(1, &[]);
+        r.pipeline(Pipeline::new(Role::DepthOnly, "halved", &[]));
+    }
+    fn sync(&mut self, _: &Changes<'_>, _: &mut Records<'_>) {}
+    fn draw(&self, _: Role, _: &mut Pass<'_>) {}
+    fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+}
+
+fn halved(caps: exact_gpu_device::Capabilities) -> Renderer {
+    let mut renderer = Renderer::new(caps, 1, 1);
+    renderer.record_selections().unwrap();
+    renderer.add(Halved);
+    renderer
+}
+
+#[test]
+fn an_error_in_a_half_precision_shader_names_its_producer_and_line() {
+    let renderer = halved(exact_gpu_device::Capabilities::SHADER_F16);
+    let text = renderer.shaders().remove(0).text;
+    assert!(text.starts_with("enable f16; "));
+    let line = text.lines().position(|l| l.contains("nothing")).unwrap() + 1;
+    let (name, generated) = renderer.shader_origin(&text).unwrap();
+    assert_eq!((name, line - generated), ("halved", 4));
+}
+
+#[test]
+fn a_device_with_half_precision_takes_the_only_form_a_bundle_has() {
+    let portable = halved(Default::default());
+    let keys = table(&portable);
+    let mut renderer = halved(exact_gpu_device::Capabilities::SHADER_F16);
+    renderer.install_shader_keys(keys).unwrap();
+    let key = key_of(&portable.shaders()[0].text);
+    assert_eq!(renderer.shader_keys(), [Some(key)]);
+}

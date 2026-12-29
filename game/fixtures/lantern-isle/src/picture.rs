@@ -1,5 +1,4 @@
 use super::{island, level, Piece, RADIUS};
-use exact_game_asset::model::{ModelRecord, VERTEX};
 use exact_game_core::{
     math::{atan2, sin_cos, Pose, Quat, Vec3},
     Camera, Lens, Present, Read, ViewTick,
@@ -36,20 +35,20 @@ fn surface(mesh: TriMesh3D, colour: impl Fn(Vec3) -> [u8; 4]) -> Model {
 
 /// The glTF bake flattens the crate into one indexed, vertex-coloured part.
 fn cargo() -> Model {
-    let record = ModelRecord::read(include_bytes!(concat!(env!("OUT_DIR"), "/crate.model")))
-        .expect("baked crate");
-    let (rows, _) = record.vertices().as_chunks::<VERTEX>();
+    let rows = include_bytes!(concat!(env!("OUT_DIR"), "/crate.vertices"))
+        .as_chunks::<16>()
+        .0;
     let vertices = rows
         .iter()
         .map(|row| {
             let f = |offset| f32::from_le_bytes(row[offset..offset + 4].try_into().unwrap());
             Vertex {
                 position: Vec3::new(f(0), f(4), f(8)),
-                colour: row[24..28].try_into().unwrap(),
+                colour: row[12..].try_into().unwrap(),
             }
         })
         .collect();
-    let (words, _) = record.indices().as_chunks::<4>();
+    let (words, _) = include_bytes!(concat!(env!("OUT_DIR"), "/crate.indices")).as_chunks::<4>();
     let indices = words.iter().map(|i| u32::from_le_bytes(*i)).collect();
     model(vertices, indices)
 }

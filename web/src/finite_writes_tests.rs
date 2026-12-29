@@ -148,6 +148,42 @@ component Press
 }
 
 #[test]
+fn a_cached_text_or_condition_has_no_number_check() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(
+        r#"routes nav:
+  home "/" render=build
+  notfound render=build
+component App:
+  state count = 64
+  state selected = 0
+  state label = ""
+  action advance:
+    selected = (selected + 1) % count
+  view:
+    main:
+      input bind=label aria-label="Prefix"
+      button "Next" press=advance
+      for i in range(min(count, 64)) key=i:
+        Entry(position=i, chosen=i == selected, prefix=label)
+component Entry(position: number, chosen: bool, prefix: string):
+  derive title = `Item ${position} ${prefix}`
+  derive ready = chosen && prefix != ""
+  derive share = position / prefix.length
+  view:
+    text `${title} ${title} ${ready} ${ready} ${share} ${share}`
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains("derived("));
+    for (name, checked) in [("title", false), ("ready", false), ("share", true)] {
+        // The published name of a component's derive ends in `#` and a number.
+        assert_eq!(html.contains(&format!(",\"{name}#")), checked, "{name}");
+    }
+}
+
+#[test]
 fn a_route_that_checks_a_number_defines_the_check_or_takes_it_from_the_session() {
     let more: String = (0..8)
         .map(|i| format!("  extra{i} \"/extra{i}/:value{i}\" render=request\n"))

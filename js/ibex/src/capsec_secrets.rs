@@ -38,6 +38,15 @@ pub trait SecretStore: Send + Sync {
         seen: Option<Option<&str>>,
         value: Option<&str>,
     ) -> Result<bool, String>;
+
+    /// Keep `name` behind the presence policy that `words`, the rest of its `secret.keep`
+    /// line, ask for. `true` means the store applies it: each operation then needs an unlock
+    /// from a person's action, and fails with a cause starting `secret EPRESENCE` without one.
+    /// A store that answers `false` leaves the name refused with `PresenceRequired`.
+    fn protect(&self, name: &str, words: &str) -> bool {
+        let _ = (name, words);
+        false
+    }
 }
 
 /// Mints the `exact:secrets` namespace for a package.
@@ -97,9 +106,10 @@ impl Watch for SecretCall {
     }
 }
 
-/// A declared name and whether its grant asks for a presence policy.
+/// A declared name, and whether its grant asks for a presence policy that the store does not
+/// apply.
 struct Declared {
-    protected: bool,
+    unapplied: bool,
 }
 
 /// The `exact:secrets` carrier for one engine.
@@ -136,8 +146,9 @@ impl ExactSecretCarrier {
                 continue;
             }
             if let Some(name) = words.next() {
-                let protected = words.next().is_some();
-                names.insert(name.to_owned(), Declared { protected });
+                let words = words.collect::<Vec<_>>().join(" ");
+                let unapplied = !words.is_empty() && !store.protect(name, &words);
+                names.insert(name.to_owned(), Declared { unapplied });
             }
         }
         Self {
@@ -175,7 +186,7 @@ impl ExactSecretCarrier {
                     .into(),
             ));
         }
-        if declared.protected {
+        if declared.unapplied {
             return Err(SecretFailure::Coded(
                 "PresenceRequired",
                 format!(
@@ -232,7 +243,12 @@ impl ExactSecretCarrier {
     }
 }
 
+/// The failure of a store call: `PresenceRequired` when a protected name had no unlock that
+/// its policy accepts, `SecretUnavailable` otherwise.
 fn unavailable(cause: String) -> SecretFailure {
+    if cause.starts_with("secret EPRESENCE") {
+        return SecretFailure::Coded("PresenceRequired", cause);
+    }
     SecretFailure::Coded("SecretUnavailable", cause)
 }
 

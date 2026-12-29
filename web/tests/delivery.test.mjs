@@ -1393,7 +1393,7 @@ test('a page whose migrated release lost its cached blobs fetches it from the or
 
 test('web delivery cross-language Rust-signed vectors, persistent trust floors, forged Ed25519 refusal, and crash rollback', async () => {
   if (!vectorsPath) {
-    // Standalone bun test runs the self-contained tests above; cross-language Rust vectors run via cargo test -p exact-static-web --test delivery.
+    // Standalone bun test runs the self-contained tests above; cross-language Rust vectors run via cargo test -p exact-static-web --test all delivery::
     return;
   }
   const vectors = JSON.parse(fs.readFileSync(vectorsPath, 'utf8'));

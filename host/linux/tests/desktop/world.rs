@@ -143,3 +143,18 @@ component Shelf(kind: number, press: action):
     let sent = posted(plan, ["shelf-1", "shelf-2", "shelf-3"]);
     assert_eq!(sent, ["buy 1", "buy 2", "buy 3"]);
 }
+
+#[test]
+fn a_game_cannot_silently_drop_keys_on_the_hud() {
+    let (root, _) = app("chronobounce");
+    let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    let keys = source
+        .replace(
+            "  view:",
+            "  state key = \"\"\n  action hear(k: string):\n    key = k\n  view:",
+        )
+        .replacen("row position", "row keydown=hear position", 1);
+    let plan = contract::compile(&keys).unwrap();
+    let why = describe(&root, &plan, false).unwrap_err();
+    assert!(why.contains("`keydown`"), "{why}");
+}

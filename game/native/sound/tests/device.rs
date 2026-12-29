@@ -22,6 +22,8 @@ fn six_a_real_device_plays_200_ms_of_the_sounding_game() -> Check {
     let mut world = world()?;
     let reader = world.reader();
     let heard = Heard::new(&sounds(), reader.clone(), Box::new(System::new(Cpal)));
+    #[cfg(feature = "music")]
+    let heard = heard.with_music(track());
     let counts = heard.counts();
     world.consume(reader, Box::new(heard));
     let (start, mut first) = (Instant::now(), None);

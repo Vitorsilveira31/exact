@@ -157,6 +157,8 @@ impl Stage {
             .set_env(&exact_core::layout_seam::LayoutEnv::default())
             .unwrap();
         self.driver.set_covered(self.texts[5], false).unwrap();
+        #[cfg(target_os = "macos")]
+        self.driver.set_scroll_gutters(page, [0, 0]).unwrap();
     }
 
     /// The canonical tree of each box that is a root, by its slot.

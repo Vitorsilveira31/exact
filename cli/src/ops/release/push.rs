@@ -1,8 +1,7 @@
-//! `exact push`: check or stage an update, or check a distribution profile.
+//! Check a distribution profile or prepare and publish updates.
 use super::*;
 
-/// Validate a profile and optional recovery pair. Only an explicit preflight
-/// may pass while this CLI lacks a signed OTA publisher (LLP 1209.002 D2).
+/// Validate a profile and optional recovery pair without publishing (LLP 1209.002 D2).
 fn policy(request: &Request) -> Outcome {
     let profile_raw = request.string("profile").unwrap_or("app-store");
     let profile = match DistributionProfile::parse(profile_raw) {
@@ -92,8 +91,29 @@ fn policy(request: &Request) -> Outcome {
     )
 }
 
-/// Compare before signing or stage the signed pair locally (LLP 1209.002.000 D3).
+/// Publish a Mac build from source or compare prepared releases (LLP 1209.002.000 D3).
 pub fn push(request: &Request) -> Outcome {
+    let source = ["against", "keys", "commit", "sequence"]
+        .iter()
+        .any(|arg| request.arg(arg).is_some());
+    let configured = request.args.values().all(Option::is_none)
+        && request.cwd.join("delivery.json").is_file()
+        && contract::Manifest::read(&request.cwd)
+            .is_ok_and(|app| app.json["host"]["macos"].is_object());
+    if source
+        || configured
+        || (request.host == Some("macos") && request.path("bootstrap").is_none())
+    {
+        return mac_push::run(request).unwrap_or_else(|e| refuse(e.to_string()));
+    }
+    if request.host == Some("macos") {
+        let bootstrap = request.path("bootstrap").unwrap();
+        if let Err(error) = exact_delivery::prepare::mac_build(&bootstrap) {
+            return refuse(format!(
+                "Use the Mac release's bundled delivery.json. {error}"
+            ));
+        }
+    }
     let Some(selected) = request.string("ios-build") else {
         return compare(request, None);
     };
@@ -119,8 +139,12 @@ pub(super) fn plan_needs(
     manifest: &exact_delivery::BundleManifest,
     prior: &[u8],
     plan: &[u8],
+    ibc: Option<&[u8]>,
 ) -> Result<(), String> {
     use exact_plan::collection::{Admission, CollectionPlan};
+    if let Some(bytes) = ibc {
+        exact_apple_tool::build::delivery::check_ios_bytecode(manifest, bytes)?;
+    }
     let read = |bytes: &[u8]| {
         let origin = || {
             CollectionPlan::decode_with_paging(bytes, Admission::Open, |bytes, admission| {

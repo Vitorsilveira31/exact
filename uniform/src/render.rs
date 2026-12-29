@@ -1,5 +1,5 @@
 use crate::{
-    Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, QuickMap, QuickSet,
+    Bytes, Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, QuickMap, QuickSet,
     RasterKey, Shadow, Shape,
     atlas::{Atlas, MaskKey, Place},
     lower::{Placed, UNCLIPPED, placed},
@@ -255,14 +255,7 @@ impl Chunk {
 
     /// How far it is from where it would show, in screens. Zero when it touches there.
     fn away(&self, screen: [f32; 2], placed: &[Placed]) -> f32 {
-        let Placed { offset, clip, .. } = placed[self.group];
-        let axis = |axis: usize| {
-            let start = self.bounds[axis] + offset[axis];
-            let end = self.bounds[axis + 2] + offset[axis];
-            let gap = |from: f32, to: f32| (from - end).max(start - to).max(0.);
-            gap(0., screen[axis]).max(gap(clip[axis], clip[axis + 2])) / screen[axis]
-        };
-        axis(0).max(axis(1))
+        placed[self.group].away(self.bounds, screen)
     }
 }
 
@@ -270,8 +263,8 @@ impl Chunk {
 struct Kept {
     /// Its texture, view and bind group share one handle.
     texture: u32,
-    /// The pixels to write into it, if it is not made yet.
-    new: Option<Vec<u8>>,
+    /// The pixels to write into it, and how many rows were written, until all are.
+    new: Option<(Bytes, u32)>,
     /// At which call of [`Renderer::forget`] it was needed last.
     needed: u64,
 }
@@ -381,6 +374,8 @@ pub(crate) struct Shown {
 }
 
 static DRAWINGS: AtomicU64 = AtomicU64::new(1);
+/// The most bytes of pictures that a frame of [`Renderer::feed`] writes, unless a row has more.
+const PART: usize = 2 << 20;
 /// The most bytes of a frame that are kept for the next.
 const SPARE: usize = 8 << 20;
 /// About as many bytes as a frame writes after its pictures.
@@ -784,7 +779,7 @@ impl Renderer {
     ///
     /// # Panics
     /// When they are not as many as the key says.
-    pub fn give(&mut self, key: RasterKey, pixels: Vec<u8>) {
+    pub fn give(&mut self, key: RasterKey, pixels: Bytes) {
         assert_eq!(
             pixels.len() as u64,
             key.size.map(u64::from).iter().product::<u64>() * 4
@@ -792,7 +787,7 @@ impl Renderer {
         if !self.pictures.contains_key(&key) {
             let kept = Kept {
                 texture: self.next_texture,
-                new: Some(pixels),
+                new: Some((pixels, 0)),
                 needed: self.forgets,
             };
             self.pictures.insert(key, kept);
@@ -836,6 +831,11 @@ impl Renderer {
             frame.bytes.clear();
             self.spare = frame;
         }
+    }
+
+    /// Lets go of the memory kept for the next frame, which then takes new.
+    pub fn trim(&mut self) {
+        self.spare = EMPTY;
     }
 
     /// The chunks of pictures that are kept where they are now.
@@ -1280,7 +1280,7 @@ impl Renderer {
             room -= key.pixels();
             if room < 0
                 && let Some(kept) = self.pictures.remove(&key)
-                && kept.new.is_none()
+                && kept.new.is_none_or(|(_, rows)| rows > 0)
             {
                 destroy(frame, kept.texture);
             }
@@ -1302,28 +1302,63 @@ impl Renderer {
         self.pictures.contains_key(key)
     }
 
+    /// A frame that writes a part of the pictures given since the last frame, or none when all are
+    /// written. A host submits these before a frame that draws, so that none is as large as all the
+    /// pictures of a page.
+    pub fn feed(&mut self) -> Option<Frame> {
+        if self.pictures.values().all(|kept| kept.new.is_none()) {
+            return None;
+        }
+        let mut frame = self.memory();
+        self.write(&mut frame, PART);
+        Some(frame)
+    }
+
     /// Writes the pictures given since the last frame.
     pub(crate) fn upload(&mut self, frame: &mut Frame) {
-        let mut new: Vec<_> = self
-            .pictures
-            .iter_mut()
-            .filter_map(|(key, kept)| Some((kept.texture, key.size, kept.new.take()?)))
-            .collect();
-        new.sort_unstable_by_key(|(index, ..)| *index);
-        let bytes: usize = new.iter().map(|(_, _, pixels)| pixels.len()).sum();
+        self.write(frame, usize::MAX);
+    }
+
+    /// Writes at most so many bytes of them, or one row.
+    fn write(&mut self, frame: &mut Frame, most: usize) {
+        let new = self.pictures.iter().filter(|(_, kept)| kept.new.is_some());
+        let mut new: Vec<_> = new.map(|(key, kept)| (kept.texture, *key)).collect();
+        new.sort_unstable_by_key(|(index, _)| *index);
+        let bytes: usize = new.iter().map(|(_, key)| key.pixels() as usize * 4).sum();
         // What the rest of the frame writes fits too, so that the pictures are not copied again.
-        frame.bytes.reserve_exact(bytes + REST);
-        for (index, [width, height], pixels) in new {
-            self.create_texture(frame, index, [width, height], Format::Rgba8Unorm, WRITTEN);
-            let bytes = append(frame, &pixels);
-            let region = Rect {
-                x: 0,
-                y: 0,
-                width,
-                height,
+        frame.bytes.reserve_exact(bytes.min(most) + REST);
+        let end = most.saturating_add(frame.bytes.len());
+        for (index, key) in new {
+            let kept = self.pictures.get_mut(&key).expect("a new picture");
+            let Some((pixels, from)) = kept.new.take() else {
+                continue;
             };
-            let write = Command::WriteTexture(Handle::new(index, 1), region, bytes, width * 4, 0);
-            frame.commands.push(write);
+            let [width, height] = key.size;
+            let row = width as usize * 4;
+            let room = (end - frame.bytes.len()) / row;
+            let rows = room.max(usize::from(frame.bytes.is_empty()));
+            let to = height.min(from.saturating_add(rows.try_into().unwrap_or(height)));
+            let bytes = append(frame, &pixels[from as usize * row..to as usize * row]);
+            if to < height {
+                kept.new = Some((pixels, to));
+            }
+            if from == 0 && to > 0 {
+                self.create_texture(frame, index, key.size, Format::Rgba8Unorm, WRITTEN);
+            }
+            if from < to {
+                let region = Rect {
+                    x: 0,
+                    y: from,
+                    width,
+                    height: to - from,
+                };
+                let texture = Handle::new(index, 1);
+                let write = Command::WriteTexture(texture, region, bytes, width * 4, 0);
+                frame.commands.push(write);
+            }
+            if to < height {
+                return;
+            }
         }
     }
 

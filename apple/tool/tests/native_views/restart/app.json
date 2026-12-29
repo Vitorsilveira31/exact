@@ -1,0 +1,5 @@
+{
+  "name": "RestartWords",
+  "app": { "id": "dev.exact.restartwords", "name": "RestartWords" },
+  "packages": ["local/words"]
+}

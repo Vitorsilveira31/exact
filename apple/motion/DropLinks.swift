@@ -38,10 +38,26 @@ func bindLinkDestination(_ host: SessionView, _ view: UIView) {
   _: some UIView, _: UIDropSession, _: LocalLinkTransfer, _: DropPath, _: Snapshot
 ) {}
 
+extension LocalLinkTransfer {
+  var operation: UIDropOperation { moves ? .move : .copy }
+}
+
 extension SessionView: UIDropInteractionDelegate {
-  func localItem(_ session: UIDropSession) -> LocalLinkTransfer? {
+  // The preview still belongs to this drag if the move becomes ineligible.
+  private func activeTransfer(_ session: UIDropSession) -> LocalLinkTransfer? {
     guard session.localDragSession != nil, session.items.count == 1 else { return nil }
-    guard let item = session.items.first?.localObject as? LocalLinkTransfer, !item.ended else {
+    guard let item = session.items.first?.localObject as? LocalLinkTransfer, !item.ended,
+      !item.confined || item.owner === self
+    else { return nil }
+    return item
+  }
+
+  func localItem(_ session: UIDropSession, over root: AnyObject? = nil) -> LocalLinkTransfer? {
+    guard let item = activeTransfer(session) else { return nil }
+    guard let scene = snapshot, item.belongs(to: self, scene),
+      !item.moves || session.allowsMoveOperation
+    else {
+      if let root { item.exit(root) }
       return nil
     }
     return item
@@ -92,22 +108,23 @@ extension SessionView: UIDropInteractionDelegate {
     -> UIDropProposal
   {
     finishCopyPreview(self)
-    let item = localItem(session) ?? fileItem(self, session)
+    let item = localItem(session, over: interaction) ?? fileItem(self, session)
     guard let item, let scene = snapshot else {
       item?.exit(interaction)
       return UIDropProposal(operation: .forbidden)
     }
     let path = localPath(interaction, session, item, scene)
     item.propose(path, on: self, root: interaction, scene: scene)
-    return UIDropProposal(operation: path.receiver == nil ? .forbidden : .copy)
+    return UIDropProposal(
+      operation: path.receiver == nil ? .forbidden : item.operation)
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: UIDropSession) {
-    (localItem(session) ?? fileItem(self, session))?.exit(interaction)
+    (activeTransfer(session) ?? fileItem(self, session))?.exit(interaction)
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: UIDropSession) {
-    (localItem(session) ?? fileItem(self, session))?.exit(interaction)
+    (activeTransfer(session) ?? fileItem(self, session))?.exit(interaction)
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
@@ -131,7 +148,10 @@ extension SessionView: UIDropInteractionDelegate {
   func performLocalDrop(
     _ session: UIDropSession, _ path: (LocalLinkTransfer, Snapshot) -> DropPath
   ) {
-    guard let item = localItem(session) else { return }
+    guard let item = localItem(session) else {
+      activeTransfer(session)?.end()?.finish()
+      return
+    }
     #if REPORTS
       // A scroll action can move the receiver before the next run loop turn.
       flushReports()
@@ -143,10 +163,12 @@ extension SessionView: UIDropInteractionDelegate {
     _ = item.commit(path(item, scene), on: self, scene: scene)
   }
 
-  func postLocalDrag(_ id: UInt32, _ kind: SceneNativeEvent, _ wire: String, _ scene: Snapshot)
+  func postLocalDrag(
+    _ id: UInt32, _ kind: SceneNativeEvent, _ wire: String, _ scene: Snapshot, request: UInt64 = 0
+  )
     -> Bool
   {
     guard let target = scene.nativeTarget(id) else { return false }
-    return nativeInput(target, kind, value: wire)
+    return nativeInput(target, kind, request: request, value: wire)
   }
 }

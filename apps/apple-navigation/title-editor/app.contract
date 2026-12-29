@@ -1,0 +1,42 @@
+routes nav:
+  decks "/":
+    deck "/deck/:id"
+component App:
+  state alpine = "Alpine"
+  state coastal = "Coastal"
+  state saving = ""
+  state pending = ""
+  state writes = 0
+  action rename(id: string, value: string):
+    saving = id
+    pending = value
+    writes = writes + 1
+  action finish:
+    if saving == "a":
+      alpine = pending
+    else:
+      coastal = pending
+    saving = ""
+  action navigate(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=navigate width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "decks":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              h2 "Decks"
+            link href="/deck/a":
+              text "First deck"
+            link href="/deck/b":
+              text "Second deck"
+        if e.name == "deck":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              input type="text" toolbarPlacement="title" value=(e.params.id == "a" ? alpine : coastal) change=rename(e.params.id) aria-label="Deck name" disabled=(saving != "")
+            text `Writes ${writes}`
+            if saving != "":
+              button "Finish save" press=finish
+            if e.params.id == "a":
+              link href="/deck/b":
+                text "Other deck"

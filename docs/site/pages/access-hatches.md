@@ -93,7 +93,7 @@ UIKit shows Clear only while the field has text and is being edited. Tapping it 
 
 Use a CLI built from an Exact checkout on a Mac with Xcode. There, `exact dev ios` [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) with your hatch, and so does `exact build ios --sdk simulator`. For a device, run `exact build ios --sdk device --unsigned` and sign the app separately. Include `--sdk` in both build commands so Exact links the hatch.
 
-An installed toolchain uses a prebuilt host, as do builds with `--host-pack` and device builds with `--profile app-drop`. These hosts cannot load your Swift. The build stops with `build.stamp-refused` if `app.json` declares `hatches` or a non-empty `data` list. With an installed toolchain, `exact dev ios` stops with `dev.refused`.
+An installed toolchain uses a prebuilt host, as do builds with `--host-pack` and device builds with `--profile app-drop`. These hosts cannot load your Swift. If a hatch includes iOS, the build stops with `build.stamp-refused` and an installed `exact dev ios` stops with `dev.refused`. If all hatches target other platforms and the app has no native views, their `data` words and code in `modules/android/`, `modules/linux/`, `modules/windows/` or `modules/web/` do not require an iOS link.
 
 You can also build the Simulator app from the root of the clone.
 

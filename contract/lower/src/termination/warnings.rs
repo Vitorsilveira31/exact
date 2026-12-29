@@ -154,8 +154,7 @@ pub(super) fn format_for(
                 Bound::FromInput(input) => analysis_note(input),
                 _ => None,
             };
-            let mut incomplete =
-                matches!(estimate.steps, Bound::FromInput(Input::AnalysisIncomplete));
+            let mut sources: &[Input] = &[];
             let mut message = match &estimate.steps {
                 _ if analysis.is_some() => {
                     format!("{} while checking {site}.", analysis.unwrap())
@@ -168,9 +167,9 @@ pub(super) fn format_for(
                     grouped(*n)
                 ),
                 bound => {
-                    let (inputs, contains_incomplete) =
+                    let (inputs, values) =
                         names.read(plan, bound, visits, #[cfg(test)] seed);
-                    incomplete = contains_incomplete;
+                    sources = values;
                     match bound {
                         Bound::FromInput(_) => format!(
                             " {inputs} has no limit, and {site} can take at most 65,536 list steps."
@@ -181,7 +180,7 @@ pub(super) fn format_for(
                     }
                 }
             };
-            let stop = analysis.is_none().then(|| stop(plan, &estimate, visits));
+            let stop = analysis.is_none().then(|| stop(plan, &estimate, sources));
             if let Some(stop) = &stop {
                 message.insert_str(0, &stop.sentence);
                 if let Some(derive) = &stop.repeated {
@@ -207,24 +206,20 @@ pub(super) fn format_for(
                 message.push_str(VISITS_REMEDY);
             } else if analysis.is_none() {
                 remedies(&mut message, estimate.remedies, estimate.rows);
-                if estimate.remedies.contains(Remedy::List)
-                    && bound_has_state_input(&estimate.steps)
-                {
+                if estimate.remedies.contains(Remedy::List) && sources.iter().any(is_state) {
                     message.push_str(BOUNDED_STATE);
                 }
             }
-            if incomplete {
+            if matches!(estimate.steps, Bound::FromInput(Input::AnalysisIncomplete))
+                || sources.contains(&Input::AnalysisIncomplete)
+            {
                 message.push_str(INCOMPLETE_REMEDY);
             }
             if mapped.is_none() || span.line == 0 || step_findings.insert((span, message.clone())) {
-                let causes = if report_rows && analysis.is_none() {
-                    inputs(&estimate.steps, visits)
-                } else {
-                    Vec::new()
-                };
+                let causes = if report_rows { sources } else { &[] };
                 let causes = causes
-                    .into_iter()
-                    .map(|input| cause(plan, input, estimate.remedies, estimate.rows))
+                    .iter()
+                    .map(|&input| cause(plan, input, estimate.remedies, estimate.rows))
                     .collect();
                 emit("lower-termination-bound", message, causes, stop, visits);
             }
@@ -280,12 +275,12 @@ fn inputs(bound: &Bound, visits: &mut Visits) -> Vec<Input> {
 }
 
 /// What the hosts do once `estimate` passes the limit, and when that is.
-fn stop(plan: &Plan, estimate: &SiteBound, visits: &mut Visits) -> Stop {
+fn stop(plan: &Plan, estimate: &SiteBound, sources: &[Input]) -> Stop {
     let rows = estimate.rows.map(about);
     let when = match (&estimate.steps, rows) {
         (Bound::AtMost(_), _) => String::new(),
-        (bound, rows) => rows
-            .and_then(|rows| at_rows(plan, &inputs(bound, visits), rows))
+        (_, rows) => rows
+            .and_then(|rows| at_rows(plan, sources, rows))
             .unwrap_or_else(|| " once a list is long enough".into()),
     };
     let result = match estimate.site {
@@ -490,10 +485,6 @@ fn is_state(input: &Input) -> bool {
     )
 }
 
-fn bound_has_state_input(bound: &Bound) -> bool {
-    inputs(bound, &mut Visits::default()).iter().any(is_state)
-}
-
 pub(super) fn unbounded_rows(plan: &Plan, estimate: &SiteBound) -> bool {
     matches!(estimate.site, Site::RenderRegion(id) if plan.region(id).kind == RegionKind::Each)
         && !matches!(estimate.instances, Bound::AtMost(n) if n < u64::MAX)
@@ -502,21 +493,21 @@ pub(super) fn unbounded_rows(plan: &Plan, estimate: &SiteBound) -> bool {
 #[derive(Default)]
 struct Names {
     inputs: HashMap<Input, String>,
-    causes: HashMap<usize, (String, bool)>,
+    causes: HashMap<usize, (String, Vec<Input>)>,
 }
 
 impl Names {
-    fn read(
-        &mut self,
+    fn read<'a>(
+        &'a mut self,
         plan: &Plan,
-        bound: &Bound,
+        bound: &'a Bound,
         visits: &mut Visits,
         #[cfg(test)] seed: super::tests::Seed,
-    ) -> (&str, bool) {
+    ) -> (&'a str, &'a [Input]) {
         match bound {
             Bound::FromInput(input) => (
                 Self::input(&mut self.inputs, plan, *input, visits),
-                *input == Input::AnalysisIncomplete,
+                std::slice::from_ref(input),
             ),
             Bound::FromInputs(inputs) => {
                 let root = inputs.root();
@@ -524,20 +515,19 @@ impl Names {
                 if matches!(seed, super::tests::Seed::ReformatNames) {
                     self.causes.remove(&root);
                 }
-                let (names, incomplete) = self.causes.entry(root).or_insert_with(|| {
+                let (names, values) = self.causes.entry(root).or_insert_with(|| {
                     let mut names = String::new();
-                    let mut incomplete = false;
-                    for input in inputs.values_counted(visits) {
+                    let values = inputs.values_counted(visits);
+                    for &input in &values {
                         if !names.is_empty() {
                             names.push_str(", ");
                         }
-                        incomplete |= input == Input::AnalysisIncomplete;
                         names.push_str(Self::input(&mut self.inputs, plan, input, visits));
                     }
                     visits.count(names.len());
-                    (names, incomplete)
+                    (names, values)
                 });
-                (names, *incomplete)
+                (names, values)
             }
             Bound::AtMost(_) => unreachable!("a numeric bound has no named inputs"),
         }

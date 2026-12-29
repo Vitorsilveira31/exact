@@ -178,11 +178,10 @@ component App:
     // The check names what the prebuilt hosts lack, and does not refuse the app. It names a style
     // that only a standalone app presents in a warning of its own.
     let mut linked = base.clone();
-    linked["data"] = serde_json::json!(["trip"]);
     linked["link"] = serde_json::json!(["sqlite"]);
     let balanced = source.replace("\"Read\"", "\"Read\" text-wrap-style=\"balance\"");
     for (manifest, source, keys) in [
-        (&linked, source, &["`data`", "`sqlite`"][..]),
+        (&linked, source, &["`sqlite`"][..]),
         (&base, source, &[]),
         (&base, &balanced, &[]),
     ] {
@@ -265,4 +264,75 @@ fn dev_ios_builds_no_web_site() {
         "{stderr}"
     );
     assert!(!app.join(".exact/dev-web").exists());
+}
+
+/// Stands in for `xcrun`. It repeats an override in the Swift that the build tool writes.
+const REPEATED_OVERRIDE: &str = r#"#!/bin/sh
+for argument; do
+  case $argument in */Links.swift)
+    echo 'extension SceneButton { override func accessibilityActivate() -> Bool { true } }' >> "$argument" ;;
+  esac
+done
+exec /usr/bin/xcrun "$@"
+"#;
+
+/// The development app links the optional Swift and Rust of every feature, so a change can stop
+/// its build while every finished app still builds.
+#[test]
+#[ignore = "builds the development app; the hourly row cli-dev-ios runs it"]
+fn dev_ios_once_builds_hello_and_refuses_a_repeated_override() {
+    use exact_apple_tool::simulator::{pin, simctl};
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Phone(String);
+    impl Drop for Phone {
+        fn drop(&mut self) {
+            let _ = simctl(&["delete", &self.0]);
+        }
+    }
+
+    let runtimes = simctl(&["list", "runtimes", "available", "-j"]).unwrap();
+    if !runtimes.contains("SimRuntime.iOS-") {
+        eprintln!("this Mac has no iOS Simulator runtime");
+        std::process::exit(77);
+    }
+    let dir = TempDir::new().unwrap();
+    let hello = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
+    for file in ["app.contract", "app.json"] {
+        fs::copy(hello.join(file), dir.path().join(file)).unwrap();
+    }
+    let xcrun = dir.path().join("xcrun");
+    fs::write(&xcrun, REPEATED_OVERRIDE).unwrap();
+    fs::set_permissions(&xcrun, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // `exact dev ios` does not offer a simulator whose name begins with `exact3-`.
+    let name = format!("dev-ios-once-{}", std::process::id());
+    let phone = Phone(simctl(&["create", &name, pin().device_type]).unwrap());
+    let home = std::env::var_os("HOME").unwrap();
+    let dev = || {
+        let mut dev = Command::new(exact_bin());
+        for (name, folder) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+            let default = || Path::new(&home).join(folder).into();
+            dev.env(name, std::env::var_os(name).unwrap_or_else(default));
+        }
+        dev.current_dir(dir.path())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .args(["dev", "ios", "--once", "--sim", &phone.0, "--json"]);
+        dev
+    };
+    let built = dev().output().unwrap();
+    assert!(built.status.success(), "{built:?}");
+
+    // The built app is kept below `HOME`. Another one makes this run build it again.
+    let refused = dev()
+        .env("HOME", dir.path().join("home"))
+        .env("EXACT_APPLE_TOOLS", dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(3), "{refused:?}");
+    let said = String::from_utf8(refused.stdout).unwrap();
+    assert!(
+        said.contains("'accessibilityActivate()' has already been overridden"),
+        "{said}"
+    );
 }

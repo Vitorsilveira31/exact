@@ -321,3 +321,66 @@ fn an_apple_update_brings_the_drawings_of_its_plan() {
         }
     }
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[test]
+fn publishing_names_the_missing_expression_without_listing_body_digests() {
+    use exact_delivery::prepare::{mac_manifest, MAC_TARGET};
+    let mut fixture = Fixture::new();
+    fixture.root.expires_at = u64::from(u32::MAX);
+    let root = String::from_utf8(fixture.bootstrap().root_bytes).unwrap();
+    let installed: DeliveryBootstrap = serde_json::from_value(serde_json::json!({
+        "domain": fixture.root.domain, "channel": fixture.root.channel,
+        "origin": "https://example.com", "root_version": 1, "root_text": root,
+        "target": MAC_TARGET, "runtime_abi": 1, "plan_format": 7, "schema_version": 1,
+        "linked_capabilities": [MAC_HOST, "host.macos.v1.kind.node.Text"]
+    }))
+    .unwrap();
+    let mut candidate = installed.clone();
+    let digest = encode_hex(blob(PLAN).sha256);
+    candidate
+        .linked_capabilities
+        .insert(format!("{MAC_HOST}.expression#{digest}"));
+    let dir = fixture.dir.path();
+    std::fs::write(dir.join("delivery-assets.json"), "{}").unwrap();
+    let refusal = |candidate: &DeliveryBootstrap| {
+        std::fs::write(
+            dir.join("delivery.json"),
+            serde_json::to_vec(candidate).unwrap(),
+        )
+        .unwrap();
+        mac_manifest(&installed, dir).unwrap_err().to_string()
+    };
+    candidate
+        .linked_capabilities
+        .insert(format!("{MAC_HOST}.expression_other"));
+    candidate
+        .linked_capabilities
+        .insert(format!("{MAC_HOST}.expressions#{digest}"));
+    candidate.linked_capabilities.extend([
+        format!("{MAC_HOST}.kind.prop.title"),
+        ".kind.external".into(),
+        ".expression#external".into(),
+        ".expressions#external".into(),
+    ]);
+    let repeated = refusal(&candidate);
+    let features = repeated.split_once("Mac app lacks ").unwrap().1;
+    for name in [
+        "host.macos.v1.expression_other",
+        "prop.title",
+        ".kind.external",
+        ".expression#external",
+        ".expressions#external",
+    ] {
+        assert!(features.split(", ").any(|item| item == name), "{repeated}");
+    }
+    assert!(!repeated.contains(&digest), "{repeated}");
+    assert_eq!(
+        repeated.matches("the expression code").count(),
+        1,
+        "{repeated}"
+    );
+    candidate.grants.insert("clipboard.write".into());
+    let grant = refusal(&candidate);
+    assert!(grant.contains("grant clipboard.write"), "{grant}");
+}

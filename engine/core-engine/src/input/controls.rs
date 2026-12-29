@@ -613,6 +613,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_engine_api::FieldAction::*;
         match action {
             Focus(_) | Change(_) | Blur(_) | Submit => {}
+            #[cfg(feature = "contact-input")]
+            Formats(selection) => {
+                let kind = exact_plan::EventKind::Select;
+                if session.handler(id, kind).is_none() || self.locked_field(id) {
+                    return Verdict::Dropped;
+                }
+                let record = super::markdown_selection(selection);
+                return self.deliver_action_args(id, kind, &[record], writes);
+            }
             #[cfg(feature = "form-controls")]
             Hover(bounds) => {
                 let kind = exact_plan::EventKind::Hover;
@@ -756,7 +765,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let verdict = match (event, input.release) {
                 #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                 (Press, Some(release)) if release.valid() => {
-                    self.deliver_mouse(target, release, writes)
+                    self.deliver_press(target, target, Some(release), writes)
                 }
                 (Press, Some(_)) => Verdict::AppRefused,
                 _ => self.deliver_action(target, event, None, writes),
@@ -1140,7 +1149,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     #[cfg(not(any(exact_core_product, exact_engine_development)))]
-    fn visible_mount(&self, id: SlotId) -> Option<u32> {
+    pub(super) fn visible_mount(&self, id: SlotId) -> Option<u32> {
         let session = self.session.as_ref()?;
         let reader = session.reader();
         let open = session.open_modals().unwrap_or_default();

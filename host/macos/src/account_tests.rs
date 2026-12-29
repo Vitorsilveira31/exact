@@ -94,7 +94,7 @@ fn editor_control(app: &std::path::Path, action: &str, control: &str) -> std::pa
     path
 }
 
-/// An account app gets no regional settings, so only its strings tables select their code.
+/// Account windows sample the language at launch and use no local collection observer.
 #[test]
 fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
     use super::{compile_presented_app, MacosAppConfig};
@@ -122,6 +122,9 @@ fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
             let selected = presented.select(&mut config, release);
             assert!(selected.account.is_some());
             assert_eq!(selected.archive_plan.localized, tables);
+            let (header, swift) = super::emit_links(&selected);
+            assert_eq!(swift.contains("func exactMacLocale("), tables);
+            assert!(!header.contains("exact_origin_view_refresh_wall_clock"));
         }
     }
 }
@@ -185,6 +188,7 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                 selected.account = None;
             }
             let (header, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("func macControlMetrics("), owner == "origin");
             for entry in ["next_scroll_sample", "update_scroll_geometry"] {
                 let own = format!("exact_{owner}_view_{entry}");
                 let bound = format!("let exact_session_{entry} = {own}\n");
@@ -193,7 +197,7 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                     header.contains(&format!("int32_t {own}(")),
                     swift.contains("final class MacScrollGeometry"),
                 ];
-                assert_eq!(found, [reads; 3], "{owner} {entry}");
+                assert_eq!(found, [selected.scroll; 3], "{owner} {entry} reads={reads}");
             }
         }
     }
@@ -829,4 +833,39 @@ fn a_macos_account_picture_reports_its_size_to_the_account_view() {
     assert!(header.contains("exact_account_view_image_sizes("));
     assert!(swift.contains("entries.picture = store.receive"));
     assert!(!swift.contains("exact_origin_view_"));
+}
+
+/// @ref LLP 1016.004 D8
+#[test]
+fn only_a_live_read_links_the_protocol_of_a_reply() {
+    use super::{
+        compile_presented_app, host_sources, root, select::select_for_plan, MacosAppConfig,
+    };
+
+    let config = MacosAppConfig::defaults_for("News");
+    let account = root().join("apps/notes/release");
+    let account = compile_presented_app(&account, None, false).unwrap();
+    for live in ["", "  live\n"] {
+        let news = format!(
+            "source news() -> string:\n  url \"https://news.example/now\"\n{live}component App:\n  resource now = news() else empty()\n  view:\n    text now\n"
+        );
+        let news = contract::compile(&news).unwrap();
+        let news = select_for_plan(&news, &config, true);
+        assert_eq!(news.live_reads, !live.is_empty());
+        let mut signed_in = account.select(&mut config.clone(), true);
+        signed_in.live_reads = news.live_reads;
+        for (selected, own, other) in [
+            (news, "CarrierProtocol", "AccountOriginProtocol"),
+            (signed_in, "AccountOriginProtocol", "CarrierProtocol"),
+        ] {
+            let sources = host_sources(&selected, std::path::Path::new(""), false);
+            let has = |name| sources.iter().any(|p| p.ends_with(format!("{name}.swift")));
+            assert!(!has(other), "{own}");
+            assert_eq!([has(own), has("ReplyProtocol")], [selected.live_reads; 2]);
+            #[cfg(target_os = "macos")]
+            if selected.live_reads {
+                super::tests::typecheck_sources(&config, selected, None);
+            }
+        }
+    }
 }

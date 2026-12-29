@@ -8,6 +8,9 @@ use std::path::Path;
 #[path = "simulator_link_tests.rs"]
 mod simulator;
 
+#[path = "tab_link_tests.rs"]
+mod tabs;
+
 fn requirements(packages: &local::Packages, account: bool) -> Entitlements {
     packages.ios_entitlements(
         &Default::default(),
@@ -646,14 +649,14 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
         ("Hello", "ExactHello")
     );
 
-    manifest.name = "Plant Life".into();
-    let app = ProductNames::for_build(&manifest, false).unwrap();
-    assert_eq!(
-        (app.product.as_str(), app.module.as_str()),
-        ("Plant Life", "Plant_Life")
-    );
-    assert_eq!(app.bundle_dir(), "Plant Life.app");
-    assert_eq!(app.display_name, None);
+    for name in ["Symbols", "Charts", "Plant Life"] {
+        manifest.name = name.into();
+        let app = ProductNames::for_build(&manifest, false).unwrap();
+        assert_eq!(app.product, name);
+        assert_eq!(app.bundle_dir(), format!("{name}.app"));
+        assert_eq!(app.module, "ExactHost");
+        assert_eq!(app.display_name, None);
+    }
 
     let shared = ProductNames::for_build(&manifest, true).unwrap();
     assert_eq!(
@@ -666,7 +669,7 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     let sanitized = ProductNames::for_build(&manifest, false).unwrap();
     assert_eq!(
         (sanitized.product.as_str(), sanitized.module.as_str()),
-        ("24x7 App", "_4x7_App")
+        ("24x7 App", "ExactHost")
     );
     assert_eq!(sanitized.display_name.as_deref(), Some("24x7: App"));
 
@@ -754,8 +757,8 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     local_manifest.json["short_name"] = "Foo Short".into();
     let resolved = ProductNames::for_build(&local_manifest, false)
         .unwrap()
-        .with_resolved_module(|m| matches!(m, "LocalFoo" | "LocalFooApp"));
-    assert_eq!(resolved.module, "LocalFooAppApp");
+        .with_resolved_module(|m| matches!(m, "ExactHost" | "ExactHostApp"));
+    assert_eq!(resolved.module, "ExactHostAppApp");
     let mut local_opts = super::publication::plist_options(
         "org.exact.localfoo",
         &resolved.product,
@@ -769,7 +772,7 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     let local_xml = exact_apple_stamp::plist::render_info_plist(&local_opts);
     assert!(local_xml.contains("<key>CFBundleDisplayName</key><string>Foo Short</string>"));
     assert!(local_xml.contains(
-        "<key>UISceneDelegateClassName</key><string>LocalFooAppApp.SceneDelegate</string>"
+        "<key>UISceneDelegateClassName</key><string>ExactHostAppApp.SceneDelegate</string>"
     ));
 }
 
@@ -1106,107 +1109,6 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
     assert!(!selects(HELLO, false));
 }
 
-#[test]
-fn native_tabs_link_only_the_behavior_the_list_uses() {
-    use crate::build::{core_archive_recipe, core_product::Selected, BuildAction};
-    let page = |tabs: &str| {
-        format!(
-            r#"
-routes nav:
-  tab home "/"
-  tab more "/more"
-component App:
-  action pick(tab: string):
-    nav = select(nav, tab)
-  view:
-    column width="100%" height="100%" navigationKey=`${{top(nav).id}}`:
-      text "Home"
-      row role="tablist"{tabs}:
-        for tab in ["home", "more"] key=tab:
-          button role="tab" aria-selected=(nav.tab == tab) press=pick(tab) flex=1:
-            image "symbol:book"
-            text tab
-"#
-        )
-    };
-    let selects = |source: &str, dynamic_core| {
-        let mut sources = Vec::new();
-        let plan = contract::compile(source).unwrap();
-        let mut own = Selected::of(&BuildAction::Link);
-        let hooks = select_opt_in_hosts(
-            &plan,
-            &super::root().join("apps/hello"),
-            false,
-            false,
-            dynamic_core,
-            &mut sources,
-            &own,
-        )
-        .unwrap();
-        own.config.select_controls(&hooks);
-        let core = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-        let args = core_archive_recipe("out", &core, Some("links.rs")).unwrap();
-        let linked = |name: &str| sources.iter().any(|s| s.ends_with(name));
-        assert_eq!(
-            linked("tabs/TabBarLayout.swift"),
-            linked("tabs/TabBarHost.swift")
-        );
-        assert_eq!(
-            linked("tabs/SidebarSections.swift"),
-            dynamic_core || source.contains(r#"toolbarPlacement="sidebar""#)
-        );
-        assert_eq!(
-            linked("tabs/SeparateTab.swift"),
-            dynamic_core || source.contains("tabPlacement")
-        );
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_tab_placement")),
-            linked("tabs/SeparateTab.swift")
-        );
-        (
-            linked("tabs/TabBarHost.swift"),
-            linked("tabs/InertTabs.swift"),
-            hooks.native_tab_bar
-                && crate::selection::tab_fade(
-                    &plan,
-                    plan.router.is_some() || dynamic_core,
-                    dynamic_core,
-                ),
-        )
-    };
-    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
-    assert!(selects(favorites, false).0);
-    assert_eq!(selects(&page(""), false), (true, false, false));
-    assert_eq!(selects(&page(""), true), (true, true, true));
-    let plain = page("");
-    let separate = r#"role="tab" rel="search" tabPlacement="separate""#;
-    let search = plain.replace("role=\"tab\"", separate);
-    assert_eq!(selects(&search, false), (true, false, false));
-    let plan = contract::compile(&plain).unwrap();
-    assert!(!crate::selection::tab_fade(&plan, false, true));
-    let (prefix, row) = plain.split_once("      row").unwrap();
-    let list = format!("        row{}", row.replace("\n", "\n  "));
-    let hidden_list = list.replace("tablist\"", "tablist\" display=\"none\"");
-    let arms = format!("{prefix}      if nav.tab == \"more\":\n{hidden_list}\n      else:\n{list}");
-    assert_eq!(selects(&arms, false), (true, false, true));
-    let container = format!(
-        "        column display=\"none\":\n  {}",
-        list.replace("\n", "\n  ")
-    );
-    let wrapped = arms.replace(&hidden_list, &container);
-    assert_eq!(selects(&wrapped, false), (true, false, true));
-    assert_eq!(
-        selects(&page(r#" display="none""#), false),
-        (true, false, false)
-    );
-    let inert = page(r#" inert=(nav.tab == "more")"#);
-    assert_eq!(selects(&inert, false), (true, true, false));
-    let drawn = page(r#" appearance="none" inert=true"#);
-    assert_eq!(selects(&drawn, false), (false, false, false));
-    let hidden = page(r#" display=(nav.tab == "more" ? "none" : "flex")"#);
-    assert_eq!(selects(&hidden, false), (true, false, true));
-}
-
 fn shelf(files: bool) -> exact_plan::Plan {
     let target = if files {
         r#"dropAccept="image/*, .csv" drop=receive"#
@@ -1328,6 +1230,9 @@ component App:
             &own,
         )
         .unwrap();
+        assert!(!sources
+            .iter()
+            .any(|s| s.ends_with("SidebarVisibility.swift")));
         ["TabMenus", "TabDrops", "TabContext"].map(|name| {
             let file = format!("tabs/{name}.swift");
             sources.iter().any(|s| s.ends_with(&file))

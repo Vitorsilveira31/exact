@@ -120,8 +120,8 @@ const retirementProbe = html => bindingProbe(measures(html), `
 
 beforeAll(async () => {
   out = mkdtempSync(join(tmpdir(), 'exact-vp-copies-'));
-  const process = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-    'viewport_copies', '--', '--nocapture'], {
+  const process = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'viewport_copies::', '--', '--nocapture'], {
     env: {...Bun.env, EXACT_VIEWPORT_COPIES_OUTPUT: out}, stdout: 'inherit', stderr: 'inherit',
   });
   expect(await process.exited).toBe(0);

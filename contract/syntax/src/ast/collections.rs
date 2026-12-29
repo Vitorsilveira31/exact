@@ -363,6 +363,11 @@ impl NameSpans {
 }
 
 impl File {
+    /// A separately compiled view receives props without the app's collection port.
+    pub fn clear_collections(&mut self) {
+        self.names.collections = None;
+    }
+
     /// The collections declared by the file, in source order.
     pub fn collections(&self) -> &[CollectionDecl] {
         self.names

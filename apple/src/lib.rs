@@ -85,6 +85,8 @@ mod meter;
 mod motion_transaction;
 #[cfg(exact_scroll_clip)]
 mod scroll_clip;
+#[cfg(exact_scroll_zoom)]
+mod scroll_zoom;
 #[cfg(all(exact_native, exact_slider_limits))]
 mod sliders;
 mod snapshot;
@@ -229,7 +231,8 @@ pub type Session = SessionState<Interim>;
 /// URLs in schemes it registers (`exact3`, its own `exact3-<slug>`, and those it declares), so
 /// every scheme but http and https names this app, and `location_of` reads what follows it with
 /// an authority as the first segment: `lab://links?from=sim` opens `/links?from=sim`. A web URL
-/// and a location without a scheme stay as they are.
+/// (a Universal Link) and a location without a scheme stay as they are: the engine admits the
+/// first by the web's rule and the second strictly.
 pub fn strip_app_scheme(original: &str) -> Cow<'_, str> {
     match original.split_once(':') {
         Some((scheme, _))
@@ -1133,6 +1136,8 @@ pub use viewport::*;
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
+pub use core_product::prepare_buttons;
 #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
 #[doc(hidden)]
 pub mod display;
@@ -1140,7 +1145,7 @@ pub mod display;
 use core_product as exact_engine_selected;
 #[cfg(all(target_vendor = "apple", exact_bundle_version))]
 pub use core_product::bundle_delivery;
-#[cfg(all(target_os = "macos", not(exact_core_product)))]
+#[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 pub use core_product::clock_place::{collection_place, device as device_place};
 #[cfg(all(target_vendor = "apple", exact_wall_clock, not(exact_core_product)))]
 pub use core_product::wall_clock;
@@ -1216,7 +1221,7 @@ mod page;
     target_vendor = "apple",
     any(exact_widget_values, all(test, not(exact_core_product)))
 ))]
-mod widget_values;
+pub mod widget_values;
 #[cfg(exact_host_appkit)]
 pub use core_product::PAGE_LINKED;
 
@@ -1381,6 +1386,8 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
     emit: Option<ExactReorderRowEmit>,
 );
 
+#[cfg(all(target_vendor = "apple", any(exact_app_secrets, exact_live_queries)))]
+pub mod app_bundle;
 #[cfg(feature = "gestures")]
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
@@ -1393,6 +1400,8 @@ pub mod mac_calls;
 mod share_handler;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
+#[cfg(exact_update_script)]
+pub mod update_script;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 mod url_session;
 #[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]

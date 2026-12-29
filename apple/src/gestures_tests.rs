@@ -899,6 +899,29 @@ fn omitted_swipe_cues_use_the_host_default_on_registration_and_retune() {
     }
 }
 
+#[cfg(exact_motion_results)]
+#[test]
+fn a_spring_reports_rest_while_another_channel_is_still_moving() {
+    let mut session = AppleGestureSession::new();
+    session.register_dsl(5, "pan(x)").unwrap();
+    let raw = core::ptr::from_mut(&mut session).cast();
+    let moving = |channel| unsafe { exact_gesture_style_active(raw, 5, channel) };
+    assert!(session.observe_authored(5, Property::Translate, Value::new(2., 0.), 0.));
+    assert!(moving(0));
+    assert!(!moving(1));
+    let mut now = 0.1;
+    session.sample_transform(5, now);
+    assert!(moving(0));
+    assert!(session.observe_authored(5, Property::Scale, Value::scalar(3.), now));
+    while moving(0) && now < 5. {
+        now += 1. / 120.;
+        session.sample_transform(5, now);
+    }
+    assert!(now < 5.);
+    assert!(!moving(0));
+    assert!(moving(1));
+}
+
 #[test]
 fn a_grid_measures_scrolled_boxes_and_moves_a_sibling_across_the_break() {
     use crate::{ExactReorderRow, ExactReorderRowEmit};

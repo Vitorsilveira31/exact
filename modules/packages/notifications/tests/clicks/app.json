@@ -1,0 +1,5 @@
+{
+  "app": { "id": "org.example.clicks", "name": "Clicks" },
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.deliver"]
+}

@@ -262,10 +262,7 @@ MainActor.assumeIsolated {
   let arrows: [Character: Int] = [
     "↑": NSUpArrowFunctionKey, "↓": NSDownArrowFunctionKey, "→": NSRightArrowFunctionKey,
   ]
-  @MainActor func types(_ keys: String, at start: String, sends end: String, line: UInt = #line) {
-    host.events.removeAll()
-    update(start)
-    let (field, done) = open()
+  @MainActor func sendKeys(_ keys: String, to field: NSDatePicker) {
     for key in keys {
       let text = arrows[key].map { String(UnicodeScalar($0)!) } ?? String(key)
       // The picker reads the event that AppKit dequeued last.
@@ -279,6 +276,12 @@ MainActor.assumeIsolated {
         matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true)
       field.window!.sendEvent(event!)
     }
+  }
+  @MainActor func types(_ keys: String, at start: String, sends end: String, line: UInt = #line) {
+    host.events.removeAll()
+    update(start)
+    let (field, done) = open()
+    sendKeys(keys, to: field)
     tap(done)
     let sent = host.events
     precondition(sent == ["input 3 " + end, "change 3 " + end], sent.joined(), line: line)
@@ -380,7 +383,49 @@ MainActor.assumeIsolated {
   let cleared = unset()
   wait { window.firstResponder === cleared }
   scene.limits = ExactSceneFormControl(flags: 24, min: 19723, max: 20088)
-  let (nearest, _) = open(unset())
+  let (nearest, cancelDate) = open(unset(), button: String(localized: "Cancel"))
   precondition(PickerValue.display(nearest.dateValue, .day) == "2024-12-31")
   precondition(host.events.isEmpty)
+  tap(cancelDate)
+  scene.limits = ExactSceneFormControl(flags: 24, min: 20794, max: 20802, step: 7)
+  let (week, confirm) = open(unset())
+  func december(_ day: Int) -> Date {
+    local.date(from: DateComponents(year: 2026, month: 12, day: day))!
+  }
+  precondition([december(7), december(14)].contains(week.dateValue))
+  week.dateValue = december(8)
+  week.sendAction(week.action, to: week.target)
+  precondition(!confirm.isEnabled)
+  tap(confirm)
+  precondition(host.events.isEmpty, "\(week.dateValue) \(host.events)")
+  week.dateValue = december(7)
+  week.sendAction(week.action, to: week.target)
+  precondition(confirm.isEnabled)
+  tap(confirm)
+  precondition(host.events == ["input 5 2026-12-07", "change 5 2026-12-07"])
+  host.events.removeAll()
+  let weekly = show("2026-12-07") as! MacDatePicker
+  weekly.dateValue = december(8)
+  weekly.sendAction(weekly.action, to: weekly.target)
+  precondition(host.events.isEmpty && weekly.dateValue == december(7))
+  weekly.dateValue = december(14)
+  weekly.sendAction(weekly.action, to: weekly.target)
+  precondition(host.events == ["input 5 2026-12-14", "change 5 2026-12-14"])
+  host.events.removeAll()
+  scene.limits = ExactSceneFormControl(flags: 8, min: 19723, max: 0, step: 7)
+  let spring = show("2024-03-04") as! MacDatePicker
+  wait { window.firstResponder === spring }
+  let monthFirst =
+    DateFormatter.dateFormat(fromTemplate: "Md", options: 0, locale: .current)?.first == "M"
+  sendKeys(monthFirst ? "→↑" : "↑", to: spring)
+  precondition(spring.dateValue == day(3, 11))
+  precondition(host.events == ["input 5 2024-03-11", "change 5 2024-03-11"])
+  sendKeys("↓", to: spring)
+  precondition(spring.dateValue == day(3, 4))
+  host.events.removeAll()
+  sendKeys("05→", to: spring)
+  precondition(spring.dateValue == day(3, 4) && host.events.isEmpty)
+  scene.limits = ExactSceneFormControl(flags: 0, min: 0, max: 0, step: 7)
+  let epoch = show("1969-12-31") as! MacDatePicker
+  precondition(PickerValue.display(epoch.dateValue, .day) == "1969-12-25")
 }

@@ -9,6 +9,16 @@ import QuartzCore
 /// A plan that can show `controls` links AVKit's inline transport through `Links.swift`.
 final class SceneVideoView: NSView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
   var nodeId: UInt32
   var incarnation: UInt64 = 1
   let playerLayer = AVPlayerLayer()

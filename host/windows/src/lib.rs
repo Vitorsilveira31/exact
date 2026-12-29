@@ -241,6 +241,17 @@ impl<C: Sources> Animation<C> {
     }
 }
 
+const fn forms<C: Sources>() -> bool {
+    #[cfg(feature = "forms")]
+    {
+        C::FORMS
+    }
+    #[cfg(not(feature = "forms"))]
+    {
+        false
+    }
+}
+
 const LINKS: Links = Links {
     data: None,
     fetches: None,
@@ -252,8 +263,9 @@ const LINKS: Links = Links {
     all(feature = "text-export", not(feature = "outside")),
     feature = "before-unload"
 ))]
-const fn display_tables() -> exact_core_plan::native_tables::NativeTables {
-    let tables = exact_core_plan::native_tables::NativeTables::DYNAMIC;
+const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeTables {
+    let tables =
+        exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(forms::<C>());
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
@@ -269,6 +281,7 @@ const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     let tables = tables
+        .with_windows_display(forms::<C>())
         .with_pointer_events()
         .with_media_time(C::MEDIA_TIME)
         .with_media_seek(C::MEDIA_SEEK)
@@ -430,14 +443,28 @@ impl Program {
             || C::DATA
             || !C::NAMES.is_empty()
             || !offline;
-        let mut links = LINKS;
+        let mut links = Links {
+            native: Some(&const { LINKS.native.unwrap().with_windows_display(forms::<C>()) }),
+            ..LINKS
+        };
         if needs_wake {
             #[cfg(any(feature = "artwork", feature = "surfaces"))]
-            let window = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+            let window = {
+                const DESKTOP: Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+                Links {
+                    native: Some(
+                        &const { DESKTOP.native.unwrap().with_windows_display(forms::<C>()) },
+                    ),
+                    ..DESKTOP
+                }
+            };
             #[cfg(not(any(feature = "artwork", feature = "surfaces")))]
-            let window = match pictures {
-                true => exact_core_link::dynamic_images(StyleColumn::Neutral),
-                false => exact_core_link::dynamic(StyleColumn::Neutral),
+            let window = Links {
+                native: links.native,
+                ..match pictures {
+                    true => exact_core_link::dynamic_images(StyleColumn::Neutral),
+                    false => exact_core_link::dynamic(StyleColumn::Neutral),
+                }
             };
             links = exact_core_link::split_readers(window, false);
         } else if plan.mutations.is_empty()
@@ -464,25 +491,8 @@ impl Program {
         #[cfg(feature = "surfaces")]
         let links = links.with_surface_errors(!plan.surfaces.is_empty());
         #[cfg(feature = "before-unload")]
-        let guarded = {
-            let event = exact_plan::EventKind::Beforeunload;
-            let mut listeners = exact_core_plan::native_tables::listeners(&plan, event);
-            if let Some((_, node)) = listeners.next() {
-                if node.parent.is_some()
-                    || node.arm.is_some()
-                    || node.node_type != NodeType::View as u8
-                    || listeners.next().is_some()
-                    || plan.handlers.iter().filter(|h| h.event == event).count() != 1
-                {
-                    return Err(
-                        "Windows needs one beforeunload listener on a permanent root view".into(),
-                    );
-                }
-                true
-            } else {
-                false
-            }
-        };
+        let guarded = exact_core_plan::native_tables::root_before_unload(&plan)
+            .map_err(|e| format!("Windows {e}"))?;
         #[cfg(all(not(feature = "before-unload"), feature = "range-text"))]
         let guarded = false;
         #[cfg(feature = "range-text")]
@@ -493,7 +503,7 @@ impl Program {
         #[cfg(any(feature = "range-text", feature = "before-unload"))]
         let links = if guarded || range {
             Links {
-                native: Some(&const { display_tables() }),
+                native: Some(&const { display_tables::<C>() }),
                 ..links
             }
         } else {
@@ -519,7 +529,7 @@ impl Program {
             }
             #[cfg(not(feature = "outside"))]
             let links = Links {
-                native: Some(&const { display_tables().with_text_export() }),
+                native: Some(&const { display_tables::<C>().with_text_export() }),
                 ..links
             };
             links
@@ -541,8 +551,7 @@ impl Program {
         };
         // The checks below read a sound plan, and name an unsupported construct for Windows.
         let plan = plan.into_plan();
-        #[cfg(feature = "forms")]
-        let links = links.with_windows_fields(C::FORMS);
+        let links = links.with_windows_events();
         let admitted = Host::<C>::admit(plan.clone(), links);
         if admitted.is_err() {
             links.admit(&plan)?;
@@ -847,6 +856,9 @@ struct Viewport {
     #[cfg(feature = "shell")]
     generations: Vec<u32>,
     sampled: bool,
+    /// The page has a `scale`, so each frame asks for the poses of its boxes.
+    #[cfg(feature = "scales")]
+    scales: bool,
     pending: Vec<Quad>,
     revision: u64,
     pixels: (u32, u32),
@@ -962,6 +974,12 @@ impl<C: Sources> Display<C> {
         };
         #[cfg(not(all(windows, feature = "directwrite")))]
         let platform = display::font::platform(program.app.plan())?;
+        #[cfg(feature = "scales")]
+        let scales = {
+            use exact_core_plan::{vocab::StyleId, BindingKey};
+            let mut bindings = program.app.plan().bindings.iter();
+            bindings.any(|b| b.is_style(StyleId::Scale))
+        };
         #[cfg(feature = "surfaces")]
         let wake = Arc::new(wake);
         #[cfg(feature = "surfaces")]
@@ -983,11 +1001,11 @@ impl<C: Sources> Display<C> {
         } else {
             let wake = Arc::new(wake);
             let notify = Arc::downgrade(&wake);
-            #[cfg(feature = "picture-preview")]
-            let pictures = reads::provider(program.app.plan(), &calls, notify.clone())?;
             #[cfg(feature = "loopback")]
             let local = calls.local_get().is_some();
             let http = reads::open(program.app.plan(), &calls, notify.clone())?;
+            #[cfg(feature = "picture-preview")]
+            let pictures = reads::provider(program.app.plan(), &calls, &http, notify.clone())?;
             let mut host = Host::boot_window_measured(
                 (&program.app, &program.admitted),
                 (id, &program.url),
@@ -1045,6 +1063,8 @@ impl<C: Sources> Display<C> {
                 #[cfg(feature = "shell")]
                 generations: Vec::new(),
                 sampled: false,
+                #[cfg(feature = "scales")]
+                scales,
                 pending: Vec::new(),
                 revision: 0,
                 pixels,

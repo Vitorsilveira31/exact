@@ -472,7 +472,8 @@ fn a_role_waits_for_its_accent_only_in_a_plan_that_sets_one() {
         ios.contains("AccentUse::Share(255)") && !reads(&mac),
         "{ios}\n{mac}"
     );
-    let (ios, _) = emit(scope, r#"background-color="Highlight""#, false);
+    let (ios, mac) = emit(scope, r#"background-color="Highlight""#, false);
+    assert!(!reads(&mac), "{mac}");
     assert!(ios.contains("AccentUse::Share(51)"), "{ios}");
     let (ios, _) = emit(scope, r#"color="AccentColorText""#, false);
     assert!(ios.contains("AccentUse::Ink"), "{ios}");
@@ -1051,4 +1052,23 @@ fn android_links_tint_roles_without_the_open_srgb_parser() {
             "{property}"
         );
     }
+}
+
+#[test]
+fn a_shared_mac_colour_has_one_reader_for_both_expressions() {
+    let plan = contract::compile(
+        r#"component App:
+  state on = true
+  view:
+    column:
+      text "Green" color=(on ? "-exact-system-green" : "blue")
+      svg width=20 height=20 color=(on ? "-exact-system-green" : "AccentColor"):
+        rect width=20 height=20 fill="currentColor"
+"#,
+    )
+    .unwrap();
+    let links = exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
+    let mut arms = links.lines().filter(|s| s.contains("-exact-system-green"));
+    assert!(arms.next().unwrap().contains("ColorRole(34)"));
+    assert!(arms.next().is_none());
 }

@@ -7,9 +7,14 @@ func pushTapPath(_ response: UNNotificationResponse) -> String? {
   return pushPath(response.notification)
 }
 
-private func pushPath(_ notification: UNNotification) -> String? {
+// PushAnswer.swift supplies the concrete overload.
+private func answerNotice(_: some NSObject) -> Bool { false }
+
+func pushPath(_ notification: UNNotification) -> String? {
   let request = notification.request
-  guard exactPushRoutes, request.trigger is UNPushNotificationTrigger else { return nil }
+  guard exactPushRoutes,
+    request.trigger is UNPushNotificationTrigger || answerNotice(notification)
+  else { return nil }
   let info = request.content.userInfo
   let body = info["body"] as? [String: Any]
   guard let path = (info["navigate"] ?? body?["navigate"]) as? String else { return nil }
@@ -76,12 +81,13 @@ extension AppDelegate {
     withCompletionHandler completion:
       @escaping @Sendable (UNNotificationPresentationOptions) -> Void
   ) {
-    guard notification.request.trigger is UNPushNotificationTrigger else {
+    let answered = answerNotice(notification)
+    guard answered || notification.request.trigger is UNPushNotificationTrigger else {
       completion([])
       return
     }
     let show: UNNotificationPresentationOptions = [.banner, .list, .sound, .badge]
-    guard exactQuietPushWhenShown, let path = pushPath(notification) else {
+    guard exactQuietPushWhenShown, let path = pushPath(notification), !answered else {
       completion(show)
       return
     }

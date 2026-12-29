@@ -816,3 +816,34 @@ fn function_bodies_are_checked_when_a_plan_is_built_or_decoded() {
     }
     assert!(accepted.is_empty(), "{accepted:?}");
 }
+
+#[test]
+fn number_operands_keep_their_bits_and_report_the_start_of_a_short_read() {
+    use exact_core_eval::instruction;
+    use exact_plan::bytes::Reader;
+    let mut body = vec![Opcode::Unit as u8, Opcode::Number as u8];
+    body.extend((-0.0f64).to_le_bytes());
+    for end in 1..=body.len() {
+        let mut r = Reader::new(&body[..end]);
+        assert_eq!(instruction(&mut r), Ok((Opcode::Unit, [0; 3])));
+        let number = instruction(&mut r);
+        if end == body.len() {
+            assert_eq!(number, Ok((Opcode::Number, [(-0.0f64).to_bits(), 0, 0])));
+        } else {
+            assert_eq!(number, Err(Trap::Malformed { pc: 1 }));
+        }
+    }
+}
+
+#[test]
+fn operands_keep_their_wire_order() {
+    use exact_plan::bytes::Reader;
+    let mut body = vec![Opcode::Send as u8];
+    body.extend(7u32.to_le_bytes());
+    body.extend(8u32.to_le_bytes());
+    body.extend(9u16.to_le_bytes());
+    let read = exact_core_eval::instruction(&mut Reader::new(&body));
+    assert_eq!(read, Ok((Opcode::Send, [7, 8, 9])));
+    let decoded = exact_plan::bytecode::decode(&mut Reader::new(&body)).unwrap();
+    assert_eq!(decoded.args, [7, 8, 9]);
+}

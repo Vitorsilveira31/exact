@@ -2,7 +2,7 @@
 //! Horizon-Based GTAO `AmbientOcclusion` over both perspective and orthographic lenses.
 #![cfg(not(target_arch = "wasm32"))]
 
-use exact_game_core::math::{Pose, Quat, Vec3};
+use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::*;
 use exact_game_mesh::{Mesh, Meshes, Model, ModelId, Part, Vertex};
 use exact_game_post::{
@@ -84,17 +84,6 @@ fn box_model(colour: [u8; 4]) -> Model {
             pose: Pose::IDENTITY,
             tint: [255; 4],
         }],
-    }
-}
-
-fn look_at(eye: Vec3, target: Vec3) -> Pose {
-    let back = (eye - target).normalize_or_zero();
-    let right = Vec3::Y.cross(back).normalize_or_zero();
-    let up = back.cross(right);
-    Pose {
-        translation: eye,
-        rotation: Quat::from_columns(right, up, back),
-        scale: Vec3::ONE,
     }
 }
 
@@ -206,19 +195,19 @@ impl Game for PostTestGame {
         let args = *w.resource::<Args>();
         let cam = match args.scene {
             TestScene::CurbPerspective => Camera::new(
-                look_at(Vec3::new(0.0, 2.2, 2.0), Vec3::new(0.0, 0.0, 0.0)),
+                Pose::looking_at(Vec3::new(0.0, 2.2, 2.0), Vec3::new(0.0, 0.0, 0.0), Vec3::Y),
                 Lens::perspective(0.65, 0.1),
             ),
             TestScene::CurbOrtho => Camera::new(
-                look_at(Vec3::new(0.0, 2.2, 2.0), Vec3::new(0.0, 0.0, 0.0)),
+                Pose::looking_at(Vec3::new(0.0, 2.2, 2.0), Vec3::new(0.0, 0.0, 0.0), Vec3::Y),
                 Lens::orthographic(2.0),
             ),
             TestScene::ForegroundHalo | TestScene::DarkSideWall => Camera::new(
-                look_at(Vec3::new(0.0, 0.0, 1.5), Vec3::new(0.0, 0.0, -2.0)),
+                Pose::looking_at(Vec3::new(0.0, 0.0, 1.5), Vec3::new(0.0, 0.0, -2.0), Vec3::Y),
                 Lens::perspective(0.7, 0.1),
             ),
             TestScene::GtaoCorner => Camera::new(
-                look_at(Vec3::new(0.0, 1.8, 2.4), Vec3::new(0.0, 0.3, 0.0)),
+                Pose::looking_at(Vec3::new(0.0, 1.8, 2.4), Vec3::new(0.0, 0.3, 0.0), Vec3::Y),
                 Lens::perspective(0.75, 0.1),
             ),
         };

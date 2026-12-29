@@ -1,0 +1,16 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
+check = "bun test --timeout 600000 game/web/tests/bridge-fix2.test.mjs game/web/tests/bridge-history.test.mjs game/web/tests/devices.test.mjs game/web/tests/hidden-start.test.mjs game/web/tests/lifecycle-order.test.mjs game/web/tests/made.test.mjs game/web/tests/output-claims.test.mjs game/web/tests/store-links.test.mjs game/web/tests/virtual-controls.test.mjs game/web/examples/canvas2d/offline.test.mjs game/web/tests/optimizer.test.mjs game/web/tests/gates.test.mjs game/web/tests/head.test.mjs game/web/tests/pages.test.mjs game/web/tests/tables.test.mjs"
+
+builds = "The tests build pages of the game workspace, some of them broken on purpose, in game/target and in temporary directories."
+exclusive = ["build-directory", "browser"]
+
+gate = false
+daily = true
+platform = "macos"
+hourly_seconds = 600.0
+
+requires = ["rustup run nightly-2026-08-21 rustc --print sysroot", "command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Fxq rust-src", "bun game/scripts/optimizer.mjs --check-platform", "test \"$(uname -s)\" != Darwin || test -e \"$(rustup run nightly-2026-08-21 rustc --print sysroot)/lib/rustlib/$(uname -m | sed 's/arm64/aarch64/')-apple-darwin/lib/libLLVM.dylib\" || rustup component list --toolchain nightly-2026-08-21 --installed | grep -Eq '^llvm-tools(-preview)?-'"]
+
+paths = ["game/web", "game/scripts", "game/input", "game/session", "game/fixtures/greybox", "game/fixtures/bridge", "game/Cargo.toml", "game/Cargo.lock", "gpu/ring", "gpu/web/check.mjs", "tools/browser/launch.mjs", "rust-toolchain.toml"]
+
+reason = "Pages that the tests build themselves: a build claims its output once and refuses missing assets, exports and optimizers, only a page with bindings links the device rules, and in Chromium a page starts hidden, closes in order and opens from a disk with no server."

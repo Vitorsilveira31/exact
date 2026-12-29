@@ -292,6 +292,12 @@ fn seeded_candidates_from_an_extent_that_ignores_rotation_are_refused() {
     );
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_first_hit_of_the_nearest_box_is_refused() {
+    refused(worlds(1, &[Seed::FirstBoxWins]), "is not a scan's first");
+}
+
 /// The answers to a few fixed requests: what a check compares between worlds.
 pub fn survey(w: &mut World) -> Vec<u64> {
     let mut out = Vec::new();

@@ -299,7 +299,7 @@ export const sections: NavSection[] = [
         route: 'signIn',
         path: '/docs/learn/sign-in',
         source: 'site/pages/sign-in.md',
-        description: 'Sign in with OAuth on iOS or a cookie session on the web, and send a token with a request.',
+        description: 'Sign in through a browser, a password dialog or a web cookie session and send authenticated requests.',
       },
     ],
   },

@@ -214,7 +214,7 @@ export function feedTests({test,expect,tab,site,connection}) {
   const widenedSeeds=[
     ['row-ordinal',{keys:1},s=>s.replace("return emit(v,id+':'+ordinal)","return emit(v,id)"),undefined],
     ['gate-fixed-point',{gate:1,gated:0},s=>s.replace('}while(changed);','}while(false);'),'frame 0'],
-    ['combined-gate',{gate:3,word:2},s=>s.replace('(s0?(!resources[0].pending):s0)','false'),'work count'],
+    ['combined-gate',{gate:3,word:2},s=>s.replace('(s0&&(!resources[0].pending))','false'),'work count'],
     // A gate that reads resource state is published with the guarded turn, which runs the gates after its body.
     ['completion-gates',{gate:1},s=>s.replace('body();gates();','body();'),'work count'],
     ['completion-failure-gates',{gate:2,word:1},s=>s.replace('body();gates();','body();'),'work count'],

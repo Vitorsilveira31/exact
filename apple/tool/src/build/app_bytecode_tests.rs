@@ -218,7 +218,11 @@ export async function keep(): Promise<string> {{ return (await kept()) ?? "" }}"
         vault("totp.entries", "").unwrap().as_deref()
     ));
     for (name, policy, reason) in [
-        ("totp.entries", " user-presence", "`user-presence` policy"),
+        (
+            "totp.entries",
+            " user-presence optional",
+            "`optional` in the `user-presence` policy",
+        ),
         ("api.token", "", "reserved by a request header"),
     ] {
         let refused = vault(name, policy).unwrap_err();
@@ -273,8 +277,8 @@ component App:
         for (line, reason) in [
             (format!("secret.keep {taken}"), reason),
             (
-                "secret.keep other user-presence".into(),
-                "`user-presence` policy of `other`",
+                "secret.keep other user-presence apple.orWatch".into(),
+                "`apple.orWatch` in the `user-presence` policy of `other`",
             ),
             ("secret.hold other".into(), "held for one launch"),
         ] {

@@ -21,6 +21,19 @@ fn a_first_page_of_a_few_ids_takes_32_slots_before_a_whole_page() {
 }
 
 #[test]
+fn a_first_page_that_expects_more_takes_its_whole_room_once() {
+    for (count, room) in [(32, 32), (33, PAGES_PER_CHUNK), (100_000, PAGES_PER_CHUNK)] {
+        let mut pages = Pages::dense();
+        pages.expect(count);
+        for id in 0..=8u32 {
+            pages.insert_fresh(id, id);
+        }
+        assert_eq!(pages.page(0).slots.capacity(), room, "{count} expected");
+        assert_eq!(pages.pages.len(), 1);
+    }
+}
+
+#[test]
 fn sparse_branches_route_every_bit_after_relocation() {
     assert!(core::mem::size_of::<DirNode>() <= 32);
     let mut tree = SparseIndex::default();

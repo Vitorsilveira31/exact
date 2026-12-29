@@ -245,6 +245,8 @@ impl AccountJsCarrier {
                         door.deliver(&capability, answer.reply);
                     }
                 }
+                // Only a Rust data source asks anything of its session.
+                Heard::Woke | Heard::Needs(..) => {}
                 // The module thread ends only by a panic, which it reports as its end.
                 Heard::Ended(why) | Heard::WriteFailed(why) => self.lose(door, why),
             }

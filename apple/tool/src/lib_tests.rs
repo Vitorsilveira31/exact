@@ -3,9 +3,11 @@ use super::*;
 #[test]
 fn plain_label_styles_agree_in_per_app_and_stamped_hosts() {
     let exclusion = r#"user-select="none""#;
+    let callout = r#"-webkit-touch-callout="none""#;
     for style in [
         r#"visibility="hidden""#,
         exclusion,
+        callout,
         r#"outline-style="none""#,
         r#"outline="none""#,
     ] {
@@ -20,7 +22,7 @@ fn plain_label_styles_agree_in_per_app_and_stamped_hosts() {
             let plan = contract::compile(&source).unwrap();
             let per_app = selection::style_refusals(&plan);
             let stamped = exact_apple_stamp::classify::uikit_style_refusals(&plan);
-            assert_eq!(per_app.is_empty(), accepted, "{source}");
+            assert_eq!(per_app.is_empty(), accepted || style == callout, "{source}");
             assert_eq!(stamped, per_app, "{source}");
         }
     }
@@ -569,4 +571,13 @@ fn rcodesign_signs_where_codesign_takes_flags() {
         arguments(Signer::codesign()),
         ["--force", "--sign", "-", "/build/App.app"]
     );
+}
+
+#[test]
+fn touch_callout_needs_no_appearance_presenter() {
+    let plan = contract::compile(
+        "component App:\n  view:\n    text \"Hold\" -webkit-touch-callout=\"none\"\n",
+    )
+    .unwrap();
+    assert!(!selection::appearance(&plan));
 }

@@ -35,3 +35,41 @@ fn a_literal_file_outside_assets_is_refused_and_urls_and_bundled_paths_are_not()
         assert!(!is_outside(fine), "{fine} is refused");
     }
 }
+
+#[test]
+fn svg_sources_survive_substitution() {
+    for (source, expected) in [
+        (
+            r#"component App:
+  view:
+    Logo()
+component Logo(ext: string = "vG"):
+  view:
+    image `assets/sign.S${ext}`"#,
+            "assets/sign.SvG",
+        ),
+        (
+            r#"component App:
+  view:
+    Logo(base="deck/sign.sv")
+component Logo(base: string):
+  view:
+    image `${base}g`"#,
+            "deck/sign.svg",
+        ),
+        (
+            r#"routes nav:
+  home "/" ?photo: string = "assets/default.svg" Photo
+component App:
+  view:
+    outlet
+component Photo(photo: string):
+  view:
+    image photo"#,
+            "assets/default.svg",
+        ),
+    ] {
+        let file = contract_syntax::parse(source).unwrap();
+        assert_eq!(super::image_svg_paths(&file), [expected]);
+    }
+}

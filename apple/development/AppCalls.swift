@@ -31,6 +31,12 @@ final class AppCallListener {
       }
       // An idle run loop would not come back here to send it again.
       guard noticeDue, !retrying else { return }
+      if let path = argument("--host-witness"),
+        let failure = FileHandle(forWritingAtPath: path + ".notice")
+      {
+        try? failure.write(contentsOf: Data([1]))
+        try? failure.close()
+      }
       retrying = true
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
         self?.retrying = false

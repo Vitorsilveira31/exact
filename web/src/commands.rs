@@ -369,14 +369,13 @@ fn first_argument<'a>(
 }
 
 pub(crate) fn reaches_command(plan: &Plan, name: &str) -> bool {
-    reached(plan, command_roots(plan)).any(|op| op == name)
+    reached(plan, command_roots(plan), name)
 }
 
 /// Whether the page can run `saveFile(id, path, name)`, which the app's own module answers. The
 /// form that saves a text has four arguments.
 pub(crate) fn saves_file(plan: &Plan) -> bool {
-    let mut reached = crate::active::walk(plan, command_roots(plan)).into_iter();
-    reached.any(|op| {
+    plan.any_instruction(command_roots(plan), |op| {
         op.op == Opcode::Command
             && op.args[1] == 3
             && plan.str(exact_plan::StrId(op.args[0] as u32)) == "saveFile"
@@ -398,7 +397,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             defer_dialog: plan.view_handlers().any(|h| h.event == EventKind::Close)
                 || plan.router.is_some_and(|router| {
                     roots.iter().any(|&body| {
-                        reached(plan, vec![body]).any(|op| op == "showModal")
+                        reached(plan, vec![body], "showModal")
                             && crate::active::access(plan, body, Opcode::StoreSlot)
                                 .contains(&router.0)
                     })
@@ -409,14 +408,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             plan.view_bindings(),
             exact_kernel_style::PropId::ContextPopover,
         );
-        let mut instructions = vec![];
-        crate::active::visit(plan, roots, |ops, _| {
-            let runs =
-                |&at: &usize| !exact_plan_analysis::page::skips_command(plan, ops, at, "web");
-            seen.smooth_seek |= smooth_seek(plan, ops);
-            instructions.extend((0..ops.len()).filter(runs).map(|at| ops[at].clone()));
-        });
-        for instruction in instructions {
+        let mut select = |instruction: &exact_plan::bytecode::Instruction| {
             if instruction.op == Opcode::Call {
                 use exact_plan::Stdlib;
                 match Stdlib::from_wire(instruction.args[0] as u8) {
@@ -431,8 +423,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 }
             }
             if instruction.op != Opcode::Command {
-                seen.share_send |= crate::outbound::sent(plan, &instruction);
-                continue;
+                seen.share_send |= crate::outbound::sent(plan, instruction);
+                return;
             }
             let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
             seen.seek |= instruction.args[1] == 7 && name == "scrollIntoView";
@@ -501,7 +493,15 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
-        }
+        };
+        crate::active::visit(plan, roots, |ops, _| {
+            seen.smooth_seek |= smooth_seek(plan, ops);
+            for (at, instruction) in ops.iter().enumerate() {
+                if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
+                    select(instruction);
+                }
+            }
+        });
         seen.focus |= seen.context
             || plan.facts.mounted_refs
             || seen.geometry
@@ -515,14 +515,13 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.fields;
         seen.browser |= seen.focus;
         if plan.router.is_some() && seen.dialog {
-            let fields = |e| matches!(e, EventKind::Blur | EventKind::Change);
-            seen.field_dialog = routed_commands(plan, fields).any(|name| name == "showModal");
+            seen.field_dialog = field_opens_dialog(plan);
         }
         let sync_handler_codes = crate::active::handler_roots(plan, |e| {
             matches!(e, EventKind::Press | EventKind::Submit)
         });
         seen.activation_gated_handler =
-            (crate::active::walk(plan, sync_handler_codes).iter()).any(|op| gated(plan, op));
+            plan.any_instruction(sync_handler_codes, |op| gated(plan, op));
         seen
     })
 }
@@ -628,11 +627,10 @@ pub(crate) fn gated(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool
         || op.op == Opcode::Command
             && needs_activation(plan, plan.str(exact_plan::StrId(op.args[0] as u32)))
 }
-fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str> {
-    crate::active::walk(plan, codes)
-        .into_iter()
-        .filter(|i| i.op == Opcode::Command)
-        .map(|i| plan.str(exact_plan::StrId(i.args[0] as u32)))
+fn reached(plan: &Plan, codes: Vec<Code>, name: &str) -> bool {
+    plan.any_instruction(codes, |op| {
+        op.op == Opcode::Command && plan.str(exact_plan::StrId(op.args[0] as u32)) == name
+    })
 }
 pub(crate) fn handles_key(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
     crate::events::keyboard(handler.event)
@@ -733,21 +731,18 @@ fn body_shows_dialog(plan: &Plan, body: Code) -> bool {
         .any(|i| dialog_command(plan, &i))
 }
 
-fn routed_commands<'a>(
-    plan: &'a Plan,
-    include: impl Fn(EventKind) -> bool,
-) -> impl Iterator<Item = &'a str> {
+fn field_opens_dialog(plan: &Plan) -> bool {
     let roots = plan
         .handlers
         .iter()
-        .filter(|h| include(h.event))
+        .filter(|h| matches!(h.event, EventKind::Blur | EventKind::Change))
         .map(|h| h.action)
         .collect();
     let bodies = plan
         .action_targets(roots)
         .into_iter()
         .map(|id| plan.action(id).body);
-    reached(plan, bodies.collect())
+    reached(plan, bodies.collect(), "showModal")
 }
 
 fn can_remove_dialog(plan: &Plan, body: Code, dialog: usize) -> bool {

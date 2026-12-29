@@ -1,6 +1,6 @@
 //! Compile the actual native and fixture entries with an optional test clock origin.
 
-use crate::{
+use super::super::{
     home_data::HomeAnswers,
     timetable::{Caltrain, DAY_START_MS},
     ROOT,

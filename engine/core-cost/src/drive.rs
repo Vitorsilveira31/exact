@@ -384,7 +384,8 @@ pub fn agree(reference: &Sample, core: &Sample) -> Result<crate::classes::Class,
     Ok(worst)
 }
 
-fn sample_total(s: &Sample) -> u64 {
+/// The engine's work in one reading, as [`total`] counts it.
+pub fn sample_total(s: &Sample) -> u64 {
     s.phases
         .iter()
         .filter(|(n, _)| n != APPLICATION && n != BLOCKED)

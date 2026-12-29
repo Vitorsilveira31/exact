@@ -14,7 +14,7 @@ test('root percentages match the kernel and native document scrolling',async()=>
     const activePath=resolve(dir,'active.json');
     const fixedPath=resolve(dir,'fixed.json');
     const containers=resolve(dir,'containers.json');
-    const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','root_height'],{cwd:root,env:{...process.env,EXACT_ROOT_HEIGHT_CASES:path,EXACT_ROOT_HEIGHT_ACTIVE:activePath,EXACT_FIXED_CASE:fixedPath,EXACT_FIXED_CONTAINERS:containers},stdout:'pipe',stderr:'pipe'});
+    const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','root_height::'],{cwd:root,env:{...process.env,EXACT_ROOT_HEIGHT_CASES:path,EXACT_ROOT_HEIGHT_ACTIVE:activePath,EXACT_FIXED_CASE:fixedPath,EXACT_FIXED_CONTAINERS:containers},stdout:'pipe',stderr:'pipe'});
     const [stdout,stderr]=await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text()]);
     expect(await child.exited,stdout+stderr).toBe(0);
     const data=JSON.parse(readFileSync(path,'utf8'));

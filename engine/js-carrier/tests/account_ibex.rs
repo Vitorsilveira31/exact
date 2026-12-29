@@ -977,6 +977,8 @@ impl Serve for Naive {
                         door.deliver(&capability, answer.reply);
                     }
                 }
+                // Only a Rust data source asks anything of its session.
+                Heard::Woke | Heard::Needs(..) => {}
                 Heard::Ended(why) | Heard::WriteFailed(why) => {
                     let owed = std::mem::take(&mut runtime.owed);
                     self.runtime = None;

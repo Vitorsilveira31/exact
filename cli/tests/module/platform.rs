@@ -210,3 +210,56 @@ component App:
         }
     }
 }
+
+#[test]
+fn reading_editor_links_only_when_selected() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let path = app.join("app.contract");
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.readings","name":"Readings"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &path,
+        "component App:\n  view:\n    textarea aria-label=\"Sentence\"\n",
+    )
+    .unwrap();
+    let before = release(app, "ios");
+    let result = run(app, "module install reading-editor");
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    assert_eq!(release(app, "ios"), before);
+    let manifest = app.join("app.json");
+    let installed = fs::read(&manifest).unwrap();
+    let mut seeded: Value = serde_json::from_slice(&installed).unwrap();
+    seeded["link"] = json!(["local/reading-editor"]);
+    fs::write(&manifest, seeded.to_string()).unwrap();
+    assert_ne!(release(app, "ios"), before);
+    fs::write(&manifest, installed).unwrap();
+    fs::write(
+        &path,
+        include_str!("../../../modules/schema/src/local/install/reading-editor/readings.contract"),
+    )
+    .unwrap();
+    let selected = release(app, "ios");
+    assert_eq!(selected.surface.entries.len(), 1);
+    assert_eq!(
+        selected.surface.entries.first().unwrap().symbol_name,
+        "reading-editor"
+    );
+    for host in ["macos", "android", "linux", "windows", "web"] {
+        let out = run(app, &format!("check {host}"));
+        assert!(
+            out.findings.iter().any(|finding| {
+                (finding.id == "contract-module-target-unsupported"
+                    || finding
+                        .message
+                        .contains("contract-module-target-unsupported"))
+                    && finding.message.contains("local/reading-editor")
+            }),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}

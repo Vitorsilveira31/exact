@@ -1,5 +1,7 @@
 import UIKit
 
+typealias ClockScreen = UIViewController
+
 enum SceneTable: UInt32 {
   case nativeviewdata = 1
   case effect
@@ -26,9 +28,15 @@ struct ExactContentOwnerId {
   var node: UInt32
   var generation: UInt32
 }
-struct Revision { var native_views: [ExactSceneNativeViewData] = [] }
+struct Revision {
+  var removals: [(table: UInt32, key: UInt64)] = []
+  var native_views: [ExactSceneNativeViewData] = []
+}
 
 final class Snapshot {
+  var order: [UInt32] = [10]
+  var route: String?
+  func place(_ id: UInt32) -> Int? { order.firstIndex(of: id) }
   var raw: Snapshot { self }
   var layout = "overlay"
   var parents: [Int64: Int64] = [9: 1, 10: 9, 11: 10, 12: 10]
@@ -46,14 +54,19 @@ final class Snapshot {
   func node(_ id: Int64) -> ExactSceneNode? { nodes[UInt32(id)] }
   func pixelRect(_ frame: CGRect, in _: Int64) -> CGRect { frame }
   func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneNativeViewData? {
-    enabled && id == 10 ? ExactSceneNativeViewData(node: 10) : nil
+    enabled && order.contains(id) ? ExactSceneNativeViewData(node: id) : nil
   }
 }
 
 func stringBytes(_ read: (UnsafeMutablePointer<UInt8>?) -> String) -> String { read(nil) }
 func exact_snapshot_side_text(
-  _ scene: Snapshot, _: UInt32, _: UInt64, _: UnsafeMutablePointer<UInt8>?
+  _ scene: Snapshot, _: UInt32, _ id: UInt64, _: UnsafeMutablePointer<UInt8>?
 ) -> String {
+  if id == 1 { return scene.route ?? "" }
+  if id == 20 {
+    return "arranged-panes\0"
+      + #"{"title-display":"large","content-scroll":"primary","safe-area-adjustment":"enabled"}"#
+  }
   return "arranged-panes\0"
     + #"{"pane-layout":"\#(scene.layout)","title-display":"inline","content-scroll":"secondary"}"#
 }
@@ -172,6 +185,29 @@ struct ArrangementChecks {
     precondition(item.navigationBarMinimization.safeAreaAdjustment == .disabled)
     bar.release(page)
 
+    var inherited = initial
+    inherited.minimizationBehavior = .onScrollUp
+    inherited.safeAreaAdjustment = .enabled
+    item.navigationBarMinimization = inherited
+    bar.apply(
+      .init(title: "inline", adjustment: "disabled"), to: page, primary: primary,
+      secondary: secondary)
+    precondition(
+      item.navigationBarMinimization.minimizationBehavior == .onScrollUp, "lost route minimization")
+    bar.apply(
+      .init(title: "inline", minimization: "never"), to: page, primary: primary,
+      secondary: secondary)
+    precondition(
+      item.navigationBarMinimization.safeAreaAdjustment == .enabled, "lost route adjustment")
+    change("inline", "automatic", "automatic", "automatic")
+    precondition(
+      item.navigationBarMinimization.minimizationBehavior == .automatic,
+      "explicit automatic minimization")
+    precondition(
+      item.navigationBarMinimization.safeAreaAdjustment == .automatic,
+      "explicit automatic adjustment")
+    bar.release(page)
+    precondition(item.navigationBarMinimization == inherited)
     var custom = initial
     custom.restorationBehavior = .atScrollEdge
     item.navigationBarMinimization = custom
@@ -213,7 +249,7 @@ struct ArrangementChecks {
     // A retained arrangement controller joins UIKit's animation; initial and reparented mounts snap.
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 669, height: 951))
     let host = SessionView(frame: window.bounds)
-    let owner = UIViewController()
+    let owner = makeRoutePage(host)
     let targetA = UIView(frame: CGRect(x: 0, y: 0, width: 669, height: 951))
     let targetB = UIView(frame: CGRect(x: 0, y: 0, width: 669, height: 951))
     owner.view.addSubview(targetA)
@@ -273,8 +309,57 @@ struct ArrangementChecks {
       }
       precondition(host.covered.contains(12) == (alpha == 1), "overlay coverage did not change")
     }
-    closeArrangements(host)
     let scene = host.snapshot!
+    func publish(_ revision: Revision = Revision(), moved: Bool = false) {
+      syncArrangements(host, revision, moved: moved) {
+        syncRouteBarSettings(host, revision, moved)
+      }
+    }
+    let route = owner.navigationItem
+    let original = route.navigationBarMinimization
+    scene.order = [20, 10]
+    scene.parents[20] = 9
+    scene.nodes[20] = .init()
+    scene.route = prefix + #"{"bar-minimization":"never","safe-area-adjustment":"disabled"}"#
+    publish(Revision(native_views: [.init(node: 1), .init(node: 20)]))
+    precondition(owner.contentScrollView(for: .top) === host.views[12])
+    scene.childMap[20] = [21, 22]
+    for child: UInt32 in [21, 22] {
+      scene.parents[Int64(child)] = 20
+      scene.nodes[child] = .init()
+      host.views[child] = UIScrollView()
+    }
+    publish()
+    precondition(owner.contentScrollView(for: .top) === host.views[21], "missing children returned")
+    precondition(route.largeTitleDisplayMode == .always)
+    precondition(
+      route.navigationBarMinimization.minimizationBehavior == .never,
+      "route defaults lost during release")
+    precondition(route.navigationBarMinimization.safeAreaAdjustment == .enabled)
+    scene.order.reverse()
+    publish()
+    precondition(owner.contentScrollView(for: .top) === host.views[12], "first titled pane")
+    precondition(route.navigationBarMinimization.safeAreaAdjustment == .disabled)
+    scene.route = nil
+    publish(Revision(removals: [(SceneTable.nativeviewdata.rawValue, 1 << 32 | 1)]))
+    precondition(route.navigationBarMinimization == original, "removed route")
+    scene.route = prefix + #"{"bar-minimization":"never"}"#
+    publish(moved: true)
+    scene.route = nil
+    publish(moved: true)
+    precondition(route.navigationBarMinimization == original, "whole replacement")
+    scene.route = prefix + #"{"bar-minimization":"never"}"#
+    publish(moved: true)
+    scene.parents[9] = 2
+    scene.nodes[2] = .init()
+    host.entryByNode = [2: ExactSceneEntry(visit: 1, node: 2)]
+    publish(moved: true)
+    closeArrangements(host)
+    precondition(route.navigationBarMinimization == original, "retained visit changed roots")
+    scene.parents[9] = 1
+    host.entryByNode = [1: ExactSceneEntry(visit: 1, node: 1)]
+    scene.route = nil
+    scene.order = [10]
     let scrollers = [primary, secondary]
     for (index, scroll) in scrollers.enumerated() {
       scroll.contentSize = CGSize(width: 200, height: 2000)

@@ -1,4 +1,4 @@
-check = "cargo test -p exact-static-web --test root --test root_height --test root-markup --test root-repeat --test root-route --test root-multi --test root-submit --test root-assets --test root-full --test root-static"
+check = "cargo test -p exact-static-web --test all -- root:: root_height:: root_markup:: root_repeat:: root_route:: root_multi:: root_submit:: root_assets:: root_full:: root_static::"
 
 gate = false
 

@@ -1,5 +1,5 @@
 //! Development warning policy and sentences (LLP 1183.001 A10).
-use crate::{sim::Sim, Tick};
+use crate::{sim::Sim, Player, Tick};
 use exact_game_store::At;
 
 /// A mistake diagnosed at its source location.
@@ -48,6 +48,17 @@ impl Sim {
     /// Diagnosed sites, in first-observed order; warnings never refuse a tick.
     pub fn warnings(&self) -> Vec<Warning> {
         self.tools.warnings.clone()
+    }
+
+    /// Each action a tick has asked for, by player, in the order first asked. A
+    /// restore keeps them, as it keeps the warnings.
+    pub fn actions_read(&self) -> Vec<(Player, String)> {
+        self.input.names.actions.borrow().clone()
+    }
+
+    /// Each axis a tick has asked for, by player, in the order first asked.
+    pub fn axes_read(&self) -> Vec<(Player, String)> {
+        self.input.names.axes.borrow().clone()
     }
 }
 

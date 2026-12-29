@@ -17,7 +17,7 @@ pub fn clipboard(plan: &Plan) -> bool {
         || modules.any(|m| provider_interface(plan.str(m.package)) == clipboard::PACKAGE_ID)
 }
 
-pub fn describe(root: &Path, p: &Plan, dev: bool, input: [u8; 32]) -> Result<App, String> {
+pub fn describe(root: &Path, p: &Plan, dev: bool, input: [u8; 32]) -> Result<App, Refusals> {
     Linked {
         input,
         ..Default::default()
@@ -33,7 +33,7 @@ pub struct Linked {
 }
 
 impl Linked {
-    pub fn describe(self, root: &Path, plan: &Plan, dev: bool) -> Result<App, String> {
+    pub fn describe(self, root: &Path, plan: &Plan, dev: bool) -> Result<App, Refusals> {
         describe_inner(root, plan, dev, Some(Payload::Providers(self)))
     }
 

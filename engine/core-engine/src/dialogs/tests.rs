@@ -237,7 +237,7 @@ fn a_new_editor_anchors_a_popover_and_receives_its_edit_in_one_revision() {
   action show:
     visible = true
     setRangeText("editor", "!")
-    showPopover("choices", source="editor")
+    showPopover("choices", source="editor", selectionStart=1, selectionEnd=3)
   view:
     column:
       button "Show" press=show testId="show"
@@ -266,6 +266,7 @@ fn a_new_editor_anchors_a_popover_and_receives_its_edit_in_one_revision() {
             popover: Some(PopoverTarget {
                 generation: generation(target),
                 source: Some((editor, generation(editor))),
+                source_rect: Some(PopoverTarget::selection(1., 3.)),
             }),
         }]
     );
@@ -296,5 +297,25 @@ fn a_window_show_survives_an_anchor_the_host_may_refuse() {
                 .collect::<Vec<_>>(),
             [Some(anchor), None]
         );
+    }
+}
+
+#[test]
+fn popover_rect_is_sampled_on_each_show_even_when_open() {
+    let mut host = window(
+        r#"showPopover("choices", source="trigger", sourceRect=DOMRect(x=(changed ? 30 : 20), y=32, width=64, height=18))
+    changed = true"#,
+    );
+    let target = host.node("choices");
+    for x in [20., 30.] {
+        host.apply(&Op::Press("trigger"));
+        assert!(host.apply(&Op::Take).starts_with("taken"));
+        let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(
+            commands[0].popover.unwrap().source_rect,
+            Some([x, 32., 64., 18.].map(f64::to_bits))
+        );
+        host.engine.set_presented_dialogs(&[target]);
     }
 }

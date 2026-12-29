@@ -25,6 +25,11 @@ fn type_options_on_appkit() {
         image "symbol:star" alt="Favourite"
         text "Saved"
         button "Close" command="close" commandfor="test"
+      button "Ask" commandfor="ask" command="show-modal" testId="ask"
+      dialog id="ask" role="alertdialog" aria-label="Confirm" testId="prompt":
+        input value=mode input=set aria-label="Confirm" testId="confirm"
+        button "Close" press=set("closed") disabled=(mode == "off") command="close" commandfor="ask"
+        button "Cancel" command="close" commandfor="ask"
       row -exact-symbol-variant=(mode == "on" ? "fill" : "none"):
         image "symbol:star" alt="Picture" font-size=24 color="#ff0000" testId="star"
         image "symbol:sf/folder.badge.plus" alt="Picture" font-size=24 color="#ff0000" testId="badge"

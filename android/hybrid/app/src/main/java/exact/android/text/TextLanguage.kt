@@ -75,6 +75,16 @@ internal fun SceneState.spokenName(
     return parts.text()
 }
 
+/** Resolve the runs at delivery so a queued announcement uses the current languages. */
+internal fun SceneState.spokenLiveText(
+    node: SceneNode, text: String, transformFor: (Int) -> GestureController.TransformState?,
+): CharSequence {
+    if (node.children.isEmpty()) return node.spoken(text)
+    val parts = SpokenParts()
+    descendantText(node, parts.words, skipNestedLive = true, transformFor = transformFor, said = parts::end)
+    return if (parts.words.isEmpty()) node.spoken(text) else parts.text().trim()
+}
+
 /** Gives the texts of each language a measurer, whose paints have the locale of that language. */
 abstract class LanguageMeasurer {
     private var locale: Locale? = null

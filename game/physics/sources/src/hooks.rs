@@ -2,6 +2,12 @@
 use super::*;
 
 pub(crate) trait Ground: source_geometry::Narrow {
+    /// Whether a pair's patch is a function of its two shapes alone. The planar tier
+    /// does not ask.
+    #[allow(dead_code)]
+    fn plain(&self) -> bool {
+        false
+    }
     fn wake(
         &mut self,
         _w: &World,
@@ -98,4 +104,8 @@ pub(crate) trait Ground: source_geometry::Narrow {
         false
     }
 }
-impl Ground for () {}
+impl Ground for () {
+    fn plain(&self) -> bool {
+        true
+    }
+}

@@ -128,6 +128,7 @@ import UIKit
     func resetRecycledPresentation(_ id: UInt32, _ view: UIView) {
       syncSeparatorHook(self, view, id, true)
       syncExpanded(view, 0)
+      clearSectionAccessory(view)
       view.accessibilityValue = nil
       containerAccess.remove(ObjectIdentifier(view))
       view.accessibilityContainerType = .none
@@ -187,6 +188,7 @@ import UIKit
       let mirrors = view is UIImageView || view is UIControl && !(view is UITextField)
       view.semanticContentAttribute =
         rtl ? .forceRightToLeft : mirrors ? .forceLeftToRight : .unspecified
+      syncSectionAccessory(view, snapshot, id, state)
       #if STATUS_ANNOUNCEMENTS
         if role == .status || role == .alert, view.accessibilityLabel?.isEmpty ?? true {
           view.accessibilityLabel = snapshot.text(id)
@@ -275,10 +277,16 @@ import UIKit
         }
       }
       let covered = coveredControllerRoots(self)
-      // UIKit can request a sheet or route directly, below a hidden group.
-      if let root, let parent = UInt32(exactly: snapshot.parent(root)),
-        accessPathHidden(parent, in: snapshot, covered: covered)
-      {
+      // UIKit presents a sheet or banner outside the sidebar that declared it.
+      func hiddenParent(_ id: UInt32) -> Bool {
+        guard let parent = UInt32(exactly: snapshot.parent(id)) else { return false }
+        var ancestors = covered
+        if let sidebar = hiddenSidebarRoots(self), nativeDialogOwnsAccessibility(id) {
+          ancestors?.subtract(sidebar)
+        }
+        return accessPathHidden(parent, in: snapshot, covered: ancestors)
+      }
+      if let root, hiddenParent(root) {
         return []
       }
       var banner: UInt32?
@@ -421,8 +429,7 @@ import UIKit
       return content
         // A banner is a view of the page, sheet or dialog that it covers, so no other asks for it.
         + openBanners(over: root).flatMap { id -> [Any] in
-          let parent = UInt32(exactly: snapshot.parent(id))
-          if let parent, accessPathHidden(parent, in: snapshot, covered: covered) { return [] }
+          if hiddenParent(id) { return [] }
           banner = id
           return accessContent([id])
         }
@@ -820,15 +827,19 @@ import UIKit
 
 @MainActor
 func coveredControllerRoots(_ host: SessionView) -> Set<UInt32>? {
-  let covered = coveredSearchRoots(host)
+  var covered = coveredSearchRoots(host)
+  if let hidden = hiddenSidebarRoots(host) { covered = covered?.union(hidden) ?? hidden }
   guard let panes = coveredArrangementRoots(host) else { return covered }
   return covered?.union(panes) ?? panes
 }
 
 private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
+@inline(__always) private func hiddenSidebarRoots(_: some UIView) -> Set<UInt32>? { nil }
 @inline(__always) func coveredSearchRoots<T: UIView>(_: T) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
 private func syncExpanded(_: some NSObject, _: UInt32) {}
+private func clearSectionAccessory(_: some UIView) {}
+private func syncSectionAccessory(_: some UIView, _: Snapshot, _: UInt32, _: UInt32) {}
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { false }
 @inline(__always) private func atomElements(_: some UIView, _: UInt32) -> [Any]? { nil }

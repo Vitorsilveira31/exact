@@ -62,6 +62,29 @@ const height = (page, id) => page.getByTestId(id).evaluate(el => parseFloat(getC
 // The browser's transitions of one element, by property.
 const transitions = locator => locator.evaluate(el => el.getAnimations().map(a => a.transitionProperty).filter(Boolean).sort());
 
+test('an unrelated update keeps the touch action of an idle sheet', () => withPage(async page => {
+  const sheet = page.getByTestId('sheet');
+  const press = () => page.getByRole('button', {name: 'Plain'}).click();
+  const look = () => sheet.evaluate(el => [getComputedStyle(el).opacity, el.style.touchAction]);
+  const touch = (await look())[1];
+  expect(touch).toBeTruthy();
+  await sheet.evaluate(el => {
+    window.writes = 0;
+    new MutationObserver(records => window.writes += records.length).observe(el, {attributeFilter: ['style']});
+  });
+  await press();
+  expect(await said(page)).toBe('p');
+  expect(await page.evaluate(() => window.writes)).toBe(0);
+  await page.getByTestId('fade').click();
+  expect(await look()).toEqual(['0.5', touch]);
+  await page.evaluate(() => window.writes = 0);
+  await press();
+  expect(await page.evaluate(() => window.writes)).toBe(0);
+  await sheet.evaluate(el => el.style.opacity = '0.25');
+  await press();
+  expect(await look()).toEqual(['0.5', touch]);
+}));
+
 for (const engine of ['chromium', 'firefox']) test(engine + ': a short move keeps the press of a button in a swipe or pan', () => withPage(async page => {
   let expected = '';
   // The third number lifts where the drag began. Only a card with `cancel-press=knee` keeps that press.

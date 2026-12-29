@@ -148,6 +148,10 @@ fn quiet(seed: Option<Seed>) -> Result<Quiet, String> {
             let mut world = world()?;
             let reader = world.reader();
             let mut heard = heard_by(reader.clone(), &recorder, false);
+            #[cfg(feature = "music")]
+            {
+                heard = heard.with_music(track());
+            }
             heard.seed = seed;
             let counts = heard.counts();
             let _ = ready.send(counts.clone());

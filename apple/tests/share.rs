@@ -108,13 +108,12 @@ fn a_share_survives_relaunch_until_its_own_save_is_acknowledged() {
 #[test]
 fn a_shared_secret_goes_only_to_a_declared_origin() {
     let send = include_str!("../share/Send.swift")
-        .replace("private nonisolated static func", "nonisolated static func")
-        .replace("Bundle.main.object(forInfoDictionaryKey: ", "value(")
+        .replace("private func", "func")
         .replace(
             "SecItemCopyMatching(query as CFDictionary, &found)",
             "keychain(query, &found)",
         );
-    assert!(!send.contains("Bundle.main") && !send.contains("SecItemCopy"));
+    assert!(!send.contains("SecItemCopy"));
     let result = screen::compile_and_run(
         "share-send",
         &[

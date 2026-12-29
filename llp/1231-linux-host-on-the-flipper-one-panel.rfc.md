@@ -200,6 +200,10 @@ These are the system interface's own rules, from its guide to writing an app (`d
     roles. Check a covering panel's opacity in its active colour scheme.
     A translucent panel keeps the pixels and input targets beneath it
     (`seeded_dark_panel_keeps_ink_and_targets_visible_over_the_backdrop`).
+    Stop painting at a hidden root. A dialog or menu starts a separate
+    walk, so check its ancestors too. For a fixed box, check the ancestors
+    skipped on the way to its holder
+    (`covered_ancestors_hide_fixed_and_dialog_controls`).
     A session can [change its colour scheme](../host/linux/src/host/stage.rs)
     without a layout change. Recheck covering panels and stage CPU
     pixels and hardware commands with the same palette. A duplicate

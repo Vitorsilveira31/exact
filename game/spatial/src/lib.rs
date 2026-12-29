@@ -470,6 +470,8 @@ pub enum Seed {
     /// A `within` request's box, outside which nothing is tested, has no
     /// margin and is rounded inward.
     TightBall,
+    /// A ray's test in `f32` refuses by a margin instead of keeping by it.
+    TightRay,
     /// A `nearest` request walks every cell it reaches, however far.
     Unpruned,
     /// Taking an entry out does not keep where the entry moved into its gap is.

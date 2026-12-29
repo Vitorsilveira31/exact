@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub use exact_gpu_bake::canvas::{Fragment, Member};
+#[cfg(feature = "vulkan")]
+pub use exact_gpu_bake::SpirvValidator;
 
 pub const ONE_PLACE: &str = "a bundled surface name needs one canvas outside a repeated region";
 /// What to do about a refusal of [`Canvas::read`].

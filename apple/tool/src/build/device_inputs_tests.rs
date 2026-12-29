@@ -903,12 +903,19 @@ fn artifact(messages: &str) -> (Vec<u8>, bool) {
 #[cfg(target_os = "macos")]
 fn mac_archive_survives_a_change_of_launcher_but_tracks_include_paths() {
     let probe = Probe::new("mac-launcher");
+    let bytes = catalogue::DeviceWrapper::read(&super::root()).unwrap();
+    let wrapper = catalogue::DeviceWrapper::publish(&probe.root.0, &probe.target, &bytes).unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let links = app.path().join("core-links.rs");
+    fs::write(&links, "file!()").unwrap();
     fs::write(
         &probe.source,
         r#"#[no_mangle]
 pub extern "C" fn sdk() -> *const u8 { option_env!("SDKROOT").unwrap_or("no-sdk").as_ptr() }
 #[no_mangle]
 pub extern "C" fn path() -> *const u8 { option_env!("CPATH").unwrap_or("no-includes").as_ptr() }
+#[no_mangle]
+pub extern "C" fn links() -> *const u8 { include!(env!("EXACT_CORE_LINKS")).as_ptr() }
 "#,
     )
     .unwrap();
@@ -920,7 +927,7 @@ pub extern "C" fn path() -> *const u8 { option_env!("CPATH").unwrap_or("no-inclu
     let build = |outer: bool, includes: Option<&str>| {
         let mut args = rust_archive_in(host, probe.target.to_str().unwrap(), "probe");
         args.extend(strings(&["--offline", "--message-format=json"]));
-        let cargo = catalogue::archive_command(&mut args, &probe.wrapper, "mac").unwrap();
+        let cargo = catalogue::archive_command(&mut args, &wrapper, "mac").unwrap();
         let mut command = if outer {
             let mut parent = std::process::Command::new("xcrun");
             parent
@@ -934,13 +941,17 @@ pub extern "C" fn path() -> *const u8 { option_env!("CPATH").unwrap_or("no-inclu
         } else {
             cargo
         };
+        command.env("EXACT_CORE_LINKS", &links);
         command.env_remove("SDKROOT").env_remove("CPATH");
         if let Some(includes) = includes {
             command.env("CPATH", includes);
         }
         artifact(&catalogue::run_recipe_command(&probe.root.0, command, "cargo", &args).unwrap())
     };
-    assert!(!build(false, None).1);
+    let (archive, fresh) = build(false, None);
+    assert!(!fresh);
+    assert!(!holds(&archive, links.to_str().unwrap()));
+    assert!(holds(&archive, "exact3/generated/core-links.rs"));
     assert!(build(true, None).1, "launcher changed the archive inputs");
     assert!(build(false, None).1);
     let custom = "/chosen/include";
@@ -1079,6 +1090,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
         (
             false,
             crate::selection::OriginArchive {
+                widget_values: false,
                 markdown_runs: false,
                 list_pins: false,
                 list_selection: false,
@@ -1094,7 +1106,9 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 text_language: false,
                 box_edges: false,
                 scroll_clip: false,
+                scroll_zoom: false,
                 inset_clip: false,
+                button_subtitles: false,
                 text_size_limit: false,
                 conditional_pan: false,
                 slider_limits: false,

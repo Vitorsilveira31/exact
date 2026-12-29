@@ -16,6 +16,8 @@ use std::{
     rc::Rc,
 };
 
+#[path = "reviewed/filling_text_areas.rs"]
+mod filling_text_areas;
 #[path = "reviewed/grid_templates.rs"]
 mod grid_templates;
 #[path = "reviewed/vertical_text.rs"]

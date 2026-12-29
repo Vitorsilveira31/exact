@@ -1,7 +1,7 @@
 use super::*;
 #[cfg(target_os = "macos")]
 use exact_game_native::metal::Metal as Native;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use exact_game_native::vulkan::Vulkan as Native;
 
 #[test]

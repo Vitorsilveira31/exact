@@ -23,6 +23,7 @@ pub(crate) fn measure_brotli_parallel(
     let total_bytes = blobs.iter().map(|(_, bytes)| bytes.len()).sum();
     let sizes = in_parallel(
         &blobs,
+        &CheckJobs::default(),
         |(_, bytes)| bytes.len(),
         |(_, bytes)| brotli_bytes(bytes),
     );
@@ -31,10 +32,36 @@ pub(crate) fn measure_brotli_parallel(
     Ok((sizes.collect::<Result<_, _>>()?, total_bytes))
 }
 
+/// The concurrency budget of a web check, shared by every admission attempt.
+#[derive(Clone, Default)]
+pub struct CheckJobs {
+    pub limit: Option<std::num::NonZeroUsize>,
+    #[cfg(feature = "worker-counts")]
+    pub counts: Option<std::sync::Arc<std::sync::Mutex<Vec<(&'static str, usize)>>>>,
+}
+
+impl CheckJobs {
+    pub(crate) fn workers(&self, available: usize) -> usize {
+        #[cfg(feature = "worker-counts")]
+        let available = if self.counts.is_some() { 8 } else { available };
+        available
+            .min(8)
+            .min(self.limit.map_or(available, std::num::NonZeroUsize::get))
+    }
+
+    #[cfg(feature = "worker-counts")]
+    pub(crate) fn record(&self, work: &'static str, workers: usize) {
+        if let Some(counts) = &self.counts {
+            counts.lock().unwrap().push((work, workers));
+        }
+    }
+}
+
 /// Do `work` for each item on at most 8 threads, and return the results in the order of the
 /// items. The largest goes first, so that it does not run alone at the end.
 pub(crate) fn in_parallel<T: Sync, R: Send>(
     items: &[T],
+    jobs: &CheckJobs,
     size: impl Fn(&T) -> usize,
     work: impl Fn(&T) -> R + Sync,
 ) -> Vec<R> {
@@ -50,8 +77,12 @@ pub(crate) fn in_parallel<T: Sync, R: Send>(
         done
     };
     let mut results = std::thread::scope(|scope| {
-        let workers = 1..threads.min(8).min(items.len());
+        let workers = 1..jobs.workers(threads).min(items.len());
         let workers: Vec<_> = workers.map(|_| scope.spawn(run)).collect();
+        #[cfg(feature = "worker-counts")]
+        if !items.is_empty() {
+            jobs.record("encode", workers.len() + 1);
+        }
         let mut results = run();
         for worker in workers {
             results.extend(worker.join().expect("a worker panicked"));

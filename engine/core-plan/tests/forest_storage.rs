@@ -606,3 +606,39 @@ fn cold_tabs_keep_a_compact_forest_and_initialize_local_slots_on_entry() {
     session.action(ActionsId(0), &[Value::Number(0.0)]).unwrap();
     assert_eq!(text(&session, 0), "9");
 }
+
+#[test]
+fn ordinary_calls_ignore_the_timer_table() {
+    let mut p = components();
+    let def = p.component_uses[0].def;
+    p.component_def_frames
+        .push(exact_plan::ComponentDefFramesRow {
+            def,
+            slots: Default::default(),
+            action_props: Default::default(),
+        });
+    let work = |p: &Plan| {
+        let program = (TAB_REGIONS.lower)(p, lower, None, None, None).unwrap();
+        let forest = program.downcast_ref::<Forest>().unwrap();
+        let before = Instances::default();
+        let (_, live) = forest
+            .render(
+                p,
+                &mut Toggle(true, 0),
+                &before,
+                &Default::default(),
+                &mut None,
+            )
+            .unwrap();
+        live.copied_from(&before)
+    };
+    let ordinary = work(&p);
+    assert_eq!(ordinary, 0);
+    // Seed a timer lookup on the call path without adding any local state.
+    p.component_def_timers
+        .push(exact_plan::ComponentDefTimersRow {
+            def,
+            timers: exact_plan::TimersRange { start: 0, len: 1 },
+        });
+    assert_eq!(work(&p), ordinary);
+}

@@ -1,16 +1,16 @@
-use crate::{Letter, LetterKey, Shape};
-use std::collections::HashMap;
+use crate::{Bytes, Letter, LetterKey, Shape};
+use std::{borrow::Cow, collections::HashMap, ops::Range};
 
 /// A decoded picture: rows of red, green, blue and alpha, not premultiplied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     pub size: [u32; 2],
-    pub pixels: Vec<u8>,
+    pub pixels: Bytes,
 }
 
 impl Picture {
     /// A picture whose colours are multiplied by its alpha.
-    pub fn from_premultiplied(size: [u32; 2], mut pixels: Vec<u8>) -> Self {
+    pub fn from_premultiplied(size: [u32; 2], mut pixels: Bytes) -> Self {
         for [red, green, blue, alpha] in pixels.as_chunks_mut::<4>().0 {
             if !matches!(*alpha, 0 | 255) {
                 let alpha = u32::from(*alpha);
@@ -154,7 +154,7 @@ impl RasterKey {
     ///
     /// # Panics
     /// When `picture` does not have four bytes for each pixel.
-    pub fn resample(&self, picture: &Picture) -> Vec<u8> {
+    pub fn resample(&self, picture: &Picture) -> Bytes {
         let area = picture.size.map(|side| side as usize);
         assert_eq!(picture.pixels.len(), area[0] * area[1] * 4);
         let [across, down] = [0, 1].map(|axis| {
@@ -165,16 +165,21 @@ impl RasterKey {
         let pixels = picture.pixels.as_chunks::<4>().0;
         let least = |row: &[[u8; 4]]| row.iter().fold(255, |least, pixel| pixel[3].min(least));
         if pixels.chunks(area[0]).all(|row| least(row) == 255) {
-            return mean::<_, { SHIFT - 8 }>(&picture.pixels, area[0], &across, &down);
+            let lines = |lines: Range<usize>| {
+                let bytes = lines.start * area[0] * 4..lines.end * area[0] * 4;
+                Cow::Borrowed(&picture.pixels[bytes])
+            };
+            return mean::<_, { SHIFT - 8 }>(lines, area[0], &across, &down);
         }
-        let multiplied: Vec<u16> = pixels
-            .iter()
-            .flat_map(|&[red, green, blue, alpha]| {
+        let multiplied = |lines: Range<usize>| -> Cow<[u16]> {
+            let lines = &pixels[lines.start * area[0]..lines.end * area[0]];
+            let parts = lines.iter().flat_map(|&[red, green, blue, alpha]| {
                 let part = |c: u8| (u32::from(c) * u32::from(alpha) * 256 + 127) / 255;
                 [red, green, blue, 255].map(|c| part(c) as u16)
-            })
-            .collect();
-        mean::<_, SHIFT>(&multiplied, area[0], &across, &down)
+            });
+            parts.collect()
+        };
+        mean::<_, SHIFT>(multiplied, area[0], &across, &down)
     }
 }
 
@@ -183,28 +188,40 @@ const ONE: u32 = 1 << SHIFT;
 const SHIFT: u32 = 14;
 
 /// How many rows are weighted across at a time. A processor adds to several sums at once.
-const ROWS: usize = 4;
+const ROWS: usize = 16;
 
-/// The weighted means of a picture `width` pixels wide, down and then across. A sum down,
-/// shifted right by `BY`, is 256 times a channel of the result.
-fn mean<T: Copy + Into<u32>, const BY: u32>(
-    picture: &[T],
+/// The weighted means of a picture `width` pixels wide, down and then across. `lines` gives rows of
+/// it. A sum down, shifted right by `BY`, is 256 times a channel of the result.
+fn mean<'a, T: Copy + Into<u32> + 'a, const BY: u32>(
+    lines: impl Fn(Range<usize>) -> Cow<'a, [T]>,
     width: usize,
     across: &[Weights],
     down: &[Weights],
-) -> Vec<u8> {
+) -> Bytes
+where
+    [T]: ToOwned<Owned = Vec<T>>,
+{
     let shown = across.iter().filter(|column| !column.parts.is_empty());
     let first = shown.clone().map(|column| column.first).min().unwrap_or(0);
     let end = shown.map(|column| column.first + column.parts.len()).max();
     let end = end.unwrap_or(first);
     let mut sums = vec![[0u32; 4]; end - first];
     let mut weighed = vec![[[0u16; 4]; ROWS]; end - first];
-    let mut out = vec![[0u8; 4]; across.len() * down.len()];
-    for (rows, out) in down.chunks(ROWS).zip(out.chunks_mut(across.len() * ROWS)) {
+    let mut out = Bytes::zeros(across.len() * down.len() * 4);
+    let pixels = out.as_chunks_mut::<4>().0;
+    for (rows, out) in down
+        .chunks(ROWS)
+        .zip(pixels.chunks_mut(across.len() * ROWS))
+    {
+        let used = rows.iter().filter(|row| !row.parts.is_empty());
+        let top = used.clone().map(|row| row.first).min().unwrap_or(0);
+        let bottom = used.map(|row| row.first + row.parts.len()).max();
+        let picture = lines(top..bottom.unwrap_or(top));
         for (at, row) in rows.iter().enumerate() {
             sums.fill([1 << (BY - 1); 4]);
             for (line, part) in (row.first..).zip(&row.parts) {
-                let from = &picture[(line * width + first) * 4..(line * width + end) * 4];
+                let line = (line - top) * width;
+                let from = &picture[(line + first) * 4..(line + end) * 4];
                 for (sum, value) in sums.as_flattened_mut().iter_mut().zip(from) {
                     *sum += u32::from(*part) * (*value).into();
                 }
@@ -230,7 +247,7 @@ fn mean<T: Copy + Into<u32>, const BY: u32>(
             }
         }
     }
-    out.into_flattened()
+    out
 }
 
 /// What a pixel of a raster shows along one axis: a part of each picture pixel from `first`.

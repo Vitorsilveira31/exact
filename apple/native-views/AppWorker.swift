@@ -42,6 +42,7 @@ class AppWorker {
         })
     }
     guard let raw = handle.flatMap(installIbexHTTP) else { return nil }
+    installIbexSockets(raw)
     self.raw = raw
   }
 

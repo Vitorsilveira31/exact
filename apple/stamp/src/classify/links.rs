@@ -30,9 +30,15 @@ pub fn unlinked_list_selection(plan: &Plan) -> Option<(&'static str, &'static st
 }
 
 pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    plan.reads_split().then_some((
-        "splitCollapsed",
-        "To use splitCollapsed, build a standalone UIKit app with the split presenter.",
+    if plan.reads_split() {
+        return Some((
+            "splitCollapsed",
+            "To use splitCollapsed, build a standalone UIKit app with the split presenter.",
+        ));
+    }
+    plan.visits_follow_split().then_some((
+        "visitVisible",
+        "To use visitVisible in an app with a split, build a standalone UIKit app with the split presenter.",
     ))
 }
 

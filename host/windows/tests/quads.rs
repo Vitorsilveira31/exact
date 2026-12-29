@@ -192,6 +192,7 @@ fn seeded_motion_samples_the_current_scene_and_reclips_the_leaf() {
                     dx: 4,
                     dy: -19,
                     background: Some(0x335577ff),
+                    ..Effect::default()
                 },
             );
             return Ok(Some(Duration::from_millis(10)));
@@ -316,8 +317,8 @@ fn seeded_motion_preserves_the_cpu_fallback_and_expose() {
             id,
             Effect {
                 dx: -8,
-                dy: 0,
                 background: Some(0x33557780),
+                ..Effect::default()
             },
         );
         Ok(None)

@@ -1262,3 +1262,57 @@ component Card(id: string, open: bool):
         assert!(page.contains(&format!("id=\"{id}\"")), "{id}");
     }
 }
+
+/// `select` reads nothing of its row, so an unchanged card keeps its bindings when the rows move.
+/// `mark` reads the card that passes it on, so each card gives `Mark` its own function.
+#[test]
+fn a_moved_row_keeps_a_callback_that_reads_no_local_value() {
+    let source = r#"component App:
+  state names = ["a", "b", "c", "d"]
+  state picked = ""
+  action select(name: string):
+    picked = `${picked}${name}`
+  action rotate:
+    names = names.slice(1, names.length).concat(names.slice(0, 1))
+  view:
+    column:
+      button "Next" press=rotate
+      text `picked ${picked}`
+      for name in names key=name:
+        Card(name=name, pick=select)
+        Card(name=name, pick=select)
+component Card(name: string, pick: action(string)):
+  state marked = false
+  action mark:
+    marked = !marked
+    pick(name)
+  view:
+    column:
+      Mark(label=(marked ? "Marked" : name), tap=mark)
+      Mark(label=name, tap=mark)
+component Mark(label: string, tap: action):
+  view:
+    row:
+      button label press=tap
+"#;
+    let page = super::tests::component_page(CALLS, source);
+    let js = super::component_dom::extract_scripts(&page);
+    let patch = "function patch(parent,rows){";
+    assert_eq!(js.matches(patch).count(), 1);
+    super::component_dom::run(
+        &js.replace(patch, &format!("{patch}globalThis.patches++;")),
+        r#"
+const assert = require('node:assert/strict');
+const press = at => { globalThis.patches = 0; buttons(root)[at].onclick(ev()); return patches; };
+press(3);
+assert.deepEqual(walk(root).slice(1, 6), ['picked a', 'a', 'a', 'Marked', 'a']);
+// The root, its column and the scripts of the page. No card is drawn again.
+const moved = press(0);
+assert(moved < 8, `${moved} patches`);
+assert.deepEqual(walk(root).slice(-4), ['a', 'a', 'Marked', 'a']);
+press(1);
+press(16);
+assert.equal(walk(root)[1], 'picked aba');
+"#,
+    );
+}

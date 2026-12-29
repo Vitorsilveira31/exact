@@ -843,7 +843,7 @@ export class RingDevice {
       case 'CreateTextureView':{const t=this.#lookup('Texture',c.texture,staged);return t.value.createView(t.desc.layers?{dimension:t.desc.usage&64?'3d':'2d-array'}:undefined);}
       case 'CreateSampler':return this.#raw.createSampler({addressModeU:choice(d.address),addressModeV:choice(d.address),addressModeW:choice(d.address),magFilter:choice(d.mag),minFilter:choice(d.min),mipmapFilter:choice(d.mipmap),compare:d.compare?choice(d.compare):undefined});
       case 'CreateAnisotropicSampler':return this.#raw.createSampler({addressModeU:choice(d.address),addressModeV:choice(d.address),addressModeW:choice(d.address),magFilter:choice(d.mag),minFilter:choice(d.min),mipmapFilter:choice(d.mipmap),compare:d.compare?choice(d.compare):undefined,maxAnisotropy:c.anisotropy});
-      case 'CreateShaderModule':return this.#raw.createShaderModule({code:text(c.source)});
+      case 'CreateShaderModule':return this.#raw.createShaderModule({code:text(c.source)/* EARLY */.replace(/@\s*early_depth_test\s*\(\s*(force|(less|greater)_equal|unchanged)\s*\)/g,m=>m.replace(/\S/g,' '))/* EARLY_END */});
       case 'CreateBindGroupLayout':return this.#raw.createBindGroupLayout({entries:c.entries.map(e=>{
         const b={binding:e.binding,visibility:e.visibility.name==='VertexFragment'?3:e.visibility.name==='Vertex'?1:e.visibility.name==='Fragment'?2:computeCommands&&e.visibility.name==='Compute'?4:fail('binding visibility')};
         switch(e.kind.name){

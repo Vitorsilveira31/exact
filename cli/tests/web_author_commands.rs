@@ -100,6 +100,10 @@ fn seeded_web_build_spellings_are_refused() {
             "exact --static-web build APP --out dist --bogus > dist.json",
             "Unexpected argument",
         ),
+        (
+            "exact --static-web build APP --out dist --release",
+            "already a release build",
+        ),
     ] {
         assert!(check(command).unwrap().unwrap_err().contains(expected));
     }

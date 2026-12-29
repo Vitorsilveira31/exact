@@ -122,7 +122,8 @@ def corpus(work):
         if env not in os.environ:
             os.environ[env] = str(work / suite)
             subprocess.run(["cargo", "test", "--locked", "-p", "exact-static-web",
-                            "--test", suite, test, "--", "--ignored"], check=True)
+                            "--test", "all", f"{suite.replace('-', '_')}::{test}",
+                            "--", "--ignored"], check=True)
         app = Path(os.environ[env]) / "app/app.contract"
         assert app.read_bytes() == cases[key].read_bytes()
         cases[key] = app

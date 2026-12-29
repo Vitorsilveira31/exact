@@ -371,25 +371,17 @@ impl BoxGeometry {
     }
 
     /// Whether the grid is laid out the same once its content height `inner` is given. At its
-    /// maximum the rows would share that height, unless they `fill` it by themselves, and lanes
-    /// align in it at their minimum too, or where their content outgrows the height by their
-    /// ratio. A height that a column gives without a definite one of its own is both limits.
+    /// maximum the rows would share that height, unless they `fill` it by themselves. A height that
+    /// a column gives without a definite one of its own is both limits.
     pub(super) fn height_proof(
         &self,
         inner: LayoutUnit,
         fill: bool,
         measured: bool,
-        lanes: bool,
     ) -> HeightProof {
-        let [min, max] = self.limits[1];
         if self.definite_block && self.basis[1] == Some(inner) {
             HeightProof::Definite
-        } else if measured
-            && (fill || inner < max)
-            && !(lanes
-                && (LayoutUnit::ZERO < min && inner == min
-                    || self.basis[1].is_some_and(|ratio| ratio != inner)))
-        {
+        } else if measured && (fill || inner < self.limits[1][1]) {
             HeightProof::Measured
         } else {
             HeightProof::Unproved
@@ -865,7 +857,7 @@ impl ItemGeometry {
         Ok(())
     }
 
-    fn ratio_block_sizes(
+    pub(super) fn ratio_block_sizes(
         &self,
         style: &BoxStyle,
         edges: LayoutUnit,
@@ -1100,13 +1092,23 @@ impl GridFrame {
             }
             (offset + i64::from(parent.start[axis].raw()), size)
         });
-        ItemGeometry::new(
+        let mut geometry = ItemGeometry::new(
             (parent, ctx.tree.style(ctx.node)),
             (child, ctx.tree.has_measured_leaf(item.node)),
             areas,
             sizing_axis == Some(1),
             ctx.tree.calc_table(),
-        )
+        );
+        // Only a flex container asks its items for widths in a height that it is given.
+        if sizing_axis.is_none()
+            && child.display.child_solver() == Solver::Flex
+            && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
+        {
+            if let Ok(geometry) = &mut geometry {
+                geometry.space.late_block = self.height_known(item) == HeightKnown::Late;
+            }
+        }
+        geometry
     }
 
     /// CSS Grid 2 §11.5 excludes a synthesized baseline if the border box depends on a track

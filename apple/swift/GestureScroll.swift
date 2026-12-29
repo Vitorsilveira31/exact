@@ -45,7 +45,10 @@ func layoutPanCanBegin(
   guard let hit, let handle, hit.isDescendant(of: handle), delta != .zero else { return false }
   let horizontal = abs(delta.x) >= abs(delta.y)
   return sheetScroll(at: hit, within: handle, axis: horizontal ? 1 : 2) {
-    (includingHandle || $0 !== handle) && (horizontal || delta.y < 0 || !$0.panTop.reached)
+    if !includingHandle && $0 === handle { return false }
+    if horizontal || delta.y < 0 || !$0.panTop.reached { return true }
+    guard let refresh = $0.refreshControl else { return false }
+    return refresh.isEnabled && !refresh.isRefreshing
   } == nil
 }
 

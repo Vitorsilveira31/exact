@@ -1110,3 +1110,46 @@ component App:
     take(None, Some("targetGone"));
     drop(duplicate);
 }
+
+#[test]
+fn a_windows_image_copy_reaches_the_package_worker() {
+    struct Copy(mpsc::Sender<String>);
+    impl Service for Copy {
+        fn invoke(&mut self, _: &Context, name: &str, args: &Fields) -> Result<Json, String> {
+            assert_eq!(name, "writeImage");
+            self.0
+                .send(args["source"].as_str().unwrap().into())
+                .unwrap();
+            Ok(Json::Null)
+        }
+    }
+    let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&root.join("app.contract"), "windows").unwrap()
+    else {
+        panic!()
+    };
+    let id = local::provider_ids(&plan).next().unwrap();
+    let schema =
+        local::clipboard_provider(&plan, id, exact_pkg_clipboard::schema(), Target::Windows)
+            .unwrap();
+    let (send, received) = mpsc::channel();
+    let package = Package {
+        schema,
+        open: Box::new(move || Box::new(Copy(send))),
+    };
+    let mut grants = SessionGrants::default();
+    grants.allow_capability("clipboard.write");
+    let mut services =
+        Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();
+    services.foreground.set(true);
+    let source = services.gate.exports.keys().next().unwrap().clone();
+    let path = "assets/badge.png";
+    let args = Value::record(vec![Value::str(path)]);
+    services.call(
+        &source,
+        &[args],
+        Answer::to(1, Arc::new(Mailbox::default())),
+    );
+    assert_eq!(received.recv_timeout(LIMIT).unwrap(), path);
+}

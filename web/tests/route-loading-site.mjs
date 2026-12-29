@@ -22,7 +22,7 @@ let work, release, literal, publisher = process.env.EXACT_ROUTE_LOADING_PUBLISHE
 function publish(app, name, cli = executable, {dev = false, deferred = true} = {}) {
   const out = join(work, name);
   const args = cli ? [cli, '--static-web', 'build', app, '--out', out, '--json'] :
-    [publisher, 'route_loading_publication', '--ignored', '--exact', '--nocapture'];
+    [publisher, 'cold_entries::route_loading_publication', '--ignored', '--exact', '--nocapture'];
   if (cli && dev) args.push('--dev');
   const env = {...process.env, EXACT_ROUTE_LOADING_BUILD:JSON.stringify([app, out, dev, deferred])};
   const run = Bun.spawnSync(args, {cwd:root, env});
@@ -38,12 +38,12 @@ function publish(app, name, cli = executable, {dev = false, deferred = true} = {
 
 beforeAll(async () => {
   if (!executable && !publisher) {
-    const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'cold-entries', '--no-run', '--message-format=json'], {
+    const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'all', '--no-run', '--message-format=json'], {
       cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0'}, stdout: 'pipe', stderr: 'inherit',
     });
     const messages = (await new Response(build.stdout).text()).trim().split('\n').map(line => JSON.parse(line));
     assert.equal(await build.exited, 0);
-    publisher = messages.find(message => message.target?.name === 'cold-entries' && message.executable)?.executable;
+    publisher = messages.find(message => message.target?.name === 'all' && message.executable)?.executable;
     assert.ok(publisher, 'Cargo built the route fixture publisher');
   }
   work = realpathSync(mkdtempSync(join(root, 'target/route-loading-')));

@@ -6,13 +6,16 @@ use exact_engine_api::{ScrollMeasurement, ScrollMotion};
 use exact_scene::Snapshot;
 
 pub(crate) fn open(source: &str) -> Host {
+    open_column(source, cfg!(exact_host_appkit))
+}
+
+fn open_column(source: &str, mac: bool) -> Host {
     let viewport = Viewport {
         width: 320.,
         height: 640.,
         font: 16.,
     };
     let mut inputs = crate::failure_tests::test_host(viewport);
-    let mac = cfg!(exact_host_appkit);
     inputs.column = match mac {
         true => StyleColumn::Mac,
         false => StyleColumn::Ios,
@@ -28,6 +31,61 @@ pub(crate) fn open(source: &str) -> Host {
     host.engine.open("/").unwrap();
     host.apply(&Op::Present);
     host
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn tiled_scrollbars_resize_the_content_without_resizing_the_pane() {
+    for width in [420, 900] {
+        for child in ["", "width=1200"] {
+            let mut host = open_column(&format!(
+                "component App\n  view\n    scroll testId=\"pane\" width={width} height=200 overflow=\"auto\"\n      column testId=\"body\" height=800 flex-shrink=0 {child}\n"
+            ), true);
+            let body = host.node("body");
+            let node = host.node("pane");
+            let owner = exact_engine_api::ContentOwnerId {
+                node,
+                generation: host.scene.item(node).unwrap().node.generation,
+            };
+            assert!(host.engine.next_scroll_geometry(&mut 0).is_none());
+            for gutters in [[34, 34], [34, 0], [0, 0]] {
+                let sample = ScrollMeasurement {
+                    gutters,
+                    ..Default::default()
+                };
+                let revision = host.scene.header.revision;
+                assert_eq!(
+                    host.engine
+                        .update_scroll_geometry(revision, owner, Some(sample)),
+                    Verdict::Accepted
+                );
+                host.apply(&Op::Present);
+                let expected = width as f32 - f32::from(gutters[0]) / 2.;
+                assert_eq!(
+                    host.scene.item(owner.node).unwrap().node.width,
+                    width as f32
+                );
+                assert_eq!(
+                    host.scene.item(body).unwrap().node.width,
+                    if child.is_empty() { expected } else { 1200. }
+                );
+                let clip = host.scene.row::<exact_scene::ClipRect>(node).unwrap().0;
+                assert_eq!(
+                    (clip.width, clip.height),
+                    (expected, 200. - f32::from(gutters[1]) * 0.5)
+                );
+                let extent = host.scene.row::<exact_scene::ScrollExtent>(node).unwrap().0;
+                assert_eq!(extent.width, if child.is_empty() { 0. } else { 1200. });
+                assert_eq!(extent.height, 800.);
+                let revision = host.scene.header.revision;
+                assert_eq!(
+                    host.engine
+                        .update_scroll_geometry(revision, owner, Some(sample)),
+                    Verdict::Idle
+                );
+            }
+        }
+    }
 }
 
 fn read(host: &mut Host) -> String {

@@ -1,0 +1,12 @@
+component App:
+  state shown = false
+  action go:
+    shown = false
+  action changed(e: ToggleEvent):
+    shown = e.newState == "open"
+  view:
+    column:
+      header:
+        input type="search" aria-label="Find" toggle=changed
+      column delete=go:
+        text "Embedded"

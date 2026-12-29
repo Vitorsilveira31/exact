@@ -495,8 +495,8 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "Chrome.swift",
-                anchor: "controller.navigationItem.leftBarButtonItem === backButton,",
-                replacement: "($active || controller.navigationItem.leftBarButtonItem === backButton),",
+                anchor: "controller.navigationItem.leadingButtons?.first === backButton,",
+                replacement: "($active || controller.navigationItem.leadingButtons?.first === backButton),",
                 failure: "a stale Back item must not pop the active route",
             },
             Mutation {

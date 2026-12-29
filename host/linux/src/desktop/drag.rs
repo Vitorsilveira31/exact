@@ -240,6 +240,7 @@ struct Display {
     tx: Sender<Action>,
     spring: RefCell<spring::Hover>,
 }
+#[derive(Clone)]
 pub(super) struct Controller(Rc<Display>);
 
 impl Display {
@@ -618,6 +619,10 @@ impl Controller {
         ui.destination(root);
         Self(ui)
     }
+    pub fn dragging(&self) -> bool {
+        self.0.held.borrow().is_some()
+    }
+
     pub fn reset(&self, frame: u64) {
         self.0.frame.set(frame);
         self.0.sites.borrow_mut().clear();

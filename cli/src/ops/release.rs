@@ -7,6 +7,7 @@ use exact_android_tool::windows_host as android;
 mod build_log;
 mod expressions;
 mod installed;
+mod mac_push;
 mod macos;
 mod push;
 #[path = "sets.rs"]
@@ -78,6 +79,19 @@ fn host_pin(core: &exact_toolchain::Manifest, part: &str) -> Option<HostPartPin>
         sha256: p.sha256.clone(),
         archive_bytes: p.archive_bytes,
     })
+}
+
+pub(super) fn split_warning(sdk: SdkTarget) -> String {
+    let remedy = split_pack_help(sdk);
+    format!("The prebuilt host lacks the split presenter. Even a wide iPad will show one column. {remedy}")
+}
+
+pub(super) fn split_pack_help(sdk: SdkTarget) -> String {
+    let (command, dir) = match sdk {
+        SdkTarget::Simulator => ("pack-dev-sim", "ios-host-simulator"),
+        SdkTarget::Device => ("pack-dev-device", "ios-host-device"),
+    };
+    format!("Run `exact update` in the app directory or build a current pack from the root of an Exact checkout.\ncargo run --locked --release -p exact-apple-tool -- {command} ../{dir}")
 }
 
 fn load_host_metadata_for_plan(
@@ -477,6 +491,15 @@ fn build_ios(
                 &plan,
             );
         }
+    }
+    if !module_link
+        && stamped
+            .classification
+            .host
+            .as_ref()
+            .is_some_and(|host| host.omits_split)
+    {
+        eprintln!("exact build (iOS) warning: {}", split_warning(sdk));
     }
     let signed = stamped.product.signed;
     let product = stamped.product.ipa.as_ref().unwrap_or(&stamped.bundle_path);

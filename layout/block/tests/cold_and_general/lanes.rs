@@ -443,3 +443,23 @@ fn lanes_higher_than_their_ratio_align_in_the_height_of_a_row() {
         }
     }
 }
+
+/// A grid makes the height of a column that it stretches definite, and so that of the lanes in it.
+/// An empty item whose margin takes more than the gap then stretches by the gap (S6.10), as in
+/// Chromium. In an automatic height it stays empty.
+#[test]
+fn lanes_stretch_an_item_past_their_start_only_in_a_given_height() {
+    let mut lanes = columns(Display::GridLanes, &[100.]);
+    lanes.gap[1] = px(3.);
+    lanes.grid_container.align_items = GridAlignment::Standard(AlignSelf::Stretch);
+    let mut item = style(Display::Block);
+    item.margin[0] = px(-4.);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    for (around, height) in [(Display::Grid, 3.), (Display::Block, 0.)] {
+        let lanes = node(lanes.clone(), vec![node(item.clone(), vec![])]);
+        let page = node(style(around), vec![node(column.clone(), vec![lanes])]);
+        let empty = [0., 0., 320., 0.];
+        assert_boxes(page, &[empty, empty, empty, [0., -4., 100., height]]);
+    }
+}

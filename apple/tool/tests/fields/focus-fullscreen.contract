@@ -1,0 +1,40 @@
+use App from "./focus-pairs.contract"
+
+routes nav:
+  home "/"
+    edit "/edit" fullscreen
+
+component Root:
+  state log = "Edit:"
+  action reset:
+    blur()
+    focus("first")
+  action viaPad:
+    focus("pad")
+    focus("first")
+  action present:
+    nav = push(nav, "/edit")
+  action changed(value: string):
+    log = log + " " + value
+  action left(e: FocusEvent):
+    log = log + " >" + (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  action gained(e: FocusEvent):
+    log = log + " <" + (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  action key(k: string):
+    log = log + " " + k
+  view:
+    main width="100%" height="100%" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
+            row:
+              button "Fullscreen" press=present
+              button "Reset" press=reset
+              button "Via pad" press=viaPad
+            App()
+        else:
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationBar="none" position="absolute" inset=0 padding=72 gap=12 background-color="Canvas" focusout=left focusin=gained:
+            input id="line" change=changed aria-label="Line" height=40
+            textarea id="area" change=changed aria-label="Area" height=60
+            view id="keys" role="group" aria-label="Keys" tabindex=0 keydown=key height=44 background-color="-exact-fill"
+            text log

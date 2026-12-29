@@ -5,7 +5,7 @@ cargo build --locked -p exact-cli --bin exact &&
 "${CARGO_TARGET_DIR:-$PWD/target}/debug/exact" --version &&
 cargo test --locked -p exact-web-routes-check --no-run &&
 cargo test --locked --release -p exact-web-routes-check --no-run &&
-cargo test --locked -p exact-static-web --test cold-entries --test routed_turn_differential --no-run
+cargo test --locked -p exact-static-web --test all --no-run
 """
 check = """
 set -e

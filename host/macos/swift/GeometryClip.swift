@@ -2,6 +2,12 @@ import AppKit
 
 // AppKit can move the document or adjust its clip without a scroll layout.
 class MacGeometryClip: NSClipView {
+  override func setFrameSize(_ newSize: NSSize) {
+    let previous = frame.size
+    super.setFrameSize(newSize)
+    if previous != frame.size { changed(.max) }
+  }
+
   override var contentInsets: NSEdgeInsets {
     didSet { if !NSEdgeInsetsEqual(oldValue, contentInsets) { changed(1) } }
   }

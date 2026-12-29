@@ -725,6 +725,25 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
 }
 
 #[test]
+fn declared_sheets_use_the_dialog_backdrop() {
+    let temp = tempfile::tempdir().unwrap();
+    let dialogs = CONTRACT
+        .replace(r#"sheet "/sheet""#, r#"sheet "/sheet" modal"#)
+        .replace(r#" navigationPresentation="modal""#, "");
+    let mixed = dialogs.replace(
+        r#"testId="sheet""#,
+        r#"testId="sheet" navigationPresentation=(label == "updated" ? "modal" : "")"#,
+    );
+    for (name, source) in [("mixed", mixed), ("dialogs", dialogs)] {
+        let app = temp.path().join(name);
+        app_at(&app, &source);
+        let page = fs::read_to_string(publish(&app, false).join("index.html")).unwrap();
+        assert!(page.contains("dialog[data-route-sheet]::backdrop"));
+        assert_eq!(page.contains(":has(>[data-route-modal]"), name == "mixed");
+    }
+}
+
+#[test]
 fn only_the_sheet_route_can_replace_its_column_attributes() {
     let temp = tempfile::tempdir().unwrap();
     let column = CONTRACT.replace(

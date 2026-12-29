@@ -4,9 +4,10 @@ pub type Session<E> = crate::SessionState<E>;
 #[cfg(exact_native)]
 pub use crate::native::native_input;
 
-/// A dialog command: its node, invocation code, target generation, source node and mount.
+/// A dialog command: its node, invocation code, target generation, source node, mount and optional local rectangle.
 #[cfg(exact_native)]
-pub type DialogReceiver = extern "C" fn(*mut core::ffi::c_void, u32, u32, u32, u32, u32);
+pub type DialogReceiver =
+    extern "C" fn(*mut core::ffi::c_void, u32, u32, u32, u32, u32, *const f64);
 
 #[cfg(exact_native)]
 pub fn deliver_dialog_commands(
@@ -16,7 +17,15 @@ pub fn deliver_dialog_commands(
 ) -> Result<(), String> {
     for c in commands {
         let (action, generation, source, mount) = c.native_arguments();
-        receive(context, c.target, action, generation, source, mount);
+        receive(
+            context,
+            c.target,
+            action,
+            generation,
+            source,
+            mount,
+            c.source_rect(),
+        );
     }
     Ok(())
 }

@@ -137,7 +137,7 @@ fn a_method_that_the_module_lacks_is_an_error_in_its_class() {
     fs::create_dir_all(source.parent().unwrap()).unwrap();
     fs::write(
         &source,
-        "import ExactAppModules\n\n@MainActor final class MeterModule: ExactModule {}\n",
+        "import ExactAppModules\n// class Example: ExactModule {}\n@MainActor final class MeterModule: ExactModule {}\n",
     )
     .unwrap();
     let provider = Provider {

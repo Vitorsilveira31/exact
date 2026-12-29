@@ -272,6 +272,25 @@ fn a_site_goes_into_an_empty_folder_and_into_no_other() {
 }
 
 #[test]
+fn one_job_runs_on_the_caller_in_input_order() {
+    let caller = std::thread::current().id();
+    let sizes = [1, 3, 2];
+    let results = crate::output_measure::in_parallel(
+        &sizes,
+        &crate::CheckJobs {
+            limit: std::num::NonZeroUsize::new(1),
+            ..Default::default()
+        },
+        |&size| size,
+        |&size| {
+            assert_eq!(std::thread::current().id(), caller);
+            size
+        },
+    );
+    assert_eq!(results, sizes);
+}
+
+#[test]
 fn parallel_measure_matches_sequential() {
     use super::{brotli_bytes, measure_brotli_parallel};
     let payloads: Vec<(String, Vec<u8>)> = (0..12)

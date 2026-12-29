@@ -107,7 +107,7 @@ fn friction_fallback(
 #[inline(always)]
 pub(crate) fn solve(
     pack: &mut Pack,
-    vels: &mut [BodyVel],
+    vels: &[BodyVel],
     c: &PhysicsConfig,
     h: f32,
     relax: bool,
@@ -155,7 +155,7 @@ fn speeds(
 #[inline(never)]
 pub(super) fn kernel<const SEED: bool>(
     pack: &mut Pack,
-    vels: &mut [BodyVel],
+    vels: &[BodyVel],
     (c, h): (&PhysicsConfig, f32),
     relax: bool,
 ) -> u64 {
@@ -173,7 +173,7 @@ pub(super) fn kernel<const SEED: bool>(
 #[inline(never)]
 fn solve_points<const SEED: bool, const FULL: bool, const RELAX: bool>(
     pack: &mut Pack,
-    vels: &mut [BodyVel],
+    vels: &[BodyVel],
     (c, h): (&PhysicsConfig, f32),
 ) -> u64 {
     let relax = RELAX;
@@ -328,6 +328,6 @@ fn solve_points<const SEED: bool, const FULL: bool, const RELAX: bool>(
         ];
         ends.push(pack.inverse, act, t.scale(dt) + u.scale(du), w);
     }
-    ends.store(&pack.ends, len, vels);
+    ends.store(pack, len, vels);
     visits
 }

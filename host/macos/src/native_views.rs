@@ -7,7 +7,9 @@ use std::fmt::Write;
 const NO_ISSUER: &str = "func exact_app_modules_issuer(_: UnsafeMutableRawPointer, _: UInt64, _: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>? { nil }\n";
 
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    use exact_apple_tool::build::native_views::calls::{notice, HEADER, VIEW_ONLY_ACK};
+    use exact_apple_tool::build::native_views::calls::{
+        notice, FINISH_MAC_STREAMS, HEADER, VIEW_ONLY_ACK,
+    };
     let modules = selected.archive_plan.app_modules;
     if modules && selected.worker_engine {
         header.push_str(&HEADER.replace("exact_app_modules_", "exact_worker_app_modules_"));
@@ -87,6 +89,8 @@ struct MacImageOriginal {
 ) -> Bool { false }
 "#];
         controls => [include_str!("../swift/SelectButton.swift")];
+        selected.rust_streams => [FINISH_MAC_STREAMS]
+            else "@inline(__always) func finishMacStreams() {}\n";
         modules => [notice(selected.archive_plan.development)];
         !modules => ["@inline(__always) func activateNativeModules(_ view: SessionView) {}\n",
             if selected.native_views { VIEW_ONLY_ACK } else { "@inline(__always) func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {}\n" }];

@@ -1949,6 +1949,33 @@ component A:
 4:5 [syntax-view-keyword] a view chooses with `if`: write `if <condition>:`, and `elif` for `else when`
 ```
 
+### `syntax-visit-visible`
+
+```contract
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      Clock()
+      outlet
+component Home:
+  view:
+    Clock()
+component Clock:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  task clock when visitVisible():
+    every(1000, beat)
+  view:
+    text `${beats}`
+```
+
+```text
+15:19 [syntax-visit-visible] `visitVisible()` asks about a page that an `outlet` shows, and `Clock` is also used outside of one. Use `Clock` only on the page of a declared route, or pass the condition as a prop
+```
+
 ### `syntax-with-style-non-inherited`
 
 ```contract
@@ -3732,7 +3759,7 @@ component App:
 ```
 
 ```text
-4:5 [type-popover-command] popover commands take an element id string; showPopover and togglePopover also take source= followed by an element id string
+4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length.
 ```
 
 ### `type-post-message`
@@ -4172,6 +4199,26 @@ component App:
 
 ```text
 4:26 [type-resource-pages-status] pass one resource declared with `pages` to `capped`
+```
+
+### `type-restart-session`
+
+```contract
+routes nav:
+  home "/"
+  login "/login"
+component App:
+  action signOut:
+    restartSession(path("login"))
+  action leave:
+    signOut()
+    blur()
+  view:
+    button "Leave" press=leave
+```
+
+```text
+9:5 [type-restart-session] This statement can run after restartSession. Move it before the restart or into a branch that keeps the session.
 ```
 
 ### `type-retry-not-resource`
@@ -4754,7 +4801,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, canOpenURL, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, showFile, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, canOpenURL, openURL, restartSession, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, showFile, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -4859,6 +4906,24 @@ component Row:
 
 ```text
 `…` has no variant `…`; declared variants: …
+```
+
+### `type-visit-visible`
+
+```contract
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text (visitVisible() ? "Shown" : "Covered")
+```
+
+```text
+9:11 [type-visit-visible] `visitVisible()` takes no arguments and is read only in the `when` of a `task` or of a request, in the component of a page or one that the page uses. The root component is not a page
 ```
 
 ### `type-when-not-bool`
@@ -5601,6 +5666,12 @@ component ErrPage:
 4:7 [route-guard-target-params] guard on route `secret` cannot redirect to `errPage` because target routes may not require path or query parameters
 ```
 
+### `route-handoff-target`
+
+```text
+Remove handoff=true on … or build for iOS.
+```
+
 ### `route-no-match`
 
 ```contract
@@ -5917,6 +5988,7 @@ component Child:
 
 ```text
 This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.
+This host shows one screen of a split at a time, so `visitVisible()` cannot follow the panes. Remove `split` from the route in this entry, or move the task or request to the root component and compare `top(nav).name` in its `when`.
 `…` cannot hide a split's pane. Keep … for iOS and macOS.…
 ```
 
@@ -6919,11 +6991,16 @@ component Card:
 11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
 ```
 
+### `lower-confirm-leave`
+
+```text
+Move `-exact-confirm-leave` to the content root of a component named by a route.
+```
+
 ### `lower-count`
 
 ```text
 Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
-`Count` works on the web, Android, iOS and macOS. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
 ```
 
 ### `lower-count-plural`
@@ -8018,12 +8095,6 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
 ```
 
-### `lower-live-held`
-
-```text
-`…` and `…` are `live` at the same time. If their server holds live requests, an iOS, Android or macOS app has it hold only two of them. It asks for the others about once a second, so their changes show later. Keep `live` on the two that must be quick, or read them all from one source (docs/site/pages/contract.md, "Hold a live request")
-```
-
 ### `lower-live-page`
 
 ```text
@@ -8126,6 +8197,7 @@ component App:
 A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`
 An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
 Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor.
+`-exact-menu="selection"` on a reader requires iOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button.
 `-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
@@ -10135,6 +10207,7 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 
 ```text
 Declare `…` in `background_tasks` of app.json, as in `{"id": "…", "kind": "refresh", "handler": "refreshFeeds"}`. The handler is an app source that app.ts exports.
+For `fetch=`, import a local async operation with a final string argument and a { type: string, body: bytes } result. Leave out the path, as in fetch=illustration(book).
 Pass `at` for one time or `daily` for every day, not both.
 Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
 Write `daily` as hours and minutes from "00:00" to "23:59", as in "08:30", not "…".
@@ -10157,6 +10230,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-bytes`
 
 ```text
+Use `…` only in `fetch=`. Contract cannot store its bytes.
 … carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
 … carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
 ```
@@ -10190,7 +10264,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-Use `…` from `…` as a Contract resource. TypeScript can call only `async` and `present` operations.
+Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations.
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
@@ -10264,9 +10338,11 @@ Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
+Remove notificationclick on …. Only iOS and macOS deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
+Use notificationclick with scheduleLocal in the same app.
 Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
@@ -10926,6 +11002,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
+Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 
 ### `grant-missing`
@@ -11206,6 +11283,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-field-target`
 
 ```text
+On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `…` there and bind what the action needs, as in `contextmenu=open("title")`.
 On `…` a native … does not say what pressed it. Omit `…` here or use an ordinary button in the page.
 `…` does not send `…`. … Or target ….
 ```
@@ -11223,7 +11301,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `focus-within-target`
 
 ```text
-`…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`.
+`…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Omit `within` or target web, iOS, macOS, Android or Linux.
 ```
 
 ### `image-load-target`
@@ -11335,7 +11413,7 @@ This plan is for another platform. Rebuild it for ….
 ### `target-account-unsupported`
 
 ```text
-app.json auth.kind `password` is not yet supported on `…`. It signs in on Linux. Here, sign in through the browser with `oauth2-pkce` where the target supports it
+app.json auth.kind `password` is not yet supported on `…`. It signs in on iOS, macOS and Linux. Here, sign in through the browser with `oauth2-pkce` where the target supports it
 ```
 
 ### `target-secret-header`
@@ -12270,7 +12348,7 @@ unterminated escape in JSON string
 ### `source-image-target`
 
 ```text
-`…` cannot show the picture that `…` answers yet. The web, iOS and macOS take `-> Image`. Give `image` an address there that needs no header, such as a signed URL from the server.
+`…` cannot show the picture that `…` answers. The web, iOS, macOS, Android, Linux and Windows take `-> Image`.
 ```
 
 ### `source-line`
@@ -12639,6 +12717,7 @@ app.json's watch.component is `…`, which is not the first component of …; ma
 ### `watch-image`
 
 ```text
+Use a literal system symbol on the watch, such as `image "symbol:heart.fill" alt="Heart" width=20 height=20`.
 the watch draws an image from the app: an `app:/` path, a bundle-relative path, or a `symbol:` source
 ```
 
@@ -12702,6 +12781,7 @@ nothing answers `…` on the watch. Keep the value in a `state` and name it in `
 ### `watch-undrawn`
 
 ```text
+Give watch progress a value, such as `progress value=1 max=2`.
 the watch app does not draw `…`; …
 the watch app draws a button's label alone; give this `button` one `text`, alone or in an `if`
 the watch app draws only the platform's button: …. Remove that, or put the layout on a `column` around the button; a label always has words

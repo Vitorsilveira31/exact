@@ -290,6 +290,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-gpu-primitives"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-metal",
+ "exact-gpu-vulkan",
+]
+
+[[package]]
 name = "exact-gpu-ring-fixture"
 version = "0.1.0"
 dependencies = [

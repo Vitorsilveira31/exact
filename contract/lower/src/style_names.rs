@@ -185,6 +185,7 @@ define_style_names! {
     ("-webkit-text-stroke", "browser webkit bb06bdc9", AttrTarget::Styles(&[StyleId::TextStrokeWidth, StyleId::TextStrokeColor])),
     ("-webkit-text-stroke-width", "browser webkit bb06bdc9", AttrTarget::Styles(&[StyleId::TextStrokeWidth])),
     ("-webkit-text-stroke-color", "browser webkit bb06bdc9", AttrTarget::Styles(&[StyleId::TextStrokeColor])),
+    ("-webkit-touch-callout", "browser webkit iOS-27.0-24A434", AttrTarget::Styles(&[StyleId::TouchCallout])),
     // @ref LLP 1019 D12
     ("-webkit-font-smoothing", "browser webkit bb06bdc9", AttrTarget::Styles(&[StyleId::FontSmoothing])),
     ("caret-color", "css CSS UI 4", AttrTarget::Styles(&[StyleId::CaretColor])),

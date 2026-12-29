@@ -165,6 +165,12 @@ final class WalkKeyboard {
         }
       }
       let tick = 1.0 / 60
+      if phase == "advance" {
+        record("end")
+        record("shown")
+        layer.timeOffset += 1.0 / 30
+        return
+      }
       if phase == "tick" {
         record("shown")
         if step["lag-list"] != nil { list?.layer.timeOffset += tick }
@@ -184,11 +190,13 @@ final class WalkKeyboard {
       let start = layer.convertTime(CACurrentMediaTime(), from: nil)
       layer.speed = 0
       layer.timeOffset = start
+      record("start")
+      // Done dismisses the software keyboard with UIKit's own timing.
+      if phase == "done" { return }
       let rect = window.bounds.divided(atDistance: 280, from: .maxYEdge).slice
       let name =
         phase == "show"
         ? UIResponder.keyboardWillChangeFrameNotification : UIResponder.keyboardWillHideNotification
-      record("start")
       NotificationCenter.default.post(
         name: name, object: nil,
         userInfo: [

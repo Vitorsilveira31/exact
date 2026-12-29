@@ -20,6 +20,10 @@ pub use facts::*;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub fn bubbles_presses(&self) -> bool {
+        self.admitted.links().windows_events()
+    }
+
     /// Construct a `CoreEngine` configured for a terminal plan using
     /// `exact_core_link::terminal()` (`StyleColumn::Terminal` + cell-quantized layout).
     pub fn open_terminal(
@@ -410,8 +414,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ShowFile(_) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
+                    // It resolves against the revision that starts the motion.
                     #[cfg(exact_motion_results)]
-                    AwaitMotion(..) => continue,
+                    AwaitMotion(..) => {
+                        self.window.pending_host_commands.push(cmd);
+                        continue;
+                    }
                     #[cfg(any(not(exact_core_product), exact_video_picture))]
                     FloatVideo(_) => continue,
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
@@ -450,6 +458,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     BlurField(id) => ("blur", text(&id)),
                     #[cfg(any(not(exact_core_product), exact_url_results))]
                     UrlResult { .. } => continue,
+                    #[cfg(any(not(exact_core_product), exact_restart_session))]
+                    RestartSession(_) => unreachable!("only a standalone Apple window restarts"),
                     OpenUrl(url) => ("openURL", text(&url)),
                     SetScheme(scheme) => {
                         let name = match scheme {
@@ -464,6 +474,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         if let Some(s) = self.session.as_mut() {
+            #[cfg(exact_motion_results)]
+            for (_, args) in s.drain_matching_commands(|c| c.starts_with(exact_plan::MOTION_THEN)) {
+                let pending = &mut self.window.pending_host_commands;
+                pending.extend(crate::HostCommand::await_motion(&args));
+            }
             out.extend(s.drain_commands());
         }
         out
@@ -521,7 +536,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Some(id) => handler(id),
                 None => roots.find_map(handler),
             };
-            route.extend(outermost.filter(|&(slot, _)| self.takes_keys(&reader, slot)));
+            route.extend(outermost.filter(|&(slot, _)| self.takes_event(&reader, slot)));
         }
         if route.is_empty() {
             return Ok(false);
@@ -545,7 +560,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let work_before = session.queued_terminal_work_count();
         let mut changed = Vec::new();
         for (at, (slot, _)) in route.into_iter().enumerate() {
-            if at > 0 && !self.key_goes_on(target, slot, modals_before.as_deref()) {
+            if at > 0 && !self.event_goes_on(target, slot, modals_before.as_deref()) {
                 break;
             }
             let session = self.session.as_mut().expect("a session delivers the key");
@@ -575,9 +590,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(acted)
     }
 
-    /// Whether a key reaches `next` after an action heard it. An action that calls
-    /// `stopPropagation()`, opens or closes a dialog, or takes the focused element away ends it.
-    fn key_goes_on(&self, target: Option<SlotId>, next: SlotId, modals: Option<&[String]>) -> bool {
+    /// Whether an event reaches `next` after an action heard it. An action that calls
+    /// `stopPropagation()`, opens or closes a dialog, or removes the target ends it.
+    pub(super) fn event_goes_on(
+        &self,
+        target: Option<SlotId>,
+        next: SlotId,
+        modals: Option<&[String]>,
+    ) -> bool {
         let Some(session) = self.session.as_ref() else {
             return false;
         };
@@ -586,11 +606,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         }
         let reader = session.reader();
-        let takes = |id| reader.get(id).is_some() && self.takes_keys(&reader, id);
+        let takes = |id| reader.get(id).is_some() && self.takes_event(&reader, id);
         session.open_modals() == modals && takes(next) && target.is_none_or(takes)
     }
 
-    fn takes_keys(&self, reader: &exact_core::scene_delta::ReaderProjection, id: SlotId) -> bool {
+    pub(super) fn takes_event(
+        &self,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        id: SlotId,
+    ) -> bool {
         !self.view.slot_disabled(reader, id) && !self.slot_inert(reader, id)
     }
 
@@ -623,6 +647,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (_, bubble) = submit::focus_events(kind == Focus);
         let listens = |slot| session.handler(slot, bubble).is_some();
         session.reader().ancestor(id, listens).is_some()
+    }
+
+    /// Report the formats at the selection of a Markdown field.
+    #[cfg(feature = "contact-input")]
+    pub fn terminal_select(
+        &mut self,
+        node: u32,
+        selection: &exact_engine_api::MarkdownSelection,
+    ) -> Result<(), String> {
+        if (self.mounted_node(node)).is_some_and(|(_, id)| self.locked_field(id)) {
+            return Ok(());
+        }
+        let record = crate::input::markdown_selection(selection);
+        self.companion_dispatch(node, EventKind::Select, None, &[record])
     }
 
     pub fn terminal_submit(&mut self, node: u32) -> Result<(), String> {
@@ -894,7 +932,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref().ok_or("no session")?;
         let id = self.view.numbers.resolve(&session.reader(), node);
         let facts = id.map_or_else(Vec::new, |id| {
-            session.pointer_facts(id, [0.; 2], sample.border.map(f64::from), 0)
+            session.pointer_facts(|| Some(id), [0.; 2], sample.border.map(f64::from), 0)
         });
         let record = super::input::pointer_record(
             ("mouse", 1.),
@@ -1024,7 +1062,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The dialog with this id, though another element can have the id too. Of several dialogs,
     /// one that nothing covers comes first.
     #[cfg(exact_dynamic_host)]
-    fn named_dialog(&self, id: &str) -> Option<exact_core::SlotId> {
+    pub(super) fn named_dialog(&self, id: &str) -> Option<exact_core::SlotId> {
         let reader = self.session.as_ref()?.reader();
         let named = |slot: &exact_core::SlotId| {
             reader.get(*slot).is_some_and(|row| {
@@ -1278,6 +1316,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
+                            #[cfg(feature = "contact-input")]
+                            EventKind::Select => meta.has_select = true,
                             _ => {}
                         }
                     }

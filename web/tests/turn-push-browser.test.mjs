@@ -172,8 +172,8 @@ describe('routed push work', () => {
       const home = layout === 'covered'
         ? once(document.home, /each\(items\[0\]\[1\],j\d+,j\d+,\[k,\[\],\]\)/,
           match => match.replace('[k,[],]', '[k,items]'))
-        : once(document.home, /each\(items\[1\]\[1\]\.map\(\(v,i\)=>\[v,i\]\),j\d+,j\d+,\[k,\[\[\],indices\]\]\)/,
-          match => match.replace('[[],indices]', '[items,indices]'));
+        : once(document.home, /each\(items\[0\]\[1\]\.map\(\(v,i\)=>\[v,i\]\),j\d+,j\d+,\[k,items\.map\(\(v,i\)=>i%2\?v:undefined\)\]\)/,
+          match => match.replace('items.map((v,i)=>i%2?v:undefined)', 'items'));
       const row = await push(layout, sizes.at(-1), {...document, home});
       console.info('PUSH_SEED=' + JSON.stringify(row));
       expect(failures(row)).toEqual(layout === 'covered'
@@ -736,8 +736,8 @@ theme
       expect(counts).toEqual(counts.map(() => counts[0]));
 
       if (process.env.EXACT_PUSH_CONTROL) continue;
-      const home = once(document.home, /each\(items\[0\]\[1\]\.map\(\(v,i\)=>\[v,i\]\),j\d+,j\d+,\[k,\[\[\],indices\]\]\)/,
-        match => match.replace('[[],indices]', '[items,indices]'));
+      const home = once(document.home, /each\(items\[0\]\[1\]\.map\(\(v,i\)=>\[v,i\]\),j\d+,j\d+,\[k,items\.map\(\(v,i\)=>i%2\?v:undefined\)\]\)/,
+        match => match.replace('items.map((v,i)=>i%2?v:undefined)', 'items'));
       const seed = await push('visible', sizes.at(-1), {...document, home});
       console.info('PUSH_CONDITIONAL_SEED=' + JSON.stringify(seed));
       expect(failures(seed)).toEqual(['capture', 'retire', 'reads', 'writes', 'compares']);

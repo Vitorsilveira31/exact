@@ -19,7 +19,7 @@ pub fn wants_to_fire(input: &Input) -> bool {
 
 ### An action never fires at all
 
-`pressed` and `held` return false for a name that nothing binds, and `axis` returns zero. A spelling that differs between `bindings()` and the tick gives no error. Keep each name in one constant and use it in both places.
+`pressed` and `held` return false for a name that nothing binds, and `axis` returns zero. A spelling that differs between `bindings()` and the tick gives no error. Keep each name in one constant and use it in both places. A scenario that sets the name ends its report with a warning that lists the names the ticks asked for.
 
 ### Two quick taps count once
 

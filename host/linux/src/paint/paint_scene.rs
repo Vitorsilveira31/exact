@@ -52,7 +52,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         #[cfg(feature = "toggles")]
         labels: Vec::new(),
         scrollers: Vec::new(),
-        #[cfg(feature = "frames")]
+        #[cfg(feature = "poses")]
         posed: Vec::new(),
         #[cfg(feature = "pointing")]
         hovers: Vec::new(),
@@ -139,7 +139,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             #[cfg(feature = "toggles")]
             out.labels.clear();
             out.scrollers.clear();
-            #[cfg(feature = "frames")]
+            #[cfg(feature = "poses")]
             out.posed.clear();
             #[cfg(feature = "pointing")]
             out.hovers.clear();

@@ -570,7 +570,9 @@ export const sections = [
     const exact2Start = readFileSync(join(dir, 'content/exact2StartHere.ts'), 'utf8');
     expect(exact2Start).toContain('Exact 2 final docs right before cutover.');
     expect(exact2Start).toContain(`"href":"${BLOB}/${lastExact2Sha}/contract/README.md"`);
-    expect(readFileSync(join(dir, 'content/startHere.ts'), 'utf8')).toContain(`"href":"${BLOB}/${git('rev-parse', 'HEAD')}/contract/README.md"`);
+    const readmeCommit = git('log', '-1', '--format=%H', '--', 'contract/README.md');
+    expect(readmeCommit).not.toBe(git('rev-parse', 'HEAD'));
+    expect(readFileSync(join(dir, 'content/startHere.ts'), 'utf8')).toContain(`"href":"${BLOB}/${readmeCommit}/contract/README.md"`);
 
     write('package.json', JSON.stringify({ name: 'exact4', private: true }, null, 2));
     const skipped = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
@@ -918,7 +920,9 @@ export const sections = [
 
     expect(latestStart).toContain('Exact 4 brand new start guide.');
     expect(latestAuthoring).toContain('Exact 4 brand new web authoring guide.');
-    expect(latestAuthoring).toContain(`"href":"${BLOB}/${exact4Head}/web/src/lib.rs#L10"`);
+    const libCommit = git('log', '-1', '--format=%H', '--', 'web/src/lib.rs');
+    expect(libCommit).not.toBe(exact4Head);
+    expect(latestAuthoring).toContain(`"href":"${BLOB}/${libCommit}/web/src/lib.rs#L10"`);
     expect(latestAuthoring).toContain('"href":"/assets/images/web/exact4-flow.svg"');
     expect(readFileSync(join(dir, 'assets/markdown/startHereSite.md'), 'utf8')).toContain('https://exact.expo.dev/assets/images/web/exact4-flow.svg');
 

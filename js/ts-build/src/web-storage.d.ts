@@ -4,9 +4,9 @@ declare global {
       readonly fs: {
         readonly directories: { readonly data: 'app:/data', readonly cache: 'app:/cache' };
         readFile(path: string): Promise<ArrayBuffer>;
-        writeFile(path: string, data: ArrayBuffer | Uint8Array): Promise<void>;
-        atomicWriteFile(path: string, data: ArrayBuffer | Uint8Array): Promise<void>;
-        appendFile(path: string, data: ArrayBuffer | Uint8Array): Promise<void>;
+        writeFile(path: string, data: ArrayBuffer | Uint8Array | Blob): Promise<void>;
+        atomicWriteFile(path: string, data: ArrayBuffer | Uint8Array | Blob): Promise<void>;
+        appendFile(path: string, data: ArrayBuffer | Uint8Array | Blob): Promise<void>;
         readdir(directory: string): Promise<string[]>;
         rm(path: string): Promise<void>;
       };

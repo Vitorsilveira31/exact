@@ -1,5 +1,7 @@
 //! Compressed storage and dispatch cache for products with owned code paging.
-use super::{CodeSlice, SliceInner, CACHE_SLOTS, MIN_MATCH, PAGE_SHIFT, PAGE_SIZE, SHORT_BODY};
+use super::{
+    CodeReader, CodeSlice, SliceInner, CACHE_SLOTS, MIN_MATCH, PAGE_SHIFT, PAGE_SIZE, SHORT_BODY,
+};
 use alloc::{boxed::Box, vec::Vec};
 #[cfg(not(exact_core_no_std))]
 use core::panic::RefUnwindSafe;
@@ -14,6 +16,18 @@ pub(super) type SharedPage = alloc::rc::Rc<[u8]>;
 pub(super) type SharedPaged = alloc::sync::Arc<dyn Pages + Send + Sync + RefUnwindSafe>;
 #[cfg(exact_core_no_std)]
 pub(super) type SharedPaged = alloc::rc::Rc<dyn Pages>;
+
+#[cfg(not(exact_core_no_std))]
+pub(super) type ReadRange<'a> = Box<
+    dyn FnMut(usize, usize) -> Option<CodeSlice<'a>>
+        + Send
+        + Sync
+        + RefUnwindSafe
+        + core::panic::UnwindSafe
+        + 'a,
+>;
+#[cfg(exact_core_no_std)]
+pub(super) type ReadRange<'a> = Box<dyn FnMut(usize, usize) -> Option<CodeSlice<'a>> + 'a>;
 
 #[cfg(not(exact_core_no_std))]
 type CacheLock = std::sync::Mutex<PageCache>;
@@ -219,12 +233,7 @@ pub(crate) trait Pages: fmt::Debug {
     fn eq_slice(&self, other: &[u8]) -> bool;
     fn eq_paged(&self, other: &PagedCode) -> bool;
     fn get(&self, offset: usize, len: usize) -> Option<CodeSlice<'_>>;
-    fn validate_range(
-        &self,
-        start: usize,
-        len: usize,
-        last: &mut Option<(usize, SharedPage)>,
-    ) -> Option<CodeSlice<'_>>;
+    fn reader(&self) -> CodeReader<'_>;
     fn materialize(&self) -> &[u8];
 }
 
@@ -263,22 +272,19 @@ impl Pages for PagedCode {
         })
     }
 
-    fn validate_range(
-        &self,
-        start: usize,
-        len: usize,
-        last: &mut Option<(usize, SharedPage)>,
-    ) -> Option<CodeSlice<'_>> {
-        self.get_with(start, len, |i| {
-            if let Some((index, page)) = last {
-                if *index == i {
-                    return page.clone();
-                }
-            }
-            let page = self.decompress(i);
-            *last = Some((i, page.clone()));
-            page
-        })
+    fn reader(&self) -> CodeReader<'_> {
+        // Adjacent rows can alternate between local code and distant shared literals.
+        let mut cache = PageCache::new(CACHE_SLOTS * PAGE_SIZE);
+        CodeReader::Paged(
+            self.len,
+            Box::new(move |start, len| {
+                self.get_with(start, len, |i| {
+                    cache
+                        .get(i as u32)
+                        .unwrap_or_else(|| cache.insert(i as u32, self.decompress(i)))
+                })
+            }),
+        )
     }
 
     /// Stream every uncompressed byte into `out` without polluting the hot-page cache.

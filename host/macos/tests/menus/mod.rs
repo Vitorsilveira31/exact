@@ -1188,3 +1188,34 @@ fn message_submenu_links_require_a_placed_menu_opener() {
     assert!(links_for(&both).contains("class MacBarSubmenu"));
     assert!(!links_for(&unrelated).contains("NSMenuItem.sectionHeader"));
 }
+
+#[test]
+#[ignore = "checks a popover's local rectangle in an AppKit window"]
+fn popover_source_rect() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("rect.contract"),
+    )
+    .unwrap();
+    for (worker, output) in [(false, "popover-rect"), (true, "popover-rect-worker")] {
+        std::fs::write(
+            app.path().join("app.json"),
+            serde_json::json!({
+                "app":{"name":"WordPopover","id":"org.example.wordpopover"},
+                "host":{"macos":{"workerEngine":worker}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let home = build_window_fixture(
+            app.path(),
+            &workspace_root().join(format!("target/macos-{output}")),
+            "WordPopover",
+            include_str!("RectWindow.swift"),
+            WindowMode::Visible,
+        );
+        run_window(&home, "WordPopover", ["--exact-background"]);
+        run_window(&home, "WordPopover", []);
+    }
+}

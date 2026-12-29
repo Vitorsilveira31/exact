@@ -189,7 +189,7 @@ hand-written equivalent before generated rules replace it.
 
 ## Resource comparison
 
-`cargo test -p exact-static-web --test feed` runs the shared slice through
+`cargo test -p exact-static-web --test all feed::` runs the shared slice through
 `exact-engine-slice`, checks first paint and byte ceilings, and runs the engine's
 blocking domain: 12 generated schedules and 23 checkpoints in under a second.
 The normal browser suite includes that same domain and retained mutations.
@@ -516,8 +516,8 @@ the digests from the tree before it and compare on the tree with it. A failure
 names each file that differs and its two sizes:
 
 ```sh
-EXACT_OMITTED_RELEASE_EXPORT=/tmp/before.json cargo test -p exact-static-web --test omitted release_publications
-EXACT_OMITTED_RELEASE_CONTROL=/tmp/before.json cargo test -p exact-static-web --test omitted release_publications
+EXACT_OMITTED_RELEASE_EXPORT=/tmp/before.json cargo test -p exact-static-web --test all omitted::release_publications
+EXACT_OMITTED_RELEASE_CONTROL=/tmp/before.json cargo test -p exact-static-web --test all omitted::release_publications
 ```
 
 The mechanism records in `tests/mechanisms/` declare each selected web
@@ -532,7 +532,7 @@ make 1,770 pairs and 1,830 publication attempts, exceeding the blocking budget.
 The existing hourly turn browser unit imports the matrix and modal checks.
 
 ```sh
-cargo test -p exact-static-web --test mechanism_matrix -- --nocapture
+cargo test -p exact-static-web --test all mechanism_matrix:: -- --nocapture
 CHROME_NO_SANDBOX=1 bun test web/tests/turn-browser.test.mjs
 ```
 
@@ -644,7 +644,7 @@ Complete release document and script bytes are recorded independently in
 `ratchets/shadow_constant.toml` and `ratchets/shadow_live.toml`:
 
 ```sh
-EXACT_SHADOW_RECORD=1 cargo test -p exact-static-web --test shadow shadow_bytes_and_helpers -- --nocapture
+EXACT_SHADOW_RECORD=1 cargo test -p exact-static-web --test all shadow::shadow_bytes_and_helpers -- --nocapture
 ```
 
 The acceptance holds each raw and Brotli ceiling independently with a one-byte

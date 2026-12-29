@@ -7,7 +7,7 @@
 //! - Single-row patch (Sparse): when a single row's height changes by `dy`,
 //!   re-solves only the `<= ncols` cells on that row and shifts subsequent rows
 //!   via `ChildList::shift_y_from`.
-use super::patch_env::{recover_extent, ItemCell, PatchEnv, Prebuilt};
+use super::patch_env::{aligns_to_baseline, recover_extent, ItemCell, PatchEnv, Prebuilt};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -491,10 +491,7 @@ pub(super) fn try_patch_prev_grid(
         let meets = |&d: &usize| c.row_start < cells[d].row_end && cells[d].row_start < c.row_end;
         dirty.iter().any(meets)
     };
-    let shares = |k: usize| {
-        let align = item_alignment(s, tree.style(kids[k]), 1).0;
-        matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline)
-    };
+    let shares = |k: usize| aligns_to_baseline(s, tree.style(kids[k]));
     if (0..kids.len()).any(|k| near(&cells[k]) && !dirty.contains(&k) && shares(k)) {
         return None;
     }
@@ -938,8 +935,7 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
         let cinfo = tree.node_info(ch);
         let (_, cw) = env.col_area_x(cell);
         let old_p = *list.get(di)?;
-        let (old_key, old_sz, old_bl_c) =
-            arena.with(old_p.fragment, |f| (f.key, f.size, f.baselines));
+        let old_key = arena.with(old_p.fragment, |f| f.key);
         let old_sp = arena.space(old_key.0);
         // The old space gives the row's height less the margins, which an edit may have changed.
         let same_style = cinfo.style_epoch <= old_key.1;
@@ -1024,12 +1020,7 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
             budget,
         )?;
         let child = &item.child;
-        if !rect_fits_in_box(child.overflow, item.offset, env.old_size)
-            || ((r0 == 0 || r1 > env.max_row)
-                && (child.size.height != old_sz.height
-                    || child.baselines != old_bl_c
-                    || item.offset.y != old_p.offset.y))
-        {
+        if !rect_fits_in_box(child.overflow, item.offset, env.old_size) {
             arena.release(item.id);
             return None;
         }

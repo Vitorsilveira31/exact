@@ -2,7 +2,7 @@
 //! unless the provider marks the source as stateful.
 use crate::key;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Engine, Reply, Work};
-use exact_engine_carrier::{Asked, Carrier, Heard};
+use exact_engine_carrier::{Asked, Carrier, Given, Heard, Need, Nothing, SourceHost};
 use exact_session::{Carries, Issued, ModuleWorker};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
@@ -75,6 +75,15 @@ impl Process {
     }
 }
 
+/// As for a script: every store is empty and keeps no write.
+fn empty(need: Need) -> Given {
+    match need {
+        Need::Read(_) => Given::Secrets(Default::default()),
+        Need::Keep(_) => Given::Kept,
+        Need::Storage(_) => Nothing.give(need),
+    }
+}
+
 impl Answers for Process {
     fn answer(&mut self, source: &str, args: &[u8]) -> Reply {
         self.key += 1;
@@ -90,7 +99,8 @@ impl Answers for Process {
         loop {
             match self.heard.recv_timeout(CALL) {
                 Ok(Heard::Answered(a)) if a.key == key => return a.reply,
-                Ok(Heard::Answered(_)) => continue,
+                Ok(Heard::Answered(_) | Heard::Woke) => continue,
+                Ok(Heard::Needs(_, need)) => drop(self.carrier.give(empty(need))),
                 Ok(Heard::Ended(e) | Heard::WriteFailed(e)) => return failed(e),
                 Err(_) => return failed(format!("no answer within {} s", CALL.as_secs())),
             }

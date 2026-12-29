@@ -1,0 +1,17 @@
+use loginItem, setLoginItem, openLoginItemSettings, LoginItem from "@exact/login-item"
+
+component App:
+  resource login = loginItem() as shape LoginItem
+  mutation saved as shape LoginItem
+  mutation opened as shape bool
+  action toggle:
+    send saved = setLoginItem(enabled=!login.enabled)
+  action settings:
+    send opened = openLoginItemSettings()
+  view:
+    column:
+      if current(login):
+        text login.status
+        button "Open at login" aria-checked=login.enabled press=toggle testId="toggle"
+        if login.status == "requiresApproval":
+          button "Review in System Settings" press=settings

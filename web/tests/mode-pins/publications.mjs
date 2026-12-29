@@ -22,7 +22,7 @@ export function modePublications(prebuilt) {
     },
   });
 
-  function publish(filter, ignored = true, target = ['--test', 'mode_pins']) {
+  function publish(filter, ignored = true, target = ['--test', 'all']) {
     if (prebuilt && ignored) return;
     if (!published.has(filter)) {
       const flags = ignored ? ['--', '--ignored'] : [];

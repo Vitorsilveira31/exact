@@ -581,7 +581,7 @@ impl Item {
         }
         let mut space = self.base_space(s, c, env);
         space.ignore_own_size = [true; 2];
-        let input = intrinsic_input(ctx.tree, self.node, &space, HeightKnown::First);
+        let input = intrinsic_input(ctx.tree, self.node, &space, c.height_known);
         let question = self.question(s, QuestionKind::Intrinsic(input));
         Some((self.cross_offer(c).unwrap_or(U::MAX), question, false))
     }
@@ -620,7 +620,7 @@ impl Item {
                 _ => return None,
             }
         };
-        let mut input = intrinsic_input(ctx.tree, self.node, &space, HeightKnown::First);
+        let mut input = intrinsic_input(ctx.tree, self.node, &space, c.height_known);
         input.fits_nested_table =
             !intrinsic_main && c.main == 1 && s.part == Some(BoxPart::NestedTable);
         Some((
@@ -930,7 +930,7 @@ impl Item {
                     ctx.tree,
                     self.node,
                     &space,
-                    HeightKnown::First,
+                    c.height_known,
                 ))
             }
         } else {

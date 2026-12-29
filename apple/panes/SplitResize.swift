@@ -62,7 +62,6 @@ private final class ResizableSplit: DetailSplit, UIGestureRecognizerDelegate {
     if let next, let spec = host?.routeSplitWidths()[next], spec.max > spec.min {
       route = next
       preferredSplitBehavior = .tile
-      minimumSecondaryColumnWidth = 240
     } else {
       route = nil
       preferredSplitBehavior = .automatic

@@ -127,7 +127,6 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         })
     }
 
-    /// The engine lays out no window over this axis, so it takes no report.
     #[cfg(feature = "pointing")]
     pub(super) fn pan_to(&mut self, scroller: u32, wanted: f32) {
         let Some(item) = self.snapshot.item(scroller) else {
@@ -138,6 +137,9 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if next != self.offset_across(scroller) {
             let saved = crate::paint::from_start(&item.node, next, most);
             self.across.insert(scroller, saved);
+            if self.engine.reports_scroll_x(scroller) {
+                self.report_offset(scroller, next, most);
+            }
             self.stale = true;
         }
     }
@@ -165,6 +167,10 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         {
             return false;
         }
+        self.report_offset(scroller, next, most)
+    }
+
+    fn report_offset(&mut self, scroller: u32, next: f32, most: f32) -> bool {
         self.posted = true;
         self.engine.post(Event::Scroll {
             node: scroller,

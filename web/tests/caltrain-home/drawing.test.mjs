@@ -82,8 +82,8 @@ test('publishes complete RGBA frames from the current canvas inputs', async () =
   const output = mkdtempSync(join(tmpdir(),'exact-pixel-drawing-'));
   const browser = await suiteBrowser();
   try {
-    const build = Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test',
-      'commit-window-drawing','publish_pixel_drawer'], {
+    const build = Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all',
+      'commit_window_drawing::publish_pixel_drawer'], {
       cwd:resolve(import.meta.dir,'../../..'), env:{...process.env,EXACT_PIXEL_DRAWING:output},
       stdout:'inherit', stderr:'inherit',
     });

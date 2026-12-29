@@ -35,6 +35,7 @@ fn page_of(boxes: &[u32], parts: &[(usize, usize)]) -> Page {
         ],
         fades: vec![],
         apart: (100..).zip(parts).map(part).collect(),
+        lacks: vec![],
     }
 }
 

@@ -40,7 +40,7 @@ final class AppSceneControl: MacLinkControl, NSSpringLoadingDestination {
     if next == nil {
       unregisterDraggedTypes()
     } else if link == nil {
-      registerForDraggedTypes([.string, .URL, .fileURL, .html, .png, .tiff])
+      registerForDraggedTypes(macDragTypes([.string, .URL, .fileURL, .html, .png, .tiff]))
     }
     link = next
   }

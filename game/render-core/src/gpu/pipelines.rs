@@ -32,8 +32,8 @@ impl Gpu {
         );
         let mut entries = vec![storage(0, Stages::VertexFragment)];
         let mut textures = Vec::with_capacity(registered.textures.len() + registered.arrays.len());
-        for image in &registered.textures {
-            let (texture, view) = (image.make)(self, w, image);
+        for image in &mut registered.textures {
+            let (texture, view) = self.immutable(w, image);
             bind_fragment(&mut entries, image.binding, BindingKind::Texture);
             textures.push((image.binding, texture, view));
         }

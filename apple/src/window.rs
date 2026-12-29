@@ -510,7 +510,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         #[cfg(exact_motion_transaction)]
         HostCommand::StillTransitions => unreachable!("the revision owns its transition policy"),
         #[cfg(exact_motion_results)]
-        HostCommand::AwaitMotion(..) => unreachable!("no Apple host admits `then=` of `motion`"),
+        HostCommand::AwaitMotion(ticket, node) => fixed(112..=113, ticket, &[node]),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         HostCommand::SeekMedia(node, bits) => {
             fixed(80..=82, node, &[bits as u32, (bits >> 32) as u32])
@@ -519,6 +519,11 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::FloatVideo(Some(node)) => (84, node),
         #[cfg(any(not(exact_core_product), exact_video_picture))]
         HostCommand::FloatVideo(None) => (85, 0),
+        #[cfg(any(not(exact_core_product), exact_restart_session))]
+        HostCommand::RestartSession(url) => {
+            parts.extend(url.chars().map(|c| (115, u32::from(c))));
+            (114, parts.len() as u32)
+        }
         HostCommand::OpenUrl(url) => encode_url(&mut parts, &url, 0, false),
         #[cfg(any(not(exact_core_product), exact_url_results))]
         HostCommand::UrlResult { id, url, query } => encode_url(&mut parts, &url, id, query),
@@ -933,7 +938,15 @@ macro_rules! window_entries {
         }
 
         /// # Safety
-        /// `raw` is a live exclusive `Session` pointer; `len` is writable.
+        /// `raw` is a live exclusive session.
+        #[cfg_attr($export, export_name = concat!($prefix, "allows_handoff"))]
+        pub unsafe extern "C" fn exact_session_allows_handoff(raw: *mut c_void) -> bool {
+            let s = &mut *raw.cast::<$session>();
+            s.engine().is_ok_and(|loaded| loaded.engine.allows_handoff())
+        }
+
+        /// # Safety
+        /// `raw` is a live exclusive session and `len` is writable.
         /// Returns the canonical `targetContentIdentifier` borrowed until the next session output,
         /// or null with `*len = 0` when the active route has no entity key.
         #[cfg_attr($export, export_name = concat!($prefix, "target_id"))]

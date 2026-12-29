@@ -669,3 +669,52 @@ fn seeded_swapped_shader_key_table_with_intact_manifest_is_refused_by_bundle_pin
         .expect("short hex must fail");
     assert!(err.0.contains("64-character hex"), "{}", err.0);
 }
+
+#[test]
+fn a_large_atlas_without_a_shelf_finishes_before_the_first_picture() {
+    let mut session = Session::new(0, 0);
+    session
+        .make(|| {
+            Ok(Origin::of::<window::Drift>(
+                window::IDENTITY,
+                data::encode(&window::Args::default()),
+                drift::SEED,
+                |renderer| {
+                    let atlas = exact_game_2d::Atlas::new([1024; 2], [4; 2], vec![255; 4 << 20]);
+                    renderer.add(exact_game_2d::Sprites::new(atlas));
+                    renderer.add(drift::meshes());
+                },
+            ))
+        })
+        .unwrap();
+    let mut world = HostedWorld::new(session, None).unwrap();
+    ready(&mut world, 1);
+    for generation in [1, 2] {
+        if generation == 2 {
+            world.state(Event::Lose, WallTime(1)).unwrap();
+            world.state(Event::Recover, WallTime(2)).unwrap();
+            world
+                .shaders(Format::Rgba8Unorm, generation, &mut |_| Ok(()))
+                .unwrap();
+        }
+        let mut rows = 0;
+        for i in 0..5 {
+            let (answer, frame) = draw(&mut world, i + 5 * u64::from(generation));
+            if let Some(texture) = answer.picture {
+                assert_eq!(texture.generation, generation);
+                assert_eq!(rows, 1024);
+                break;
+            }
+            assert!(matches!(answer.next, Next::Frame));
+            assert!(frame.bytes.len() <= 2 << 20);
+            for command in frame.commands {
+                if let Command::WriteTexture(texture, rect, _, 4096, 0) = command {
+                    assert_eq!(texture.generation, generation);
+                    assert_eq!(rect.y, rows);
+                    rows += rect.height;
+                }
+            }
+            assert!(i < 4, "no picture after uploading the atlas");
+        }
+    }
+}

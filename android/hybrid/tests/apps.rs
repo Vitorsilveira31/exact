@@ -930,6 +930,7 @@ fn decode_requests(frame: &[u8]) -> Result<Vec<PendingHttp>, String> {
     for _ in 0..f.len()? {
         let id = u64::from_le_bytes(f.take(8)?.try_into().unwrap());
         let limit = f.len()? as u32;
+        let (picture, limit) = (limit >> 31 == 1, limit << 1 >> 1);
         let (method, url) = (f.text()?, f.text()?);
         let mut headers = Vec::new();
         for _ in 0..f.len()? {
@@ -940,6 +941,7 @@ fn decode_requests(frame: &[u8]) -> Result<Vec<PendingHttp>, String> {
         out.push(PendingHttp {
             id,
             limit,
+            picture,
             method,
             url,
             headers,
@@ -958,6 +960,7 @@ fn http_requests_round_trip_through_their_frame_and_a_damaged_frame_is_refused()
         PendingHttp {
             id: 7,
             limit: 60_000,
+            picture: true,
             method: "POST".into(),
             url: "https://shop.example/api?q=é".into(),
             headers: vec![
@@ -969,6 +972,7 @@ fn http_requests_round_trip_through_their_frame_and_a_damaged_frame_is_refused()
         PendingHttp {
             id: u64::MAX,
             limit: 0,
+            picture: false,
             method: "GET".into(),
             url: "https://notes.example/notes".into(),
             headers: Vec::new(),

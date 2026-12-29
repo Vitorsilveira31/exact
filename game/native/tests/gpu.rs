@@ -4,7 +4,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 mod bundle;
 mod common;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[path = "../examples/support/wharf_keys.rs"]
 mod keys;
 mod pictures;
@@ -146,16 +146,16 @@ impl Tested for Wgpu {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod on_native {
     use super::*;
     #[cfg(target_os = "macos")]
     use exact_game_native::metal::{Metal as Native, MetalScreen};
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     use exact_game_native::vulkan::{Vulkan as Native, VulkanScreen};
     use std::sync::OnceLock;
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     impl Lose for VulkanScreen {
         fn trouble(gpu: &mut Gpu<Self>, trouble: Trouble) -> Check {
             match trouble {
@@ -748,7 +748,7 @@ fn a_device_that_cannot_be_made_where_an_adapter_is_fails_rather_than_skips() {
 #[cfg(target_os = "macos")]
 #[path = "gpu/native.rs"]
 mod metal_checks;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "gpu/native.rs"]
 mod vulkan_checks;
 

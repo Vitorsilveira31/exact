@@ -1,0 +1,9 @@
+check = "RUSTFLAGS='--cfg exact_live_queries' cargo test -p exact-apple-session --lib live_tests"
+
+gate = false
+
+package = "exact-apple-session"
+
+paths = ["apple/src/mac_calls.rs", "apple/src/mac_calls"]
+
+reason = "A Rust data source that streams from its own thread wakes the session through the Mac worker. The flag links the worker, which the ordinary library tests leave out."

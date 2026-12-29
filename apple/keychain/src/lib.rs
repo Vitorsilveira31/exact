@@ -3,19 +3,27 @@
 //! the secrets an `app.ts` keeps. The sign-in unit builds its credential store on the same layer.
 //! Nothing here names sign-in code, so an app that keeps a secret links this crate alone (P9).
 
+mod guard;
 mod kept;
 mod lease;
+#[cfg(feature = "live-queries")]
+mod queries;
 #[cfg(target_vendor = "apple")]
 mod security;
+mod unlocks;
 
+pub use guard::{Accessible, Guard, Protection, Unlock};
 pub use kept::KeptStore;
 #[cfg(unix)]
 pub use lease::keep_readable_with;
 pub use lease::{
     create_private, identity, keep_readable, open_directory, open_lease_directory, open_lease_file,
 };
+#[cfg(feature = "live-queries")]
+pub use queries::KeptQueries;
 #[cfg(target_vendor = "apple")]
 pub use security::Security;
+pub use unlocks::Unlocks;
 
 /// `errSecItemNotFound`: the only status that means absent.
 pub const ITEM_NOT_FOUND: i32 = -25300;
@@ -25,6 +33,12 @@ pub const DUPLICATE_ITEM: i32 = -25299;
 pub const INTERACTION_NOT_ALLOWED: i32 = -25308;
 /// `errSecMissingEntitlement`: the process may not use the Keychain it asked for.
 pub const MISSING_ENTITLEMENT: i32 = -34018;
+/// `errSecAuthFailed`: the context does not satisfy the item's access control.
+pub const AUTH_FAILED: i32 = -25293;
+/// `errSecUserCanceled`: the authentication of the context was cancelled.
+pub const USER_CANCELED: i32 = -128;
+/// `errSecUnimplemented`: these operations have no protected form.
+pub const UNIMPLEMENTED: i32 = -4;
 
 /// One generic-password item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +60,31 @@ pub trait SecOps: Send + Sync {
     fn update(&self, item: Item, data: &[u8]) -> Result<(), i32>;
     /// `SecItemDelete`.
     fn delete(&self, item: Item) -> Result<(), i32>;
+
+    /// `SecItemCopyMatching` of a protected item, with the guard's context.
+    fn copy_guarded(&self, item: Item, guard: &Guard) -> Result<Vec<u8>, i32> {
+        let _ = (item, guard);
+        Err(UNIMPLEMENTED)
+    }
+
+    /// `SecItemAdd` of a protected item: the guard's access control, readable as its
+    /// protection says and kept on this device only.
+    fn add_guarded(&self, item: Item, guard: &Guard, data: &[u8]) -> Result<(), i32> {
+        let _ = (item, guard, data);
+        Err(UNIMPLEMENTED)
+    }
+
+    /// `SecItemUpdate` of a protected item's data, with the guard's context.
+    fn update_guarded(&self, item: Item, guard: &Guard, data: &[u8]) -> Result<(), i32> {
+        let _ = (item, guard, data);
+        Err(UNIMPLEMENTED)
+    }
+
+    /// `SecItemDelete` of a protected item, with the guard's context.
+    fn delete_guarded(&self, item: Item, guard: &Guard) -> Result<(), i32> {
+        let _ = (item, guard);
+        Err(UNIMPLEMENTED)
+    }
 }
 
 /// Fails with the status that keeps the Keychain closed, `INTERACTION_NOT_ALLOWED` before

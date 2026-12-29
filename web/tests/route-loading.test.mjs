@@ -670,7 +670,7 @@ async function countPress(size, site, seed) {
   await drive('chromium', site, async ({page, requested, complete, arrived, transfers}) => {
     assert.equal(await page.getByTestId('retained').count(), size);
     await page.evaluate(() => {
-      const stats = {closest: 0, visibility: 0, match: 0, rows: 0, decoded: 0, ms: 0};
+      const stats = {closest: 0, held: 0, visibility: 0, match: 0, rows: 0, decoded: 0, ms: 0};
       self.pressWork = stats;
       const closest = Element.prototype.closest, find = Array.prototype.find;
       const checkVisibility = Element.prototype.checkVisibility;
@@ -679,7 +679,8 @@ async function countPress(size, site, seed) {
       addEventListener('pointerdown', () => { started = performance.now(); }, {capture: true});
       addEventListener('pointerdown', () => { stats.ms = performance.now() - started; started = undefined; });
       Element.prototype.closest = function (selector) {
-        if (started !== undefined) stats.closest++;
+        // The page also finds the button a press holds. That lookup is not the router's.
+        if (started !== undefined) stats[selector === 'button' ? 'held' : 'closest']++;
         return closest.call(this, selector);
       };
       Element.prototype.checkVisibility = function () {
@@ -703,6 +704,7 @@ async function countPress(size, site, seed) {
     const counts = await page.evaluate(() => self.pressWork);
     console.log(JSON.stringify({size, literal: site.literal, counts}));
     assert.equal(counts.closest, 2, 'one anchor and one hidden-ancestor lookup per admitted press');
+    assert.ok(counts.held <= 1, 'at most one lookup of the held button per press');
     assert.equal(counts.visibility, 1, 'one native visibility check per admitted press');
     assert.equal(counts.match, 0, 'the resolver searches no route rows');
     assert.equal(counts.rows, 0, 'the resolver visits no route rows');

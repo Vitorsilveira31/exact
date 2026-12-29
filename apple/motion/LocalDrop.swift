@@ -47,7 +47,8 @@ extension LocalLinkTransfer {
 
   func dropValue(_ visit: DropPath.Visit, files: String? = nil) -> String {
     let (client, offset) = (visit.client, visit.offset)
-    return "\(type)\n\(client.x)\n\(client.y)\n\(offset.x)\n\(offset.y)\n\(files ?? data)"
+    return (moves ? "move\n" : "")
+      + "\(type)\n\(client.x)\n\(client.y)\n\(offset.x)\n\(offset.y)\n\(files ?? data)"
   }
 }
 
@@ -195,6 +196,7 @@ extension LocalLinkTransfer {
 
   func propose(_ path: DropPath, on host: SessionView, root: AnyObject, scene: Snapshot) {
     guard !ended else { return }
+    if confined { proposed = path.receiver.map { ($0.row.node, $0.generation) } }
     guard !path.listeners.isEmpty else {
       return exit(root, hitRoot: path.hitRoot)
     }
@@ -216,12 +218,20 @@ extension LocalLinkTransfer {
     guard !ended else { return false }
     let current = end() as? LinkPreview
     defer { current?.finish() }
-    guard let visit = path.receiver else { return false }
+    guard belongs(to: host, scene), let visit = path.receiver else { return false }
+    if confined {
+      guard let proposed, proposed == (visit.row.node, visit.generation) else { return false }
+    }
     let previewed =
       current?.owns(host, scene) == true
       && current?.listeners.contains(where: visit.matches) == true
     let kind: SceneNativeEvent = previewed ? .localdroppreviewed : .localdrop
-    guard host.postLocalDrag(visit.row.node, kind, dropValue(visit, files: files), scene) else {
+    // Only the source session can consume its own receipt. Other windows take a public copy.
+    if reports && originated(in: host, scene) { ticket = UInt64.random(in: 1...UInt64.max) }
+    guard
+      host.postLocalDrag(
+        visit.row.node, kind, dropValue(visit, files: files), scene, request: ticket)
+    else {
       return false
     }
     // Once queued, the engine decides whether the receiver gets drop or leave.

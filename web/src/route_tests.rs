@@ -357,6 +357,15 @@ fn route_shell_builds_one_document_per_pattern() {
 
 #[test]
 fn parallel_route_projection_is_byte_identical_to_sequential() {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(compare_projection)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn compare_projection() {
     let mut items = String::new();
     for i in 1..=24 {
         items.push_str(&format!(
@@ -421,10 +430,18 @@ component App
         let mut census = census::Census::default();
         std::rc::Rc::get_mut(&mut census.publication_work)
             .unwrap()
-            .available_threads = Some(threads);
+            .available_threads = Some(8);
+        census.jobs.limit = std::num::NonZeroUsize::new(threads);
         let publication = prepare_recorded(&request, &mut census).unwrap();
         assert!(census.route_cases.len() >= 25);
         assert_eq!(census.publication_work.native_route_invariants.get(), 1);
+        if threads > 1 {
+            assert!(!census
+                .publication_work
+                .projection_threads
+                .borrow()
+                .contains(&std::thread::current().id()));
+        }
         assert_eq!(
             census.publication_work.projection_threads.borrow().len(),
             if threads == 1 { 0 } else { threads }
@@ -743,6 +760,17 @@ fn static_documents_carry_only_their_rendered_control_paint() {
     let page = |path: &str| std::str::from_utf8(&site.files[path]).unwrap();
     assert!(!page("index.html").contains(":hover{"));
     let links = page("links/index.html");
+    let markers: Vec<_> = links
+        .split(" data-exact-control=\"")
+        .skip(1)
+        .map(|tail| tail.split_once('"').unwrap().0)
+        .collect();
+    assert_eq!(markers.len(), 3);
+    assert_eq!(markers[0], markers[1]);
+    assert_ne!(markers[0], markers[2]);
+    for marker in markers {
+        assert!(links.contains(&format!(r#"[data-exact-control="{marker}"]"#)));
+    }
     let rules: Vec<_> = links
         .split(":hover{")
         .skip(1)
@@ -771,9 +799,41 @@ fn scripted_documents_carry_the_paint_of_controls_shown_later() {
     let site = prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     assert_eq!(html.matches(":hover{").count(), 2, "{html}");
-    let owners = html.split_once(":is([data-exact-control=").unwrap().1;
-    let owners = owners.split_once(')').unwrap().0;
-    assert_eq!(owners.matches(",[data-exact-control=").count(), 2, "{html}");
+    // The hidden card and both linked cards use one selector. The notice has its own.
+    assert_eq!(html.matches("[data-exact-control=").count(), 2, "{html}");
+}
+
+/// Buttons that the script creates later print the numbers that the page's rules name. Two that look
+/// alike share one, but a button that gives a child a look keeps its own, or its child would lose it.
+#[test]
+fn scripted_controls_share_a_number_unless_a_child_names_them() {
+    let mut source = String::from(
+        "component App:\n  state open = false\n  action show:\n    open = !open\n  view:\n    column:\n      button \"Show\" press=show\n      if open:\n",
+    );
+    for child in ["            #name:\n              color=\"#ff0000\"\n", ""] {
+        for name in ["One", "Two"] {
+            source.push_str(&format!(
+                "        button press=show appearance=\"none\":\n          :hover:\n            background-color=\"#eeeeee\"\n{child}          text \"{name}\" id=\"name\"\n"
+            ));
+        }
+    }
+    let (_temp, mut request) = regressions_tests::fixture(&source);
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    let buttons: Vec<_> = html
+        .split("type:\"button\",'data-exact-control':'")
+        .skip(1)
+        .map(|rest| rest.split_once('\'').unwrap().0)
+        .collect();
+    let [first, second, plain, same] = buttons[..] else {
+        panic!("{buttons:?}: {html}");
+    };
+    assert_ne!(first, second);
+    assert_eq!(plain, same);
+    for number in buttons {
+        assert!(html.contains(&format!(r#"[data-exact-control="{number}"]"#)));
+    }
 }
 
 #[test]

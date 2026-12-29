@@ -5,8 +5,8 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
   private(set) var nodeId: UInt32 = 0
   private var generation: UInt32 = 0
   private weak var host: SessionView?
-  private var value: PickerValue?
-  private var edit: (panel: NSPopover, field: NSDatePicker, done: NSButton)?
+  private(set) var value: PickerValue?
+  private(set) var edit: (panel: NSPopover, field: NSDatePicker, done: NSButton)?
 
   var kind: PickerValue.Kind { .time }
   var symbol: String { "clock" }
@@ -89,7 +89,7 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
       field.minDate = value.lower
       field.maxDate = value.upper
     }
-    field.dateValue = value.chosen
+    field.dateValue = suggestion(value)
     field.setAccessibilityLabel(accessibilityLabel())
 
     let panel = NSPopover()
@@ -98,6 +98,7 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
       action: #selector(NSPopover.performClose(_:)))
     cancel.keyEquivalent = "\u{1b}"
     let done = NSButton(title: String(localized: "Done"), target: self, action: #selector(accept))
+    if value.dayStep > 1 { done.isEnabled = selection(field) != nil }
     done.keyEquivalent = "\r"
     let content = NSStackView(views: [field, NSStackView(views: [cancel, done])])
     content.orientation = .vertical
@@ -150,9 +151,15 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
     proposed.pointee = clamped(nearest ?? date) as NSDate
   }
 
+  func suggestion(_ value: PickerValue) -> Date { value.chosen }
+
+  func selection(_ field: NSDatePicker) -> String? {
+    PickerValue.display(field.dateValue, kind)
+  }
+
   @objc private func accept(_ sender: NSButton) {
     guard let edit, sender === edit.done, edit.panel.isShown,
-      let host = activeHost, let text = PickerValue.display(edit.field.dateValue, kind)
+      let host = activeHost, let text = selection(edit.field)
     else { return }
     close()
     postMacControlValue(host: host, nodeId: nodeId, value: text)

@@ -75,7 +75,17 @@ for (const engine of engines) for (const mode of ['', '--dev']) {
     for (const id of ['plain', 'live', 'titled', 'elsewhere', 'styled', 'named', 'sheet']) {
       await page.getByTestId('open-' + id).click();
       seen[id] = await question(page, id);
-      if (id === 'plain') expect(await look(page, id)).toEqual(['20px', '1px', 'rgb(255, 255, 255)', true]);
+      if (id === 'plain') {
+        expect(await look(page, id)).toEqual(['20px', '1px', 'rgb(255, 255, 255)', true]);
+        const buttons = await page.getByTestId(id).evaluate(node => {
+          const button = node.querySelector('button');
+          return ['7px', ''].map(padding => {
+            node.style.padding = padding;
+            return button.offsetHeight >= 40;
+          });
+        });
+        expect(buttons).toEqual([false, true]);
+      }
       if (id === 'styled') expect(await look(page, id)).toEqual(['7px', '3px', 'rgb(16, 32, 48)', false]);
       if (id === 'live') {
         await page.getByTestId('remove-live').click();

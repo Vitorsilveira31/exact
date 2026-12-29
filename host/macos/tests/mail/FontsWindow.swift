@@ -50,6 +50,40 @@ extension ExactMacAppDelegate {
       }
     }
     check(0)
+    let weights = [100, 400, 700, 900]
+    let axes = weights.map { weight in
+      let label = host.views[find("weight-\(weight)")!] as! SceneTextView
+      let axes = CTFontCopyVariation(label.label!.font) as? [NSNumber: NSNumber]
+      return axes?[0x7767_6874]?.intValue ?? 400
+    }
+    precondition(axes == weights, "Inter drew \(axes)")
+    let headline = find("headline")!
+    let view = host.views[headline] as! SceneTextView
+    let line = CTLineCreateWithAttributedString(view.readerText(view.label!))
+    let scale = window.backingScaleFactor
+    let width = ceil(CTLineGetTypographicBounds(line, nil, nil, nil) * scale) / scale
+    let measured = host.snapshot!.node(headline)!.width
+    precondition(Float(width) == measured, "h4 measured \(measured), drew \(width)")
+    let bold = find("bold")!
+    let heading: ExactSceneHeading? = host.snapshot!.row(bold, .heading)
+    let style: ExactSceneTextStyle? = host.snapshot!.row(bold, .textstyle)
+    let face = (host.views[bold] as! SceneTextView).label!.font
+    let variation = CTFontCopyVariation(face) as? [NSNumber: NSNumber]
+    precondition(
+      heading?.weight == 700 && style?.weight == 700 && variation?[0x7767_6874] == 700,
+      "bundled heading drew \(face), heading \(String(describing: heading)), style \(String(describing: style))"
+    )
+    let fixed = host.snapshot!.node(find("fixed")!)!
+    let computed = host.snapshot!.node(find("computed")!)!
+    precondition(
+      (fixed.width, fixed.height) == (computed.width, computed.height),
+      "heading \(fixed.width) × \(fixed.height), computed \(computed.width) × \(computed.height)")
+    // Chrome's normal line boxes for the bundled Inter face.
+    for (size, height) in [(13, 16), (16, 20), (24, 29), (32, 39)] {
+      let node = host.snapshot!.node(find("line-\(size)")!)!
+      precondition(node.height == Float(height), "Inter at \(size) measured \(node.height)")
+    }
+    checkHairlines()
     let list = find("rows")!
     let scroll = host.views[list] as! SceneScrollView
     checkWrapping(in: scroll.flippedDoc)
@@ -253,5 +287,99 @@ extension ExactMacAppDelegate {
     if expectsWorker {
       precondition(images[0] === images[2], "identical strings lost their bitmap")
     }
+  }
+}
+
+private final class BorderWindow: NSWindow {
+  var scale: CGFloat = 1
+  override var backingScaleFactor: CGFloat { scale }
+}
+
+@MainActor private func checkHairlines() {
+  let rect = NSRect(x: 0, y: 0, width: 24, height: 20)
+  let window = BorderWindow(
+    contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+  let label = SceneTextView(frame: rect)
+  let field = SceneTextField(nodeId: 1, frame: rect)
+  let image = SceneImageView(nodeId: 2, frame: rect)
+  var paint = ExactScenePaint()
+  paint.top = 0.5
+  paint.top_light = 0xff00_00ff
+  let side = paint
+  (paint.right, paint.bottom, paint.left) = (0.5, 0.5, 0.5)
+  (paint.right_light, paint.bottom_light, paint.left_light) = (
+    paint.top_light, paint.top_light, paint.top_light
+  )
+  for surface: MacBorderSurface in [label, field, image] {
+    surface.wantsLayer = true
+    let layer = surface.layer!
+    layer.contentsScale = 2
+    surface.applySurfacePaint(paint, dark: false)
+    precondition(layer.borderWidth == 0.5)
+    window.contentView!.addSubview(surface)
+    func checkPixel() {
+      let ctx = CGContext(
+        data: nil, width: 24, height: 20, bitsPerComponent: 8, bytesPerRow: 96,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      layer.render(in: ctx)
+      let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
+      precondition(
+        [0, 19].contains { y in
+          let i = 96 * y + 4 * 12
+          return bytes[i] == 255 && bytes[i + 1] == 0 && bytes[i + 3] == 255
+        }, "missing hairline on \(type(of: surface))")
+    }
+    precondition(layer.borderWidth == 1, "wrong scale on \(type(of: surface))")
+    checkPixel()
+    surface.applySurfacePaint(side, dark: false)
+    checkPixel()
+    window.scale = 2
+    surface.viewDidChangeBackingProperties()
+    precondition(layer.sublayers?.last?.bounds.height == 0.5)
+    surface.removeFromSuperview()
+    window.scale = 1
+  }
+  image.frame.size = NSSize(width: 0.5, height: 0.5)
+  image.layer!.contentsScale = 0.25
+  image.applySurfacePaint(paint, dark: false)
+  precondition(image.layer!.borderWidth == 0.25)
+
+  let editor = SceneTextAreaScroll(frame: rect)
+  editor.documentView = MacAreaView(nodeId: 3, frame: rect)
+  (editor.borderType, editor.drawsBackground) = (.noBorder, false)
+  editor.box = (paint, false)
+  window.contentView!.addSubview(editor)
+  editor.applySurfacePaint(paint, dark: false)
+  precondition(editor.layer!.borderWidth == 1)
+  editor.updateLayer()
+  precondition(editor.layer!.borderWidth == 1, "AppKit cleared the border of a text area")
+
+  window.orderBack(nil)
+  for (width, repaints) in [(Float(1), 0), (0.5, 1)] {
+    window.scale = 1
+    let box = CountedBox(nodeId: 4, frame: rect)
+    window.contentView!.addSubview(box)
+    box.paint = side
+    (box.paint!.top, box.paint!.top_dark) = (width, side.top_light)
+    box.needsDisplay = true
+    window.displayIfNeeded()
+    CATransaction.flush()
+    let painted = box.updates
+    window.scale = 2
+    box.viewDidChangeBackingProperties()
+    window.displayIfNeeded()
+    CATransaction.flush()
+    precondition(painted == 1 && box.layer!.sublayers!.last!.bounds.height == CGFloat(width))
+    precondition(box.updates == painted + repaints, "wrong repaints for a \(width) pt side")
+  }
+  window.orderOut(nil)
+}
+
+private final class CountedBox: SceneBoxView {
+  var updates = 0
+  override func updateLayer() {
+    updates += 1
+    super.updateLayer()
   }
 }

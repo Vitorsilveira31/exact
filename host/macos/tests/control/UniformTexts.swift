@@ -61,7 +61,11 @@ extension ExactMacAppDelegate {
         for child in value(element, "AXChildren") as? [AXUIElement] ?? [] { read(child) }
       }
       let app = AXUIElementCreateApplication(getpid())
-      for window in value(app, "AXWindows") as? [AXUIElement] ?? [] { read(window) }
+      for window in value(app, "AXWindows") as? [AXUIElement] ?? [] {
+        // The system then answers with the application itself, which has no end of children.
+        if CFEqual(window, app) { fatalError("a reader needs a Mac whose screen is not locked") }
+        read(window)
+      }
       done = true
     }
     while !done, Date() < deadline {

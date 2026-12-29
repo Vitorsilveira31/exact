@@ -7,9 +7,11 @@
 //! holds a name or a value. Each starts with the code that `exact-secrets` gives its cause (D1),
 //! which this crate restates because an app without sign-in cannot link that one (P9).
 
+use crate::guard::{Guard, Guarded, Protection, Unlock};
 use crate::{
     identity, keep_readable, open_lease_directory, open_lease_file, unlocked, write_item, Item,
-    SecOps, INTERACTION_NOT_ALLOWED, ITEM_NOT_FOUND, MISSING_ENTITLEMENT,
+    SecOps, Unlocks, AUTH_FAILED, INTERACTION_NOT_ALLOWED, ITEM_NOT_FOUND, MISSING_ENTITLEMENT,
+    USER_CANCELED,
 };
 use std::fmt;
 use std::fs::{self, File, TryLockError};
@@ -28,6 +30,7 @@ const LOCKED: &str = "secret EUNAVAILABLE_LOCKED";
 const UNAVAILABLE: &str = "secret EUNAVAILABLE";
 const IO: &str = "secret EIO";
 const INVALID: &str = "secret EINVAL";
+const PRESENCE: &str = "secret EPRESENCE";
 /// How long a write waits for another holder of the lease.
 const WAIT: Duration = Duration::from_secs(2);
 /// How many times a lease opens its directory again when it was replaced under the lock.
@@ -40,6 +43,7 @@ pub struct KeptStore<S> {
     marks: String,
     lease: PathBuf,
     wait: Duration,
+    unlocks: Unlocks,
 }
 
 impl<S> fmt::Debug for KeptStore<S> {
@@ -59,6 +63,18 @@ fn refusal(status: i32, op: &str) -> String {
         _ => IO,
     };
     format!("{code}: keychain {op}: OSStatus {status}")
+}
+
+/// What a failed Security call on a protected item means. The context that `authenticate` left
+/// does not satisfy the item's access control, as after a change of enrolled biometry, or it
+/// was cancelled, so the operation needs a new unlock.
+fn guarded_refusal(status: i32, op: &str) -> String {
+    match status {
+        AUTH_FAILED | USER_CANCELED | INTERACTION_NOT_ALLOWED => {
+            format!("{PRESENCE}: keychain {op}: the unlock does not satisfy the item's policy (OSStatus {status})")
+        }
+        _ => refusal(status, op),
+    }
 }
 
 impl<S: SecOps> KeptStore<S> {
@@ -85,15 +101,85 @@ impl<S: SecOps> KeptStore<S> {
             service,
             lease: directory.join(format!(".{app_id}.{SERVICE}.kept.lease")),
             wait: WAIT,
+            unlocks: Unlocks::default(),
         })
     }
 
-    /// The value kept as `name`, `None` when nothing is kept.
+    /// The store, taking the unlocks of protected names from `unlocks`.
+    pub fn with_unlocks(mut self, unlocks: Unlocks) -> Self {
+        self.unlocks = unlocks;
+        self
+    }
+
+    /// Keep `name` behind the presence policy of the words after it in its `secret.keep` line.
+    /// No words leave it a plain secret. A refusal names the word this store cannot apply.
+    pub fn protect(&self, name: &str, words: &str) -> Result<(), String> {
+        check_name(name)?;
+        let Some(protection) =
+            Protection::from_words(words).map_err(|why| format!("{INVALID}: {why}"))?
+        else {
+            return Ok(());
+        };
+        self.unlocks.declare(name, protection);
+        Ok(())
+    }
+
+    /// The protection of `name`, when its grant asks for a presence policy.
+    pub fn protection(&self, name: &str) -> Option<Protection> {
+        self.unlocks.policy(name)
+    }
+
+    /// The value kept as `name`, `None` when nothing is kept. A protected name takes the
+    /// unlock that `authenticate` left for it.
     pub fn read(&self, name: &str) -> Result<Option<String>, String> {
-        let item = self.item(name)?;
-        let copied = match self.ops.copy(item) {
+        check_name(name)?;
+        let Some(protection) = self.protection(name) else {
+            return self.read_in(&self.ops, self.item(&self.service, name), refusal);
+        };
+        let unlock = self.unlock(name)?;
+        let service = self.guarded_service(protection);
+        let guarded = self.guarded(protection, &unlock);
+        self.read_in(&guarded, self.item(&service, name), guarded_refusal)
+    }
+
+    /// Keep `value` as `name`, or remove it for `None`, under the lease. With `seen`, change the
+    /// item only while it still holds that value: `Ok(false)` leaves another writer's. A
+    /// protected name takes the unlock that `authenticate` left for it, for the whole write.
+    pub fn write(
+        &self,
+        name: &str,
+        seen: Option<Option<&str>>,
+        value: Option<&str>,
+    ) -> Result<bool, String> {
+        check_name(name)?;
+        let Some(protection) = self.protection(name) else {
+            let item = self.item(&self.service, name);
+            return self.write_in(&self.ops, item, seen, value, refusal);
+        };
+        let unlock = self.unlock(name)?;
+        let service = self.guarded_service(protection);
+        let guarded = self.guarded(protection, &unlock);
+        self.write_in(
+            &guarded,
+            self.item(&service, name),
+            seen,
+            value,
+            guarded_refusal,
+        )
+    }
+
+    fn read_in(
+        &self,
+        ops: &impl SecOps,
+        item: Item,
+        refuse: fn(i32, &str) -> String,
+    ) -> Result<Option<String>, String> {
+        let copied = match ops.copy(item) {
             // The device can be unlocked after this answer, so only a later one means absent.
-            Err(ITEM_NOT_FOUND) => self.unlocked().and_then(|()| self.ops.copy(item)),
+            Err(ITEM_NOT_FOUND) => {
+                self.unlocked().map_err(|status| refusal(status, "read"))?;
+                ops.copy(item)
+            }
             copied => copied,
         };
         match copied {
@@ -101,22 +187,21 @@ impl<S: SecOps> KeptStore<S> {
                 .map(Some)
                 .map_err(|_| format!("{IO}: keychain read: not UTF-8")),
             Err(ITEM_NOT_FOUND) => Ok(None),
-            Err(status) => Err(refusal(status, "read")),
+            Err(status) => Err(refuse(status, "read")),
         }
     }
 
-    /// Keep `value` as `name`, or remove it for `None`, under the lease. With `seen`, change the
-    /// item only while it still holds that value: `Ok(false)` leaves another writer's.
-    pub fn write(
+    fn write_in(
         &self,
-        name: &str,
+        ops: &impl SecOps,
+        item: Item,
         seen: Option<Option<&str>>,
         value: Option<&str>,
+        refuse: fn(i32, &str) -> String,
     ) -> Result<bool, String> {
-        let item = self.item(name)?;
         let lease = self.hold()?;
         if let Some(seen) = seen {
-            if self.read(name)?.as_deref() != seen {
+            if self.read_in(ops, item, refuse)?.as_deref() != seen {
                 return Ok(false);
             }
         }
@@ -126,19 +211,36 @@ impl<S: SecOps> KeptStore<S> {
                 .map_err(|status| refusal(status, "forget"))?;
         }
         let held = || lease.held(&self.lease);
-        write_item(&self.ops, item, value, held, refusal).map(|()| true)
+        write_item(ops, item, value, held, refuse).map(|()| true)
     }
 
-    fn item<'a>(&'a self, name: &'a str) -> Result<Item<'a>, String> {
-        if !exact_grants::valid_name(name) {
-            return Err(format!(
-                "{INVALID}: a secret name is 1 to 64 of a-z, 0-9, `.`, `_` and `-`"
-            ));
-        }
-        Ok(Item {
-            service: &self.service,
+    fn item<'a>(&self, service: &'a str, name: &'a str) -> Item<'a> {
+        Item {
+            service,
             account: name,
+        }
+    }
+
+    /// The unlock for `name`, or the refusal of an operation that has none.
+    fn unlock(&self, name: &str) -> Result<Unlock, String> {
+        self.unlocks.take(name).ok_or_else(|| {
+            format!(
+                "{PRESENCE}: call `authenticate` with `secret` set to this name. Run the operation \
+                 from its `then` action when the status is `authenticated`."
+            )
         })
+    }
+
+    /// The service of the items under `protection`.
+    fn guarded_service(&self, protection: Protection) -> String {
+        format!("{}.{}", self.service, protection.service_suffix())
+    }
+
+    fn guarded<'a>(&'a self, protection: Protection, unlock: &'a Unlock) -> Guarded<'a, S> {
+        Guarded {
+            ops: &self.ops,
+            guard: Guard { protection, unlock },
+        }
     }
 
     fn mark_item(&self) -> Item<'_> {
@@ -185,6 +287,15 @@ impl<S: SecOps> KeptStore<S> {
         }
         Err(format!("{IO}: the kept-secret lease directory keeps being replaced; leave the app's support directory to the app"))
     }
+}
+
+fn check_name(name: &str) -> Result<(), String> {
+    if !exact_grants::valid_name(name) {
+        return Err(format!(
+            "{INVALID}: a secret name is 1 to 64 of a-z, 0-9, `.`, `_` and `-`"
+        ));
+    }
+    Ok(())
 }
 
 /// Locks `anchor`, retrying until `deadline` while another handle holds it.

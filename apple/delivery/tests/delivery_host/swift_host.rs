@@ -77,7 +77,8 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         build_signed_bundle(&keys, 5, base_now + 110, b"unlinked"),
         build_release(&keys, 6, base_now + 110, b"linked", Some(b"good")),
         build_release(&keys, 7, base_now + 110, b"unlinked", Some(b"new")),
-        build_signed_bundle(&keys, 8, base_now + 110, b"without its file"),
+        build_release(&keys, 8, base_now + 110, b"new plan", Some(b"throws")),
+        build_signed_bundle(&keys, 9, base_now + 110, b"without its file"),
     ]
     .map(|update| {
         format!(
@@ -206,6 +207,17 @@ fn seeded_swift_host_mutations_are_refused() {
             Some(-66),
         ),
         (
+            "skips_loading_the_staged_script",
+            r#"            ?? deliveryScriptRefusal(
+              data,
+              {
+                files["app.ibc"] ?? (try? readAssets(h, ["app.ibc"]))?["app.ibc"]
+              })
+"#,
+            "",
+            Some(-67),
+        ),
+        (
             "latches_first_pixel_on_failure",
             "        self.firstPixelRequested = false\n        self.reportError(Self.lastErr(h))\n",
             "        self.reportError(Self.lastErr(h))\n",
@@ -267,6 +279,9 @@ func exact_session_error(_ plan: Data, _ count: Int) -> String {
 func stringBytes(_ read: (Int) -> String) -> String { read(0) }
 func exact_session_free(_ session: Data) {}
 nonisolated(unsafe) var planFiles: [String] = []
+func deliveryScriptRefusal(_ plan: Data, _ script: () -> Data?) -> String? {
+  script() == Data("throws".utf8) ? "failed at load" : nil
+}
 func deliveryPlanFiles(_: DeliveryHost) -> [String] { planFiles }
 
 final class Box: @unchecked Sendable {
@@ -418,7 +433,7 @@ public func exactSwiftVerifyDelivery(
     }
   }
   // A constructor refusal must switch both files before either reaches a window.
-  for (index, update) in updates[2..<5].enumerated() {
+  for (index, update) in updates[2..<6].enumerated() {
     guard let host = try? DeliveryHost(configJSON: cfg),
       (try? host.applyUpdate(bundleJSON: update, nowUnixSeconds: nowSec + 10)) != nil
     else { return -58 }
@@ -432,6 +447,10 @@ public func exactSwiftVerifyDelivery(
         DeliveryHost.attached(to: owner) === candidate
       else { return -63 }
       continue
+    }
+    if index == 3 {
+      guard DeliveryHost.loadPlan(attachedTo: owner, name: "app.plan") == Data("linked".utf8)
+      else { return -67 }
     }
     guard let pair = DeliveryHost.loadPlanAndAsset(
       attachedTo: owner, planName: "app.plan", assetName: "app.ibc"),
@@ -452,7 +471,7 @@ public func exactSwiftVerifyDelivery(
   }
   // A release without a file that its plan points into gives way to one that has both.
   guard let host = try? DeliveryHost(configJSON: cfg),
-    (try? host.applyUpdate(bundleJSON: updates[5], nowUnixSeconds: nowSec + 10)) != nil
+    (try? host.applyUpdate(bundleJSON: updates[6], nowUnixSeconds: nowSec + 10)) != nil
   else { return -65 }
   host.close()
   planFiles = ["app.ibc"]

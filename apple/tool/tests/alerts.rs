@@ -721,9 +721,9 @@ extension DialogHost {
 var reportedStacks: [[UInt32]] = []
 var queuedDialogCommands: [(UInt32, Bool)] = []
 #if DIALOG_COMMANDS
-func takeDialogCommands(_ s: UnsafeMutableRawPointer, _ ack: UnsafePointer<ExactSceneAcknowledgement>, _ ctx: UnsafeMutableRawPointer?, _ recv: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void) -> Bool {
+func takeDialogCommands(_ s: UnsafeMutableRawPointer, _ ack: UnsafePointer<ExactSceneAcknowledgement>, _ ctx: UnsafeMutableRawPointer?, _ recv: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32, UnsafePointer<Double>?) -> Void) -> Bool {
     let pending = queuedDialogCommands; queuedDialogCommands.removeAll()
-    for (node, opens) in pending { recv(ctx, node, opens ? 1 : 2, 0, 0, 0) }
+    for (node, opens) in pending { recv(ctx, node, opens ? 1 : 2, 0, 0, 0, nil) }
     return true
 }
 @MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }

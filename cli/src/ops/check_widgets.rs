@@ -18,34 +18,54 @@ pub(super) fn widgets(
     manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
     collection: bool,
+    account: bool,
 ) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
-    let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
+    let mut selected;
+    let mut warnings = Vec::new();
+    let skipped = collection
+        .then(|| manifest.live_activities())
+        .and_then(Result::ok);
+    let drawn = if let Some(activities) = skipped.filter(|rows| !rows.is_empty()) {
+        selected = manifest.clone();
+        selected
+            .json
+            .as_object_mut()
+            .unwrap()
+            .remove("live_activities");
+        for activity in activities {
+            let message = format!(
+                "live activity {}: an iPhone app with a collection cannot start it yet.",
+                activity.kind
+            );
+            warnings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("live_activities"));
+        }
+        &selected
+    } else {
+        manifest
+    };
+    let entries = contract::snapshot::compile_drawn(app_dir, drawn)?;
     let timelines = contract::snapshot::timelines(&entries, plan)?;
     contract::snapshot::row_lists(manifest, plan)?;
-    let product = if collection {
-        Some("a collection")
-    } else {
-        exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
-            .then_some("canvas drawers")
-    };
-    contract::placed_widgets(manifest, plan, product.map(|_| contract::PLACED_ON_IOS))?;
-    let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
+    let needs = (collection
+        || exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false))
+    .then_some(contract::PLACED_ON_IOS);
+    contract::placed_widgets(manifest, plan, needs)?;
+    let valued = |kind: &str| !account && timelines.iter().any(|t| t.kind == kind);
     let missing = entries.iter().filter(|(kind, _)| !valued(kind));
-    Ok(missing
+    warnings.extend(missing
         .filter_map(|(kind, entry)| {
             if let contract::snapshot::Declaration::Activity(_) = entry.declaration {
-                let message = format!("live activity {kind}: an iPhone app with a collection cannot start it yet.");
-                let warning = Diagnostic::new(ids::CHECK_WARNING, message);
-                return collection.then(|| warning.actual("live_activities"));
+                return None;
             }
-            let reason = match product {
-                Some(product) => format!("An app with {product} gives its widgets no values yet."),
-                None => "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.".into(),
+            let reason = if account {
+                "An app with an account collection cannot save widget values."
+            } else {
+                "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`."
             };
             let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
             Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
-        })
-        .collect())
+        }));
+    Ok(warnings)
 }
 
 /// Why the APK leaves out the app's widgets, for the same reasons as `android/hybrid/widgets.sh`.

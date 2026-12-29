@@ -91,7 +91,15 @@ fn a_bar_button_shows_a_spinner_on_apple_hosts() {
         "      header:\n        h1 \"Notes\"\n",
         "      row role=\"toolbar\" toolbarPlacement=\"bottom\" aria-label=\"Tools\":\n",
     );
-    for (source, hosts) in [(source, &["ios", "macos"][..]), (&bottom, &["ios"])] {
+    let window = bottom
+        .replace("component App:", "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page")
+        .replace(r#"toolbarPlacement="bottom""#, r#"toolbarPlacement=(page.platform == "macos" ? "window" : "") id="notes""#)
+        .replace("button press", r#"button id="save" press"#);
+    for (source, hosts) in [
+        (source, &["ios", "macos"][..]),
+        (&bottom, &["ios"]),
+        (&window, &["macos"]),
+    ] {
         for (host, plan) in each_target("bar-spinner", source) {
             let plan = plan.unwrap_or_else(|e| panic!("{host}: {e}"));
             let shown = exact_core_plan::button_spinner(&plan);

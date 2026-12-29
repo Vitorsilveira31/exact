@@ -15,7 +15,7 @@ pub(crate) fn literals<'a, E>(
     })
 }
 
-fn results(value: &Expr) -> impl Iterator<Item = &Expr> {
+pub(crate) fn results(value: &Expr) -> impl Iterator<Item = &Expr> {
     let mut pending = vec![value];
     std::iter::from_fn(move || {
         while let Some(arm) = pending.pop() {

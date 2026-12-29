@@ -86,7 +86,7 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: node.node, generation: node.generation)
     let kind = SceneNativeEvent.atompress.rawValue
-    if postAppNativeEvent(session, target, kind, value, snapshot) { take() }
+    if postAppNativeEvent(session, target, kind, value, snapshot) || !macCoreOffMain { take() }
   }
 }
 

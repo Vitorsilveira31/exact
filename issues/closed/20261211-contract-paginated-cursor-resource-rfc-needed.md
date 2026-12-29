@@ -15,5 +15,5 @@ The catalog had no resource that could accumulate pages. Authors had to unroll 1
 ## Verification
 
 - `cargo test -p exact-core-plan --lib page_tests` measures the work to append a page.
-- `cargo test -p exact-static-web --test sources-requests paginated_requests_match_core_engine` compares requests, aborts and visible state after every step.
+- `cargo test -p exact-static-web --test all paginated_requests_match_core_engine` compares requests, aborts and visible state after every step.
 - `python3 apps/shop/generate_data.py --check && bun test apps/shop/shop.test.mjs` exercises collection and search through the last page.

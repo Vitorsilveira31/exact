@@ -38,6 +38,7 @@ pub(crate) struct Host {
     next: u64,
     pub(crate) response: Option<String>,
     arrays: Option<Arrays>,
+    pub(crate) actor: Option<Box<dyn turn_host::ActorCalls>>,
 }
 
 impl Host {
@@ -85,6 +86,7 @@ impl Host {
             next: 0,
             response: None,
             arrays: arrays.then(Arrays::default),
+            actor: None,
         }
     }
 }
@@ -130,6 +132,10 @@ impl TurnHost for Host {
 
     fn arrays(&mut self) -> Option<&mut Arrays> {
         self.arrays.as_mut()
+    }
+
+    fn actor(&mut self) -> Option<&mut dyn turn_host::ActorCalls> {
+        Some(&mut **self.actor.as_mut()?)
     }
 }
 

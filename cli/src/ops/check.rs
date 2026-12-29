@@ -102,6 +102,16 @@ fn to_diag_fix(cwd: &Path, fix: &contract::DiagnosticFix) -> Fix {
 }
 
 pub fn run(request: &Request) -> Outcome {
+    if request.integer("jobs").is_some()
+        && (request.host != Some("web")
+            || request.flag("grammar-textmate")
+            || request.flag("grammar-treesitter"))
+    {
+        return Outcome::refused(vec![Diagnostic::new(
+            ids::CLI_ARGUMENT_MALFORMED,
+            "Use --jobs with exact check web <entry>, or omit --jobs.",
+        )]);
+    }
     let mut overlays = None;
     if request.flag("overlays-stdin") {
         if request.host.as_deref() != Some("web")
@@ -446,6 +456,21 @@ pub(super) fn check_source(
     checked
 }
 
+fn check_web(
+    request: &Request,
+    path: &Path,
+    session: &mut contract::CompileSession,
+    mut jobs: exact_static_web::CheckJobs,
+) -> Vec<Diagnostic> {
+    jobs.limit = request
+        .args
+        .get("jobs")
+        .and_then(|_| request.integer("jobs"))
+        .and_then(|n| usize::try_from(n).ok())
+        .and_then(std::num::NonZeroUsize::new);
+    exact_static_web::check_session_with_jobs(path, session, &jobs)
+}
+
 fn check_report(
     request: &Request,
     target: &str,
@@ -522,7 +547,7 @@ fn check_report(
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
-            target_findings = exact_static_web::check_session(&path, session);
+            target_findings = check_web(request, &path, session, Default::default());
             let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
             target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
             // The web refuses what the compile for no host only warns about.
@@ -557,11 +582,11 @@ fn check_report(
             }
             Ok(Collection(coll)) => {
                 account = coll.plan.account_partition().is_some();
-                let admission = match host {
+                let admission: Result<(), exact_linux_api::Refusals> = match host {
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
-                    "macos" => exact_macos::admit::admit_collection(&coll),
+                    "macos" => exact_macos::admit::admit_collection(&coll).map_err(Into::into),
                     "windows" => Err(super::windows::COLLECTION.into()),
-                    "android" => contract::check_android_collection(&coll.plan),
+                    "android" => contract::check_android_collection(&coll.plan).map_err(Into::into),
                     _ => Ok(()),
                 };
                 match admission {
@@ -578,12 +603,14 @@ fn check_report(
                             if (host == "linux"
                                 && admit::linux_findings(&ctx, &message, &mut findings))
                                 || (host == "macos"
-                                    && calculations(&ctx, &mut findings).as_ref() == Some(&message))
+                                    && calculations(&ctx, &mut findings).as_deref()
+                                        == Some(&*message))
                             {
                                 return None;
                             }
                         }
-                        let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                        let mut finding =
+                            Diagnostic::new(ids::CHECK_FINDING, String::from(message));
                         finding.range =
                             exact_apple_tool::build::collection_declaration_range(&coll.map);
                         target_findings.push(finding);
@@ -599,21 +626,6 @@ fn check_report(
                 None
             }
         }?;
-        let untold = match host {
-            "ios" if is_origin => Some("An iPhone app with a collection"),
-            "macos" if account => Some("A Mac app with an account collection"),
-            _ => None,
-        };
-        if let Some(app) = untold {
-            let ctx = admit::AdmissionContext {
-                plan: &plan,
-                map: &map,
-                // The loop below reads the files of these findings from the app's folder.
-                cwd: map.compiled_app_root(),
-                host,
-            };
-            target_findings.extend(admit::untold_languages(&ctx, app));
-        }
         if host == "macos"
             && (!direct_profile(request) || request.flags.get("unsigned") == Some(&true))
         {
@@ -625,10 +637,6 @@ fn check_report(
         Some((host, plan, map, is_origin, account))
     });
     session.add_target_warnings(&path, report);
-    // An app can choose that a live read is slower than two others.
-    if request.flag("strict") {
-        (report.diagnostics).retain(|d| d.error.id != "lower-live-held");
-    }
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -779,6 +787,12 @@ fn check_report(
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
         let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
+        if host == "macos" && profile(request).is_some_and(|p| p.eq_ignore_ascii_case("app-store"))
+        {
+            if let Some(reason) = settings.and_then(exact_macos::build::store_grant_refusal) {
+                findings.push(Diagnostic::new(ids::CHECK_FINDING, reason).actual("grants"));
+            }
+        }
         for key in ["shortcuts", "file_handlers"] {
             if host == "web"
                 || (host == "macos" && key == "file_handlers")
@@ -828,7 +842,8 @@ fn check_report(
         }
         // The other views of the app that the iPhone build carries.
         let ios = map.admitted_manifest().filter(|_| host == "ios");
-        let widgets = ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin));
+        let widgets =
+            ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin, account));
         let android = map.admitted_manifest().filter(|_| host == "android");
         let unshown = android.map(|(manifest, _)| android_activities(app_dir, manifest));
         let android = android.map(|(manifest, _)| android_widgets(app_dir, manifest, &plan));
@@ -1069,6 +1084,7 @@ fn check_report(
                     }
                     Err(message) => {
                         if !admit::linux_findings(&ctx, &message, &mut findings) {
+                            let message = String::from(message);
                             findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
                         }
                     }

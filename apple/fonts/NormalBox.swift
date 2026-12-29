@@ -26,9 +26,14 @@ func lineBox(_ fonts: [CTFont]) -> (above: CGFloat, below: CGFloat) {
   }
 }
 
-/// The box of a font with a line gap.
+private func bundledLineFont<T>(_: T) -> Bool { false }
+
+private func needsLineBox(_ font: CTFont) -> Bool {
+  CTFontGetLeading(font) > 0 || bundledLineFont(font)
+}
+
 func normalBox(_ font: CTFont) -> (above: CGFloat, below: CGFloat)? {
-  CTFontGetLeading(font) > 0 ? lineBox([font]) : nil
+  needsLineBox(font) ? lineBox([font]) : nil
 }
 
 /// The fonts that draw `line`, also those that stand in for a missing glyph, and its strut.
@@ -46,10 +51,10 @@ private func lineFonts(_ line: CTLine) -> (fonts: [CTFont], strut: Bool) {
   return (fonts, strut)
 }
 
-/// The box of `line`, or nil where neither the line nor its paragraph has a font with a line gap.
+/// Use platform metrics unless a run or its paragraph needs a CSS line box.
 func normalBox(_ line: CTLine) -> (above: CGFloat, below: CGFloat)? {
   let (fonts, strut) = lineFonts(line)
-  return strut || fonts.contains { CTFontGetLeading($0) > 0 } ? lineBox(fonts) : nil
+  return strut || fonts.contains(where: needsLineBox) ? lineBox(fonts) : nil
 }
 
 /// The fonts of all of `text`. Only text beyond ASCII can need others than its own.
@@ -73,13 +78,13 @@ func normalLineHeight(_ text: NSAttributedString, _ strut: CTFont) -> CGFloat? {
     ? box.above + box.below : nil
 }
 
-/// `text` with its strut where one of its fonts has a line gap. An atom keeps the platform's lines.
+/// Give a paragraph with CSS line boxes its strut. An atom keeps the platform’s lines.
 /// The lines of an editor, a `field`, all have the height of its own font.
 func strutted(_ text: NSAttributedString, _ strut: CTFont, field: Bool = false)
   -> NSAttributedString
 {
   let fonts = field ? [strut] : lineFonts(text) + [strut]
-  guard text.length > 0, fonts.contains(where: { CTFontGetLeading($0) > 0 }),
+  guard text.length > 0, fonts.contains(where: needsLineBox),
     field || !text.string.utf16.contains(0xFFFC)
   else { return text }
   let result = NSMutableAttributedString(attributedString: text)

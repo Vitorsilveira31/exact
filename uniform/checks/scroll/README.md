@@ -12,7 +12,7 @@ and scroll it by one script of flings. They say what the uniform renderer costs 
   picture resampled off the main thread.
 
 ```sh
-export RUSTFLAGS='--cfg exact_tier2_text --cfg exact_typography --cfg exact_canvas_images'
+export RUSTFLAGS='--cfg exact_tier2_text --cfg exact_typography --cfg exact_canvas_images --cfg exact_native'
 cargo build --release --manifest-path uniform/checks/Cargo.toml --example scroll
 swiftc -O uniform/checks/scroll/appkit.swift -o appkit
 ```
@@ -28,6 +28,6 @@ refreshes at which a tile in view was not drawn yet.
 With `PICTURE` set to a path, each writes what the window shows at the start: `appkit` as a PNG, and
 `scroll`, drawing whole frames, as rows of blue, green, red and alpha bytes.
 
-`scroll` bakes its shader once, beside itself, so a copy of both files runs on a Mac without Xcode.
+`scroll` bakes its shaders once, beside itself, so a copy of these files runs on a Mac without Xcode.
 Off a Mac it only says how long the list takes to prepare. Measure on a Mac that does nothing else,
 with the window in view on a real screen.

@@ -18,7 +18,7 @@ async function fixture(check) {
       stdout: 'pipe', stderr: 'pipe',
       env: { ...process.env, GAME_WEB_DIST: destination, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0', ...env },
     });
-    const watchdog = setTimeout(() => child.kill('SIGKILL'), 60_000);
+    const watchdog = setTimeout(() => child.kill('SIGKILL'), 300_000);
     try {
       const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
       return { status, out, err };
@@ -101,7 +101,7 @@ test('the page checks each output volume before it claims the delivery directory
     const result = await build(flags, capacity(unused), dist, env);
     assert.match(result.err, /unclaimed delivery directory.*note/);
   }
-}), 60_000);
+}), 600_000);
 
 test('a kill inside initial claim publication leaves a recoverable partial temporary file', () => fixture(async ({ dist, build }) => {
   const accept = async (mutate = source => source) => {

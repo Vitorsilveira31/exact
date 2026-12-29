@@ -164,19 +164,13 @@ impl GridFrame {
             || block_reads_percentage(ctx.tree.style(item.node), ctx.tree.calc_table())
     }
 
-    /// When the height that a question for an item's width takes from its rows became known. A
-    /// column that wraps asks for its content's widths in its own height, whenever that is known.
-    fn height_known(&self, ctx: &StepContext<'_>, item: Item) -> HeightKnown {
-        let asked = match &self.kind {
-            QuestionKind::Intrinsic(input) => input.height_known,
-            _ => HeightKnown::First,
-        };
-        let limited =
-            asked == HeightKnown::Limited || self.geometry.as_ref().unwrap().has_maximum_height();
-        if self.known_area_height(item).is_some() || wraps_columns(ctx.tree.style(item.node)) {
+    /// When the height that a question for an item's width takes from its rows became known.
+    pub(super) fn height_known(&self, item: Item) -> HeightKnown {
+        if matches!(&self.kind, QuestionKind::Intrinsic(i) if i.height_known == HeightKnown::Probed)
+        {
+            HeightKnown::Probed
+        } else if self.known_area_height(item).is_some() {
             HeightKnown::First
-        } else if limited {
-            HeightKnown::Limited
         } else {
             HeightKnown::Late
         }
@@ -242,12 +236,24 @@ impl GridFrame {
             } else {
                 rows.fixed_maximum(&self.range(item, 1))
             };
-            (basis, fixed)
+            // The height that a ratio reads is as definite for what is in the item.
+            let block = if row_dependent && fixed.is_none() {
+                let edges = box_edges(child, area.space.padding_basis(), calc)?;
+                area.ratio_block_sizes(child, edges[1], 1, calc)?.0
+            } else {
+                fixed
+            };
+            (basis, block)
         } else {
             (None, None)
         };
         let in_row = |height: LayoutUnit| {
             other.map_or(height, |(_, more)| (height + more).max(LayoutUnit::ZERO))
+        };
+        // The other row only tells whether the item reads its row at all.
+        let height_known = match other {
+            Some(_) => HeightKnown::Probed,
+            None => self.height_known(item),
         };
         let kind = QuestionKind::Intrinsic(IntrinsicInput {
             writing: child.writing,
@@ -258,7 +264,7 @@ impl GridFrame {
             ignore_preferred_inline_size: content_only,
             ignore_inline_bounds: content_only,
             max_content_only,
-            ..IntrinsicInput::new(self.height_known(ctx, item))
+            ..IntrinsicInput::new(height_known)
         });
         let probe = other.map_or(ContributionProbe::Column, |(sizes, more)| {
             ContributionProbe::OtherRow(sizes, more)
@@ -272,7 +278,7 @@ impl GridFrame {
     fn reads_max_content_alone(&self, ctx: &StepContext<'_>, item: Item) -> bool {
         let (style, child) = (ctx.tree.style(ctx.node), ctx.tree.style(item.node));
         let columns = self.axes[0].as_ref().unwrap();
-        columns.grows_from_length(&self.sizing_range(item, 0))
+        columns.ends_at_max_content(&self.sizing_range(item, 0))
             && child.reads_max_content_alone()
             && child.writing.mode.is_vertical() == style.writing.mode.is_vertical()
             && !matches!(

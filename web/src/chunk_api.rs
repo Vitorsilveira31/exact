@@ -12,12 +12,13 @@ mod policy;
 #[path = "chunk_api_tests.rs"]
 mod tests;
 
+pub(crate) use closure::action_call;
 pub use closure::{close_templates, missing_session_helpers, session_names};
 pub use policy::{
     build_document_csp, build_document_csp_v2, build_document_csp_with_connect, digest,
     inline_digest, ChunkCapabilities, CspError, DocumentCspPolicy,
 };
-pub(crate) use policy::{policies, reader_policies, sdui_policy, HeadSources, ImportMap};
+pub(crate) use policy::{policies, reader_policies, sdui_policy, HeadSources, ImportMap, Workers};
 
 /// The one context argument of a closed chunk.
 pub const CONTEXT: &str = "$c";

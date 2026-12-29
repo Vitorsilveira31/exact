@@ -110,13 +110,14 @@ test('indirect region calls and mutated write tables still need their helpers', 
     expect(inspect(`<script>${source}</script>`).errors).toEqual([missing]);
 });
 
-async function cargo(target, args, env) {
-  const process = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', target, ...args], {
+/** Runs the publication tests that `filter` selects, such as `turn::`. */
+async function cargo(filter, args, env) {
+  const process = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', filter, '--', ...args], {
     env: { ...Bun.env, CARGO_INCREMENTAL: '0', ...env },
     stdout: 'inherit', stderr: 'inherit',
   });
   const code = await process.exited;
-  if (code) throw Error(`${target} publication command exited ${code}`);
+  if (code) throw Error(`${filter} publication command exited ${code}`);
 }
 
 test('a duplicate declaration fails within a script and across classic scripts', () => {
@@ -129,24 +130,24 @@ test('a duplicate declaration fails within a script and across classic scripts',
 
 const matrices = {
   turn: async dir => {
-    await cargo('turn', ['turn_fixture_publications'], {EXACT_TURN_OUTPUT: dir});
-    await cargo('turn-correctness', [], {EXACT_TURN_CASES: dir});
+    await cargo('turn::turn_fixture_publications', [], {EXACT_TURN_OUTPUT: dir});
+    await cargo('turn_correctness::', [], {EXACT_TURN_CASES: dir});
   },
-  mode: dir => cargo('mode_pins', ['--', '--include-ignored'], {
+  mode: dir => cargo('mode_pins::', ['--include-ignored'], {
     EXACT_MODE_PINS_OUT: dir, EXACT_STATIC_PINS_OUT: dir,
   }),
   control: async dir => {
-    for (const target of ['native_controls', 'control_slice'])
-      await cargo(target, [], {EXACT_NATIVE_CONTROLS: dir});
+    for (const filter of ['native_controls::', 'control_slice::'])
+      await cargo(filter, [], {EXACT_NATIVE_CONTROLS: dir});
   },
-  viewport: dir => cargo('viewport', ['viewport_publication'], {EXACT_VIEWPORT_OUTPUT: dir}),
+  viewport: dir => cargo('viewport::viewport_publication', [], {EXACT_VIEWPORT_OUTPUT: dir}),
   route: async dir => {
     const { runner } = await import('../routed-turn-differential/run.mjs');
     const { contract, fixtures } = await import('../routed-turn-differential/generate.mjs');
     await runner(dir, (await fixtures()).map(f => ({...f, source: contract(f, 'https://turns.example')})));
   },
-  app: dir => cargo('scope_publications', ['app_publications', '--', '--ignored'], {EXACT_SCRIPT_SCOPE_APPS: dir}),
-  witness: dir => cargo('scope_publications', ['helper_publications', '--', '--ignored'], {EXACT_SCRIPT_SCOPE_APPS: dir}),
+  app: dir => cargo('scope_publications::app_publications', ['--ignored'], {EXACT_SCRIPT_SCOPE_APPS: dir}),
+  witness: dir => cargo('scope_publications::helper_publications', ['--ignored'], {EXACT_SCRIPT_SCOPE_APPS: dir}),
 };
 
 async function readPublication(directory) {
@@ -319,7 +320,7 @@ test('covered request direct entries agree with live navigation', async () => {
     : await mkdtemp(join(tmpdir(), 'exact-cold-router-'));
   let browser;
   try {
-    await cargo('turn-correctness', ['covered_request_direct_entries_publish', '--', '--ignored', '--exact'],
+    await cargo('turn_correctness::covered_request_direct_entries_publish', ['--ignored', '--exact'],
       {EXACT_TURN_CASES: root});
     const { suiteBrowser } = await import('../../../tools/browser/launch.mjs');
     const { documentFor } = await import('../routes-publication.mjs');
@@ -485,7 +486,7 @@ test(`both helpers activate their published documents and shared scripts recover
   const failures = [];
   try {
     await mkdir(join(root, 'app'));
-    await cargo('native_controls', ['range_activation_changes_its_bounds', '--', '--exact'],
+    await cargo('native_controls::range_activation_changes_its_bounds', ['--exact'],
       {EXACT_NATIVE_CONTROLS: root});
     await matrices.app(join(root, 'app'));
     const { suiteBrowser } = await import('../../../tools/browser/launch.mjs');
@@ -685,7 +686,7 @@ async function pruningWitness(target, pathname, drive) {
   const root = await mkdtemp(join(tmpdir(), 'exact-pruning-witness-'));
   let browser;
   try {
-    await cargo('scope_publications', [target, '--', '--ignored'], {EXACT_SCRIPT_SCOPE_APPS: root});
+    await cargo(`scope_publications::${target}`, ['--ignored'], {EXACT_SCRIPT_SCOPE_APPS: root});
     const { suiteBrowser } = await import('../../../tools/browser/launch.mjs');
     const { documentFor } = await import('../routes-publication.mjs');
     browser = await suiteBrowser(engine);

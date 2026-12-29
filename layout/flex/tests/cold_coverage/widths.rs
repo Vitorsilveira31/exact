@@ -580,3 +580,67 @@ fn an_item_that_keeps_its_width_in_a_line_of_indefinite_width_takes_the_fast_pat
     };
     assert_eq!(steps(false), steps(true));
 }
+
+/// A text of three words that counts how often its widths are asked for.
+struct Asked(std::rc::Rc<std::cell::Cell<u32>>);
+impl MeasureLeaf for Asked {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        self.0.set(self.0.get() + u32::from(known[0].is_none()));
+        Text(3).measure(known)
+    }
+}
+
+/// In a row as wide as its content, an item that is a container of a given width counts at that
+/// width: its automatic minimum is no more (CSS Flexbox 1 §4.5). Its text is asked for its own
+/// widths only where the item starts from a flex basis, which that minimum can raise.
+#[test]
+fn an_item_of_a_given_width_is_not_asked_for_its_content_width() {
+    let px = LengthValue::Px;
+    let cases = [
+        (px(100.), LengthValue::Auto, 100., false),
+        (px(20.), LengthValue::Auto, 20., false),
+        (px(100.), px(10.), 40., true),
+        (px(20.), px(10.), 20., true),
+        (LengthValue::Auto, LengthValue::Auto, 120., true),
+    ];
+    for display in [Display::Flex, Display::Block] {
+        for (width, basis, expected, asks) in cases {
+            let asked = std::rc::Rc::default();
+            let build = || {
+                let (mut tree, root) = root();
+                let fitted = tree.insert(Some(root), row(|_| ()));
+                let item = column(|s| {
+                    s.display = display;
+                    (s.size[0], s.flex_basis) = (width, basis);
+                    s.min_size[0] = LengthValue::Auto;
+                });
+                let item = tree.insert(Some(fitted), item);
+                let style = BoxStyle {
+                    display: Display::Block,
+                    leaf_sizing: LeafSizing::BlockText,
+                    ..Default::default()
+                };
+                let text = tree.insert(Some(item), style);
+                let source = std::rc::Rc::new(Asked(std::rc::Rc::clone(&asked)));
+                tree.set_measured_leaf(text, tree.epoch(text), Some(source))
+                    .unwrap();
+                (tree, root)
+            };
+            let case = format!("{display:?} {width:?} {basis:?}");
+            let (fast, reference, took_fast) = solve(build);
+            assert!(took_fast, "{case}");
+            assert_eq!(shapes(&fast), shapes(&reference), "{case}");
+            let children = &fast.fragments[fast.root.0 as usize].children;
+            let fitted = children.iter().next().unwrap().fragment;
+            let width = fast.fragments[fitted.0 as usize].size.width;
+            assert_eq!(width, super::px(expected), "{case}");
+            asked.set(0);
+            let (tree, root) = build();
+            turn(tree, root, counted, true);
+            assert_eq!(asked.get() > 0, asks, "{case}");
+        }
+    }
+}

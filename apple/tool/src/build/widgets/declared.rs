@@ -287,8 +287,7 @@ pub(super) fn package(
         minimum_os: minimum_os.to_owned(),
         ..opts.clone()
     };
-    let point = json!({"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"});
-    let info = publication::extension_info(&opts, NAME, "widgets", point);
+    let info = extension_info(&opts, ctx.options.simulator);
     publication::prepare_extension(&extension, &info)?;
     for (kind, entry) in &entries {
         fs::write(extension.join(format!("{kind}.plan")), plan(entry))?;

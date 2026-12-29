@@ -565,3 +565,14 @@ fn a_condition_chooses_between_strong_headings_as_between_texts() {
     let footer = chosen(["strong", "strong"]).replacen("header\n", "footer\n", 1);
     contract::compile(&footer).unwrap_err();
 }
+
+#[test]
+fn a_section_disclosure_needs_both_the_state_and_the_action() {
+    let source = include_str!("../../../../apps/apple-list/disclosure.contract");
+    contract::compile(source).unwrap();
+    for missing in [" aria-expanded=favorites", " press=toggleFavorites"] {
+        let error = contract::compile(&source.replace(missing, "")).unwrap_err();
+        assert_eq!(error.id, "lower-grouped-list");
+        assert!(error.message.contains("aria-expanded") && error.message.contains("press"));
+    }
+}

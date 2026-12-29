@@ -3,7 +3,7 @@
 //! worked out in `f64` from the pose, the lens and the boxes in view.
 #![cfg(not(target_arch = "wasm32"))]
 
-use crate::multipass_depth::{box_model, look_at, readback, try_submit};
+use crate::multipass_depth::{box_model, readback, try_submit};
 use exact_game_core::math::{tan, Pose, Vec2, Vec3};
 use exact_game_core::*;
 use exact_game_mesh::{Mesh, Meshes, ModelId};
@@ -147,7 +147,7 @@ fn along(a: V, b: V, t: f64) -> V {
 
 impl Shot {
     fn pose(&self) -> Pose {
-        look_at(self.eye, self.target)
+        Pose::looking_at(self.eye, self.target, Vec3::Y)
     }
     fn lens(&self) -> Lens {
         if self.orthographic {

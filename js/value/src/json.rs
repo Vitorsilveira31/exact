@@ -34,46 +34,6 @@ pub fn reply(bytes: &[u8], shape: &Shape) -> Result<Reply, Error> {
     Reply::decode(bytes, shape)
 }
 
-/// A runner value as the module sees it, by its declared shape (LLP 1027
-/// D2): records are objects keyed by field name, lists arrays, `option`
-/// `null` or the value, numbers finite.
-pub fn encode(v: &Value, shape: &Shape) -> Result<Json, String> {
-    Ok(match (shape.without_default(), v) {
-        (Shape::Number, Value::Number(n)) => {
-            if !n.is_finite() {
-                return Err("a non-finite number".into());
-            }
-            Json::Number(Number::Float(*n))
-        }
-        (Shape::Bool, Value::Bool(b)) => Json::Bool(*b),
-        (Shape::String, s @ exact_plan::str_value!()) => Json::String(String::from(s.text())),
-        (Shape::Unit, Value::Unit) => Json::Null,
-        (Shape::Option(_), Value::Option(None)) => Json::Null,
-        (Shape::Option(inner), Value::Option(Some(v))) => encode(v, inner)?,
-        (Shape::List(inner), Value::List(items)) => Json::Array(
-            items
-                .iter()
-                .map(|i| encode(i, inner))
-                .collect::<Result<_, _>>()?,
-        ),
-        (Shape::Record(fields), Value::Record(values)) => {
-            if fields.len() != values.len() {
-                return Err(format!(
-                    "a record with {} fields where the shape has {}",
-                    values.len(),
-                    fields.len()
-                ));
-            }
-            let mut members = Vec::with_capacity(fields.len());
-            for ((name, shape), value) in fields.iter().zip(values.iter()) {
-                members.push((Arc::new(name.clone()), encode(value, shape)?));
-            }
-            Json::Object(Object::of(members))
-        }
-        _ => return Err("a value outside its declared shape".into()),
-    })
-}
-
 /// A module's JSON as the runner needs it, or why it is not that shape.
 pub fn decode(j: &Json, shape: &Shape) -> Result<Value, String> {
     crate::from_lean(j, shape)
@@ -593,28 +553,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encoding_descending_records_avoids_quadratic_sorted_inserts() {
+    fn collecting_descending_members_avoids_quadratic_sorted_inserts() {
         for n in [128usize, 1024] {
-            let ascending_fields: Vec<_> = (0..n)
-                .map(|i| (format!("k{i:06}"), Shape::Number))
-                .collect();
-            let descending_fields: Vec<_> = (0..n)
-                .rev()
-                .map(|i| (format!("k{i:06}"), Shape::Number))
-                .collect();
-            let ascending_values: Vec<_> = (0..n).map(|i| Value::Number(i as f64)).collect();
-            let descending_values: Vec<_> = (0..n).rev().map(|i| Value::Number(i as f64)).collect();
-            let ascending_shape = Shape::record(ascending_fields);
-            let descending_shape = Shape::record(descending_fields);
+            let member = |i: usize| (format!("k{i:06}"), Json::from(i as f64));
 
             INSERT_SHIFTS.with(|shifts| shifts.set(0));
-            let ascending = encode(&Value::record(ascending_values), &ascending_shape).unwrap();
-            let descending = encode(&Value::record(descending_values), &descending_shape).unwrap();
-            let shifts = INSERT_SHIFTS.with(std::cell::Cell::get);
+            let ascending: Object = (0..n).map(member).collect();
+            let descending: Object = (0..n).rev().map(member).collect();
 
             assert_eq!(
-                shifts, 0,
-                "record encoding must use bulk sort, not sorted inserts"
+                INSERT_SHIFTS.with(std::cell::Cell::get),
+                0,
+                "collecting members must use bulk sort, not sorted inserts"
             );
             assert_eq!(descending, ascending);
 
@@ -628,7 +578,7 @@ mod tests {
                 n * (n - 1) / 2,
                 "seeded sorted insertion shifts quadratically"
             );
-            assert_eq!(Json::Object(seeded), ascending);
+            assert_eq!(seeded, ascending);
         }
     }
 }

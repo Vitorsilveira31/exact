@@ -685,8 +685,9 @@ describe('web inactive-route paint-through refusal', () => {
             getComputedStyle(get('home'))) && !!get('home').closest('[inert]')`);
         }, {...frame, mutate});
         expect(await under(), `${name}/${mode}`).toBe(true);
+        // A declared modal also exempts the page marked as its base.
         const everywhere = html => html.replace(/:not\(:has\(\+\[data-route-top=true\][^)]*\)\)/g, '')
-          .replace(/,:has\(\+\[data-route-top=true\][^)]*\)/g, '');
+          .replace(/,(?:\[data-route-base\],)?:has\(\+\[data-route-top=true\][^)]*\)/g, '');
         expect(await under(everywhere), `${name}/${mode} seed`).toBe(false);
       }
   }, 60000);

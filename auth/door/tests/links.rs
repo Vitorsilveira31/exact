@@ -61,7 +61,8 @@ fn manifest(dir: &Path) -> (String, Vec<PathBuf>) {
     (name.expect("a package name"), deps)
 }
 
-/// Every package `dir` links, itself included.
+/// Every package `dir` links, itself included. What only the Apple builder links stays on the
+/// developer's computer: it checks an account's settings with the code that reads them.
 fn closure(dir: &Path) -> BTreeSet<String> {
     let mut seen = BTreeMap::new();
     let mut next = vec![dir.canonicalize().unwrap()];
@@ -71,7 +72,7 @@ fn closure(dir: &Path) -> BTreeSet<String> {
         }
         let (name, deps) = manifest(&dir);
         seen.insert(dir, name);
-        next.extend(deps);
+        next.extend(deps.into_iter().filter(|dep| !dep.ends_with("apple/tool")));
     }
     seen.into_values().collect()
 }

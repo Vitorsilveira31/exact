@@ -208,6 +208,7 @@ impl Installation {
         let folder = self.config.embedded_dir.clone();
         self.observed(Self::load, |content, witness| {
             fonts::register(&content.plan, &folder)?;
+            let before_unload = Rc::new(Cell::new(api::before_unload(&content.plan)));
             facts::show(
                 content.app,
                 content.plan,
@@ -217,6 +218,7 @@ impl Installation {
                 Options {
                     entry,
                     witness,
+                    before_unload,
                     ..Default::default()
                 },
             )

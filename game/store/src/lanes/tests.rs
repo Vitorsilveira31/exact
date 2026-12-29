@@ -1,7 +1,8 @@
 use super::*;
 
 /// Checks `sum` against a hasher for each message, at every size of a part past two
-/// words and every count of messages past two groups of lanes.
+/// words and every count of messages past two groups of lanes. Under Miri, a size on
+/// each side of a word's end, and counts that leave a group short, fill it and pass it.
 fn sums_agree(sum: impl Fn(&[u64], &[u8]) -> u64) -> Result<(), String> {
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     let mut next = || {
@@ -10,8 +11,9 @@ fn sums_agree(sum: impl Fn(&[u64], &[u8]) -> u64) -> Result<(), String> {
         state ^= state << 17;
         state
     };
-    for size in 0..=24 {
-        for count in 0..=20 {
+    let few = |all: &[usize], n: &usize| !cfg!(miri) || all.contains(n);
+    for size in (0..=24).filter(|n| few(&[0, 1, 7, 8, 12, 16, 23], n)) {
+        for count in (0..=20).filter(|n| few(&[0, 1, 5, 8, 9], n)) {
             let words: Vec<u64> = (0..count).map(|_| next()).collect();
             let bytes: Vec<u8> = (0..count * size).map(|_| next() as u8).collect();
             let each = words.iter().enumerate().map(|(i, word)| {

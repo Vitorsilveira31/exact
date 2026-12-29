@@ -103,8 +103,8 @@ pub struct RenderCounters {
     /// Payload allocations still held by producers, in development builds.
     #[cfg(debug_assertions)]
     pub payloads_live: u64,
-    /// Bytes frames wrote to buffers and textures: what syncs marked, what a frame
-    /// that makes or grows a buffer writes whole, and each pass's uniforms.
+    /// Bytes written to buffers and textures by uploads and draws, including
+    /// full buffer writes on creation or growth and each pass's uniforms.
     pub frame_bytes: u64,
     /// Frames whose byte arena grew past what was reserved for it: what the
     /// view's last frame wrote.
@@ -500,14 +500,16 @@ impl Renderer {
             };
             #[cfg(not(exact_baked_shaders))]
             let shader = {
-                let mut shader = Shader::assemble(registered.name, &registered.shader);
-                if let Some(time) = registered.time {
-                    (time.shader)(&mut shader.text);
+                let mut shader = registered.portable();
+                if self.capabilities.contains(Capabilities::SHADER_F16) {
+                    if let Some(half) = crate::half_precision(&shader.text) {
+                        shader.text = half;
+                    }
                 }
                 shader
             };
             let key = match &self.keys {
-                Some(keys) => Some(key_of(keys, &registered, &shader.text)?),
+                Some(keys) => Some(key_of(keys, &registered, &shader.text, self.capabilities)?),
                 None => None,
             };
             (shader, key)
@@ -591,6 +593,7 @@ impl Renderer {
             #[cfg(all(target_arch = "wasm32", not(exact_baked_shaders)))]
             (time.shader)(&mut shader.text);
         }
+        let images = !registered.textures.is_empty();
         self.slots.push(Slot {
             producer,
             shader,
@@ -600,6 +603,9 @@ impl Renderer {
             moved: Vec::new(),
             registered,
         });
+        if images {
+            self.gpu.queue_images(&self.slots);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         return Ok(());
     }
@@ -607,6 +613,12 @@ impl Renderer {
     /// Every shader the renderer can assemble: the core's text, then a producer's.
     pub fn shaders(&self) -> Vec<Shader> {
         self.slots.iter().map(|slot| slot.shader.clone()).collect()
+    }
+
+    /// Whether this renderer selected the half precision form of any shader.
+    pub fn has_half_shader(&self) -> bool {
+        let half = |slot: &Slot| slot.shader.text.starts_with("enable f16;");
+        self.slots.iter().any(half)
     }
 
     /// Whether a fault was injected. A delivery build has none unless it is a

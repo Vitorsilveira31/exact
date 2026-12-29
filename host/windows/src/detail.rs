@@ -54,6 +54,11 @@ impl Detail {
         self.0.lock().unwrap().get(source).is_some_and(Drawn::wants)
     }
 
+    /// No page draws `source` again.
+    pub(crate) fn forget(&self, source: &str) {
+        self.0.lock().unwrap().remove(source);
+    }
+
     /// The page now holds `size` pixels of `source`. `None` for all that it can get.
     pub(crate) fn holds(&self, source: &str, size: Option<(u32, u32)>) {
         let mut all = self.0.lock().unwrap();

@@ -197,23 +197,22 @@ extension SceneControlView {
     return appExternalURL(snapshot, nodeId)
   }
 }
-func followAppHref(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
+func followAppHref(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool? {
   guard let row: ExactSceneHref = snapshot.row(id, .href), let session = host.session,
     let node = snapshot.node(id)
-  else { return false }
+  else { return nil }
   if row.external == 0 {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     // Native event wire: navigate = 3.
-    if postAppNativeEvent(session, target, 3, snapshot.sideText(id, .href), snapshot) {
-      host.take()
-    }
-    return true
+    let delivered = postAppNativeEvent(session, target, 3, snapshot.sideText(id, .href), snapshot)
+    if delivered || !macCoreOffMain { host.take() }
+    return delivered
   }
   if let url = appExternalURL(snapshot, id) {
     _ = host.externalLinks.open(url)
   }
   return true
 }
-"#] else "@inline(__always) func followAppHref(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }\n");
+"#] else "@inline(__always) func followAppHref(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool? { nil }\n");
 }

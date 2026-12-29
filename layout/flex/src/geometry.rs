@@ -217,6 +217,8 @@ pub(crate) struct Container {
     pub gap: [U; 2],
     pub writing: Writing,
     pub text_orientation: TextOrientation,
+    /// When a height that the items take from the container became known.
+    pub height_known: HeightKnown,
 }
 
 // Each gap is indexed by the logical axis along which it adds space.
@@ -388,6 +390,11 @@ impl Container {
             gap: gaps(s, [inner[0], block_basis], calc)?,
             writing: s.writing,
             text_orientation: s.text_orientation,
+            height_known: if space.late_block {
+                HeightKnown::Late.inside(s, calc)
+            } else {
+                HeightKnown::First
+            },
         })
     }
     /// Whether an item stretched along `axis` has a definite size there. A line's height is

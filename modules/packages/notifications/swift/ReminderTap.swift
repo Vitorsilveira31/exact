@@ -2,8 +2,16 @@ import ExactNotifications
 import UIKit
 import UserNotifications
 
+private func reminderClick(_: some NSObject) -> (@MainActor @Sendable (NSObject, Bool) -> Void)? {
+  nil
+}
+
 // PushPresentation.swift supplies the concrete overload.
 private func pushTapPath(_: some NSObject) -> String? { nil }
+
+// PushAnswer.swift supplies the concrete overloads.
+private func declarePushAnswers(_: some NSObject) {}
+private func answerPush(_: some NSObject, _: @escaping @Sendable () -> Void) -> Bool { false }
 
 @MainActor func notificationScene() -> UIWindowScene? {
   let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -39,12 +47,17 @@ final class ReminderTap: Sendable {
 /// UNUserNotificationCenter requires its delegate before the app finishes launching.
 @MainActor func receiveReminderTaps(_ app: AppDelegate) {
   UNUserNotificationCenter.current().delegate = app
+  declarePushAnswers(app)
 }
 
 @MainActor func reminderLocation(_ scene: UIWindowScene, _ options: UIScene.ConnectionOptions)
   -> String?
 {
   let app = UIApplication.shared.delegate as? AppDelegate
+  if let app, let response = options.notificationResponse, let click = reminderClick(response) {
+    click(app, true)
+    return nil
+  }
   let tap = ReminderTap(options.notificationResponse) ?? app?.waitingReminder
   app?.waitingReminder = nil
   return tap?.take(in: scene)
@@ -67,10 +80,16 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     withCompletionHandler completion: @escaping @Sendable () -> Void
   ) {
+    if answerPush(response, completion) { return }
     let tap = ReminderTap(response)
     let target = response.targetScene
+    let click = reminderClick(response)
     Task { @MainActor in
       defer { completion() }
+      if let click {
+        click(self, false)
+        return
+      }
       guard let tap else { return }
       guard
         let scene = target ?? notificationScene(),

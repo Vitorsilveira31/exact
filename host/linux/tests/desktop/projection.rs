@@ -8,6 +8,8 @@ mod pickers;
 mod captions;
 #[path = "composition.rs"]
 mod composition;
+#[path = "count.rs"]
+mod count;
 #[path = "dialogs.rs"]
 mod dialogs;
 #[cfg(feature = "commands")]

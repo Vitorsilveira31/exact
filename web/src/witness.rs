@@ -89,9 +89,9 @@ fn build_witness_with_digest(
         }),
         Err(_) => unvalidated.push(name),
     };
-    for d in &plan.derives {
+    for (d, body) in lowering::derive_bodies(&wrapped) {
         let name = format!("derive {}", plan.str(d.name));
-        let js = lowering::lower(&wrapped, d.body).map(|body| body.value.js());
+        let js = body.map(|body| body.value.js());
         record(name, d.body, js);
     }
     for a in &plan.actions {

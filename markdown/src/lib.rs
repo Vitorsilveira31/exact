@@ -64,8 +64,8 @@ pub use segment::{
 };
 pub use selection::{selection, selection_ranges, Selection};
 pub use style::{
-    style, style_cell, style_table_row, style_with, Footnote, LinkSyntax, Paragraph, ParagraphKind,
-    Replaced, Replacement, Span, Styled,
+    style, style_cell, style_table_row, style_with, style_with_block_markers, Footnote, LinkSyntax,
+    Paragraph, ParagraphKind, Replaced, Replacement, Span, Styled,
 };
 
 /// Bold.

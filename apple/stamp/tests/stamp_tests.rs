@@ -164,6 +164,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
                 .then(|| exact_apple_stamp::manifest_impact::CORE_ADMISSION_DIGEST.to_string()),
             materials: false,
             scroll_policy: false,
+            split_presenter: false,
             view_margins: false,
             system_bars: false,
             clipboard_writer: false,
@@ -275,6 +276,61 @@ fn seeded_unknown_manifest_key_fails_closed_at_every_scope() {
 }
 
 #[test]
+fn only_hatches_handled_on_ios_require_a_native_host() {
+    let app = TempDir::new().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.contract"),
+        "component App:\n  view:\n    column hatch=\"swatch\" data-color=\"red\":\n      text \"Hi\"\n",
+    )
+    .unwrap();
+    for platform in ["android", "linux", "windows", "web"] {
+        fs::create_dir_all(root.join("modules").join(platform)).unwrap();
+    }
+    for (hatches, native) in [
+        (serde_json::json!({"swatch":["ios"]}), true),
+        (serde_json::json!({"swatch":["android","ios"]}), true),
+        (serde_json::json!(["swatch"]), true),
+        (serde_json::json!({"swatch":["android"]}), false),
+    ] {
+        let meta = serde_json::json!({
+            "app": {"id":"org.example.swatch","name":"Swatch"},
+            "hatches": hatches,
+            "data": ["color"],
+        });
+        fs::write(root.join("app.json"), meta.to_string()).unwrap();
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let plan = classify_template(root, sdk, &HostPackManifest::default_for(sdk));
+            assert_eq!(plan.stampable, !native, "{sdk:?} {meta} {plan:?}");
+            assert!(!plan.module_link);
+            assert_eq!(
+                plan.native_reasons
+                    .iter()
+                    .any(|r| r.key.as_deref() == Some("/data")),
+                native
+            );
+            assert_eq!(
+                plan.native_reasons
+                    .iter()
+                    .any(|r| r.key.as_deref() == Some("/hatches")),
+                native
+            );
+            assert_eq!(
+                plan.native_reasons.iter().any(|r| r.kind == "native_hatch"),
+                native
+            );
+        }
+    }
+    fs::create_dir(root.join("modules/apple")).unwrap();
+    let sdk = SdkTarget::Simulator;
+    let plan = classify_template(root, sdk, &HostPackManifest::default_for(sdk));
+    assert!(plan
+        .native_reasons
+        .iter()
+        .any(|r| r.kind == "native_module_dir"));
+}
+
+#[test]
 fn seeded_native_blockers_and_raw_entitlements_refused() {
     let manifest = HostPackManifest::default_for(SdkTarget::Device);
     let cases = [
@@ -321,6 +377,36 @@ fn seeded_native_blockers_and_raw_entitlements_refused() {
             res.native_reasons.iter().any(|r| r.kind == want_kind),
             "expected {want_kind}, got {:?}",
             res.native_reasons
+        );
+    }
+}
+
+#[test]
+fn only_a_date_button_needs_a_date_snapshot() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}),
+    );
+    let host = HostPackManifest::default_for(SdkTarget::Device);
+    for (attributes, needs_metrics) in [
+        (r#"type="date""#, true),
+        (r#"type="date" multiple=true"#, false),
+        (r#"type="time""#, false),
+    ] {
+        fs::write(
+            app.path().join("app.contract"),
+            format!("component App:\n  view:\n    input {attributes} aria-label=\"When\"\n"),
+        )
+        .unwrap();
+        let report = classify_template(app.path(), SdkTarget::Device, &host);
+        assert_eq!(
+            report
+                .native_reasons
+                .iter()
+                .any(|r| r.kind == "date_metrics_required"),
+            needs_metrics,
+            "{attributes}"
         );
     }
 }
@@ -515,6 +601,58 @@ fn loaded_scroll_policies_require_a_capable_template() {
 }
 
 #[test]
+fn a_split_and_hello_share_the_template_but_only_a_split_needs_its_presenter() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.mail","name":"Mail"}}),
+    );
+    let entry = app.path().join("app.contract");
+    let hello = fs::read_to_string(&entry).unwrap();
+    let reader = include_str!("../../../host/linux/tests/split.contract");
+    let plain = reader.replace(r#"splitCollapsed(nav, "home")"#, "true");
+    for (sdk, id) in [
+        (SdkTarget::Device, "dev-device"),
+        (SdkTarget::Simulator, "dev-sim"),
+    ] {
+        let current = HostPackManifest::default_for(sdk);
+        let mut json = serde_json::to_value(&current).unwrap();
+        json["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("split_presenter");
+        let old = serde_json::from_value(json).unwrap();
+        for (source, split, reads) in [
+            (hello.as_str(), false, false),
+            (plain.as_str(), true, false),
+            (reader, true, true),
+        ] {
+            fs::write(&entry, source).unwrap();
+            for (manifest, missing) in [(&current, false), (&old, true)] {
+                let result = classify_template(app.path(), sdk, manifest);
+                let host = result.host.unwrap();
+                assert_eq!(host.host_id, id);
+                assert_eq!(host.omits_split, split && missing);
+                assert_eq!(
+                    result.stampable,
+                    !(missing && reads),
+                    "{:?}",
+                    result.native_reasons
+                );
+                assert_eq!(
+                    result
+                        .native_reasons
+                        .iter()
+                        .any(|r| r.kind == "split_reader_unlinked"
+                            && r.detail.contains("splitCollapsed")),
+                    missing && reads
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn development_hosts_refuse_unlinked_features() {
     let app = TempDir::new().unwrap();
     write_hello_app(
@@ -523,17 +661,6 @@ fn development_hosts_refuse_unlinked_features() {
     );
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let manifest = HostPackManifest::default_for(sdk);
-        fs::write(
-            app.path().join("app.contract"),
-            include_str!("../../../host/linux/tests/split.contract"),
-        )
-        .unwrap();
-        let split = classify_template(app.path(), sdk, &manifest);
-        assert!(!split.stampable, "{sdk:?}");
-        assert!(split
-            .native_reasons
-            .iter()
-            .any(|r| r.kind == "split_reader_unlinked" && r.detail.contains("splitCollapsed")));
         for (start, extra, refusal) in [
             ("start", "", None),
             ("end", "", Some("list_placement_unlinked")),

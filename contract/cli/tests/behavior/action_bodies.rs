@@ -654,3 +654,35 @@ component Card:
         assert_eq!(closed(&engine), Value::some(Value::Number(0.)));
     }
 }
+
+#[test]
+fn restart_session_ends_the_expanded_action_on_each_branch() {
+    let source = r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  state ok = true
+  state chosen = some("A")
+  action signOut:
+    restartSession(path("login"))
+  action forward:
+    signOut()
+  action leave:
+    BODY
+  view:
+    button "Leave" press=leave
+"#;
+    for body in [
+        "signOut()",
+        "forward()",
+        "if ok:\n      restartSession(path(\"login\"))\n    else:\n      blur()",
+        "if ok:\n      forward()",
+        "match chosen:\n      some(name):\n        blur()\n      none:\n        restartSession(path(\"login\"))",
+        "match chosen:\n      some(name):\n        signOut()\n      none:\n        blur()",
+    ] {
+        contract::compile(&source.replace("BODY", body)).unwrap();
+        let invalid = source.replace("BODY", &format!("{body}\n    blur()"));
+        let error = contract::compile(&invalid).expect_err(body);
+        assert_eq!(error.id, "type-restart-session", "{error}");
+    }
+}

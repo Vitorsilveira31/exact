@@ -324,11 +324,24 @@ fn step_json(step: &Step, s: &mut String) {
         Step::Back { .. } => s.push_str("{\"op\":\"back\""),
         Step::BeforeData { .. } => s.push_str("{\"op\":\"before-data\""),
         Step::AnswerEvents {
-            resource, events, ..
+            resource: name,
+            events,
+            ..
+        }
+        | Step::AnswerSocket {
+            prefix: name,
+            events,
+            ..
         } => {
             use contract_syntax::StreamEvent;
-            s.push_str("{\"op\":\"answer-events\",\"resource\":");
-            q(resource, s);
+            if let Step::AnswerSocket { code, .. } = step {
+                s.push_str(&format!(
+                    "{{\"op\":\"answer-socket\",\"code\":{code},\"prefix\":"
+                ));
+            } else {
+                s.push_str("{\"op\":\"answer-events\",\"resource\":");
+            }
+            q(name, s);
             s.push_str(",\"events\":[");
             for (i, (at, event)) in events.iter().enumerate() {
                 if i > 0 {
@@ -755,6 +768,19 @@ fn step_json(step: &Step, s: &mut String) {
         Step::Scroll { target, .. } => {
             s.push_str(r#"{"op":"scroll","target":"#);
             q(target, s);
+        }
+        Step::ExpectSocket { prefix, check, .. } => {
+            use contract_syntax::SocketCheck;
+            s.push_str(r#"{"op":"expect-socket","prefix":"#);
+            q(prefix, s);
+            match check {
+                SocketCheck::Times(times) => s.push_str(&format!(",\"times\":{times}")),
+                SocketCheck::Text(text) => {
+                    s.push_str(",\"text\":");
+                    q(text, s);
+                }
+                SocketCheck::Json(json) => s.push_str(&format!(",\"json\":{json}")),
+            }
         }
         Step::ExpectSent { path, value, .. } => {
             s.push_str(r#"{"op":"expect-sent","path":"#);

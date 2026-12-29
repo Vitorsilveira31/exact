@@ -375,6 +375,12 @@ fn a_popover_sends_toggle_when_the_test_opens_and_closes_it() {
     log = `${log}panel:${e.oldState}-${e.newState};`
   action open:
     showPopover("panel")
+  action reading:
+    showPopover("panel", source="sentence", selectionStart=1, selectionEnd=3)
+  action word:
+    showPopover("panel", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18))
+  action flip:
+    togglePopover("panel", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18))
   action shut:
     hidePopover("panel")
   view:
@@ -386,6 +392,10 @@ fn a_popover_sends_toggle_when_the_test_opens_and_closes_it() {
       button "Close" popovertarget="panel" popovertargetaction="hide" testId="close"
       button "Open" press=open testId="open"
       button "Shut" press=shut testId="shut"
+      input id="sentence" value="read" aria-label="Sentence"
+      button "Read" press=reading testId="read"
+      button "Word" id="page" press=word testId="word"
+      button "Flip" press=flip testId="flip"
       column id="panel" popover="auto" toggle=panel:
         text "x"
       text log testId="log"
@@ -403,6 +413,16 @@ test "opening a panel closes the menu":
   tap "close"
   tap "close"
   expect text "log" == "menu:closed-open;menu:open-closed;panel:closed-open;panel:open-closed;"
+
+test "a range opens the named panel":
+  tap "read"
+  expect text "log" == "panel:closed-open;"
+
+test "a rectangle leaves both command targets intact":
+  tap "word"
+  expect text "log" == "panel:closed-open;"
+  tap "flip"
+  expect text "log" == "panel:closed-open;panel:open-closed;"
 
 test "a command opens and closes a panel once":
   tap "open"

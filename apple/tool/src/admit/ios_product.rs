@@ -115,8 +115,12 @@ pub fn check_ios_product(
         check(selection::unlinked_file_drops(plan));
         check(classify::unlinked_list_placement(plan));
     }
+    if canvas {
+        for refusal in selection::canvas_traits(plan) {
+            check(Some(refusal));
+        }
+    }
     if canvas || has_world {
-        check(selection::canvas_size_classes(plan).filter(|_| canvas));
         check(classify::unlinked_list_pins(plan));
         check(classify::unlinked_list_selection(plan));
         check(classify::unlinked_geometry(plan));

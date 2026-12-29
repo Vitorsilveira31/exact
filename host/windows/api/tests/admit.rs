@@ -4,6 +4,11 @@ use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "admit/events.rs"]
+mod events;
+#[path = "admit/motion.rs"]
+mod motion;
+
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))
 }
@@ -26,8 +31,13 @@ fn refused(plan: &Plan) -> String {
 
 fn hello() -> (exact_windows_api::App, Plan) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-text");
-    let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
-    (describe(&root, false).unwrap(), plan(&source))
+    let compiled = contract::compile_path_ported_for_target(&root.join("app.contract"), "windows");
+    let plan = match compiled {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+        Ok(_) => panic!("the app has no collection"),
+        Err(errors) => panic!("{}", contract::format_compile_errors(&errors)),
+    };
+    (describe(&root, false).unwrap(), plan)
 }
 
 #[test]
@@ -469,9 +479,9 @@ fn a_pinch_is_refused_with_what_windows_has() {
 }
 
 #[test]
-fn local_size_classes_are_refused_with_window_breakpoints() {
+fn local_traits_are_refused_with_alternatives() {
     let why = refused(&plan(
-        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string? }
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string?, isTabBarShowingSections: bool? }
 component App
   resource box = exactGeometry("review") as shape Box
   view
@@ -482,6 +492,10 @@ component App
     for name in [
         "horizontalSizeClass",
         "verticalSizeClass",
+        "tabAccessoryEnvironment",
+        "isTabBarShowingSections",
+        "page shortcuts",
+        "both placements",
         "exactViewport()",
     ] {
         assert!(why.contains(name), "{why}");
@@ -489,14 +503,32 @@ component App
 }
 
 #[test]
-fn the_rows_that_show_are_refused_with_what_windows_has() {
-    let why = refused(&plan(
-        "type Port = { visibleKeys: string[] }\ntype Seen = { scroll: Port? }\ncomponent App:\n  state words = [\"A\", \"B\"]\n  resource seen = exactGeometry(\"words\") as shape Seen\n  view:\n    list id=\"words\" virtualized=true height=80 estimated-item-height=40:\n      for word in words key=word:\n        text word\n",
-    ));
-    assert!(
-        why.contains("`visibleKeys`") && why.contains("`reachend`"),
-        "{why}"
+fn visible_keys_use_the_standard_window() {
+    let source = r#"type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  state words = ["A", "B"]
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=80 estimated-item-height=40:
+      for word in words key=word:
+        text word
+"#;
+    assert_eq!(
+        admit(&plan(source), &App::default()).unwrap(),
+        Runner::Standard
     );
+    // A decoded plan can bypass the compiler's check of the inner record.
+    let mut extra = plan(source);
+    let ty = extra.resources[0].ty;
+    let scroll = extra
+        .field(extra.type_(ty).fields.iter().next().unwrap())
+        .ty;
+    let port = extra.type_(scroll).elem.unwrap();
+    extra.types[port.0 as usize].fields.len = 2;
+    assert!(refused(&extra).contains("exactGeometry"));
+    let mixed = source.replace("scroll: Port?", "scroll: Port?, available: bool");
+    assert!(refused(&plan(&mixed)).contains("exactGeometry"));
 }
 
 #[test]
@@ -1101,6 +1133,20 @@ fn a_canvas_needs_its_own_drawer() {
     let canvas = view(r#"canvas surface=meter() width=320 height=200 aria-label="Surface""#);
     assert_eq!(admit(&canvas, &app).unwrap(), Runner::Standard);
     assert!(refused(&canvas).contains("meter"));
+    let keyboard = |mode| {
+        let page = plan(&format!(
+            r#"component App:
+  state typing = false
+  view:
+    canvas surface=meter() inputmode=(typing ? "{mode}" : "none") aria-label="Meter"
+"#
+        ));
+        admit(&page, &app)
+    };
+    assert_eq!(keyboard("text").unwrap(), Runner::Standard);
+    let errors = keyboard("email").unwrap_err();
+    assert!(errors.iter().any(|r| r.message.contains("inputmode")));
+    assert!(refused(&view(r#"view inputmode="text""#)).contains("InputMode"));
     let canvas = plan(
         r#"component App:
   state failure = ""
@@ -1207,51 +1253,38 @@ fn seeded_the_app_must_start_on_a_page_it_has() {
 }
 
 #[test]
-fn seeded_a_post_that_loads_a_page_is_refused() {
-    let source = |use_it: &str| {
-        plan(&format!(
-            r#"source search(tag: string) -> string:
-  url "https://example.com/search"
-  method "POST"
-  body json
-
-component App:
-{use_it}
-"#
-        ))
-    };
+fn seeded_only_a_get_or_a_post_loads_a_page() {
     let app = App {
         id: "com.example.search".into(),
         start: "/".into(),
         ..App::default()
     };
-    let read = source("  resource found = search(\"a\")\n  view:\n    text found");
-    let refusals = admit(&read, &app).unwrap_err();
-    assert!(refusals[0].message.contains("send"), "{refusals:?}");
-    // The carrier sends only a GraphQL document that reads.
-    let query = |argument: &str, body: &str| {
-        let app_reads = format!("  state typed = \"{{ me }}\"\n  state on = true\n  resource found = search({argument})\n  view:\n    text found");
-        let text = format!("source search(query: string) -> string:\n  url \"https://example.com/search\"\n  method \"POST\"\n{body}\ncomponent App:\n{app_reads}\n");
-        admit(&plan(&text), &app).is_ok()
+    let source = |lines: &str, body: &str| {
+        plan(&format!(
+            "source search(query: string) -> string:\n  url \"https://example.com/search\"\n{lines}\ncomponent App:\n{body}\n"
+        ))
     };
-    let json = "  body json\n";
-    for argument in [
-        "\"query { me }\"",
-        "(on ? \"query { me }\" : \"query { you }\")",
+    let read =
+        "  state typed = \"cats\"\n  resource found = search(typed)\n  view:\n    text found";
+    for lines in [
+        "  method \"POST\"\n  body json\n  readonly\n",
+        "  method \"POST\"\n  body json\n",
+        "  method \"POST\"\n",
     ] {
-        assert!(query(argument, json), "{argument}");
+        assert_eq!(
+            admit(&source(lines, read), &app).unwrap(),
+            Runner::Standard,
+            "{lines}"
+        );
     }
-    assert!(!query("\"query { me }\"", ""));
-    for argument in [
-        "\"cats\"",
-        "\"mutation { like }\"",
-        "typed",
-        "(on ? \"query { me }\" : \"mutation { like }\")",
-    ] {
-        assert!(!query(argument, json), "{argument}");
-    }
-    let write = source("  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"");
-    assert_eq!(admit(&write, &app).unwrap(), Runner::Standard);
+    let patch = "  method \"PATCH\"\n  body json\n";
+    let refusals = admit(&source(patch, read), &app).unwrap_err();
+    assert!(refusals[0].message.contains("action"), "{refusals:?}");
+    let write = "  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"";
+    assert_eq!(
+        admit(&source(patch, write), &app).unwrap(),
+        Runner::Standard
+    );
 }
 
 /// A popover that is not a menu of the notification area would never open.
@@ -1370,6 +1403,21 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
         refusals.contains("Sample rows cannot answer a stream"),
         "{refusals}"
     );
+}
+
+#[test]
+fn a_picture_source_sends_its_header() {
+    let photo = |shape: &str, value: &str| {
+        plan(&format!(
+            "source thumb(token: string) -> {shape}:\n  url \"https://photos.example/a\"\n  header \"Authorization\" \"{value}\"\ncomponent App:\n  resource picture = thumb(\"t\")\n  view:\n    text \"Photo\"\n"
+        ))
+    };
+    let (app, _) = hello();
+    let image = photo("Image", "Bearer {token}");
+    assert_eq!(admit(&image, &app).unwrap(), Runner::Standard);
+    assert!(refused(&photo("string", "Bearer {token}")).contains("Windows cannot send"));
+    let secret = photo("Image", "Bearer {secret:token}");
+    assert!(admit(&secret, &app).is_err());
 }
 
 #[test]

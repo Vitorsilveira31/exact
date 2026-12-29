@@ -49,14 +49,18 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   }
 
   @MainActor func pump(_ session: UnsafeMutableRawPointer) -> Bool {
+    withWorker(start: true) { exact_mac_calls_pump($0.raw, session) } ?? false
+  }
+
+  // After a reload a prompt can be the first use. Its completion must never start a worker.
+  @MainActor func withWorker<T>(start: Bool = false, _ body: (AppWorker) -> T?) -> T? {
     lock.withLock {
-      if worker == nil, let source {
+      if start, worker == nil, let source {
         worker = source.plan.withUnsafeBytes {
           AppWorker(owner: self, plan: $0.bindMemory(to: UInt8.self), ibc: source.ibc)
         }
       }
-      guard let worker else { return false }
-      return exact_mac_calls_pump(worker.raw, session)
+      return worker.flatMap(body)
     }
   }
 
@@ -67,14 +71,18 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   public func close() { replace(nil) }
 
   private func replace(_ next: (Data, Data)?) {
+    var retired: AppWorker?
     queue.sync {
       lock.withLock {
+        retired = worker
         worker = nil
         source = next
       }
       if let raw { exact_ibex_carrier_free(raw) }
       raw = nil
     }
+    // Closing the worker can invalidate a pending authentication context.
+    withExtendedLifetime(retired) {}
   }
 
   deinit {

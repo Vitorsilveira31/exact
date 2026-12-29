@@ -21,6 +21,9 @@ const REPLACED_MS: f64 = 1000.;
 /// The reads that one server holds at a time. iOS gives an HTTP/1.1 host four connections,
 /// and the other two are for writes and the reads that are not held.
 const HOLDS: usize = 2;
+/// The same over HTTP/2 or 3, whose requests share a connection: half of the 100 streams that
+/// RFC 9113 6.5.2 recommends a server to allow at least, so other requests find one free.
+const SHARED_HOLDS: usize = 50;
 
 /// The bytes of an answer and its `ETag`.
 pub type Tagged<'a> = (&'a [u8], Option<&'a str>);
@@ -72,6 +75,8 @@ struct Feed {
     lost: bool,
     /// Whether the server has answered a held ask. False once only a plain ask got an answer.
     holds: Option<bool>,
+    /// The last reply came over HTTP/2 or 3.
+    shared: bool,
     failures: u32,
 }
 
@@ -122,8 +127,9 @@ impl Feeds {
     pub fn tag(&self, resource: usize, server: impl Fn(usize) -> bool) -> Option<&str> {
         let held = |row: &&Feed| row.held && row.resource != resource && server(row.resource);
         let row = self.rows.iter().find(|row| row.resource == resource)?;
+        let most = if row.shared { SHARED_HOLDS } else { HOLDS };
         (row.tag.as_deref()).filter(|_| {
-            !row.lost && row.holds != Some(false) && self.rows.iter().filter(held).count() < HOLDS
+            !row.lost && row.holds != Some(false) && self.rows.iter().filter(held).count() < most
         })
     }
 
@@ -180,10 +186,12 @@ impl Feeds {
         })
     }
 
-    pub fn heard(&mut self, resource: usize, heard: Heard<'_>, now: f64) {
+    /// The reply to the outstanding ask of `resource`, `shared` when it came over HTTP/2 or 3.
+    pub fn heard(&mut self, resource: usize, heard: Heard<'_>, shared: bool, now: f64) {
         let Some(row) = self.row(resource) else {
             return;
         };
+        row.shared = shared;
         let held = core::mem::take(&mut row.held);
         let out = if held { now - row.asked } else { 0. };
         // A server can refuse the headers of a held ask. The plain ask that follows tells

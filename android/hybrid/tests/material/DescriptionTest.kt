@@ -3,6 +3,8 @@ package exact.android
 import android.app.Activity
 import android.text.Spanned
 import android.text.style.LocaleSpan
+import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -17,6 +19,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /** What a screen reader gets of an element beside its name. */
 @RunWith(RobolectricTestRunner::class)
@@ -159,6 +162,50 @@ class DescriptionTest {
         return text.getSpans(0, text.length, LocaleSpan::class.java).associate {
             text.substring(text.getSpanStart(it), text.getSpanEnd(it)) to checkNotNull(it.locale).toLanguageTag()
         }
+    }
+
+    @Test
+    fun liveEventsKeepTheLanguageOfEachRun() = checkLiveEvent(scoped = false)
+
+    @Test
+    fun scopedLiveEventsKeepTheLanguageOfEachRun() = checkLiveEvent(scoped = true)
+
+    private fun checkLiveEvent(scoped: Boolean) {
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+        // Robolectric keeps the window hidden, which suspends announcements.
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            ReflectionHelpers.callInstanceMethod<Any>(canvas.rootView, "getViewRootImpl"),
+            "handleAppVisibility", ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        val said = mutableListOf<CharSequence>()
+        page.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View, event: AccessibilityEvent): Boolean {
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) said.addAll(event.text)
+                return true
+            }
+        }
+        node(2, 1, KIND_TEXT)
+        val region = scene.nodes.getValue(if (scoped) 1 else 2)
+        region.flags = FLAG_AX_LIVE_POLITE
+        if (scoped) node(6, 1, KIND_TEXT) { text = "Muted"; flags = FLAG_AX_LIVE_OFF }
+        val start = node(3, 2, KIND_TEXT) { text = "Read "; language = "en" }
+        val city = node(4, 2, KIND_TEXT) { text = "東京"; language = "ja" }
+        val end = node(5, 2, KIND_TEXT) { text = " aloud."; language = "en" }
+        update()
+        said.clear()
+        city.text = "大阪"
+        update()
+        assertEquals(listOf("Read 大阪 aloud."), said.map { it.toString() })
+        val expected = mapOf("Read " to "en", "大阪" to "ja", " aloud." to "en")
+        assertEquals(expected, voices(said.single()))
+        if (scoped) assertEquals(expected, voices(info(CanvasAccessibility.scopedLiveVirtualId(region.id)).text))
+
+        said.clear()
+        for (run in listOf(start, city, end)) run.language = ""
+        city.text = "this"
+        update()
+        assertEquals("Read this aloud.", said.single().toString())
+        assertEquals(emptyMap<String, String>(), voices(said.single()))
     }
 
     @Test

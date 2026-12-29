@@ -772,14 +772,16 @@ impl Loader<'_, '_> {
             *imports = self.admission_scopes();
         }
         let (mut calls, writes_clipboard) =
-            self.operations(imports.as_ref(), &roots, &reached, clipboard);
+            self.operations(imports.as_ref(), &roots, &reached, clipboard, target);
         if writes_clipboard {
             let before = self.units.len();
             match self.load_clipboard_writer() {
                 Ok(unit) => {
                     if self.units.len() != before {
                         *imports = self.admission_scopes();
-                        calls = self.operations(imports.as_ref(), &roots, &reached, false).0;
+                        calls = self
+                            .operations(imports.as_ref(), &roots, &reached, false, target)
+                            .0;
                     }
                     if let Some((unique, _)) = imports {
                         match unique[unit].get(&(super::Kind::Call, "writeText".into())) {
@@ -810,7 +812,7 @@ impl Loader<'_, '_> {
             .then(|| self.import_scopes())
             .transpose()?;
         let (roots, reached) = self.reached(imports.as_ref(), true, &[]);
-        let (_, writes) = self.operations(imports.as_ref(), &roots, &reached, true);
+        let (_, writes) = self.operations(imports.as_ref(), &roots, &reached, true, None);
         if writes {
             self.load_clipboard_writer()?;
         }
@@ -924,6 +926,7 @@ impl Loader<'_, '_> {
         roots: &BTreeSet<(usize, usize)>,
         reached: &BTreeSet<(usize, usize)>,
         clipboard: bool,
+        target: Option<&str>,
     ) -> (Calls, bool) {
         let mut writes_clipboard = false;
         let mut calls = Calls::new();
@@ -983,18 +986,21 @@ impl Loader<'_, '_> {
                 .map(move |site| source(unit, site))
             };
             first(&mut calls, names(unit, component));
-            // A canvas draws with a package's surface.
+            // These attributes call a package without a send or resource declaration.
             for node in Node::walk(&component.view) {
                 let Node::Element { tag, attrs, .. } = node else {
                     continue;
                 };
-                for attr in attrs
-                    .iter()
-                    .filter(|a| tag == "canvas" && a.name == "surface")
-                {
+                let attribute = match tag.as_str() {
+                    "canvas" => "surface",
+                    // Other hosts refuse the attribute itself before they need a provider.
+                    "iframe" if matches!(target, None | Some("macos")) => "fetch",
+                    _ => continue,
+                };
+                for attr in attrs.iter().filter(|a| a.name == attribute) {
                     if let Expr::Call(name, _, span) = &attr.value {
                         let name = scoped(imports, unit, super::Kind::Call, name);
-                        if name == exact_plan_analysis::surface_record::SHADER {
+                        if tag == "iframe" || name == exact_plan_analysis::surface_record::SHADER {
                             calls.entry(name.to_owned()).or_insert(*span);
                         }
                     }

@@ -69,6 +69,11 @@ extension ExactMacAppDelegate {
     check(field.placeholderString == "Find mail" && field.isEnabled)
     check(!window.toolbar!.items.contains { $0.label == "Action" })
     check(host.views[id]?.isHiddenOrHasHiddenAncestor != false)
+    press("grade")
+    until("grade completed") { text("advanced") == "!" }
+    check(
+      host.views[find("card")!]?.layer?.animation(forKey: "exact.transform.translation.x") == nil)
+    until("focus after grade") { field.currentEditor() != nil && text("events") == "F" }
     check(host.focusMacNodeById(id, notifyEngine: false))
     check(host.focusMacNodeById(id, notifyEngine: true))
     check(host.focusMacNodeById(id, notifyEngine: true))
@@ -99,9 +104,10 @@ extension ExactMacAppDelegate {
     check(action?.image != nil || scope()?.image != nil)
     check(candidate.length == 2 && scope()?.state == .off)
     scope()?.performClick(nil)
-    until("search all decks") { scope()?.state == .on }
+    // AppKit can toggle the button before the worker publishes the marked query.
+    until("search all decks") { scope()?.state == .on && text("searches") == "oneかな" }
     check(field.currentEditor() === editor && editor.markedRange() == candidate)
-    check(text("searches") == "oneかな" && text("events") == "FBF")
+    check(text("events") == "FBF")
     editor.insertText("仮名", replacementRange: candidate)
     until("apply converted query once") { text("searches") == "oneかなall仮名" }
     // Edits in one turn of the run loop, or directly after each other, are one undo step.

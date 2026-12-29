@@ -13,7 +13,7 @@ impl Ios {
         let delivered = self.exchange(&Record::FinishDrag);
         driven.map_err(|error| {
             Box::new(Diagnostic::new(
-                ids::SESSION_REFUSED,
+                exact_apple_tool::failure::ENVIRONMENT,
                 format!("XCTest drag failed. Check the simulator and Xcode. {error}"),
             ))
         })?;

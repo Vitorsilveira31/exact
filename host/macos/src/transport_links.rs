@@ -43,13 +43,10 @@ func closeAppTransport(_ host: SessionView) {{
     swift_sources!(swift; selected.transport => ["  if (host.transportStorage as? MacTransportHost)?.open(location: url) == true { return true }\n"]);
     swift.push_str("  return Array(url.utf8).withUnsafeBufferPointer { exact_session_open(session, $0.baseAddress, $0.count) }\n}\n");
 
-    let observer = if selected.archive_plan.wall_clock {
-        link_wall_clock(header, swift, selected.worker_engine, selected.origin);
-        swift.push_str(include_str!("../swift/WallClock.swift"));
-        // The language list and regional settings can have different first choices.
-        if selected.archive_plan.localized {
-            swift.push_str(
-                r#"@_cdecl("exact_mac_locale")
+    // The language list and regional settings can have different first choices.
+    if selected.archive_plan.localized {
+        swift.push_str(
+            r#"@_cdecl("exact_mac_locale")
 public func exactMacLocale(
   _ language: UnsafeMutablePointer<CChar>, _ format: UnsafeMutablePointer<CChar>, _ size: Int
 ) -> Bool {
@@ -63,7 +60,12 @@ public func exactMacLocale(
   return strlcpy(language, tag, size) < size && strlcpy(format, regional, size) < size
 }
 "#,
-            );
+        );
+    }
+    let observer = if selected.archive_plan.wall_clock {
+        link_wall_clock(header, swift, selected.worker_engine, selected.origin);
+        swift.push_str(include_str!("../swift/WallClock.swift"));
+        if selected.archive_plan.localized {
             r#"observeWallClock(host)
   NotificationCenter.default.addObserver(
     host, selector: #selector(SessionView.wallClockChanged(_:)),

@@ -8,22 +8,19 @@ use crate::control_emission::{pick, RowHooks};
 use crate::events::Template;
 use crate::plan::Plan;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::ArmsId;
-use std::collections::BTreeSet;
+use exact_plan::RegionsId;
 
-/// The arms whose region can change its rows. A page of one route never draws the other arms of the
-/// route's match, and never leaves its own.
-fn changing_arms(plan: &Plan) -> BTreeSet<ArmsId> {
-    let changes = |id: u32, region: &exact_plan::RegionsRow| {
-        plan.route_arm(id).is_none()
-            && crate::bindings::constant_condition(plan, region).is_none()
-            && crate::active::inputs_change(plan, vec![region.subject, region.key])
-    };
-    (0..)
-        .zip(plan.regions.iter())
-        .filter(|(id, region)| changes(*id, region))
-        .flat_map(|(_, region)| region.arms.iter())
-        .collect()
+/// Only inspect a region when a control can leave with it. Sibling controls share the answer.
+pub(crate) fn changing<'a>(plan: &'a Plan) -> impl FnMut(RegionsId) -> bool + 'a {
+    let mut known = vec![None; plan.regions.len()];
+    move |id| {
+        *known[id.0 as usize].get_or_insert_with(|| {
+            let region = plan.region(id);
+            plan.route_arm(id.0).is_none()
+                && crate::bindings::constant_condition(plan, &region).is_none()
+                && crate::active::inputs_change(plan, vec![region.subject, region.key])
+        })
+    }
 }
 
 /// Which elements that can leave hold state that no row describes.
@@ -40,17 +37,15 @@ pub(crate) struct Held {
 
 pub(crate) fn held(plan: &Plan, media: bool) -> Held {
     use NodeType::*;
-    let changing = changing_arms(plan);
+    let mut changes = changing(plan);
     let mut held = Held {
         steps: media || crate::head::enabled(plan) || crate::routes::split::selected(plan),
         routed: plan.router.is_some(),
         ..Held::default()
     };
     for (site, node) in plan.view_nodes() {
-        let holds = crate::regions::emitted_node(plan, &node)
-            && crate::projection::props::idref::arms(plan, site)
-                .iter()
-                .any(|arm| changing.contains(arm))
+        let holds = node.arm.is_some()
+            && crate::regions::emitted_node(plan, &node)
             && (matches!(
                 NodeType::from_wire(node.node_type),
                 Some(TextInput | Video | WebView | NativeView)
@@ -58,7 +53,8 @@ pub(crate) fn held(plan: &Plan, media: bool) -> Held {
                 || crate::projection::props::dialog(plan, &node)
                 || crate::projection::nodes::plan_element(plan, &node)
                     .is_ok_and(|(tag, _)| tag == "select")
-                || crate::route_scroll::is_scroller(plan, site, &node));
+                || crate::route_scroll::is_scroller(plan, site, &node))
+            && plan.arm_path(node.arm).any(|(_, region)| changes(region));
         held.any |= holds;
         held.rows |= holds && crate::list_window::contains_node(plan, &node);
     }

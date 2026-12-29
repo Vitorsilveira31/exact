@@ -29,22 +29,34 @@ extension WidgetRow {
 
   /// The rows within `parent`, or all without one, that hold `text`.
   static func offered(_ text: String = "", within parent: String? = nil) -> [Self] {
-    let rows = saved(kind()).filter { row in
-      let texts = [row.title, row.description].compactMap(\.self)
-      if let parent, let within = row.within, !within.utf8.elementsEqual(parent.utf8) {
-        return false
-      }
-      return text.isEmpty || texts.contains { $0.localizedStandardContains(text) }
+    func matches(_ value: String) -> Bool {
+      value.range(of: text, options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        != nil
     }
-    return rows.map(Self.init)
+    return saved(kind()).compactMap { row in
+      if let parent, let within = row.within, !within.utf8.elementsEqual(parent.utf8) {
+        return nil
+      }
+      guard text.isEmpty || matches(row.title) || row.description.map(matches) == true else {
+        return nil
+      }
+      return Self(row)
+    }
   }
 
   /// iOS asks for a chosen row again, and forgets the choice without an answer.
   static func chosen(_ ids: [String]) -> [Self] {
+    guard !ids.isEmpty else { return [] }
     let rows = saved(kind())
+    if ids.count == 1 {
+      let id = ids[0]
+      let found = rows.first { $0.id.utf8.elementsEqual(id.utf8) }
+      return [found.map(Self.init) ?? Self(id: id, title: name(), detail: nil)]
+    }
+    let byID = Dictionary(
+      rows.lazy.map { (Data($0.id.utf8), $0) }, uniquingKeysWith: { first, _ in first })
     return ids.map { id in
-      rows.first { $0.id.utf8.elementsEqual(id.utf8) }.map(Self.init)
-        ?? Self(id: id, title: name(), detail: nil)
+      byID[Data(id.utf8)].map(Self.init) ?? Self(id: id, title: name(), detail: nil)
     }
   }
 

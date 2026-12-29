@@ -50,7 +50,7 @@ fn find(eng: &mut CoreEngine, id: &str) -> u32 {
 }
 
 fn sample_hatch_plan() -> exact_plan::Plan {
-    let manifest = r#"{"name":"HatchApp","app":{"id":"dev.exact.hatch","name":"HatchApp"},"data":["level"],"hatches":{"marker":["ios"],"web-only":["web"],"mac-only":["macos"]}}"#;
+    let manifest = r#"{"name":"HatchApp","app":{"id":"dev.exact.hatch","name":"HatchApp"},"data":["level"],"hatches":{"marker":["ios"],"web-only":["web"],"mac-only":["macos"],"arranged-panes":["android"],"navigation-bar":["android"]}}"#;
     let source = r#"component App
   state level = 10
   action bump
@@ -63,6 +63,12 @@ fn sample_hatch_plan() -> exact_plan::Plan {
       column testId="box-hatch" hatch="marker"
       text "web" testId="web-hatch" hatch="web-only" data-level=level
       text "mac" testId="mac-hatch" hatch="mac-only" data-level=level
+      column testId="bar" hatch="navigation-bar" data-level=level
+      column testId="panes" hatch="arranged-panes"
+        scroll height=100
+          text "First"
+        scroll height=100
+          text "Second"
 "#;
     compile_app(manifest, source).expect("plan with declared hatches compiles")
 }
@@ -128,8 +134,9 @@ fn uikit_hatch_projects_dataset_updates_raises_box_and_stays_absent_on_other_hos
     );
     assert_eq!(snapshot.tier(box_node, Host::Uikit), Some(Tier::View));
     assert!(snapshot.row::<NativeViewData>(box_node).is_none());
-    for excluded in ["web-hatch", "mac-hatch"] {
+    for excluded in ["web-hatch", "mac-hatch", "bar", "panes"] {
         let node = find(&mut engine, excluded);
+        assert!(snapshot.row::<NativeViewData>(node).is_none(), "{excluded}");
         assert!(
             snapshot.row::<Hatch>(node).is_none(),
             "{excluded} must not emit a UIKit Hatch row"

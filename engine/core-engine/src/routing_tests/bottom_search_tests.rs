@@ -62,3 +62,44 @@ component App:
         assert!(h.scene.accepts_target(&target), "{tag}");
     }
 }
+
+#[test]
+fn a_bottom_toolbar_ignores_measurement_boxes_but_keeps_flexible_space() {
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  state marked = false
+  action mark:
+    marked = true
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          text (marked ? "Pressed" : "Ready") testId="status"
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+            view height=4 visibility="hidden"
+            view flex=1
+            button "Mark" press=mark testId="mark"
+"#,
+    )
+    .unwrap();
+    let (mut h, _) = host(&plan);
+    let mark = h.node("mark");
+    assert_eq!(h.scene.row::<ChromeItem>(mark).unwrap().0.flags, 64);
+    let items = h
+        .scene
+        .all_reading_order()
+        .into_iter()
+        .filter(|&id| h.scene.row::<ChromeItem>(id).is_some())
+        .count();
+    assert_eq!(items, 2);
+    h.apply(&Op::PressNode(mark));
+    h.apply(&Op::Take);
+    let status = h.node("status");
+    assert_eq!(
+        h.scene.row::<exact_scene::Text>(status).unwrap().1,
+        "Pressed"
+    );
+}

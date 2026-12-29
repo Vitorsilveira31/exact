@@ -13,7 +13,8 @@
 //! loading, error or empty view (a condition on a resource or a mutation,
 //! or an arm of one control or none), a kept setting (a `persist` state),
 //! disclosure and an arm with no heading, anything inside a row, a button,
-//! a tab panel (other than a route's), a dialog or a popover. A viewport read
+//! a tab panel (other than a route's), a dialog, a popover or a panel: a box
+//! with `flex-shrink=0` keeps its height beside the page. A viewport read
 //! that two sibling `if`s share as the same `or` term is the split's, not a
 //! loading view's: it is set aside and the state parts are judged. A swap
 //! counts only when a press in one of its arms moves it: the detail's Back,
@@ -24,7 +25,7 @@
 use super::{computed, has, literal};
 use crate::LowerError;
 use contract_syntax::same::{complements, same};
-use contract_syntax::{BinOp, Component, Expr, File, Node, Span, Stmt};
+use contract_syntax::{Attr, BinOp, Component, Expr, File, Node, Span, Stmt};
 use contract_types::Checked;
 use std::collections::{BTreeSet, HashMap};
 
@@ -219,6 +220,7 @@ impl<'a> App<'a> {
                         || has(attrs, "popover")
                         || (!routed && literal(attrs, "role") == Some("tabpanel"))
                         || literal(attrs, "display") == Some("none")
+                        || keeps_its_height(attrs)
                         || computed(attrs, "role");
                     if !closed {
                         node.child_lists()
@@ -464,6 +466,14 @@ fn look(nodes: &[Node], seen: &mut Seen) {
         }
         node.child_lists().into_iter().for_each(|l| look(l, seen));
     }
+}
+
+/// Whether an element has `flex-shrink=0`.
+fn keeps_its_height(attrs: &[Attr]) -> bool {
+    let zero = |v: &Expr| matches!(v, Expr::Number(n, _) if *n == 0.0);
+    attrs
+        .iter()
+        .any(|a| a.name == "flex-shrink" && zero(&a.value))
 }
 
 /// The authored `if` or `match` at `span`.

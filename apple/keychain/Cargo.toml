@@ -10,9 +10,17 @@ description = "The Apple Keychain layer: the Security calls behind one generic-p
 # The crate has no doc tests; its checks are its unit and integration tests.
 doctest = false
 
+[features]
+# The kept secrets of a Rust data source (LLP 1172.005 E20).
+live-queries = ["dep:exact-engine-carrier"]
+
 [dependencies]
+exact-engine-carrier = { path = "../../engine/carrier", optional = true }
 exact-grants = { path = "../../grants" }
 libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+# The tests also cover the secrets of a Rust data source.
+exact-apple-keychain = { path = ".", features = ["live-queries"] }
+exact-engine-carrier = { path = "../../engine/carrier" }

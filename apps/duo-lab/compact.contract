@@ -1,0 +1,36 @@
+routes nav:
+  tab library "/"
+  tab review "/review"
+  tab stats "/stats"
+  tab history "/history":
+    detail "/history/:id"
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    let opened = open(nav, url)
+    nav = opened.tab == nav.tab ? go(nav, url) : opened
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` position="absolute" inset=0:
+                text e.url
+                if e.name == "library":
+                  link "History" href=path("detail", "42") testId="open-history"
+      row role="tablist":
+        button role="tab" id="library" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") testId="tab-library":
+          image "symbol:book"
+          text "Library"
+        button role="tab" id="review" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") testId="tab-review":
+          image "symbol:checkmark"
+          text "Review"
+        button role="tab" id="stats" aria-controls="panel-stats" aria-selected=(nav.tab == "stats") press=pick("stats") testId="tab-stats":
+          image "symbol:chart"
+          text "Stats"
+        button role="tab" id="history" toolbarPlacement="compact-in(library)" aria-controls="panel-history" aria-selected=(nav.tab == "history") press=pick("history") testId="tab-history":
+          image "symbol:sf/clock"
+          text "History"

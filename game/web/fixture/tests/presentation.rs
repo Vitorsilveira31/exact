@@ -173,3 +173,92 @@ fn a_new_generation_prepares_its_own_sheet_before_adoption() {
     assert_eq!(attach(&mut next, 0, 30., 30., 1.), 0);
     assert_eq!(frame(&mut next, 0, 1.), 0, "{}", next.message);
 }
+
+#[test]
+fn unshelved_generated_rows_replay_before_the_web_draw_hook() {
+    use exact_gpu_device::{decode, Command};
+
+    struct Masks;
+    impl Producer for Masks {
+        fn register(&mut self, r: &mut Registrar<'_>) {
+            r.name("masks");
+            r.shader("@vertex fn vertex() -> @builtin(position) vec4f { return vec4f(0.0); }");
+            r.pipeline(exact_game_render_core::Pipeline::new(
+                Role::DepthOnly,
+                "vertex",
+                &[],
+            ));
+            r.texture(1, [1, 1], b"rgba");
+            r.texture_rows(2, [1024, 512], |y, row| {
+                assert_eq!(row.len(), 4096);
+                row.fill((y / 3) as u8);
+            });
+        }
+        fn sync(&mut self, _: &Changes<'_>, _: &mut Records<'_>) {}
+        fn draw(&self, _: Role, _: &mut Pass<'_>) {}
+        fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+    }
+    let origin = || {
+        Ok(exact_game_web::Origin::of::<Sheet>(
+            Sheet::identity(),
+            data::encode(&3u32),
+            7,
+            |r| {
+                r.add(Masks);
+                r.add(Sprites::new(Atlas::flat(1, 1, &[[255; 4]])));
+            },
+        ))
+    };
+    let mut s = Session::new(1, 0);
+    s.shared().make(origin).unwrap();
+    assert_eq!(attach(&mut s, 0, 30., 30., 1.), 0);
+    assert_ne!(frame(&mut s, 1, 1.), 0);
+    assert_ne!(frame(&mut s, 0, f32::NAN), 0);
+    for generation in [1, 2, 3] {
+        if generation == 2 {
+            assert_eq!(rebuild(&mut s, 2), 0);
+        } else if generation == 3 {
+            let save = s.shared().save().unwrap();
+            s = Session::new(3, 1);
+            s.shared().adopt_staged(origin, &save, None, false).unwrap();
+            assert_eq!(attach(&mut s, 0, 30., 30., 1.), 0);
+        }
+        let (mut y, mut hooks, mut borrowed) = (0, 0, 0);
+        for _ in 0..4 {
+            let answer = if generation == 1 {
+                frame(&mut s, 0, 1.)
+            } else {
+                s.frame_with(0, 1., |_, _| {
+                    hooks += 1;
+                    Ok(())
+                })
+            };
+            assert_eq!(answer, 0, "{}", s.message);
+            let f = decode(&s.output).unwrap();
+            if output_staged(&mut s) != 2 {
+                assert!(f
+                    .commands
+                    .iter()
+                    .any(|c| matches!(c, Command::Present { .. })));
+                break;
+            }
+            assert!(f.bytes.len() <= 2 << 20);
+            for c in f.commands {
+                if let Command::WriteTexture(t, r, b, pitch, 0) = c {
+                    let bytes = &f.bytes[b.offset as usize..][..b.length as usize];
+                    assert_eq!(t.generation, generation);
+                    if pitch == 4 {
+                        borrowed += usize::from(bytes == b"rgba");
+                    } else {
+                        assert_eq!(r.y, y);
+                        for row in bytes.chunks_exact(4096) {
+                            assert!(row.iter().all(|&v| v == (y / 3) as u8));
+                            y += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!((y, borrowed, hooks), (512, 1, u32::from(generation != 1)));
+    }
+}

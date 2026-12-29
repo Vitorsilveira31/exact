@@ -135,8 +135,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         };
         let commands = session.drain_command_overloads(|name, argc| {
-            matches!(name, "showModal" | "showPopover" | "hidePopover")
-                || (name == "close" && argc != 0)
+            matches!(
+                name,
+                "showModal" | "showPopover" | "togglePopover" | "hidePopover"
+            ) || (name == "close" && argc != 0)
         });
         if commands.is_empty() {
             return;
@@ -151,21 +153,50 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let row = || reader.get(slot).map(|row| row.mount_generation);
             Some((target.node, style.list_generation(slot).or_else(row)?))
         };
-        use DialogAction::{Close, Hide, Show, ShowModal};
+        use DialogAction::{Close, Hide, Show, ShowModal, Toggle};
         let parsed = commands.into_iter().filter_map(|(name, args)| {
+            #[cfg(any(not(exact_core_product), exact_popover_rect))]
+            let (args, source_rect) = match args.as_slice() {
+                [start, end, _, _] if name == "showPopover" => (
+                    &args[2..],
+                    Some(PopoverTarget::selection(
+                        start.as_number()?,
+                        end.as_number()?,
+                    )),
+                ),
+                [exact_plan::Value::Record(rect), _, _]
+                    if matches!(name.as_str(), "showPopover" | "togglePopover") =>
+                {
+                    let mut bits = [0; 4];
+                    for (i, side) in bits.iter_mut().enumerate() {
+                        *side = rect.get(i)?.as_number()?.to_bits();
+                    }
+                    // Reserve the range tag even for a computed, invalid DOMRect.
+                    if bits[2] == f64::NEG_INFINITY.to_bits() {
+                        bits = [0; 4];
+                    }
+                    (&args[1..], Some(bits))
+                }
+                args => (args, None),
+            };
             let (target, generation) = resolve(args.first()?)?;
             let action = match name.as_str() {
                 "showModal" => ShowModal,
                 "showPopover" => Show,
+                "togglePopover" => Toggle,
                 "hidePopover" => Hide,
                 _ => Close,
             };
             let source = match (action, args.get(1)) {
-                (Show, Some(arg)) if arg.as_str().is_some() => Some(resolve(arg)?),
+                (Show | Toggle, Some(arg)) if arg.as_str().is_some() => Some(resolve(arg)?),
                 _ => None,
             };
-            let popover =
-                matches!(action, Show | Hide).then_some(PopoverTarget { generation, source });
+            let popover = matches!(action, Show | Hide | Toggle).then_some(PopoverTarget {
+                generation,
+                source,
+                #[cfg(any(not(exact_core_product), exact_popover_rect))]
+                source_rect,
+            });
             Some(DialogCommand {
                 target,
                 action,
@@ -238,6 +269,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         popover: (!is(ShowModal)).then_some(PopoverTarget {
                             generation: target.node.generation,
                             source: Some(source),
+                            #[cfg(any(not(exact_core_product), exact_popover_rect))]
+                            source_rect: None,
                         }),
                     },
                 );
@@ -321,6 +354,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             match (command.action, pos) {
                 (Close, None) if closing || is_search(id) => {}
                 (Close | Hide, None) => return false,
+                (DialogAction::Toggle, Some(i)) => _ = open.remove(i),
+                #[cfg(any(not(exact_core_product), exact_popover_rect))]
+                (Show, Some(i)) if command.popover.is_some_and(|p| p.source_rect.is_some()) => {
+                    open[i].1 = source
+                }
                 (Show, Some(i)) if open[i].1.is_none() || open[i].1 == source => return false,
                 (Show, Some(i)) => open[i].1 = source,
                 (_, None) => open.push((id, source)),

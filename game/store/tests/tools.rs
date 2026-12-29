@@ -63,6 +63,13 @@ fn refused(check: Check, why: &str) {
     );
 }
 
+/// The two sizes a law is stated at. Under Miri, which checks the unsafe code a
+/// walk reaches and not how its cost grows, one of a few pages.
+const SIZES: &[u32] = if cfg!(miri) { &[200] } else { &[600, 4_800] };
+
+/// The seeds of the order test each check walks at.
+const SEEDS: u64 = if cfg!(miri) { 2 } else { 10 };
+
 /// A store of `n` places, of which every third has a speed of half its index.
 fn store(rows: usize, n: u32) -> Store {
     let kinds = vec![
@@ -105,10 +112,10 @@ fn by_hand(s: &Store, greatest: bool, key: impl Fn(&Place) -> u32) -> Option<Ent
 }
 
 /// The three reductions agree with the hand-written loop, in entity order and at
-/// ten seeds of the order test, in pages of both sizes.
+/// `SEEDS` seeds of the order test, in pages of both sizes.
 fn reductions_ignore_the_walk(fault: Option<Fault>) -> Check {
     for rows in [64, 512] {
-        let s = store(rows, 700);
+        let s = store(rows, if cfg!(miri) { 100 } else { 700 });
         fault.into_iter().for_each(|fault| s.work().inject(fault));
         let band = |place: &Place| place.0 % 7;
         let (least, most) = (by_hand(&s, false, band), by_hand(&s, true, band));
@@ -116,7 +123,7 @@ fn reductions_ignore_the_walk(fault: Option<Fault>) -> Check {
             least.map(|e| e.index) == Some(0) && most.map(|e| e.index) == Some(6),
             "the hand-written loop is wrong: {least:?} {most:?}"
         );
-        for seed in [None].into_iter().chain((1..=10).map(Some)) {
+        for seed in [None].into_iter().chain((1..=SEEDS).map(Some)) {
             s.work().permute(seed);
             let mut places = s.query::<&Place>();
             let found = places.min_by_key(|place| band(place));
@@ -226,7 +233,7 @@ fn a_rounded_float_is_a_total_key_that_refuses_nan() {
 // 2. The order test's walk: the same rows, permuted by page and within a page.
 
 fn the_walk_is_permuted(rows: usize, fault: Option<Fault>) -> Check {
-    for n in [600, 4_800] {
+    for &n in SIZES {
         the_walk_is_permuted_at(rows, n, fault)?;
     }
     Ok(())
@@ -258,7 +265,7 @@ fn the_walk_is_permuted_at(rows: usize, n: u32, fault: Option<Fault>) -> Check {
     );
     ensure!(counted.sort_comparisons() == 0, "ordinary walk sorted rows");
     let mut orders = vec![in_order.clone()];
-    for seed in 1..=10 {
+    for seed in 1..=SEEDS {
         s.work().permute(Some(seed));
         let (by_iter, by_loop, permuted) = walk(&s);
         s.work().permute(None);
@@ -376,7 +383,7 @@ fn a_watch_records_each_change_to_its_row_and_none_to_another() {
 /// A loop that writes `n` unwatched rows counts the same work with no watch, one
 /// and a hundred on rows it does not write.
 fn only_watched_rows_pay(fault: Option<Fault>) -> Check {
-    for n in [600u32, 4_800] {
+    for &n in SIZES {
         only_watched_rows_pay_at(n, fault)?;
     }
     Ok(())
@@ -485,7 +492,7 @@ fn nearest_names_a_non_finite_point_or_position() {
 
 #[test]
 fn seeded_excess_watch_lookups_are_refused_at_both_sizes() {
-    for n in [600, 4_800] {
+    for &n in SIZES {
         refused(
             only_watched_rows_pay_at(n, Some(Fault::WatchExtraWork)),
             "test bound",
@@ -494,7 +501,7 @@ fn seeded_excess_watch_lookups_are_refused_at_both_sizes() {
 }
 #[test]
 fn seeded_excess_sort_work_is_refused_at_both_sizes() {
-    for n in [600, 4_800] {
+    for &n in SIZES {
         refused(
             the_walk_is_permuted_at(512, n, Some(Fault::SortExtraWork)),
             "comparison bound",

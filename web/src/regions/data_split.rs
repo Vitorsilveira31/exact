@@ -53,6 +53,7 @@ const SCRIPT_END: &str = "})();</script>";
 /// only while the browser still remembers one.
 fn runtime(
     library: Option<&str>,
+    press: &str,
     arrow: &str,
     mouse: Mouse,
     drawings: Pressed,
@@ -211,7 +212,7 @@ fn runtime(
             "now=door.values(),{late}{opens}put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
             "if({present}(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
             "{change}}}}};",
-            "r.removeEventListener('click',door,true);door.held=null;",
+            "r.removeEventListener('click',door,true);door.held=null;{press}",
             "{rewind}{after}{redrawn}{early}",
             "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!{blocked}{waits}){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
@@ -228,6 +229,7 @@ fn runtime(
             "const early=r._media;r._media=null;for(const[,send]of early??[])send();"
         ),
         event = pick(mouse.event || media || !arrow.is_empty(), ",e"),
+        press = press,
         arrow = arrow,
         // The activation can draw an icon again, under the same parent. The new icon has the
         // printed one's key with a prefix.
@@ -308,13 +310,12 @@ pub(crate) fn tab_panel_active_expr(
     plan: &Plan,
     region_id: exact_plan::RegionsId,
     scope: &crate::expr::Scope,
-    joined: bool,
 ) -> Option<String> {
     let (_, depth) = crate::route_scroll::entry_frame(plan, region_id).flatten()?;
     if !in_tab_panel(plan, region_id) {
         return None;
     }
-    let tab = scope.item(depth, joined)?;
+    let tab = scope.item(plan, depth)?;
     Some(format!(
         "typeof globalThis.__exactLoaded==='undefined'||nav[0]==={tab}[0]||{tab}[1].some(e=>globalThis.__exactLoaded.has(e[1]))"
     ))
@@ -825,8 +826,10 @@ pub(crate) fn split(
     let below = Below::new(plan, census);
     let mut contexts = below.contexts();
     contexts.retain(|_, name| views.contains_key(*name));
+    let press = crate::press_keys::held(plan, false).unwrap_or_default();
     let mut source = runtime(
         library.as_deref(),
+        &press,
         plan.facts.tab_keys.replay_arrow(),
         mouse,
         drawings,
@@ -870,7 +873,7 @@ pub(crate) fn split(
             let parts = crate::media::parts(cold.media, true, cold.early.sources);
             let body = activation_body(html, range.clone(), &file)?;
             let inline = format!(
-                "{}const r=document.currentScript.parentElement;document.currentScript.remove();{}{}",
+                "{}const r=document.currentScript.parentElement;document.currentScript.remove();{press}{}{}",
                 crate::expr::SCRIPT_START,
                 select_parts(body, false, &parts)?,
                 SCRIPT_END

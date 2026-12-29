@@ -1,6 +1,6 @@
 //! Register allocation for long arithmetic bindings on a projected row (LLP 1190 C9.2).
 //! The first step reads a slot. The rest can only observe that value and the row item.
-use super::{execute, lower, Frame, Fuel, Opcode, Plan, Scope, Step, Trap, Value};
+use super::{execute, lower, Evaluation, Frame, Opcode, Plan, Scope, Scratch, Step, Trap, Value};
 use alloc::{boxed::Box, vec, vec::Vec};
 use exact_plan::Stdlib;
 
@@ -34,8 +34,8 @@ pub fn row_number(wire: &[u8], steps: &[Step]) -> Option<RowNumber> {
         }
         // A nonnumeric field may be valid on another branch. Resume with the
         // original slot value so the scope observes exactly one read.
-        let mut fuel = Fuel::default();
-        let mut frame = Frame::new(&body, plan, scope, &mut fuel);
+        let (mut scratch, mut eval) = <(Scratch, Evaluation)>::default();
+        let mut frame = Frame::new(&body, plan, scope, &mut scratch, &mut eval);
         frame.stack.push(value);
         frame.next = 1;
         execute(&mut frame)

@@ -465,6 +465,23 @@ fn warm(recording: &exact_gpu_bake::RewrittenRecording, path: &Path) -> MetalDev
     warm
 }
 
+/// These tests supply their own serializer errors. Stage a sealed payload through
+/// the real loader so it tracks the file identity without requiring a native export.
+fn loaded_for_refusal(path: &Path) -> MetalDevice {
+    let mut d = MetalDevice::new(Default::default()).unwrap();
+    d.register_shaders(ring_recording().metal_variants).unwrap();
+    let bytes = b"archive fixture";
+    fs::write(path, envelope(d.archive_key().unwrap(), bytes.to_vec())).unwrap();
+    let loaded = d
+        .install_archive(Some(path), MTLPipelineOption::empty(), |raw, staged| {
+            assert_eq!(fs::read(staged.unwrap()).unwrap(), bytes);
+            open(raw, None)
+        })
+        .unwrap();
+    assert!(loaded);
+    d
+}
+
 /// Saves a loaded archive to `path` with `serialize`, as the old behaviour did: any refusal
 /// unlinks `path`. The seeds below run it through the same checks.
 fn save_unlinking_destination(
@@ -564,7 +581,7 @@ fn refused_save_elsewhere(
 ) -> Result<(), String> {
     let scratch = Scratch::create(&std::env::temp_dir()).unwrap();
     let (path, other) = (scratch.0.join("archive"), scratch.0.join("other"));
-    let warm = warm(&ring_recording(), &path);
+    let warm = loaded_for_refusal(&path);
     fs::copy(&path, &other).unwrap();
     let before = fs::read(&other).unwrap();
     save_loaded(&warm, &other)?;
@@ -599,7 +616,7 @@ fn refused_save_after_replacement(
 ) -> Result<(), String> {
     let scratch = Scratch::create(&std::env::temp_dir()).unwrap();
     let path = scratch.0.join("archive");
-    let warm = warm(&ring_recording(), &path);
+    let warm = loaded_for_refusal(&path);
     let replacement = scratch.0.join("replacement");
     fs::write(&replacement, b"a newer archive").unwrap();
     fs::rename(&replacement, &path).unwrap();
@@ -699,7 +716,7 @@ fn ambiguous_errors_keep_the_file_read(
 ) -> Result<(), String> {
     let scratch = Scratch::create(&std::env::temp_dir()).unwrap();
     let path = scratch.0.join("archive");
-    let warm = warm(&ring_recording(), &path);
+    let warm = loaded_for_refusal(&path);
     let no_space = |_: &ProtocolObject<dyn MTLBinaryArchive>, _: &objc2_foundation::NSURL| {
         Err(ffi::foundation_error(true, 28))
     };

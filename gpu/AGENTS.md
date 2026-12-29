@@ -8,6 +8,7 @@ package under the game workspace that runs fixtures under that workspace's lock)
 `surface` is the trait by which an app draws a canvas with its own shaders, and `Stage`, which tests one with no GPU (LLP 1009); it depends on `device` alone.
 `shader` is the one `Surface` of a native `@exact/shader` canvas (LLP 1181). The build writes a type for each canvas over it.
 `surface/web` runs one in a browser's worker over `ring`. `bun test gpu/surface/web/tests/surface-browser.test.mjs` drives it in Chromium.
+`primitives` plans scans, compaction, reductions and radix sorts over storage buffers, and generates texture tables ([guide](primitives/README.md)). `cargo test -p exact-gpu-primitives -- --include-ignored` reads results back and needs a graphics adapter.
 `cells` is a grid of text cells for a `Surface` to draw. `cargo test -p exact-gpu-wgpu --test cells` reads its pixels back and needs a graphics adapter.
 The design is LLP 1183 D0 to D2. LLP 1177.010 governs fresh code.
 

@@ -62,6 +62,8 @@ extension TextAreaProbeMain {
     host.textViewDidChangeSelection(area)
     host.textViewDidChange(area)
     settleComposition(host, 2)
+    // The completion handler has now seen the candidate. Apply any held reply.
+    host.settleFields()
     s.hints[2]!.editor_events = 0
     check(host.commits == ["12 אבג" + mixed], "expected one mixed textarea completion")
     func checkCommittedArea() {

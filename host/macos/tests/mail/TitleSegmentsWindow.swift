@@ -118,14 +118,24 @@ extension ExactMacAppDelegate {
     until("no popover") { appOpenDialogsCount(host) == 0 }
     choose(2)
     until("Cards after a popover") { control.selectedSegment == 2 }
+    press("allow")
+    until("Stats disabled") { !control.isEnabled(forSegment: 1) }
     press("ask")
     until("the dialog") { macModalDialog(host) != nil }
-    check(control.isEnabled(forSegment: 0) == window.toolbar!.items.last!.isEnabled)
+    func availability(_ live: Bool) {
+      let expected = [live, false, live]
+      check((0..<3).map { control.isEnabled(forSegment: $0) } == expected)
+      check(children(control).map { $0.isAccessibilityEnabled() } == expected)
+      check(menu().items.map(\.isEnabled) == expected)
+      check(window.toolbar!.items.last!.isEnabled == live)
+    }
+    availability(false)
     control.selectedSegment = 0
     control.press(0)
     control.selectedSegment = 2
     press("done")
     until("no dialog") { macModalDialog(host) == nil }
+    availability(true)
     check(text("panel") == "cards 0")
 
     // A new name reaches the control and its entry in the overflow menu.

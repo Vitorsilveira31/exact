@@ -157,12 +157,11 @@ impl Mac for Here {
     type Screen = MetalScreen;
 
     fn device(&self) -> Result<(MetalDevice, bool, String), String> {
-        // The renderer draws from a record's first instance (LLP 1183 D1).
-        let device = crate::display::optional_timestamps(
-            self.timed,
-            Capabilities::BASE_INSTANCE,
-            MetalDevice::new,
-        )?;
+        let mut caps = Capabilities::BASE_INSTANCE;
+        if MetalDevice::supported_capabilities()?.contains(Capabilities::SHADER_F16) {
+            caps = caps | Capabilities::SHADER_F16;
+        }
+        let device = crate::display::optional_timestamps(self.timed, caps, MetalDevice::new)?;
         let (apple, name) = (device.apple_gpu(), device.name());
         Ok((device, apple, name))
     }

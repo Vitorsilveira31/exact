@@ -1123,3 +1123,78 @@ fn controls_take_the_accent_that_follows_a_dial() {
         }
     }
 }
+
+fn windows_host(source: &str) -> Host {
+    const LINKS: exact_core_plan::Links =
+        exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
+    let links = exact_core_plan::Links {
+        native: Some(&const { LINKS.native.unwrap().with_windows_display(false) }),
+        ..LINKS.with_windows_events()
+    };
+    let plan = contract::compile(source).unwrap();
+    let mut host = Host::boot_product(plan, "/", (), (), (320, 240), links).unwrap();
+    host.frame().unwrap();
+    host
+}
+
+#[test]
+fn windows_parent_can_cancel_a_popover_button_without_a_handler() {
+    let mut host = windows_host(
+        r#"component App:
+  state calls = 0
+  action parent:
+    if calls == 0:
+      preventDefault()
+    calls = calls + 1
+  view:
+    column:
+      button press=parent aria-label="Parent":
+        button "Open" popovertarget="menu" testId="open"
+      column id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "Choice" role="menuitem" testId="choice" height=44
+      text `${calls}` testId="calls"
+"#,
+    );
+    let choice = host.find("choice").unwrap();
+    for (calls, visible) in [("1", false), ("2", true)] {
+        click_on(&mut host, "open");
+        let shown = host
+            .presented()
+            .unwrap()
+            .controls
+            .iter()
+            .any(|c| c.node == choice);
+        assert_eq!(
+            (host.text("calls").as_deref(), shown),
+            (Some(calls), visible)
+        );
+    }
+}
+
+#[test]
+fn windows_parent_can_cancel_a_link_without_a_handler() {
+    let mut host = windows_host(
+        r#"routes nav:
+  home "/"
+  item "/item"
+component App:
+  state calls = 0
+  action parent:
+    if calls == 0:
+      preventDefault()
+    calls = calls + 1
+  view:
+    column:
+      button press=parent aria-label="Parent":
+        link "Next" href="/item" testId="next"
+      text `${calls}` testId="calls"
+"#,
+    );
+    for (calls, url) in [("1", "/"), ("2", "/item")] {
+        click_on(&mut host, "next");
+        assert_eq!(
+            (host.text("calls").as_deref(), host.url().as_str()),
+            (Some(calls), url)
+        );
+    }
+}

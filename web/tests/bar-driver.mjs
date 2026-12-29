@@ -880,7 +880,7 @@ export async function run({site=resolve(root,'target/wbar-site'),lab=false,recor
 export async function buildPublication() {
   mkdirSync(resolve(root,'target'),{recursive:true});
   const parent=mkdtempSync(resolve(root,'target/wbar-build-')),site=resolve(parent,'site');
-  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','bar','--','--exact','bar_publication'],{cwd:root,env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_BAR_SITE:site},stdout:'inherit',stderr:'inherit'});
+  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','bar::bar_publication','--','--exact'],{cwd:root,env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_BAR_SITE:site},stdout:'inherit',stderr:'inherit'});
   if(await child.exited!==0){rmSync(parent,{recursive:true,force:true});throw Error('The bar publication failed; fix its compiler or emitter diagnostic');}
   return {site,close:()=>rmSync(parent,{recursive:true,force:true})};
 }

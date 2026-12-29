@@ -111,6 +111,7 @@ impl Chat {
                 offset,
                 cancelled,
             },
+            2,
         );
         self.take();
     }
@@ -208,6 +209,7 @@ fn two_prepends_keep_the_latest_total_across_a_late_answer_and_a_stale_mount() {
             offset: 480.,
             cancelled: false,
         },
+        2,
     );
     chat.take();
     assert_eq!(chat.row(), Some(next));
@@ -294,6 +296,7 @@ fn a_failed_measurement_keeps_a_sibling_withdrawal_pending() {
             offset: 640.,
             cancelled: false,
         },
+        2,
     );
     for _ in 0..2 {
         let took = chat.session.take_delta().is_some();
@@ -421,4 +424,34 @@ fn the_initial_top_does_not_cancel_the_first_measured_end() {
         chat.press("add");
         assert_eq!(chat.row().map(|r| r.kind), Some(0));
     }
+}
+
+#[test]
+fn a_send_due_at_list_rest_starts_without_another_scroll() {
+    let source = include_str!("../tests/fixtures/list-placement/app.contract").replace(
+        "component App:",
+        r#"type Month = { title: string }
+source loadMonth() -> Month:
+  url "https://example.org/month"
+
+component App:
+  mutation loaded as shape Month
+  action reload:
+    send loaded = loadMonth()
+  task start mount:
+    after(1000, reload)"#,
+    );
+    let source = source.replace(r#"testId="fill""#, "testId=`pending-${pending(loaded)}`");
+    let mut chat = Chat::boot(&source);
+    chat.take();
+    chat.session.set_test_clock_ms(0.);
+    chat.answer(chat.row(), 0, 7800., false);
+    chat.answer(None, 1, 7800., false);
+    chat.scroll(7400., 7800., false);
+    let due = chat.session.next_deadline().unwrap();
+    chat.session.set_test_clock_ms(due.at_ms);
+    chat.answer(None, 1, 7400., false);
+    chat.target("pending-true");
+    assert!(chat.session.next_deadline().is_none());
+    assert_eq!(chat.session.take_http_requests().len(), 1);
 }

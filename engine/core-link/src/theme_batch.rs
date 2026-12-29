@@ -1,6 +1,6 @@
 //! A dynamic parse pass borrows one immutable plan. Keep its table for the
 //! pass, but bind it only during the row setter, just as for a single parse.
-use exact_kernel_style::style::theme;
+use exact_kernel_style::style::theme::{self, typeface};
 use exact_plan::Plan;
 use std::cell::RefCell;
 
@@ -54,12 +54,12 @@ pub(crate) fn run(plan: &Plan, parse: &mut dyn FnMut()) {
 pub(crate) fn bind(plan: &Plan) -> theme::ThemeScope {
     ACTIVE.with_borrow_mut(|active| {
         let Some(batch) = active.as_mut().filter(|b| std::ptr::eq(b.plan, plan)) else {
-            return theme::bind(&super::plan_theme_table(plan, 0, Read::Default));
+            return theme::bind(&plan_theme_table(plan, 0, Read::Default));
         };
         let now = batch.now;
         let known = batch.tables.iter().position(|(read, _)| *read == now);
         let at = known.unwrap_or_else(|| {
-            let table = super::plan_theme_table(plan, now.0, now.1);
+            let table = plan_theme_table(plan, now.0, now.1);
             batch.tables.push((now, table));
             batch.tables.len() - 1
         });
@@ -93,4 +93,70 @@ pub(super) fn at<R>(plan: &Plan, tuple: usize, read: Read, parse: impl FnOnce() 
     ACTIVE.with_borrow_mut(|active| active.as_mut().expect("the pass above").now = (tuple, read));
     let _restore = Restore;
     parse()
+}
+
+pub(super) fn stack_keys(plan: &Plan) -> impl Iterator<Item = (String, u16)> + '_ {
+    plan.stacks.iter().enumerate().map(|(id, stack)| {
+        let names = stack.members.iter().map(|m| {
+            let member = plan.stack_member(m);
+            match member.family {
+                Some(f) => (true, plan.str(plan.familie(f).name)),
+                None => (false, member.kind.name()),
+            }
+        });
+        (typeface::family_key(names), id as u16)
+    })
+}
+
+/// The theme as `tuple` of the design's modes has it. The first is the default.
+fn plan_theme_table(
+    plan: &Plan,
+    tuple: usize,
+    #[cfg_attr(not(exact_dials), allow(unused_variables))] read: Read,
+) -> exact_kernel_style::style::theme::Table {
+    #[cfg(test)]
+    super::THEME_BUILDS.set(super::THEME_BUILDS.get() + 1);
+    use exact_kernel_style::style::theme::{self, Kind};
+    use std::borrow::Cow;
+    let stacks: Vec<_> = stack_keys(plan).collect();
+    let stack = |family: &str| {
+        let key = typeface::family_key_of(family);
+        stacks.iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
+    };
+    let mut entries = Vec::new();
+    #[cfg_attr(not(exact_dials), allow(unused_variables))]
+    for (index, row) in plan.theme.iter().enumerate() {
+        let Some(kind) = Kind::of(row.kind) else {
+            continue;
+        };
+        let role = plan.str(row.role);
+        if super::roles::role(role).is_some_and(super::roles::tint) {
+            continue;
+        }
+        let varies = row.slices.len > 0;
+        let raw = if varies {
+            plan.str(plan.theme_slices[row.slices.start as usize + tuple].value)
+        } else {
+            plan.str(row.value)
+        };
+        let value = match kind {
+            Kind::Type | Kind::Family => {
+                typeface::entry(kind, raw, stack).map_or(Cow::Borrowed(raw), Cow::Owned)
+            }
+            #[cfg(exact_dials)]
+            Kind::Color => {
+                super::dials::read(plan, index, raw, read).map_or(Cow::Borrowed(raw), Cow::Owned)
+            }
+            _ => Cow::Borrowed(raw),
+        };
+        entries.push((plan.str(row.name), value, false, kind, varies));
+        if kind == Kind::Color && !role.is_empty() {
+            entries.push((role, Cow::Borrowed(raw), true, kind, varies));
+        }
+    }
+    theme::kinded(
+        entries
+            .iter()
+            .map(|(n, v, r, k, va)| (*n, v.as_ref(), *r, *k, *va)),
+    )
 }

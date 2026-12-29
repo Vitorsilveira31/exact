@@ -317,8 +317,8 @@ describe('resource delivery', () => {
   beforeAll(async () => {
     output = process.env.EXACT_DELIVERY_OUTPUT ?? (temp = mkdtempSync(join(tmpdir(), 'exact-delivery-')));
     if (temp) {
-      const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'turn-journey',
-        'delivery_'], {
+      const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+        'turn_journey::delivery_'], {
         env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_DELIVERY_OUTPUT: temp,
           EXACT_DELIVERY_OUTLET_OUTPUT: join(temp, 'outlet'),
           EXACT_DELIVERY_MOUNT_OUTPUT: join(temp, 'mount'),

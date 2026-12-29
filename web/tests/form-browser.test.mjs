@@ -19,9 +19,9 @@ beforeAll(async () => {
   const out = join(scratch, 'cases.json');
   const binary = process.env.EXACT_FORM_TEST_BINARY;
   const command = binary
-    ? [binary, '--ignored', '--exact', 'form_cases_for_chrome']
-    : ['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'form',
-      'form_cases_for_chrome', '--', '--ignored'];
+    ? [binary, '--ignored', '--exact', 'form::form_cases_for_chrome']
+    : ['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+      'form::form_cases_for_chrome', '--', '--ignored'];
   const generated = Bun.spawnSync(command, {
     cwd: resolve(import.meta.dir, '../..'),
     env: {...process.env, EXACT_FORM_CASES: out}, stdout: 'inherit', stderr: 'inherit'

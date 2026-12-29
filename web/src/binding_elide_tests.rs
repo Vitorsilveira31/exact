@@ -47,7 +47,7 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
         pad = pad,
     );
     let compiled = contract::compile(&src).unwrap();
-    let plan = Plan::new(&compiled);
+    let mut plan = Plan::new(&compiled);
     let mut scalar_elided = 0usize;
     let mut derive_refused = 0usize;
     let mut list_eq_refused = 0usize;
@@ -98,6 +98,20 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
     );
     assert_eq!(derive_refused, 1, "expected LoadDerive leaf refused");
     assert_eq!(list_eq_refused, 1, "expected list-equality leaf refused");
+
+    // Looking up a derive owner clones its scope. Keep one copy of the column's input script.
+    plan.facts.binding_graph.set(true);
+    plan.facts.release_single_session = true;
+    let (_, column) = enter_row(&plan, 0, false, &Scope::default(), false).unwrap();
+    let column = column.unwrap();
+    let owner = column.owner(&plan, None).unwrap();
+    assert!(std::ptr::eq(
+        column.enclosing_kept.as_deref().unwrap(),
+        owner.enclosing_kept.as_deref().unwrap(),
+    ));
+    // A row with the inputs of the row around it takes no entry of its own.
+    let (row, inner) = enter_row(&plan, 0, false, &column, false).unwrap();
+    assert!(row.is_none() && inner.is_none());
 
     // End-to-end release check: O(1) scalar leaves inside `for` omit `kept(` while LoadDerive
     // and list-equality keep `kept(` in the emitted script.
@@ -189,4 +203,37 @@ fn a_fixed_button_holds_its_literal_caption_in_its_own_entry() {
             assert_eq!(inside, !own, "{case}: {entry}");
         }
     }
+}
+
+#[test]
+fn a_choice_of_literals_keeps_only_the_derived_condition() {
+    let compiled = contract::compile(
+        r##"fn badge(enabled: bool) -> string = enabled ? "On" : "Off"
+component App:
+  state count = 1
+  state label = "Ready"
+  derive available = count > 0
+  view:
+    column width=(available ? 96 : "100%") color=(available ? none : "#123456"):
+      text (available ? "Open" : "Closed")
+      text badge(available)
+      text (available ? label : "Closed")
+"##,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let elides = |scope: &Scope, development| {
+        plan.bindings
+            .iter()
+            .filter(|b| !exact_plan::bytecode::is_literal(&plan, plan.code(b.expr)))
+            .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(elides(&scope, false), [false; 5]);
+    plan.facts.derive_cache.set(true);
+    assert_eq!(elides(&Scope::default(), false), [false; 5]);
+    assert_eq!(elides(&scope, true), [false; 5]);
+    assert_eq!(elides(&scope, false), [true, true, true, true, false]);
 }

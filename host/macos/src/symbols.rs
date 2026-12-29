@@ -1,7 +1,7 @@
 //! Collect release symbols before signing the staged executables.
 use super::*;
 
-fn extract(executable: &Path, bundle: &Path) -> Result<(), String> {
+pub(super) fn extract(executable: &Path, bundle: &Path) -> Result<(), String> {
     run_tool!("dsymutil", executable, "-o", bundle => "dsymutil failed")?;
     reject_if!(!bundle.is_dir() => "dsymutil produced no symbol bundle");
     run_tool!("strip", "-S", "-x", executable => "strip -S -x failed")?;
@@ -16,7 +16,7 @@ pub(crate) fn archive(
     binary: Option<&Path>,
 ) -> Result<PathBuf, String> {
     let symbols = stage.join("symbols");
-    fs::create_dir(&symbols).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&symbols).map_err(|e| e.to_string())?;
     if let Some(helper) = relay {
         fs::rename(
             helper.with_extension("dSYM"),

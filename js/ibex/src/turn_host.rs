@@ -51,6 +51,16 @@ pub trait TurnHost {
 
     /// The arrays that cross beside the text, or `None` if the host takes only text.
     fn arrays(&mut self) -> Option<&mut Arrays>;
+
+    /// The calls of a session actor, or `None` for a call without one.
+    fn actor(&mut self) -> Option<&mut dyn ActorCalls> {
+        None
+    }
+}
+
+/// Answers `__exact_turn_host("@actor.…", …)`, whose arguments cross as they are.
+pub trait ActorCalls {
+    fn call(&mut self, vm: &mut Vm, name: &str, args: &[JsValue]) -> Result<JsValue, JsValue>;
 }
 
 /// One call answered through a [`TurnHost`].
@@ -101,6 +111,17 @@ impl HostBinding {
                     "this call has no turn host; make it with call_with_turn_host",
                 ));
             };
+            let name = string_arg(vm, args, 0).filter(|name| name.starts_with("@actor."));
+            if let Some(name) = name.map(Cow::into_owned) {
+                // `undefined` tells the guest that this call has no actor.
+                return match host.try_borrow_mut() {
+                    Ok(mut host) => match host.actor() {
+                        Some(actor) => actor.call(vm, &name, &args[1..]),
+                        None => Ok(JsValue::UNDEFINED),
+                    },
+                    Err(_) => Err(vm.make_type_error("the turn host is busy")),
+                };
+            }
             if let Some(crossed) = cross_array(vm, &host, args) {
                 return crossed;
             }

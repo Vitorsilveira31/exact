@@ -40,7 +40,7 @@ const seeds = {
   staleEntry: html => {
     html = once(html, 'function activate(){try{', 'const oldAddress=routeAddress(),oldRecord=current();function activate(){try{');
     html = once(html, 'function routeOpen(){const start=current();', 'function routeOpen(){const start=oldRecord;');
-    return once(html, 'const d=routeURL(routeAddress(),true)', 'const d=routeURL(oldAddress,true)');
+    return once(html, 'const d=routeURL(routeAddress()', 'const d=routeURL(oldAddress');
   },
   resumeTwice: html => once(once(html, 'if(timer===null||!hidden', 'if(!hidden'),
     'clearTimeout(timer);timer=null;', 'clearTimeout(timer);'),
@@ -52,7 +52,7 @@ const seeds = {
   nodeScroll: html => once(html, '||nodes.some(([n,left,top])=>n.scrollLeft!==left||n.scrollTop!==top)', ''),
   excessScroll: html => once(html, 'n.scrollLeft!==left||n.scrollTop!==top',
     '(n.scrollLeft,n.scrollLeft)!==left||n.scrollTop!==top'),
-  strictAddress: html => once(html, 'const d=routeURL(routeAddress(),true)', 'const d=routeURL(routeAddress())'),
+  strictAddress: html => once(html, ',true),router=start.router;', '),router=start.router;'),
   dropFragment: html => once(html, 'published?url:url+location.hash', 'url'),
   lostControls: html => once(html, /controlActivate\(\);(.{0,60}?)if\(controlRestored\)controlSnapshot\(\);/,
     'if(!controlRestored)controlActivate();$1'),

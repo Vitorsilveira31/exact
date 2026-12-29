@@ -354,6 +354,10 @@ impl Built {
     #[cfg(exact_native)]
     pub(crate) fn stage_menus(&mut self, last: &Projection, scene: &exact_scene::Snapshot) -> bool {
         let dialogs = &last.dialogs;
+        #[cfg(exact_invokers)]
+        if !self.held.is_empty() && dialogs.repeated_ids() {
+            return false;
+        }
         if self
             .removed
             .iter()
@@ -1069,24 +1073,24 @@ impl<const SELECT: u32> Sites<SELECT> {
     fn stage_native_host(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
-        node: u32,
         host: &HostRow,
+        site: Site,
         nav_children: Option<&[u32]>,
         built: &mut Built,
     ) -> Result<(), String> {
+        let node = host.node;
         if const { SELECT & exact_core_plan::NATIVE_BAR != 0 } && self.navigation {
-            let site = self.site(core, host.row.id).ok_or("missing mounted site")?;
             let update = crate::native::Navigation::extract(
                 node,
                 &host.row,
-                site.1,
+                site,
                 &self.plan,
                 nav_children.map(<[u32]>::to_vec),
             )?;
             built.nav_updates.push((node, update));
         }
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            let entry = self.dialog_entry(core, host)?;
+            let entry = self.dialog_entry(core, host, site)?;
             built.dialog_updates.push((node, entry));
         }
         Ok(())
@@ -1152,8 +1156,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 outlet: None,
                 key: None,
             };
+            let site = self.row_site(core, &host)?;
             #[cfg(exact_native)]
-            self.stage_native_host(core, node, &host, Some(&host.children), built)?;
+            self.stage_native_host(core, &host, site.1, Some(&host.children), built)?;
             let sides = built.fresh_rows.get_or_insert_with(Box::default);
             #[cfg(exact_native)]
             {
@@ -1162,7 +1167,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     self.snap_row(core, &reader, &host.row, sides);
                 }
             }
-            let item = self.row(core, host, sides)?;
+            let item = self.row_with_site(core, host, site, sides)?;
             core.table_work().count(|c| c.sites_projected += 1);
             built.fresh.push(Fresh { id, item });
         }
@@ -1194,9 +1199,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             .copied()
             .collect();
         let host = HostRow::update(node, row, read).map_err(fault)?;
+        let site = self.row_site(core, &host)?;
         #[cfg(exact_native)]
         {
-            self.stage_native_host(core, node, &host, children.as_deref(), built)?;
+            self.stage_native_host(core, &host, site.1, children.as_deref(), built)?;
             let reordered = children.is_some();
             built.list_changed |=
                 self.reorder && self.reads_reorder(core, numbers, last, &host.row, reordered);
@@ -1205,7 +1211,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 self.snap_row(core, &core.reader(), &host.row, fresh);
             }
         }
-        let record = self.row(core, host, fresh)?.node;
+        let record = self.row_with_site(core, host, site, fresh)?.node;
         self.keep_paint_order(node, &last.tables.sides, fresh);
         core.table_work().count(|c| {
             c.sites_projected += 1;

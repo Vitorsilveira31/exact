@@ -97,6 +97,21 @@ To end a long title with dots, put `white-space="nowrap" overflow="hidden" text-
 
 For a wrapping paragraph, use `line-clamp=2` to show at most two lines. Exact supplies the clipping and ellipsis. Leave out `overflow="visible"` so the browser keeps that clipping.
 
+The number can change with state. Here the text shows as many whole lines as the card has room for:
+
+```contract
+component App:
+  state height = 0
+  derive lines = max(1, floor(height / 12))
+  action resized(w: number, h: number):
+    height = h
+  view:
+    column height="40vh" resize=resized:
+      text "Bone is the hard tissue that supports the body, protects its organs and lets the muscles move it." font-size=10 line-height=1.2 line-clamp=lines
+```
+
+The number must be whole and not negative, so round it with `floor` and give it a lower bound with `max`. `0` sets no limit. An update that computes any other number is refused, and the screen keeps its last state.
+
 ### Keep the end of a long file name
 
 On iOS, macOS, Android and Linux, `-exact-middle` puts the ellipsis in the middle of a line that is too long, so names that differ at the end stay apart.
@@ -243,7 +258,7 @@ The action runs once when the text mounts and then each time the answer changes,
 - Use `line-clamp` for a paragraph. For a line that does not wrap, use `white-space="nowrap"` or `"pre"` with `overflow="hidden"` and `text-overflow="ellipsis"`. A line that can overflow visibly reports `false`.
 - With `text-fit`, the answer is that of the text at its smaller size.
 - Put the event on the whole paragraph. An inline run cannot report it.
-- With `-exact-allows-tightening`, iOS and macOS can squeeze a line that is slightly too wide until it fits, and the answer is still `true`.
+- On iOS and macOS, a single line that fits with `-exact-allows-tightening` reports `false`, even when the letters move closer together. It reports `true` when an ellipsis replaces letters.
 - Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off.
 - Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.
 
@@ -303,7 +318,7 @@ The inner radius is 16, the radius of the card less the 8 points between the two
 
 ### Follow the corners of the display
 
-A card near the edge of the screen looks right when its corners run parallel to those of the display. On Android 12 and later, `env(-exact-display-corner-radius)` is the largest corner radius of the display, in the same points as every length.
+A card near the edge of the screen looks right when its corners run parallel to those of the display. On iOS 26 and later and Android 12 and later, `env(-exact-display-corner-radius)` is the largest corner radius of the display, in the same points as every length.
 
 ```contract
 component App:
@@ -316,8 +331,8 @@ On a display with corners of 48 points, the card's radius is 40: the display's r
 
 - It is one number for all four corners. It changes when the window moves away from a corner, as in split screen.
 - In a corner, use it alone, in `calc()` with numbers and pixels, or in `max()` with them. A percentage is a fallback only for the name alone. `width`, `padding` and the other lengths take it too.
-- Android 11 and earlier, macOS, Windows, Linux and the web do not report a radius, so the fallback applies. Without a fallback the corner is square.
-- `exact check` refuses the name on iOS. Write a length there, such as `border-radius=44`.
+- On iOS 26 and later a square window reports zero, even with a nonzero fallback.
+- Versions before iOS 26 or Android 12, macOS, Windows, Linux and the web do not report a radius, so the fallback applies. Without a fallback the corner is square.
 
 ### Cast a shadow from text or artwork
 
@@ -716,7 +731,7 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 
 ### Make the links of a Markdown text work
 
-A `text` with `markup="markdown"` shows `[the walk](https://example.org/walk)` as a link on the web. On iOS and macOS it shows only the words, which look like the rest and cannot be pressed. To make them links there, declare `"data": ["markdown-links"]` in `app.json` and write `user-select="text" data-markdown-links="true"` on the `text`. They then have the system's link colour, and on macOS an underline. `exact check ios` and `exact check macos` warn about a link written in the app's own code. They cannot see one that arrives in state or in a reply, so set the attributes on each text that can hold a link.
+A `text` with `markup="markdown"` shows `[the walk](https://example.org/walk)` as a link on the web and on Linux, where it opens in the browser. On iOS and macOS it shows only the words, which look like the rest and cannot be pressed. To make them links there, declare `"data": ["markdown-links"]` in `app.json` and write `user-select="text" data-markdown-links="true"` on the `text`. They then have the system's link colour, and on macOS an underline. `exact check ios` and `exact check macos` warn about a link written in the app's own code. They cannot see one that arrives in state or in a reply, so set the attributes on each text that can hold a link.
 
 ### Colour an underline or a strike
 

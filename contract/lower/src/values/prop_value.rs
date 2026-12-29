@@ -196,7 +196,10 @@ pub(crate) fn check_prop_value(
         }
     }
     if let (
-        PropId::TransferEffect | PropId::BarAxis | PropId::NavigationBackDisplay,
+        PropId::TransferEffect
+        | PropId::BarAxis
+        | PropId::VisibilityPriority
+        | PropId::NavigationBackDisplay,
         PropSyntax::Words(allowed, why),
     ) = (prop, syntax)
     {

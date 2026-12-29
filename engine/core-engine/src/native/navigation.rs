@@ -31,6 +31,14 @@ pub(crate) struct NavProps {
     symbol: Option<String>,
 }
 
+impl NavProps {
+    /// Outside the subtrees read by native bars, disabled affects only the control.
+    pub(crate) fn keep_disabled(&mut self, shown: &Self) {
+        self.disabled = shown.disabled;
+        self.facts = (self.facts & !fact::DISABLED) | (shown.facts & fact::DISABLED);
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct NavNode {
     pub(crate) props: NavProps,
@@ -189,6 +197,13 @@ impl Navigation {
             bar_flags,
             facts,
         } = crate::bar::read(row, site, plan)?;
+        let facts = if TITLE_EDITOR && node_type == NodeType::TextInput && props_read.carried().is_some_and(|c| {
+            matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if *s == "title")
+        }) {
+            facts | fact::TITLE_FIELD
+        } else {
+            facts
+        };
         let symbol = owned(StringProperty::ImageSource)?.and_then(|src| {
             src.strip_prefix("symbol:")
                 .map(|rest| exact_schema::apple_symbol_name(rest).to_owned())
@@ -240,7 +255,9 @@ impl Navigation {
                 scrolls,
                 leading_title,
                 implicit_background,
-                disabled,
+                disabled: disabled
+                    || TITLE_EDITOR && facts & fact::TITLE_FIELD != 0
+                        && props_read.flag(PropId::Editable as u16) == Some(false),
                 readout_kind: matches!(node_type, NodeType::Text | NodeType::Image)
                     || (node_type == NodeType::Control && site.control(plan) == Some("progress")),
                 symbol,
@@ -482,9 +499,17 @@ impl Navigation {
                 .and_then(|slot| reader.get(slot)?.layout)
                 .filter(|l| l.text.own_weight())
                 .map_or(0, |l| u32::from(l.text.start.weight));
+            let editor = heading
+                .filter(|h| TITLE_EDITOR && self.nodes[h].props.facts & fact::TITLE_FIELD != 0);
             let title = heading
                 .and_then(|h| sides.texts.get(&u64::from(h)))
-                .map(|(_, s)| exact_text::whitespace::collapse_normal(s))
+                .map(|(_, s)| {
+                    if editor.is_some() {
+                        s.as_str().into()
+                    } else {
+                        exact_text::whitespace::collapse_normal(s)
+                    }
+                })
                 .filter(|collapsed| !collapsed.is_empty())
                 .map_or_else(String::new, |collapsed| collapsed.into_owned());
             if header != 0 && bar != Bar::Hidden as u32 {
@@ -494,6 +519,15 @@ impl Navigation {
                 if let Some(shape) = &shape {
                     // A field keeps its own value, traits and input target. The bar row
                     // identifies the one header whose cover the native editor can cross.
+                    if let Some(id) = editor {
+                        let flags =
+                            TITLE_FIELD_FLAG | (u32::from(self.nodes[&id].props.disabled) << 1);
+                        insert(
+                            sides,
+                            ChromeItem::new(id, r.node, header, 0, flags, 0),
+                            encode_chrome_spec("", "", ""),
+                        );
+                    }
                     if let Some(id) = shape.search {
                         let disabled = self.nodes[&id].props.disabled;
                         let (flags, results, watched) =
@@ -535,6 +569,10 @@ impl Navigation {
                         }
                     }
                 }
+            }
+            #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_bar_placement)))]
+            if !self.drawn_bars {
+                self.publish_window_commands(reader, numbers, sides, r.node);
             }
             if page && !self.drawn_bars {
                 let search =

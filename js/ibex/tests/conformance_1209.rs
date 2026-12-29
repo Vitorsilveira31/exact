@@ -507,19 +507,8 @@ export function echo(x) { return x; }
         Err(RuntimeFault::EngineRetired { .. })
     ));
 
-    let t1 = actor.schedule_timer(50, None, "refresh").unwrap();
-    let t2 = actor.schedule_timer(25, Some(25), "heartbeat").unwrap();
-    let due1 = actor.advance_clock_ms(30);
-    assert_eq!(due1.len(), 1);
-    assert_eq!(due1[0].id, t2);
-    assert!(actor.cancel_timer(t1));
-    let due2 = actor.advance_clock_ms(30);
-    assert_eq!(due2.len(), 1);
-    assert_eq!(due2[0].id, t2);
-
     let active = actor.instance();
-    let cancelled = actor.begin_shutdown();
-    assert_eq!(cancelled, 1);
+    actor.begin_shutdown();
     assert_eq!(actor.state(), ActorState::Closed);
     assert_eq!(actor.live_vm_count(), 0);
     assert!(matches!(

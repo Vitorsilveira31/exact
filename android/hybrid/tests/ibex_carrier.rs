@@ -512,7 +512,7 @@ component App:
             let (notify, wakes) = std::sync::mpsc::channel();
             let inputs = exact_android::BootInputs::default().with_linked_sources(
                 (&["articles"], |wake| {
-                    Box::new(exact_android::query_worker(wake, || {
+                    Box::new(exact_android::query_worker(wake, |_| {
                         let mut count = 0;
                         move |source, args| {
                             count += 1;
@@ -590,7 +590,7 @@ component App:
         let (notify, wakes) = std::sync::mpsc::channel();
         let inputs = exact_android::BootInputs::default().with_linked_sources(
             (&["articles"], |wake| {
-                Box::new(exact_android::query_worker(wake, || {
+                Box::new(exact_android::query_worker(wake, |_| {
                     |source, args| {
                         assert_eq!(source, "articles");
                         let args = Value::from_bytes(args).unwrap();
@@ -1090,7 +1090,7 @@ export function greet(seed: string): { value: string } {
             std::sync::Arc::new(move || {
                 let _ = notify.send(());
             }),
-            || {
+            |_| {
                 let mut count = 0;
                 move |_, _| {
                     count += 1;
@@ -1111,6 +1111,58 @@ export function greet(seed: string): { value: string } {
         session.take_and_acknowledge_delta();
         let texts = scene_texts(session.snapshot());
         assert!(texts.iter().any(|s| s == "read 1 / read 2"), "{texts:?}");
+    }
+
+    #[cfg(exact_rust_sources)]
+    #[test]
+    fn a_source_streams_to_the_view_from_a_thread_of_its_own() {
+        use exact_engine_api::Reply;
+        use exact_plan::Value;
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        use std::sync::Arc;
+        let plan = contract::compile(
+            r#"component App:
+  resource latest = latest() as shape string
+  view:
+    text latest
+"#,
+        )
+        .unwrap()
+        .encode();
+        let mut session = open_linked(&plan, &["latest"]).unwrap();
+        let (notify, wakes) = std::sync::mpsc::channel();
+        let mut pump = exact_android::query_worker(
+            Arc::new(move || {
+                let _ = notify.send(());
+            }),
+            |wake| {
+                let latest = Arc::new(AtomicU64::new(0));
+                let feed = latest.clone();
+                let (read, reads) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    // A step waits until the one before was read, so a lost wake stops it.
+                    for (step, ()) in (1..=3).zip(reads) {
+                        feed.store(step, SeqCst);
+                        wake();
+                    }
+                });
+                move |_, _| {
+                    let step = latest.load(SeqCst);
+                    let _ = read.send(());
+                    Reply::Called(Ok(Value::from(format!("step {step}")).to_bytes()))
+                }
+            },
+        );
+        for now in 1.. {
+            pump(&mut session, now);
+            session.take_and_acknowledge_delta();
+            if scene_texts(session.snapshot()).contains(&"step 3".into()) {
+                break;
+            }
+            wakes
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("an answer or a wake");
+        }
     }
 
     #[cfg(exact_rust_sources)]

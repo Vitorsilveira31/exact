@@ -10,6 +10,57 @@ use std::{fs, time::Instant};
 mod ui;
 
 #[test]
+#[ignore = "checks accessible zoom and fitted image geometry on an owned simulator"]
+fn a_zoomed_photo_keeps_its_name_and_focus() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("main.swift");
+    let binary = dir.path().join("zoom");
+    let mut swift = String::new();
+    build::scroll_zoom::emit(false, &mut String::new(), &mut swift);
+    let mut sources = vec![root().join("apple/scroll/ScrollZoom.swift")];
+    build::link_moments(dir.path(), &mut sources)?;
+    for path in sources {
+        swift += &fs::read_to_string(path)?;
+    }
+    swift += include_str!("gestures/ScrollZoom.swift");
+    fs::write(&source, swift)?;
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    run(
+        "xcrun",
+        &strings(&[
+            "--sdk",
+            "iphonesimulator",
+            "swiftc",
+            "-target",
+            &format!("{arch}-apple-ios17.0-simulator"),
+            source.to_str().unwrap(),
+            "-o",
+            binary.to_str().unwrap(),
+        ]),
+    )?;
+    let mut device = Simulator::named("scroll-zoom")?;
+    let result = device.run_probe(&binary);
+    device.delete()?;
+    let output = result?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "pinches and pages through photos on an owned simulator"]
+fn a_scroll_zooms_its_photo_before_turning_the_page() -> Result<()> {
+    drag_test("gestures/scroll-zoom", "scroll-zoom", "testScrollZoom")
+}
+
+#[test]
 #[ignore = "selects variable-height rows with real touches on an owned iOS simulator"]
 fn list_selection_tracks_keys_across_recycling() -> Result<()> {
     drag_test("list/cards", "x-select-ios", "testListSelection")
@@ -122,6 +173,39 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     device.delete()?;
     let samples = result?;
     eprintln!("{samples}");
+    let destinations = &samples["destinations"];
+    for name in [
+        "pan",
+        "swipe",
+        "cancelSheet",
+        "cancelPhoto",
+        "sheet",
+        "photo",
+        "still",
+        "addTravel",
+    ] {
+        let frames = destinations[name].as_array().unwrap();
+        // Before and after the edit, then another move at the same point.
+        assert_eq!(&frames[..3], &[220, 220, 220], "{name}");
+        let released: i32 = if name == "still" { 40 } else { 220 };
+        assert_eq!(frames[3], released, "{name}");
+        let next = frames[4].as_f64().unwrap();
+        let target = match name {
+            "still" => 40,
+            "addTravel" | "photo" => 220,
+            "sheet" => 240,
+            _ => 40,
+        };
+        if released == target {
+            assert_eq!(next, f64::from(target), "{name}");
+        } else {
+            assert!(
+                (next - f64::from(target)).abs() < f64::from((released - target).abs()),
+                "{name}"
+            );
+        }
+        assert_eq!(frames[5], target, "{name}");
+    }
     let pair = samples["pair"].as_array().unwrap();
     assert_eq!(pair.len(), 2);
     for drag in pair {

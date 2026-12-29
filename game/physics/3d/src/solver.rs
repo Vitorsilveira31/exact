@@ -1,6 +1,8 @@
 mod lanes;
 pub(crate) use lanes::anchors;
 mod row;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod team;
 use super::*;
 pub(crate) use row::*;
 
@@ -11,8 +13,13 @@ pub(crate) type MapRow = (
     Option<(ManifoldImpulse3D, u32)>,
     u32,
 );
+/// Packs below which one thread solves a step sooner than several.
+const TEAM_PACKS: usize = 64;
+
 #[derive(Default)]
 pub(crate) struct SolverScratch {
+    /// The threads that share a large step, this one included.
+    pub(crate) workers: usize,
     /// Seed: rolling resistance unbounded by the normal impulse.
     #[cfg(test)]
     pub(crate) roll_seed: bool,
@@ -109,7 +116,7 @@ fn relax_held(
     rows: &[Row],
     points: &[RowPoints],
     b: &mut [Body],
-    vels: &mut [BodyVel],
+    vels: &[BodyVel],
 ) {
     if !wide {
         ccd.relax_held_supports(b, rows, |k| k, |r| rows[r].bears_load(&points[r]));
@@ -126,14 +133,24 @@ fn relax_held(
             loaded[g.rows[0]] = rows[g.rows[0]].bears_load(&points[p]);
         }
     }
-    for (body, vel) in b.iter_mut().zip(vels.iter()) {
-        body.v = vel.v;
-        body.spin = vel.spin;
-    }
+    pull(b, vels);
     ccd.relax_held_supports(b, rows, |k| k, |r| loaded[r]);
-    for (body, vel) in b.iter().zip(vels.iter_mut()) {
-        vel.v = body.v;
-        vel.spin = body.spin;
+    push_vels(b, vels);
+}
+fn pull(b: &mut [Body], vels: &[BodyVel]) {
+    for (body, vel) in b.iter_mut().zip(vels) {
+        Vel {
+            v: body.v,
+            spin: body.spin,
+        } = vel.get();
+    }
+}
+fn push_vels(b: &[Body], vels: &[BodyVel]) {
+    for (body, vel) in b.iter().zip(vels) {
+        vel.set(Vel {
+            v: body.v,
+            spin: body.spin,
+        });
     }
 }
 
@@ -175,7 +192,7 @@ fn run_solve_pass(
     scalar_points: &mut [RowPoints],
     rolls: &mut [Roll],
     b: &mut [Body],
-    vels: &mut [BodyVel],
+    vels: &[BodyVel],
     c: PhysicsConfig,
     h: f32,
     relax: bool,
@@ -240,16 +257,20 @@ fn run_solve_pass(
 #[inline(never)]
 fn load_ends(ids: [usize; 2], vels: &[BodyVel], b: &mut [Body]) {
     for i in ids {
-        b[i].v = vels[i].v;
-        b[i].spin = vels[i].spin;
+        Vel {
+            v: b[i].v,
+            spin: b[i].spin,
+        } = vels[i].get();
     }
 }
 
 #[inline(never)]
-fn store_ends(ids: [usize; 2], vels: &mut [BodyVel], b: &[Body]) {
+fn store_ends(ids: [usize; 2], vels: &[BodyVel], b: &[Body]) {
     for i in ids {
-        vels[i].v = b[i].v;
-        vels[i].spin = b[i].spin;
+        vels[i].set(Vel {
+            v: b[i].v,
+            spin: b[i].spin,
+        });
     }
 }
 
@@ -365,8 +386,10 @@ impl SolverScratch {
             return false;
         }
         self.batch_setups += 1;
-        let rows = &self.rows;
-        let ordered = self.sequence.iter().map(|&i| (i, rows[i].ids.map(Some)));
+        let (rows, bodies) = (&self.rows, &self.bodies);
+        // No row writes a body with no inverse mass (LLP 1188 D3).
+        let end = |b: usize| (bodies[b].mass.inv_mass != 0.).then_some(b);
+        let ordered = self.sequence.iter().map(|&i| (i, rows[i].ids.map(end)));
         self.batches.colour(self.bodies.len(), ordered);
         #[cfg(test)]
         {
@@ -543,17 +566,51 @@ impl SolverScratch {
             };
         }
 
-        if wide {
+        let lane_count = groups.iter().filter(|g| g.lanes).count();
+        // A sweep and a recorded push are read between passes, and the lanes check
+        // compares each pack as it is solved: one thread takes their steps.
+        let team = cfg!(not(any(target_family = "wasm", physics_lanes_check)))
+            && wide
+            && self.workers > 1
+            && lane_count >= TEAM_PACKS
+            && self.ccd.sweeps.is_empty()
+            && self.pushes.is_none();
+        if team {
+            #[cfg(not(target_family = "wasm"))]
+            {
+                vels.resize_with(b.len(), BodyVel::default);
+                push_vels(b, vels);
+                poses.resize(b.len(), BodyPose::default());
+                speed_l1.resize(b.len(), (0., 0.));
+                packs.resize(lane_count, lanes::Pack::default());
+                pack_aux.resize(lane_count, lanes::PackAux::default());
+                scalar_points.resize(groups.len() - lane_count, RowPoints::default());
+                let (ccd, visits) = (&mut self.ccd, &mut self.visits);
+                let drift = |b: &mut [Body], sub: u32| -> Result<(), StepError> {
+                    ccd.drift(b, (w, d, &*ground), sub, c, l)?;
+                    ground.paths(d, &ccd.changed_paths);
+                    paths(&ccd.changed_paths);
+                    Ok(())
+                };
+                team::walk(
+                    (&self.batches, groups, self.workers),
+                    (packs, pack_aux, scalar_points),
+                    (rows, b, vels, poses, speed_l1),
+                    (c, h, vec3(gravity.acceleration)),
+                    visits,
+                    drift,
+                )?;
+            }
+            for r in rolls.iter_mut() {
+                r.spent = V::ZERO;
+            }
+        } else if wide {
             #[cfg(physics_lanes_check)]
             shadow.begin(rows, b, c);
-            vels.clear();
-            vels.extend(b.iter().map(|body| BodyVel {
-                v: body.v,
-                spin: body.spin,
-            }));
+            vels.resize_with(b.len(), BodyVel::default);
+            push_vels(b, vels);
             poses.resize(b.len(), BodyPose::default());
             speed_l1.resize(b.len(), (0., 0.));
-            let lane_count = groups.iter().filter(|g| g.lanes).count();
             let scalar_count = groups.len() - lane_count;
             packs.resize(lane_count, lanes::Pack::default());
             pack_aux.resize(lane_count, lanes::PackAux::default());
@@ -617,7 +674,7 @@ impl SolverScratch {
         profile_end!(prepare, self.profile, "prepare", prepared);
         let mut episodes = false;
         let mut any_bounce = false;
-        for sub in 0..c.substeps {
+        for sub in 0..if team { 0 } else { c.substeps } {
             profile_start!(accelerate);
             let g = vec3(gravity.acceleration);
             for (i, body) in b.iter_mut().enumerate() {
@@ -626,14 +683,18 @@ impl SolverScratch {
                     self.solver_visits += 1;
                 }
                 if wide {
-                    body.v = vels[i].v;
-                    body.spin = vels[i].spin;
+                    Vel {
+                        v: body.v,
+                        spin: body.spin,
+                    } = vels[i].get();
                 }
                 body.accelerate(g, h);
                 let va = body.v.x.abs() + body.v.y.abs() + body.v.z.abs();
                 if wide {
-                    vels[i].v = body.v;
-                    vels[i].spin = body.spin;
+                    vels[i].set(Vel {
+                        v: body.v,
+                        spin: body.spin,
+                    });
                     let wa = body.spin.x.abs() + body.spin.y.abs() + body.spin.z.abs();
                     speed_l1[i] = (va, wa);
                 }
@@ -754,10 +815,7 @@ impl SolverScratch {
             if wide {
                 #[cfg(physics_lanes_check)]
                 shadow.bodies(lanes::check::Op::Velocity, vels);
-                for (body, vel) in b.iter_mut().zip(vels.iter()) {
-                    body.v = vel.v;
-                    body.spin = vel.spin;
-                }
+                pull(b, vels);
             }
             profile_start!(drift);
             #[cfg(test)]
@@ -778,9 +836,8 @@ impl SolverScratch {
                 );
             }
             if wide {
-                for ((body, vel), pose) in b.iter().zip(vels.iter_mut()).zip(poses.iter_mut()) {
-                    vel.v = body.v;
-                    vel.spin = body.spin;
+                push_vels(b, vels);
+                for (body, pose) in b.iter().zip(poses.iter_mut()) {
                     pose.p = body.p;
                     pose.rot = body.rot;
                 }
@@ -946,10 +1003,7 @@ impl SolverScratch {
         }
         // Write final velocities and pack impulses back once after all substeps.
         if wide {
-            for (body, vel) in b.iter_mut().zip(vels.iter()) {
-                body.v = vel.v;
-                body.spin = vel.spin;
-            }
+            pull(b, vels);
             for (pack, aux) in packs.iter().zip(pack_aux.iter()) {
                 pack.writeback(aux, rows);
             }
@@ -1053,7 +1107,7 @@ impl Group {
         rows: &mut [Row],
         scalar_points: &mut [RowPoints],
         b: &mut [Body],
-        vels: &mut [BodyVel],
+        vels: &[BodyVel],
         c: PhysicsConfig,
         h: f32,
         relax: bool,

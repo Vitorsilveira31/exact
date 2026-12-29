@@ -11,7 +11,7 @@ use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
-mod host_checks;
+pub(crate) mod host_checks;
 mod selected;
 pub(crate) use host_checks::word;
 use host_checks::{alternates, multiple_selects, selection_actions, sidebar_tabs};
@@ -414,7 +414,7 @@ fn compile_loaded_once(
             }
             Ok(())
         })
-        .and_then(|()| selection_actions(&file, host))
+        .and_then(|()| selection_actions(&mut file, host))
         .and_then(|()| sidebar_tabs(&file, host))
         .and_then(|()| multiple_selects(&file, host))
         .and_then(|()| alternates(&file))
@@ -437,7 +437,7 @@ fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web")) = host {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
@@ -686,11 +686,28 @@ fn compile_loaded_once(
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let checking = holes_out.is_some();
     let answers = host.or(sources.hostless.then_some("web"));
-    let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
+    let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
+        if plan.publishes_handoff() {
+            if host.is_some_and(|target| target != "ios") || account {
+                return Err(invalid_manifest(
+                    "Use an ordinary iOS window host or remove handoff=true from the route.".into(),
+                    path,
+                ));
+            }
+            manifest
+                .handoff_origin()
+                .map_err(|why| invalid_manifest(why, &app_root.join("app.json")))?;
+        }
         if manifest.json["quiet_push_when_shown"] == true
             && !exact_module_schema::local::subscribes_to_push(plan)
         {
             return Err(invalid_manifest("Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.".into(), &app_root.join("app.json")));
+        }
+        if host.is_none_or(|host| host == "ios") {
+            let pushes = exact_module_schema::local::subscribes_to_push(plan);
+            manifest
+                .check_push_answers(&app_root, pushes && file.routes.is_some())
+                .map_err(|why| invalid_manifest(why, &app_root.join("app.json")))?;
         }
         if matches!(
             host,
@@ -839,7 +856,7 @@ fn compile_loaded_once(
     let mut finalization_errors = None;
     const ACCOUNT_REFUSED: &str = "lower-account-admission";
     let mut finish_account = |plan: &mut Plan| {
-        finish(plan).map_err(|errors| {
+        finish(plan, true).map_err(|errors| {
             finalization_errors = Some(errors);
             contract_lower::LowerError {
                 id: ACCOUNT_REFUSED,
@@ -864,6 +881,11 @@ fn compile_loaded_once(
                 Some(manifest),
                 host,
             ));
+            if let Some(why) = manifest.push_answer_warning(host) {
+                let mut warning = invalid_manifest(why, &app_root.join("app.json"));
+                warning[0].pass = "warning";
+                own.append(&mut warning);
+            }
             let ships_ios = || manifest.json.pointer("/host/ios").is_some();
             if host.map_or_else(ships_ios, |host| host == "ios") {
                 use exact_core_plan::presentation::{native_pane_layout, PANE_LAYOUTS};
@@ -942,7 +964,7 @@ fn compile_loaded_once(
         if let Some(host) = host {
             manifest::auth::check_unsealed_headers(host, &file, &sources)?;
         }
-        finish(plan)
+        finish(plan, false)
     };
     let mut sites = sites;
     if let Some((plan, _)) = sites.as_mut().and_then(|s| s.unpruned.as_deref_mut()) {
@@ -1147,7 +1169,7 @@ fn compile_file_lowered_with_holes<'a>(
             done => Ok(done),
         }
     };
-    or_keyed(file, compile)?
+    or_keyed(file, compile).map_err(|all| crate::design_faults::first(file, all))?
 }
 
 fn has_keyed_call(file: &File) -> bool {

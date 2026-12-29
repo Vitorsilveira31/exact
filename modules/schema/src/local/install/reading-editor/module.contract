@@ -1,0 +1,16 @@
+type Reading = {
+  start: number,
+  end: number,
+  reading: string,
+}
+
+type ReadingDocument = {
+  text: string,
+  readings: Reading[],
+  revision: number,
+}
+
+module:
+  view reading-editor:
+    prop document: ReadingDocument
+    event changed(document: ReadingDocument)

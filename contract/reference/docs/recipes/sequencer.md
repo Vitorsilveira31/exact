@@ -1,6 +1,6 @@
 # Recipe: a step sequencer
 
-For a count-in or a short backing pattern on standalone iOS, Android
+For a count-in or a short backing pattern on standalone iOS, macOS, Android
 and web, run `exact module install audio`. Use the
 [practice example](../../../../modules/AUTHORING.md#schedule-short-sounds)
 to place all the cues on one clock. The app supplies the samples and
@@ -16,7 +16,7 @@ when the app cannot run. Check a copy with `exact check web`, `exact check ios`
 or `exact check android` for each platform you ship.
 
 To score notes against the take, [read a MIDI keyboard](../../../../modules/AUTHORING.md#read-notes-from-a-midi-keyboard)
-on the same clock. To score a voice or an acoustic instrument on Android
+on the same clock. To score a voice or an acoustic instrument on standalone iOS, macOS, Android
 and the web, [hear the microphone](../../../../modules/AUTHORING.md#hear-the-microphone).
 For voice notes,
 [`@exact/media`](../../../../modules/PACKAGES.md#exactmedia) can return a

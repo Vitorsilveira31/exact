@@ -178,17 +178,17 @@ impl CodePool {
         match &self.0 {
             Storage::Flat(bytes) => CodeReader::Flat(bytes),
             #[cfg(not(exact_flat_code))]
-            Storage::Paged(pages) => CodeReader::Paged(pages, None),
+            Storage::Paged(pages) => pages.reader(),
         }
     }
 }
 
-/// Validation reads directly from the input or reuses one private page. Scanning
+/// Validation reads from the input or a private page cache. Scanning
 /// a running plan must leave the dispatch cache and its eviction order intact.
 pub(crate) enum CodeReader<'a> {
     Flat(&'a [u8]),
     #[cfg(not(exact_flat_code))]
-    Paged(&'a SharedPaged, Option<(usize, SharedPage)>),
+    Paged(usize, pages::ReadRange<'a>),
 }
 
 impl<'a> CodeReader<'a> {
@@ -196,7 +196,7 @@ impl<'a> CodeReader<'a> {
         match self {
             Self::Flat(bytes) => bytes.len(),
             #[cfg(not(exact_flat_code))]
-            Self::Paged(pages, _) => pages.data().len(),
+            Self::Paged(len, _) => *len,
         }
     }
 
@@ -208,7 +208,7 @@ impl<'a> CodeReader<'a> {
                 .get(start..start.checked_add(len)?)
                 .map(CodeSlice::borrowed),
             #[cfg(not(exact_flat_code))]
-            Self::Paged(pages, last) => pages.validate_range(start, len, last),
+            Self::Paged(_, read) => read(start, len),
         }
     }
 }
@@ -358,9 +358,9 @@ impl<'a> CodeSlice<'a> {
         }
     }
 
-    /// Fast 64-bit word-at-a-time digest of the underlying bytecode bytes.
+    /// An in-memory lookup key. Compare the complete bytes before reusing a body.
     #[inline]
-    fn digest(&self) -> u64 {
+    pub fn digest(&self) -> u64 {
         let bytes = self.as_slice();
         let mut h = (bytes.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
         let mut chunks = bytes.chunks_exact(8);
@@ -1038,6 +1038,34 @@ mod tests {
 
     fn held(paged: &PagedCode) -> usize {
         paged.owned_bytes() - paged.compressed_bytes()
+    }
+
+    #[test]
+    fn validation_reuses_interleaved_pages_without_warming_dispatch() {
+        let raw = synthetic_bytecode(PAGE_SIZE * (CACHE_SLOTS + 1));
+        let pool = CodePool::compact(&raw);
+        let Storage::Paged(paged) = &pool.0 else {
+            panic!("expected compressed pages");
+        };
+        let mut reader = pool.reader();
+        let before = DECOMPRESSED.get();
+        let mut read = |page| {
+            let at = page * PAGE_SIZE + 19;
+            let code = Code {
+                offset: at as u32,
+                len: 6,
+            };
+            assert_eq!(&*reader.get(code).unwrap(), &raw[at..at + 6]);
+        };
+        for page in 1..=CACHE_SLOTS {
+            read(0);
+            read(page);
+        }
+        read(0);
+        assert_eq!(DECOMPRESSED.get() - before, CACHE_SLOTS + 1);
+        read(1);
+        assert_eq!(DECOMPRESSED.get() - before, CACHE_SLOTS + 2);
+        assert_eq!(paged.data().cached_pages(), 0);
     }
 
     #[test]

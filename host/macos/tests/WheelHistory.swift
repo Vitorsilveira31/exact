@@ -1,5 +1,7 @@
 import AppKit
 
+let macCoreOffMain = false
+
 final class WheelWindow {
   var isKeyWindow = true
 }

@@ -463,7 +463,8 @@ pub fn installed_queries() -> Result<(), String> {
     let (worker, pinned) = pin(&path)?;
     let local = bundle.decode(|data| api::activity::decode_queries(data, &pinned))?;
     entry.admit(&local.plan)?;
-    let (calls, supervisor) = crate::live::Queries::start(pinned)?;
+    let (calls, supervisor) =
+        crate::live::Queries::start(pinned, Box::new(exact_engine_carrier::Nothing))?;
     let result = show(local, entry, dev, calls);
     supervisor
         .join()

@@ -1,0 +1,55 @@
+type Placement = { id: string, interactive: bool, width: number }
+type Allocation = { entries: Placement[] }
+routes nav:
+  tab home "/" render=client:
+    detail "/detail" render=client
+    settings "/settings" modal
+    reader "/reader" fullscreen
+  notfound render=client
+component App:
+  resource allocation = exactSurface("exact.navigation") as shape Allocation
+  action openSheet:
+    nav = push(nav, "/settings")
+  action openReader:
+    nav = push(nav, "/reader")
+  action openDetail:
+    nav = push(nav, "/detail")
+  action confirm:
+    showModal("confirmation")
+  action back:
+    nav = back(nav)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow position="relative" width="100%" height=600 overflow-y="auto" testId="reading-pane":
+      text "End of reading list" position="absolute" top=1600
+      text allocation.entries.map(e => `${e.id}:${e.interactive}:${e.width}`).join(",") testId="allocations"
+      if top(nav).name == "notfound":
+        text "Missing"
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="home-pane":
+            head title="Home"
+            text `${visit.id}` testId="home-visit"
+            button press=openDetail testId="open-detail":
+              text "Open Detail"
+        if visit.name == "detail":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail-pane":
+            head title="Detail"
+            text `${visit.id}` testId="detail-visit"
+            button "Remove bookmark" press=confirm testId="ask-in-detail"
+            button "Settings" press=openSheet testId="open-sheet"
+            button press=back testId="go-back":
+              text "Back"
+        if visit.name == "settings":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="sheet-pane":
+            text `${visit.id}` testId="sheet-visit"
+            button "Remove bookmark" press=confirm testId="ask-in-sheet"
+            button "Open reader" press=openReader testId="open-reader"
+            button "Close" press=back
+        if visit.name == "reader":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 background-color="#fff" testId="reader-pane":
+            text `${visit.id}` testId="reader-visit"
+            button "Return to settings" press=back testId="close-reader"
+      dialog id="confirmation" aria-label="Remove this bookmark?":
+        button "Keep bookmark" commandfor="confirmation" command="close"

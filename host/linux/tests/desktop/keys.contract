@@ -1,0 +1,26 @@
+component App:
+  state keys = ""
+  state draft = "seed"
+  action write(value: string):
+    draft = value
+  action key(k: string):
+    if k == "j":
+      keys = keys + "j"
+      preventDefault()
+    if k == "PageDown":
+      keys = keys + "P"
+    if k == "x":
+      keys = keys + "x"
+  action field(k: string, e: KeyboardEvent):
+    if e.ctrlKey && e.repeat:
+      keys = keys + "repeat "
+    if k == "x":
+      stopPropagation()
+  view:
+    column:
+      button "Before" width=120 height=32
+      column tabindex=0 keydown=key:
+        text "Mailbox"
+        input id="draft" aria-label="Draft" value=draft input=write keydown=field width=200 height=32
+      text `Keys ${keys}` testId="log"
+      text `Draft ${draft}`

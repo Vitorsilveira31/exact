@@ -533,7 +533,7 @@ fn four_edge_shorthands_keep_css_wide_keywords_separate_from_lengths() {
 }
 
 #[test]
-fn a_selection_choice_reaches_safari_before_27_3() {
+fn safari_selection_and_callout_choices_reach_the_page() {
     let page = |style: &str| {
         let source = format!(
             "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column{style}\n      text \"Hold\"\n      button \"Flip\" press=flip\n"
@@ -552,7 +552,13 @@ fn a_selection_choice_reaches_safari_before_27_3() {
             "{choice}: {bound}"
         );
     }
-    assert!(!page("").contains("user-select"));
+    let callout = page(r#" -webkit-touch-callout=(on ? "none" : "default")"#);
+    for choice in ["none", "default"] {
+        assert!(callout.contains(&format!("-webkit-touch-callout:{choice}")));
+    }
+    let plain = page("");
+    assert!(!plain.contains("user-select"));
+    assert!(!plain.contains("touch-callout"));
 }
 
 #[test]
@@ -1421,13 +1427,22 @@ fn a_press_changes_opacity_and_scale() {
     )
     .unwrap();
     for css in [
-        ":active{scale:1.5!important;opacity:0.8!important}",
-        ":active{scale:0.5!important}",
-        ":active{scale:0.9!important}",
-        "]){transition:scale .12s ease-out,opacity .12s ease-out}}",
+        "scale:1.5!important;opacity:0.8!important",
+        "scale:0.5!important",
+        "scale:0.9!important",
     ] {
-        assert!(page.contains(css), "{css} in {page}");
+        let (before, _) = page.split_once(&format!("{{{css}}}")).unwrap();
+        let selector = before.rsplit(['}', '>']).next().unwrap();
+        assert!(
+            selector.starts_with(":active[data-exact-control="),
+            "{selector}"
+        );
+        assert!(
+            selector.ends_with(":not(:disabled,[aria-disabled=true])"),
+            "{selector}"
+        );
     }
+    assert!(page.contains("]){transition:scale .12s ease-out,opacity .12s ease-out}}"));
     assert!(page.contains("transition:scale 0.3s linear"), "{page}");
 }
 
@@ -1451,4 +1466,26 @@ fn small_capitals_print_and_the_native_type_options_are_refused_by_name() {
         let found = check(&format!("-exact-{name}=\"{value}\""));
         assert!(found.iter().any(|said| said.contains(name)), "{found:?}");
     }
+}
+
+#[test]
+fn touch_callout_inherits_until_a_child_restores_the_menu() {
+    let source = r#"routes nav:
+  home "/" render=build
+
+component App:
+  view:
+    column testId="c0" -webkit-touch-callout="none":
+      link "Hold" href="/" testId="c1"
+      link "Menu" href="/" testId="c2" -webkit-touch-callout="default"
+"#;
+    let (_fixture, request) = crate::regressions_tests::fixture(source);
+    let result = crate::build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(StyleId::TouchCallout.inherited());
+    assert!(style_of(&page, 0).contains("-webkit-touch-callout:none"));
+    assert!(!style_of(&page, 1).contains("touch-callout"));
+    assert!(style_of(&page, 2).contains("-webkit-touch-callout:default"));
+    assert!(contract::compile(&source.replace("default", "auto")).is_err());
 }

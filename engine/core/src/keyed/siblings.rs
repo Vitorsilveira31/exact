@@ -153,6 +153,8 @@ pub struct Siblings<V> {
     /// The lists whose rows this pass refreshed, by their part's path.
     refreshed: Vec<(Rc<str>, Refreshed<V>)>,
     stack: Vec<Frame<V>>,
+    // Empty child buffers live only for this pass, at most one per level.
+    spare: Vec<Vec<Part<V>>>,
     changed: BTreeSet<usize>,
     writes: Vec<String>,
     disabled: bool,
@@ -364,9 +366,8 @@ impl<V: Clone + Default> Siblings<V> {
         self.renew_all()
     }
 
-    /// Reuse a row at its current index only when the complete key order
-    /// stands. A structural change replaces the entire site, including its
-    /// old frame addresses and any zero-width occurrences.
+    /// Appending preserves every old index. A removal or reorder replaces
+    /// the site so even frames that emitted no rows retire.
     pub fn occurrences(&mut self, paths: &[String], items: &[V], same: fn(&V, &V) -> bool) {
         if self.disabled {
             return;
@@ -374,9 +375,15 @@ impl<V: Clone + Default> Siblings<V> {
         if let Some(frame) = self.stack.last_mut() {
             frame.flat = true;
         }
-        let prior = self.parts.iter().map(|part| &*part.path);
-        if prior.ne(paths.iter().map(String::as_str)) {
-            self.parts = paths.iter().map(|path| Self::part(path)).collect();
+        let matched = self.parts.len() <= paths.len()
+            && self.parts.iter().zip(paths).all(|(p, key)| &*p.path == key);
+        if !matched {
+            self.parts.clear();
+        }
+        if self.parts.len() != paths.len() {
+            let tail = &paths[self.parts.len()..];
+            self.parts.reserve_exact(tail.len());
+            self.parts.extend(tail.iter().map(|path| Self::part(path)));
         }
         for (part, item) in self.parts.iter_mut().zip(items) {
             if !part.item.as_ref().is_some_and(|old| same(old, item)) {
@@ -386,6 +393,21 @@ impl<V: Clone + Default> Siblings<V> {
                 part.item = Some(item.clone());
                 part.volatile = true;
             }
+        }
+    }
+
+    /// A match can take the same arm with a different value. Even a handler
+    /// whose label is constant captures the value of its enclosing match.
+    pub fn bind_match(&mut self, index: usize, item: Option<&V>, same: fn(&V, &V) -> bool) {
+        let Some(frame) = self.stack.last_mut() else {
+            return;
+        };
+        let binding = &mut frame.parents[index].item;
+        if binding.is_some() != item.is_some()
+            || binding.as_ref().zip(item).is_some_and(|(a, b)| !same(a, b))
+        {
+            self.parts.clear();
+            *binding = item.cloned();
         }
     }
 
@@ -444,7 +466,8 @@ impl<V: Clone + Default> Siblings<V> {
             part.merge_reads(reads);
             return Some(part.bytes);
         }
-        let children = part.child_slice().to_vec();
+        let mut children = self.spare.pop().unwrap_or_default();
+        children.extend_from_slice(part.child_slice());
         self.stack.push(Frame {
             parents: core::mem::replace(&mut self.parts, children),
             earlier: core::mem::take(reads),
@@ -466,7 +489,7 @@ impl<V: Clone + Default> Siblings<V> {
         let Some(frame) = self.stack.pop() else {
             return;
         };
-        let children = core::mem::replace(&mut self.parts, frame.parents);
+        let mut children = core::mem::replace(&mut self.parts, frame.parents);
         let own_reads = core::mem::replace(reads, frame.earlier);
         let shared = (!own_reads.is_empty()).then(|| {
             let prior = self.parts[index].reads.as_ref();
@@ -483,7 +506,10 @@ impl<V: Clone + Default> Siblings<V> {
         let part = &mut self.parts[index];
         part.first_else = first_else;
         part.partial = self.reused > frame.prior_reuse;
-        part.children = (!children.is_empty()).then(|| children.into());
+        part.children = (!children.is_empty()).then(|| children.drain(..).collect());
+        if children.capacity() != 0 {
+            self.spare.push(children);
+        }
         part.leaves = None;
         part.reads = shared;
         part.merge_reads(reads);
@@ -620,35 +646,35 @@ impl Replaced {
         text: fn(&V) -> &str,
     ) -> Result<Vec<SlotId>, CoreFault> {
         let current = turn.collection(parent).ok_or(CoreFault::InvalidPlan)?;
-        let mut standing = (REFRESHES && !refreshed.is_empty()).then(|| (0, current.iter()));
+        let mut order = current.iter();
+        let total = order.len();
         let (mut before, mut after) = (0usize, 0usize);
         let mut dropped = Vec::new();
         let mut positions = Vec::with_capacity(nodes.len());
         let mut at = self.fields.len();
         for part in spans(parts) {
+            let consumed = total - order.len();
+            let skip = before - consumed;
             if !part.reuse {
                 let first = dropped.len();
-                for at in before..before + part.old_rows {
-                    dropped.push(current.order().select_logical(at as u32)?);
-                }
+                dropped.extend(order.by_ref().skip(skip).take(part.old_rows));
                 if part.below().is_empty() && previous.has_fields() {
                     self.fields.extend_from_slice(&dropped[first..]);
                 }
                 for at in after..after + part.rows {
                     positions.push(u32::try_from(at).map_err(|_| CoreFault::IntegerOverflow)?);
                 }
-            } else if let Some((at, rows)) = &mut standing {
+            } else if REFRESHES {
                 let list = refreshed.iter().find(|(p, _)| Rc::ptr_eq(p, &part.path));
                 if let Some((_, list)) = list {
-                    let passed = before - core::mem::replace(at, before + part.rows);
-                    let slots = rows.skip(passed).take(part.rows).collect();
+                    let slots = order.by_ref().skip(skip).take(part.rows).collect();
                     _ = list.slots.set(slots);
                 }
             }
             before += part.old_rows;
             after += part.rows;
         }
-        if before != current.order().len() as usize || positions.len() != nodes.len() {
+        if before != total || positions.len() != nodes.len() {
             return Err(CoreFault::InvalidPlan);
         }
         while at < self.fields.len() {
@@ -657,16 +683,17 @@ impl Replaced {
             }
             at += 1;
         }
-        let rows = nodes
-            .iter_mut()
-            .map(|node| take_fields(node, text))
-            .collect();
-        turn.replace_sites(parent, rows, Some((&dropped, &positions)))?;
+        // A matching prefix kept its slots. Look up only the new tail.
+        if replace_nodes(turn, parent, nodes, Some((&dropped, &positions)), text)? {
+            dropped.truncate(positions.len());
+        } else {
+            dropped.clear();
+        }
         let placed = turn.collection(parent).ok_or(CoreFault::InvalidPlan)?;
-        positions
-            .into_iter()
-            .map(|at| placed.order().select_logical(at))
-            .collect()
+        for &at in &positions[dropped.len()..] {
+            dropped.push(placed.order().select_logical(at)?);
+        }
+        Ok(dropped)
     }
 }
 

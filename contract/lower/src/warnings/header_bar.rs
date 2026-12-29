@@ -79,7 +79,7 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
     }
     // A heading that presses is still the heading, as the kernel's bar
     // takes it (`exact_kernel_style::bars`).
-    if tag == "text" && role == Some("heading") {
+    if super::bar_heading(tag, attrs) {
         return Part::Heading;
     }
     let disabled =
@@ -322,6 +322,12 @@ impl Bar<'_> {
     fn untitled(&self) -> bool {
         self.headings == 0 && self.placed && !self.avatar && self.unplaced.is_empty()
     }
+}
+
+pub(super) fn title_conflict(header: &Node, styles: &[StyleDecl]) -> bool {
+    let mut bar = Bar::default();
+    walk(header, &mut bar, styles);
+    bar.tablist && matches!(bar.title, Some(Node::Element { tag, .. }) if tag == "input")
 }
 
 /// Whether `header`, which has no heading, is a bar with no title.

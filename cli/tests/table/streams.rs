@@ -54,31 +54,6 @@ fn a_module_stream_read_for_each_screen_or_row_is_refused_where_it_is_declared()
 }
 
 #[test]
-fn a_third_held_read_warns_for_a_native_app_and_passes_strict() {
-    let mut app = String::from("api desk:\n  url \"https://desk.example\"\n");
-    for name in ["chores", "notes", "people"] {
-        app += &format!("  source {name}() -> string:\n    get \"/{name}\"\n    live\n");
-    }
-    app += "component App:\n";
-    for name in ["chores", "notes", "people"] {
-        app += &format!("  resource {name} = desk.{name}()\n");
-    }
-    app += "  view:\n    column:\n      text chores\n      text notes\n      text people\n";
-    for (flags, warned) in [("ios", 1), ("ios --strict", 0), ("--strict", 0)] {
-        let (out, _) = run(
-            &format!("exact check {flags}"),
-            &[("app.contract", app.as_bytes())],
-        );
-        assert_eq!(out.verdict, Verdict::Pass, "{flags}");
-        let held = out
-            .findings
-            .iter()
-            .filter(|d| d.actual.as_deref() == Some("[lower-live-held]"));
-        assert_eq!(held.count(), warned, "{flags}");
-    }
-}
-
-#[test]
 fn seeded_stream_prompt_with_history_fails_without_disclosing_either_value() {
     let manifest =
         br#"{"app":{"id":"test.chat","name":"Chat"},"packages":["@exact/language-model"]}"#;

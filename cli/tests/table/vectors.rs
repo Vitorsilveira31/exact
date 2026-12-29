@@ -179,7 +179,7 @@ fn a_view_box_from_state_names_the_way_out() {
 }
 
 #[test]
-fn svg_paint_accepts_a_system_role_token_on_ios_alone() {
+fn svg_paint_accepts_a_system_role_token_on_apple_hosts() {
     let source = br#"component App:
   view:
     column background-color="surface.card":
@@ -196,7 +196,7 @@ fn svg_paint_accepts_a_system_role_token_on_ios_alone() {
     };
     let role = "-exact-secondary-grouped-background";
     let pair = "light-dark(#FFFFFF, #1C1C1E)";
-    for (host, value) in [("ios", role), ("ios", pair), ("macos", pair)] {
+    for (host, value) in [("ios", role), ("macos", role), ("android", pair)] {
         let report = check(host, value);
         assert_eq!(report.exit_code, 0, "{host}: {:?}", report.findings);
     }
@@ -205,16 +205,16 @@ fn svg_paint_accepts_a_system_role_token_on_ios_alone() {
     assert!(finding(&tint, "theme.contextual").is_some());
     assert!(finding(&tint, "host.ios.vector").is_none());
 
-    let report = check("macos", role);
+    let report = check("android", role);
     assert_eq!(report.exit_code, 1);
     assert!(finding(&report, "theme.contextual").is_none());
-    let key = "host.macos.vector";
+    let key = "host.android.vector";
     assert_eq!(finding_sites(&report, key), [("app.contract", 5)]);
     let issue = serde_json::to_value(finding(&report, key).unwrap()).unwrap();
     let message = issue["message"].as_str().unwrap();
     let fix = issue["expected"].as_str().unwrap();
     for detail in [
-        "macOS",
+        "Android",
         "theme token",
         "surface.card",
         "SVG paint",

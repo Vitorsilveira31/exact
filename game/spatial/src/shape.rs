@@ -159,6 +159,61 @@ pub(crate) fn clip(
     Some((enter, exit, face))
 }
 
+/// A ray, as a test in `f32` that refuses most of the boxes it misses, and none
+/// that [`clip`] keeps. Where the ray meets a face's plane is made of three
+/// roundings, of a difference, an inverse and a product, each within a part in
+/// 2^24; so what it enters last and leaves first are each within a part in 2^22,
+/// and a margin of a part in 2^20 covers both. A difference of two `f32` never
+/// underflows, and an inverse of a component of a unit direction is at least one,
+/// so no product does; one that overflows is past every distance but no limit.
+#[derive(Clone, Copy)]
+pub(crate) struct Glance {
+    o: [f32; 3],
+    inverse: [f32; 3],
+    /// Infinite on an axis the ray does not move along, which refuses nothing.
+    open: [f32; 3],
+    max: f32,
+    /// One and the margin.
+    slack: f32,
+}
+
+impl Glance {
+    /// A ray from `o` along the unit `d` within `max`, each made of `f32`; one
+    /// that refuses nothing where a coordinate is so great, or a component so
+    /// small, that a difference or an inverse might overflow. Under its seed
+    /// (`tight`), the margin refuses.
+    pub fn new(o: Wide, d: Wide, max: f64, tight: bool) -> Glance {
+        const MARGIN: f32 = 1.0 / 1_048_576.0;
+        let fits = |i: usize| o[i].abs() <= 1e18 && (d[i] == 0.0 || d[i].abs() >= 1e-9);
+        let fits = fits(0) && fits(1) && fits(2);
+        let moves = |i: usize| fits && d[i] != 0.0;
+        Glance {
+            o: axes(|i| if fits { o[i] as f32 } else { 0.0 }),
+            inverse: axes(|i| if moves(i) { (1.0 / d[i]) as f32 } else { 0.0 }),
+            open: axes(|i| if moves(i) { 0.0 } else { f32::INFINITY }),
+            max: max as f32,
+            slack: if tight { 1.0 - MARGIN } else { 1.0 + MARGIN },
+        }
+    }
+
+    /// Whether the ray may enter the box from `lo` to `hi`.
+    #[inline]
+    pub fn meets(&self, lo: &[f32; 3], hi: &[f32; 3]) -> bool {
+        // A comparison is one instruction where `f32::min` minds a NaN.
+        let least = |a: f32, b: f32| if a < b { a } else { b };
+        let most = |a: f32, b: f32| if a > b { a } else { b };
+        let along = |i: usize| {
+            let a = (lo[i] - self.o[i]) * self.inverse[i];
+            let b = (hi[i] - self.o[i]) * self.inverse[i];
+            (least(a, b) - self.open[i], most(a, b) + self.open[i])
+        };
+        let (x, y, z) = (along(0), along(1), along(2));
+        let enter = most(most(x.0, y.0), most(z.0, 0.0));
+        let exit = least(least(x.1, y.1), least(z.1, self.max));
+        enter <= exit * self.slack
+    }
+}
+
 /// The squares of the distances from a point to the nearest point of the box
 /// from `lo` to `hi` (zero inside it) and to its farthest point. In `f32` under
 /// its seed, which overflows and underflows.

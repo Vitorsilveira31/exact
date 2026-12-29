@@ -397,13 +397,13 @@ impl AxisSizing {
             && (self.cyclic_percentages || self.counts[self.count].flexible > 0)
     }
 
-    /// Whether the only track of `span` grows to its items' max-content widths from a length.
-    /// It never reads a min-content width (CSS Grid 2 §12.5).
-    pub fn grows_from_length(&self, span: &Range<usize>) -> bool {
+    /// Whether the only track of `span` starts at a length, or at its items' max-content widths, and
+    /// ends at those. No min-content width shows in it (CSS Grid 2 §12.5).
+    pub fn ends_at_max_content(&self, span: &Range<usize>) -> bool {
         matches!(
             &self.tracks[span.clone()],
             [Track {
-                min: Breadth::Fixed(_),
+                min: Breadth::Fixed(_) | Breadth::MaxContent,
                 max: Breadth::Auto | Breadth::MaxContent | Breadth::Flex(_),
                 ..
             }]

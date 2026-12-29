@@ -9,7 +9,6 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 exact-game-core.workspace = true
-exact-game-asset.workspace = true
 exact-game-mesh.workspace = true
 exact-game-physics-3d.workspace = true
 exact-game-physics-heightfields.workspace = true
@@ -18,11 +17,13 @@ exact-game-web.workspace = true
 
 [build-dependencies]
 exact-game-core.workspace = true
+exact-game-asset.workspace = true
 exact-game-asset-bake.workspace = true
 exact-game-scene.workspace = true
 exact-game-scene-text.workspace = true
 
 [dev-dependencies]
+exact-game-asset.workspace = true
 exact-game-asset-bake.workspace = true
 exact-game-scenario.workspace = true
 exact-game-scene.workspace = true

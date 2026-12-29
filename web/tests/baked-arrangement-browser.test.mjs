@@ -12,9 +12,8 @@ beforeAll(async () => {
   if (!root) {
     root = await mkdtemp(join(tmpdir(), 'baked-arrangement-'));
     const baker = process.env.EXACT_WEB_BAKE ?? tool(resolve(import.meta.dir, '../..'), 'exact-web-bake');
-    const cargo = Bun.spawn(['cargo', 'test', '--locked', '-p', 'exact-static-web', '--test',
-      'baked_arrangement', 'baked_arrangement_omits_dead_menus',
-      '--', '--ignored', '--exact'], {
+    const cargo = Bun.spawn(['cargo', 'test', '--locked', '-p', 'exact-static-web', '--test', 'all',
+      'baked_arrangement::baked_arrangement_omits_dead_menus', '--', '--ignored', '--exact'], {
       env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_WEB_BAKE: baker, EXACT_ARRANGEMENT_OUT: root },
       stdout: 'inherit', stderr: 'inherit',
     });

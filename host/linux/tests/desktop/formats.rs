@@ -387,3 +387,167 @@ fn seeded_format_logs_each_refusal_once() {
     let said: Vec<_> = log.lines().filter(|l| l.starts_with("Announced")).collect();
     assert_eq!(said, ["Announced: Block is already first"]);
 }
+
+/// An app that shows what `select` reports of the field `kind`.
+fn listener(kind: &str, source: &str) -> Host {
+    let text = serde_json::to_string(source).unwrap();
+    let source = format!(
+        r#"component Draft:
+  state body = {text}
+  state heard = ""
+  action edit(next: string):
+    body = next
+  action hear(s: MarkdownSelection):
+    heard = `${{heard}}[${{s.formats}}|${{s.mixed}}|${{s.link}}|${{s.unavailable}}|${{s.atom}}]`
+  view:
+    column:
+      {kind} id="{ID}" aria-label="Draft" value=body input=edit select=hear testId="{ID}" height=80
+      text body testId="body"
+      text heard testId="heard"
+"#
+    );
+    let plan = contract::compile(&source).unwrap();
+    Host::boot_product(plan, "/", (), (), (260, 260), api::desktop_links()).unwrap()
+}
+
+/// The field in a window that has the focus. Its app has heard nothing yet.
+fn listening(kind: &str, source: &str) -> Shown {
+    let mut frames = replies(listener(kind, source), [Action::Presented(1), Action::End]);
+    let shown = Shown::new(std::mem::take(&mut frames[0].controls));
+    semantics::wait_for_focus(&shown.window);
+    shown.editor.grab_focus();
+    settle_composition();
+    shown
+}
+
+impl Shown {
+    fn selects(&self) -> Vec<exact_engine_api::MarkdownSelection> {
+        settle_composition();
+        let told = |action| match action {
+            Action::Formats(target, selection) if target == self.field => Some(*selection),
+            _ => None,
+        };
+        self.heard.try_iter().filter_map(told).collect()
+    }
+
+    fn formats(&self) -> Vec<String> {
+        self.selects().into_iter().map(|s| s.formats).collect()
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_select_reports_the_formats_when_they_change() {
+    // The emoji is one character for GTK and two units for the Markdown crate.
+    let source = "\u{1f30e} Some **bold** [x](y)\n\n```\ncode\n```";
+    let shown = listening(MARKDOWN, source);
+    shown.select((0, 0));
+    shown.formats();
+    let at = |word: &str| source[..source.find(word).unwrap()].chars().count() as i32;
+    let bold = at("bold");
+    for (ends, formats) in [
+        ((bold, bold), &["bold"][..]),
+        // The same formats are told once.
+        ((bold + 1, bold + 3), &[]),
+        ((at("Some"), at("Some")), &[""]),
+        ((bold, bold + 4), &["bold"]),
+        // Every format of a wider selection is mixed. Its direction does not matter.
+        ((bold + 4, 0), &[""]),
+    ] {
+        shown.select(ends);
+        assert_eq!(shown.formats(), formats, "{ends:?}");
+    }
+    shown.select((at("x]"), at("x]") + 1));
+    let link = shown.selects().pop().unwrap();
+    assert_eq!((&*link.formats, &*link.link), ("link", "y"));
+    shown.select((bold, at("x]") + 1));
+    assert!(shown.selects().pop().unwrap().mixed);
+    shown.select((at("code"), at("code")));
+    let code = shown.selects().pop().unwrap();
+    assert_eq!(code.formats, "codeblock");
+    assert!(code.unavailable.contains("bold"));
+    assert_eq!(shown.text(), source);
+    shown.window.close();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_select_follows_edits_and_the_focus() {
+    let shown = listening(MARKDOWN, "a word");
+    shown.select((2, 6));
+    shown.formats();
+    // The app hears of an edit before the formats at its selection.
+    shown.format("bold", "");
+    settle_composition();
+    let heard: Vec<_> = (shown.heard.try_iter())
+        .filter_map(|action| match action {
+            Action::Edit(_, _, text) => Some(text),
+            Action::Formats(_, selection) => Some(selection.formats),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heard, ["a **word**", "bold"]);
+    // Another field can have changed the toolbar in the meantime.
+    let focus = gtk4::prelude::GtkWindowExt::set_focus;
+    focus(&shown.window, None::<&Widget>);
+    shown.select((0, 0));
+    assert!(shown.formats().is_empty(), "without the focus");
+    shown.select((4, 8));
+    shown.editor.grab_focus();
+    assert_eq!(shown.formats(), ["bold"]);
+    shown.window.close();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_select_is_silent_without_an_editor_or_an_action() {
+    let kind = format!("{MARKDOWN} readonly=true");
+    let locked = listening(&kind, "**a** b");
+    let (deaf, _) = pressed(MARKDOWN, "**a** b", BOLD);
+    for shown in [locked, deaf] {
+        shown.editor.grab_focus();
+        for at in [3, 7, 3] {
+            let end = shown.buffer().end_iter().offset();
+            shown.select((at.min(end), at.min(end)));
+            assert!(shown.formats().is_empty());
+        }
+        shown.window.close();
+    }
+}
+
+#[test]
+fn seeded_select_runs_the_action_of_the_shown_field() {
+    let selection = |formats: &str| {
+        Box::new(exact_engine_api::MarkdownSelection {
+            formats: formats.into(),
+            mixed: true,
+            link: "l".into(),
+            unavailable: "u".into(),
+        })
+    };
+    let read = |frame: &Frame, id: &str| {
+        let named = |c: &&Control| c.meta.test_id.as_deref() == Some(id);
+        frame.controls.iter().find(named).unwrap().title.clone()
+    };
+    for (kind, heard) in [
+        (MARKDOWN.to_owned(), "[bold|true|l|u|]"),
+        (format!("{MARKDOWN} readonly=true"), ""),
+    ] {
+        let host = listener(&kind, "**a**");
+        let field = target(&host, ID);
+        let stale = Target {
+            generation: field.generation + 1,
+            ..field
+        };
+        let actions = [
+            Action::Presented(1),
+            Action::Formats(stale, selection("stale")),
+            Action::Formats(field, selection("bold")),
+            Action::End,
+        ];
+        let frames = replies(host, actions);
+        let last = frames.iter().rfind(|f| !f.controls.is_empty()).unwrap();
+        assert_eq!(read(last, "heard"), heard, "{kind}");
+        assert_eq!(read(last, "body"), "**a**");
+    }
+}

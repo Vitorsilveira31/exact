@@ -13,15 +13,15 @@ use std::collections::BTreeSet;
 type Route<'a> = (&'a [Attr], &'a [Node]);
 
 pub(super) fn refusals(view: &[Node], file: &File) -> Vec<LowerError> {
-    let axis = any(
+    let preferences = any(
         view,
-        &|node| matches!(node, Node::Element { attrs, .. } if has(attrs, AXIS)),
+        &|node| matches!(node, Node::Element { attrs, .. } if attrs.iter().any(bar_preference)),
     );
-    if !axis && !any(view, &|node| asks(node, &file.styles).is_some()) {
+    if !preferences && !any(view, &|node| asks(node, &file.styles).is_some()) {
         return Vec::new();
     }
     let mut check = Check {
-        axis,
+        preferences,
         styles: &file.styles,
         routed: file.routes.is_some(),
         out: Vec::new(),
@@ -119,6 +119,13 @@ impl Spot {
     }
 }
 
+fn bar_preference(a: &Attr) -> bool {
+    matches!(a.name.as_str(), AXIS | PRIORITY)
+        || a.name == "toolbarPlacement"
+            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow" | "menu" | "title"))
+}
+
+const PRIORITY: &str = "-exact-visibility-priority";
 const AXIS: &str = "-exact-bar-axis";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -129,7 +136,7 @@ enum Items {
 }
 
 struct Check<'a> {
-    axis: bool,
+    preferences: bool,
     styles: &'a [StyleDecl],
     /// Whether the app declares `routes`, in any form. Without them the plan has no router,
     /// and a release build links no bar.
@@ -153,17 +160,63 @@ impl Check<'_> {
         else {
             return Items::None;
         };
-        if let Some(axis) = attrs.iter().find(|a| a.name == AXIS) {
-            if parent == Items::None || !header_bar::action(node, self.styles) {
+        for attr in attrs.iter().filter(|a| bar_preference(a)) {
+            let name = &attr.name;
+            let placement = name == "toolbarPlacement";
+            if placement && literal(attrs, "toolbarPlacement") == Some("menu") {
+                let styled = super::styled_attrs(tag, attrs, self.styles);
+                let attrs = styled.as_deref().unwrap_or(attrs);
+                if parent != Items::Header || tag != "row"
+                    || literal(attrs, "role") != Some("group")
+                    || !literal(attrs, "aria-label").is_some_and(|s| !s.trim().is_empty())
+                    || ["display","flex-direction"].iter().any(|name| computed(attrs,name))
+                    || literal(attrs,"display").is_some_and(|v|v!="flex")
+                    || literal(attrs,"flex-direction").is_some_and(|v|v!="row")
+                    || !header_bar::group(node, self.styles)
+                    || children.is_empty()
+                    || !children.iter().all(|child| matches!(child, Node::Element { tag, attrs, .. }
+                        if tag == "button" && !has(attrs, "toolbarPlacement") && header_bar::action(child, self.styles)))
+                {
+                    self.out.push(LowerError {
+                        id: "lower-route-bar",
+                        message: r#"Use toolbarPlacement="menu" on a row role="group" with a nonempty aria-label and action buttons in the route's first native header. Elsewhere use a button that opens a menu."#.into(),
+                        span: attr.span,
+                    });
+                }
+                continue;
+            }
+            if placement && literal(attrs, name) == Some("title") {
+                if parent != Items::Header {
+                    self.out.push(LowerError {
+                        id: "lower-route-bar",
+                        message: r#"Use toolbarPlacement="title" as the only heading in the route's first native header, or put the input in the page without toolbarPlacement."#.into(),
+                        span: attr.span,
+                    });
+                }
+                continue;
+            }
+            if parent == Items::None
+                || placement && parent != Items::Header
+                || !header_bar::action(node, self.styles)
+            {
                 self.out.push(LowerError {
                     id: "lower-route-bar",
-                    message: format!("Use `{AXIS}` on an action in the route's first native header or directly in its last `role=\"toolbar\"` row with `toolbarPlacement=\"bottom\"`. Remove it elsewhere."),
-                    span: axis.span,
+                    message: if placement {
+                        "Use `toolbarPlacement` for pinned or overflow actions only in the route's first native header. Elsewhere use a button that opens a menu.".into()
+                    } else { format!("Use `{name}` on an action in the route's first native header or directly in its last `role=\"toolbar\"` row with `toolbarPlacement=\"bottom\"`. Remove it elsewhere.") },
+                    span: attr.span,
                 });
             }
         }
         if self.routed && tag == "header" && bar(node, attrs, children, route, self.styles).is_ok()
         {
+            if header_bar::title_conflict(node, self.styles) {
+                self.out.push(LowerError {
+                    id: "lower-route-bar",
+                    message: r#"The input with toolbarPlacement="title" and the row with role="tablist" both need the navigation title. Move the tab list below the header."#.into(),
+                    span: node.span(),
+                });
+            }
             return Items::Header;
         }
         if self.routed
@@ -240,7 +293,7 @@ impl Check<'_> {
                 route
             };
             let spot = spot.element(first_root, attrs);
-            let items = if self.axis {
+            let items = if self.preferences {
                 self.items(node, route, items)
             } else {
                 Items::None

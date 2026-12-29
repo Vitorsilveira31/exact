@@ -9,11 +9,12 @@ mod literals;
 use super::CompileError;
 use contract_syntax::{File, Span};
 use contract_types::strings::Strings;
+use exact_grants::Grant;
 use std::path::Path;
 
 /// Read authority for the Apple share sheet comes only from app.json.
 pub(crate) fn share(manifest: &crate::Manifest) -> exact_grants::GrantSet {
-    use exact_grants::{Grant, GrantSet};
+    use exact_grants::GrantSet;
     let mut reads = GrantSet::none();
     let lines = manifest.json["grants"].as_array().into_iter().flatten();
     for line in lines.filter_map(|g| g.as_str()) {
@@ -27,17 +28,18 @@ pub(crate) fn share(manifest: &crate::Manifest) -> exact_grants::GrantSet {
             let Grant::FsRead(prefix) = grant else {
                 continue;
             };
-            let parts = prefix.components();
-            if parts[0] == "app:"
-                && parts
-                    .get(1)
-                    .is_none_or(|root| matches!(root.as_str(), "data" | "cache" | "tmp"))
-            {
+            if in_app_folders(prefix) {
                 reads = reads.with(grant.clone());
             }
         }
     }
     reads
+}
+
+fn in_app_folders(prefix: &exact_grants::PathPrefix) -> bool {
+    let parts = prefix.components();
+    let root = parts.get(1).map(String::as_str);
+    parts[0] == "app:" && matches!(root, None | Some("data" | "cache" | "tmp"))
 }
 
 pub(crate) fn share_permitted(grants: &exact_grants::GrantSet, path: &str) -> bool {
@@ -56,6 +58,8 @@ pub(crate) fn share_permitted(grants: &exact_grants::GrantSet, path: &str) -> bo
 pub(crate) struct FetchGrants {
     span: Span,
     lines: Vec<String>,
+    /// The names that app.ts exports.
+    pub(crate) exports: std::collections::BTreeSet<String>,
 }
 
 impl FetchGrants {
@@ -71,6 +75,7 @@ impl FetchGrants {
         Some(Box::new(Self {
             span: Span::at(line, col, end, 0),
             lines: export.fetch,
+            exports: Default::default(),
         }))
     }
 
@@ -101,6 +106,18 @@ impl FetchGrants {
                     exact_data_seam::grants::admitting(line, None, plan.str(row.origin)).is_some()
                 })
         })?;
+        // On the web the app's crate answers the sources that app.ts does not export, with
+        // these grants.
+        let mut sources = exact_core_plan::app_source_names(plan);
+        if sources.any(|name| !self.exports.contains(name))
+            && crate::Manifest::read(root).is_ok_and(|manifest| {
+                let mut tags = manifest.json["modules"].as_array().into_iter().flatten();
+                manifest.json["rust"]["module"]["package"].is_string()
+                    && tags.any(|tag| tag == "app-sources")
+            })
+        {
+            return None;
+        }
         let name = if exact_grants::GrantSet::parse(grant).is_ok() {
             grant.as_str()
         } else {
@@ -148,36 +165,80 @@ fn read_literals(path: &Path) -> Option<Vec<literals::Lit>> {
     literals::literals(&text, path.extension().is_some_and(|e| e == "ts"))
 }
 
+/// The one grant literal of these files. Nothing if there is another number of them, or if more
+/// text joins it.
+fn grant_literal(files: &[std::path::PathBuf], typescript: bool) -> Option<String> {
+    let mut allowed = files
+        .iter()
+        .filter_map(|file| read_literals(file))
+        .flatten()
+        .filter(|lit| lit.grant && !lit.joined);
+    let literal = allowed.next()?;
+    let only = allowed.next().is_none();
+    only.then(|| literals::decode_grant(&literal.text, typescript))?
+}
+
+/// The grants of the app's Rust data crate as written, or why they cannot be read without
+/// running it.
+fn rust_grants(root: &Path) -> Result<String, String> {
+    let mut files = Vec::new();
+    sources(&root.join("data/src"), 0, &mut files);
+    if let Some(text) = grant_literal(&files, false) {
+        return Ok(text);
+    }
+    let declares = |file: &std::path::PathBuf| {
+        std::fs::read_to_string(file).is_ok_and(|text| literals::declares_grants(&text))
+    };
+    match files.iter().any(declares) {
+        true => Err("data: write the grants as one string, such as fn grants(&self) -> &str { \"secret.keep token\" }".into()),
+        false => Ok(String::new()),
+    }
+}
+
+/// The lines of the grants of the app's Rust data crate that its host serves: the secrets it
+/// keeps and the files of its app's folders. Or why the host cannot serve them.
+pub fn data_grants(root: &Path) -> Result<String, String> {
+    let text = rust_grants(root)?;
+    let grants = exact_data_seam::grants::parse(&text)
+        .map_err(|errors| format!("data: {}", exact_data_seam::grants::refusal(&errors)))?;
+    if let Some((name, _)) = grants.presence().next() {
+        return Err(format!("data: a Rust data source cannot lock secret {name} behind the person's presence. Write `secret.keep {name}` alone."));
+    }
+    let secrets = grants.secrets().map(|name| format!("secret.keep {name}"));
+    let mut served: Vec<_> = secrets.collect();
+    for line in text.lines().map(str::trim) {
+        let set = match line.split_whitespace().next() {
+            Some("fs.read" | "fs.write") => exact_grants::GrantSet::parse(line)?,
+            _ => continue,
+        };
+        if !set.iter().all(|grant| match grant {
+            Grant::FsRead(prefix) | Grant::FsWrite(prefix) => in_app_folders(prefix),
+            _ => false,
+        }) {
+            return Err(format!("data: a Rust data source cannot have `{line}`. Name a path below app:/data, app:/cache or app:/tmp."));
+        }
+        served.push(line.to_owned());
+    }
+    Ok(served.join("\n"))
+}
+
 /// Kept secret names declared as literal data-module grants.
 pub fn kept_names(root: &Path) -> Vec<String> {
     let entry = root.join("app.ts");
-    let (entry, typescript) = if entry.is_file() {
-        (entry, true)
+    let text = if entry.is_file() {
+        // Only app.ts takes these two lines; the data-module grammar would refuse the whole set.
+        grant_literal(&[entry], true).map(|text| {
+            text.lines()
+                .filter(|line| !matches!(line.trim(), "clock" | "crypto.random"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
     } else if root.join("data/Cargo.toml").is_file() {
-        (root.join("data/src/lib.rs"), false)
+        rust_grants(root).ok()
     } else {
-        return Vec::new();
+        None
     };
-    let allowed = read_literals(&entry)
-        .into_iter()
-        .flatten()
-        .filter(|lit| lit.grant && !lit.joined)
-        .collect::<Vec<_>>();
-    let [literal] = allowed.as_slice() else {
-        return Vec::new();
-    };
-    let Some(mut text) = literals::decode_grant(&literal.text, typescript) else {
-        return Vec::new();
-    };
-    // Only app.ts takes these two lines; the data-module grammar would refuse the whole set.
-    if typescript {
-        text = text
-            .lines()
-            .filter(|line| !matches!(line.trim(), "clock" | "crypto.random"))
-            .collect::<Vec<_>>()
-            .join("\n");
-    }
-    exact_data_seam::grants::parse(&text)
+    exact_data_seam::grants::parse(&text.unwrap_or_default())
         .map(|grants| grants.secrets().map(str::to_owned).collect())
         .unwrap_or_default()
 }

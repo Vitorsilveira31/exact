@@ -1,0 +1,76 @@
+keyframes grow:
+  from scale=0.5
+keyframes turn:
+  from rotate="-90deg"
+keyframes swing:
+  from scale="0.5 0.25" rotate="-90deg" translate="50% 0"
+
+component App:
+  state log = ""
+  state count = 0
+  state moved = ""
+  state wide = false
+  state prepare = false
+  state paused = false
+  state spinning = false
+  state resized = false
+  action pause:
+    paused = true
+  action prime:
+    prepare = true
+  action resize:
+    resized = true
+  action done(name: string):
+    log = log + name
+  action start(name: string):
+    moved = moved + name
+    if name == "spin":
+      spinning = true
+    if name == "resume":
+      paused = false
+    motion(name, then=done(name))
+  action tick:
+    count = count + 1
+  action widen:
+    wide = !wide
+  view:
+    column:
+      for name in ["scale", "turn", "steps", "swing", "fill", "round", "edge", "fade", "spin", "repaint", "partial", "fresh", "gone", "resume"] key=name:
+        button name testId=`go-${name}` press=start(name)
+      button "Pause" testId="pause" press=pause
+      button "Prime" testId="prime" press=prime
+      button "Resize" testId="resize" press=resize
+      button "Tick" testId="tick" press=tick
+      button "Widen" testId="widen" press=widen
+      text count testId="count"
+      text log testId="log"
+      box id="scale" testId="scale" width=40 height=10 background-color="red":
+        animation=(moved.includes("scale") ? "grow 300ms linear" : "none")
+      box id="turn" testId="turn" width=40 height=10 background-color="red":
+        animation=(moved.includes("turn") ? "turn 300ms linear" : "none")
+      box id="steps" testId="steps" width=40 height=10 background-color="red":
+        animation=(moved.includes("steps") ? "grow 300ms steps(3, end) both" : "none")
+      box id="swing" testId="swing" width=(wide ? 80 : 40) height=10 background-color="red":
+        animation=(moved.includes("swing") ? "swing 600ms linear" : "none")
+      box id="fill" testId="fill" width=40 height=10 transition="background-color 300ms linear"
+        background-color=(moved.includes("fill") ? "red" : "blue")
+      box id="round" testId="round" width=40 height=10 transition="background-color 300ms linear"
+        background-color=(moved.includes("round") ? "red" : "blue") border-radius=4 border="1px solid black"
+      box id="edge" testId="edge" width=40 height=10 transition="background-color 300ms linear"
+        background-color=(moved.includes("edge") ? "red" : "blue") border-radius=4 border-left="3px solid black"
+      box id="fade" testId="fade" width=40 height=10 background-color="red":
+        opacity=(moved.includes("fade") ? 0.2 : 1) transition="opacity 600ms linear"
+      box id="spin" testId="spin" width=(resized ? 80 : 40) height=10 background-color="red":
+        rotate=(spinning ? "90deg" : "0deg") transition="rotate 600ms linear"
+      box id="repaint" testId="repaint" width=40 height=10 transition="background-color 600ms linear"
+        background-color=(moved.includes("repaint") ? "red" : "blue") border-radius=(wide ? 4 : 0)
+      box id="partial" testId="partial" width=40 height=10 background-color="red":
+        rotate=(prepare ? "90deg" : "0deg") scale=(moved.includes("partial") ? 0.7 : 1)
+        transition="rotate 6s linear, scale 300ms linear"
+      box id="fresh" testId="fresh" width=40 height=10 transition="background-color 3s linear, opacity 300ms linear"
+        background-color=(prepare ? "red" : "blue") border-radius=(moved.includes("fresh") ? 4 : 0) opacity=(moved.includes("fresh") ? 0.2 : 1)
+      box testId="resume" id="resume" width=40 height=10 background-color="red":
+        animation=(prepare ? (paused ? "grow 1500ms linear paused" : "grow 1500ms linear") : "none")
+      box testId="parent" width=80 height=10 overflow="hidden" border-radius=4:
+        if !moved.includes("gone"):
+          box id="gone" testId="gone" width=40 height=10 background-color="red" -exact-exit-animation="grow 600ms linear both"

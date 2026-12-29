@@ -2,8 +2,7 @@
 //! is written, and the keys each `device.<name> <key>` in them names. A
 //! warning fires only on what is certain, so every form this does not model
 //! makes the answer unknown rather than a guess: a regex literal that does not
-//! close on its line, a Rust raw string, an unterminated literal or comment,
-//! and a grant line joined to
+//! close on its line, an unterminated literal or comment, and a grant line joined to
 //! more text (`+`, a literal beside it on the same statement, a template's
 //! `${…}`, a Rust `concat!` argument or a `format!` string with a
 //! placeholder) or ending without its key.
@@ -280,10 +279,20 @@ fn ts_grant_value(s: &[char], at: usize) -> Option<usize> {
 /// otherwise, with comments left out; `None` when it holds a form this does
 /// not model.
 pub(super) fn literals(text: &str, typescript: bool) -> Option<Vec<Lit>> {
+    scan(text, typescript).map(|(literals, _)| literals)
+}
+
+/// Whether the Rust source `text` has a `grants` function outside its test items. One that this
+/// does not model may have.
+pub(super) fn declares_grants(text: &str) -> bool {
+    scan(text, false).map_or(text.contains("fn grants("), |(_, declares)| declares)
+}
+
+fn scan(text: &str, typescript: bool) -> Option<(Vec<Lit>, bool)> {
     let s: Vec<char> = text.chars().collect();
     let n = s.len();
     let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let mut lits = Vec::new();
+    let (mut lits, mut declares) = (Vec::new(), false);
     // Each template `${` open: the depth of braces inside it.
     let mut holes: Vec<usize> = Vec::new();
     // Each `(` open, and whether the last significant character closed a
@@ -402,15 +411,28 @@ pub(super) fn literals(text: &str, typescript: bool) -> Option<Vec<Lit>> {
         if !c.is_whitespace() {
             after_control = false;
         }
-        // A raw string (`r"…"`, `r#"…"#`, `br"…"`, `cr"…"`), or a raw identifier.
-        let raw_at = |j: usize| matches!(s.get(j), Some('"' | '#'));
-        let after_ident = i > 0 && ident(s[i - 1]);
-        if !typescript
-            && !after_ident
-            && ((c == 'r' && raw_at(i + 1))
-                || (matches!(c, 'b' | 'c') && next == Some('r') && raw_at(i + 2)))
-        {
-            return None;
+        // A raw string is `r"…"` or `r#"…"#`, after a `b` or `c` too.
+        let prefix = usize::from(i > 0 && matches!(s[i - 1], 'b' | 'c'));
+        if !typescript && c == 'r' && !(i > prefix && ident(s[i - prefix - 1])) {
+            let hashes = s[i + 1..].iter().take_while(|&&c| c == '#').count();
+            let start = i + hashes + 2;
+            if s.get(start - 1) == Some(&'"') {
+                let close =
+                    |at: &usize| s[*at] == '"' && s[at + 1..].starts_with(&s[i + 1..start - 1]);
+                let end = (start..n).find(close)?;
+                // `text` is as written, so a backslash is an escaped one.
+                let text = s[start..end].iter().collect::<String>();
+                let text = text.replace('\\', r"\\");
+                let grant = test_item.is_none() && rust_grants(i);
+                i = end + 1 + hashes;
+                lits.push(Lit {
+                    joined: joined(&s, i, false, &mut parens, &text),
+                    grant: grant && ends_grant(&s, i, false),
+                    text,
+                });
+                (last, word) = (Some('"'), String::new());
+                continue;
+            }
         }
         if typescript
             && c == 'e'
@@ -480,15 +502,22 @@ pub(super) fn literals(text: &str, typescript: bool) -> Option<Vec<Lit>> {
                 (last, word) = (Some('"'), String::new());
                 continue;
             }
-            '(' => parens.push(Paren {
-                control: CONTROL.contains(&word.as_str()),
-                joins: match before.as_str() {
-                    _ if typescript || last != Some('!') => Join::No,
-                    "concat" => Join::All,
-                    "format" => Join::Format,
-                    _ => Join::No,
-                },
-            }),
+            '(' => {
+                // `word` joins the words before it that only white space separates.
+                declares |= !typescript
+                    && test_item.is_none()
+                    && !test_attribute
+                    && word.ends_with("fngrants");
+                parens.push(Paren {
+                    control: CONTROL.contains(&word.as_str()),
+                    joins: match before.as_str() {
+                        _ if typescript || last != Some('!') => Join::No,
+                        "concat" => Join::All,
+                        "format" => Join::Format,
+                        _ => Join::No,
+                    },
+                })
+            }
             ')' => after_control = parens.pop().is_some_and(|p| p.control),
             // A Rust character (`'"'`, `'\''`), else a lifetime.
             '\'' => {
@@ -558,7 +587,7 @@ pub(super) fn literals(text: &str, typescript: bool) -> Option<Vec<Lit>> {
         }
         i += 1;
     }
-    holes.is_empty().then_some(lits)
+    holes.is_empty().then_some((lits, declares))
 }
 
 /// Decode the selected static grant literal before handing it to the grant grammar.
@@ -967,19 +996,8 @@ mod tests {
                 "if (x) { y() } /[/*]/.test(s); export const grants = 'device.midi purpose.midi'; // */",
                 true,
             ),
-            (
-                "const R: &str = r#\"a /* b\"#; const G: &str = \"device.midi purpose.midi\";",
-                false,
-            ),
-            (
-                "const R: &str = r\"/*\"; const G: &str = \"device.midi purpose.midi\";",
-                false,
-            ),
-            (
-                "const R: &CStr = cr#\"a /* b\"#; const G: &str = \"device.midi purpose.midi\";",
-                false,
-            ),
             ("const s = 'unterminated", true),
+            ("const S: &str = r#\"unterminated\";", false),
             ("/* never closed", true),
         ] {
             assert_eq!(read(source, typescript), None, "{source}");
@@ -1022,6 +1040,25 @@ mod tests {
             ),
             key("purpose.midi")
         );
+    }
+
+    #[test]
+    fn a_raw_string_ends_at_its_own_close() {
+        for raw in [
+            "r#\"a /* b\"#",
+            "r\"/*\"",
+            "cr#\"a /* b\"#",
+            "br##\"\"# /*\"##",
+            "r\"\\\"",
+        ] {
+            let source =
+                format!("const R: &str = {raw}; const G: &str = \"device.midi purpose.midi\";");
+            assert_eq!(read(&source, false), key("purpose.midi"), "{source}");
+        }
+        let after_word = "return br#\"a /* b\"#; const G: &str = \"device.midi purpose.midi\";";
+        assert_eq!(read(after_word, false), key("purpose.midi"));
+        let source = "fn r#type(for r: u8) {} fn f() -> &str { r#\"device.midi purpose.midi\"# }";
+        assert_eq!(read(source, false), key("purpose.midi"));
     }
 
     #[test]

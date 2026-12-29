@@ -3,6 +3,7 @@ import { frameSchema } from '../frame-schema.mjs';
 import { encodeWire } from '../ring.mjs';
 import { decodeFrame } from './frame-codec.mjs';
 import { frames, hex } from './native-only-frames.mjs';
+// `frame-v4.hex` is `post_baseline.hex` in version four: a change that renews that baseline renews it too.
 const old = hex('./frame-v4.hex');
 const current = hex('../../../game/render-core/tests/post_baseline.hex');
 const record = JSON.parse(JSON.stringify(frameSchema.record), (key, value) => key === 'record' ? value.filter(([name]) => !['bias_constant', 'bias_slope'].includes(name)) : value);

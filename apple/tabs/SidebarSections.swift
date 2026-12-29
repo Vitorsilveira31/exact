@@ -5,44 +5,6 @@ import UIKit
   tabs + controller.tabs.compactMap { $0 as? UITabGroup }
 }
 
-@MainActor func tabSlot(_ host: TabBarHost, _ page: UIViewController?) -> UIViewController? {
-  guard let child = page?.children.first, host.slotControllers.contains(child) else { return page }
-  return child
-}
-
-// UIKit displays the root group's controller for a selected child. Each root needs
-// its own controller, so move the existing page between them when selection changes.
-@MainActor func sidebarPage(_ view: SessionView, _ slot: UIViewController) -> UIViewController {
-  let page = makeTabSlot(view)
-  mountSlot(slot, in: page)
-  return page
-}
-
-@available(iOS 18.0, *)
-@MainActor func restoreSidebarSlot(_ host: TabBarHost, _ tab: UITab, _ slot: UIViewController) {
-  guard let page = tab.viewController, slot.parent !== page else { return }
-  mountSlot(slot, in: page)
-  // A press on the current route can leave the revision unchanged.
-  DispatchQueue.main.async { [weak host] in
-    guard let host, let session = host.sessionView else { return }
-    host.sync(on: session)
-  }
-}
-
-@MainActor private func mountSlot(_ slot: UIViewController, in page: UIViewController) {
-  guard slot.parent !== page else { return }
-  for child in page.children + [slot] where child.parent != nil {
-    child.willMove(toParent: nil)
-    child.view.removeFromSuperview()
-    child.removeFromParent()
-  }
-  page.addChild(slot)
-  slot.view.frame = page.view.bounds
-  slot.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-  page.view.addSubview(slot.view)
-  slot.didMove(toParent: page)
-}
-
 @available(iOS 18.0, *)
 @MainActor func sidebarDestination(
   _ host: TabBarHost, _ tabs: UITabBarController, _ root: UITab
@@ -135,10 +97,6 @@ import UIKit
     }
   }
   if previous != groups { tabs.tabs = tabs.tabs.filter { !($0 is UITabGroup) } + groups }
-  if let page = (chosen.parent ?? chosen).viewController {
-    mountSlot(
-      host.slotControllers[min(Int(bar.selected_index), host.slotControllers.count - 1)], in: page)
-  }
   return chosen
 }
 

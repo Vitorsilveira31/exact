@@ -154,17 +154,38 @@ impl Reservations {
     }
 }
 
-/// Why `host`, whose store applies no presence policy yet, refuses the `kept` lines
-/// (LLP 1172.009.000 D5).
+/// The iOS account worker has a store but cannot present a prompt (LLP 1172.009.000 D5).
+pub fn secret_store(host: &str, collection: bool) -> &str {
+    if host == "ios" && collection {
+        "An iOS app with a collection"
+    } else {
+        host
+    }
+}
+
+/// Why `host` refuses the `kept` lines for a presence policy its store does not apply
+/// (LLP 1172.009.000 D5). The iOS Keychain store applies the four policies and
+/// `apple.accessible`, but not `optional` or another device's approval; the other stores apply
+/// none yet.
 pub fn unapplied_policy(host: &str, kept: &[String]) -> Option<String> {
-    let (name, policy) = kept.iter().find_map(|line| {
+    kept.iter().find_map(|line| {
         let mut words = line.split_whitespace().skip(1);
-        Some((words.next()?, words.next()?))
-    })?;
-    Some(format!(
-        "{host} cannot apply the `{policy}` policy of `{name}` yet. Remove the policy from its \
-         `secret.keep` grant."
-    ))
+        let name = words.next()?;
+        let words: Vec<&str> = words.collect();
+        let policy = *words.first()?;
+        if host == "ios" {
+            let presence = exact_grants::presence_words(&words).ok().flatten()?;
+            let word = exact_grants::apple_unapplied(&presence)?;
+            return Some(format!(
+                "{host} cannot apply `{word}` in the `{policy}` policy of `{name}` yet. Remove \
+                 `{word}` from its `secret.keep` grant."
+            ));
+        }
+        Some(format!(
+            "{host} cannot apply the `{policy}` policy of `{name}` yet. Remove the policy from \
+             its `secret.keep` grant."
+        ))
+    })
 }
 
 /// The symbols of one file that reach `exact:secrets`. Following symbols, not names,

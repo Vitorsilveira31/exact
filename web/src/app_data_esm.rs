@@ -50,7 +50,7 @@ const FORBIDDEN_GLOBALS: &[&str] = &[
     "frames",
 ];
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct AppModule {
     /// Emitted asset path (e.g. `"assets/app.<hash12>.mjs"`) when an ESM carrier is active.
     pub(crate) asset_path: String,
@@ -1029,6 +1029,25 @@ pub(crate) fn request_id(plan: &Plan) -> &'static str {
     )
 }
 
+// An owned source gets a private copy of each list, including those inside
+// records. Compare only the immutable Contract inputs, never the module's copy.
+fn reuse_inputs(plan: &Plan, row: &ResourcesRow) -> bool {
+    plan.facts.app_module.has_owned_sources()
+        && !crate::admission::auth::declared(plan)
+        && plan.resource_pages.is_empty()
+        && row.each.is_empty()
+        && resource(plan, row)
+        && plan.sources.iter().any(|s| {
+            s.name == row.source
+                && s.params.iter().any(|p| {
+                    matches!(
+                        plan.type_(plan.source_params[p.0 as usize].ty).kind,
+                        TypeKind::List | TypeKind::Record
+                    )
+                })
+        })
+}
+
 /// Emit the `resources[i]` table entry for a resource backed by `app.ts` ESM.
 pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
     if !row.each.is_empty() {
@@ -1036,7 +1055,17 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     }
     let initial = crate::resource::sources::resource(plan, row)?;
     let source_name = plan.str(row.source);
-    let encoded_args = arguments(plan, row)?;
+    let args = if reuse_inputs(plan, row) {
+        let raw = request_arguments(plan, row, false)?;
+        let indexed = request_arguments(plan, row, true)?;
+        let encoded = source_arguments(plan, source_name, &indexed)?;
+        format!(
+            "rawArgs:()=>[{}],args(args=this.rawArgs()){{return [{encoded}]}}",
+            raw.join(",")
+        )
+    } else {
+        format!("args:()=>[{}]", arguments(plan, row)?)
+    };
     let gates = crate::resource::sources::gates(plan, row)?;
     let app = crate::resource::sources::app_reply(plan, row);
     let decode = crate::resource::sources::decode_app(plan, row.ty, plan.str(row.name), app)?;
@@ -1058,7 +1087,7 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     };
     let gate = crate::mutation::resource_gate(&gates, &initial);
     Ok(format!(
-        "{{appEsm:{},{deferred}value:{initial},pending:false,failed:false,failure:null,active:null,args:()=>[{encoded_args}],lastKey:null,seq:0,gate:{},decode:v=>{decode},source:{}}}",
+        "{{appEsm:{},{deferred}value:{initial},pending:false,failed:false,failure:null,active:null,{args},lastKey:null,seq:0,gate:{},decode:v=>{decode},source:{}}}",
         quote(source_name),
         gate,
         quote(source_name),
@@ -1230,6 +1259,17 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let fields = optional(crate::resource::sources::app_records(plan), || {
         crate::resource::sources::engine_words(plan, crate::resource::sources::APP_FIELDS.into())
     });
+    // The snapshot restores the inputs with lastKey on a refused turn.
+    let (forget, prepare) = if plan.resources.iter().any(|r| reuse_inputs(plan, r)) {
+        ("row.previousArgs=null;", concat!(
+            "const raw=row.rawArgs?.();",
+            "if(raw&&row.enabled&&!forced.has(i)&&row.previousArgs?.every((v,j)=>Object.is(v,raw[j])))continue;",
+            "const args=row.args(raw),key=JSON.stringify(args);",
+            "if(raw)row.previousArgs=raw;"
+        ))
+    } else {
+        ("", "const args=row.args(),key=JSON.stringify(args);")
+    };
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
@@ -1243,8 +1283,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
              const row=resources[i];\
              if(!row.appEsm)continue;\
              const enabled=row.gate();\
-             if(!enabled){{if(row.enabled||row.pending||row.failed)esmChanged=true;row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;row.seq={retired};continue;}}\
-             const args=row.args(),key=JSON.stringify(args);\
+             if(!enabled){{if(row.enabled||row.pending||row.failed)esmChanged=true;row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;{forget}row.seq={retired};continue;}}\
+             {prepare}\
              if(row.enabled&&!forced.has(i)&&row.lastKey===key)continue;\
              esmChanged=true;row.enabled=true;row.lastKey=key;\
              const seq=row.seq={id},fnName=row.appEsm;\

@@ -6,6 +6,8 @@ component App:
   state locked = false
   state keep = false
   state rows = range(20)
+  action moved(dx: number, dy: number):
+    seen = seen + "P"
   action selectCard:
     selected = true
     seen = seen + "p"
@@ -27,6 +29,11 @@ component App:
     column width="100%" height="100%":
       button "Travel" press=selectCard dblclick=edit aria-pressed=selected testId="card"
       text `Edits: ${edits}` testId="edits"
+      button "Hold" gesture="long-press" longpress=mark("H") press=mark("q") testId="hold"
+      box width=120 height=20 pan=moved:
+        if !selected:
+          box width=120 height=20 gesture="long-press" longpress=mark("H") testId="nested"
+      box width=120 height=20 gesture="swipe(left); long-press(scroll=block)" longpress=mark("H") testId="compound"
       button "Open" dblclick=mark("o") testId="only"
       view role="button" width=120 height=50 press=mark("c") dblclick=mark("C") testId="tile":
         text "Tile" testId="tileText"
@@ -39,7 +46,7 @@ component App:
         rect x=10 y=10 width=80 height=80 fill="#2266cc"
       image "symbol:star" testId="picture" width=40 height=40 alt="Star" dblclick=mark("m")
       view width=100 height=20 pointerup=mark("u") dblclick=mark("U") testId="heard"
-      view width=100 height=20 dblclick=mark("n") testId="under"
+      view width=100 height=20 gesture="long-press; tap(taps=2)" longpress=mark("H") dblclick=mark("n") testId="under"
       label width=200 height=24 dblclick=mark("y") testId="label":
         text "Keep" testId="keepTitle"
         input type="checkbox" checked=keep change=setKeep

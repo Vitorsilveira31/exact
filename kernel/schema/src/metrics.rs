@@ -167,6 +167,13 @@ pub const INSET_CURRENT_RGBA: u32 = 0xee_ee_ee_ff;
 /// shaded from [`INSET_CURRENT_RGBA`].
 pub const INSET_DEFAULT_SHADOWED_RGBA: u32 = 0x9a_9a_9a_ff;
 
+impl crate::ColorRole {
+    /// Selection emphasis belongs to the window that paints the item.
+    pub const fn window_selection(&self) -> bool {
+        matches!(self.name.as_bytes(), b"SelectedItem" | b"SelectedItemText")
+    }
+}
+
 /// A color role by id; `None` past the generated [`crate::COLOR_ROLES`] table.
 pub fn role_of(id: u8) -> Option<&'static crate::ColorRole> {
     crate::COLOR_ROLES.get(usize::from(id))

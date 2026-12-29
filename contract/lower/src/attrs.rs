@@ -416,6 +416,10 @@ impl Lowerer<'_> {
         font: &[FontUse],
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
+            "fetch" if tag == "iframe" => {
+                bindings.push(self.reader_fetch(a, scope, locals)?);
+                return Ok(());
+            }
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
             "markup"
                 if tag == "textarea"
@@ -440,12 +444,13 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "toolbarPlacement"
-                if tag == "column"
+                if (tag == "column"
                     && self.cx.shortcut_platform == Some("ios")
-                    && !siblings.iter().any(|attr| attr.name == "position")
-                    && matches!(&a.value, Expr::Str(s, _) if s == "sidebar") =>
+                    && matches!(&a.value, Expr::Str(s, _) if s == "sidebar")
+                    || tag == "row" && matches!(&a.value, Expr::Str(s, _) if s == "window"))
+                    && !siblings.iter().any(|attr| attr.name == "position") =>
             {
-                // The sidebar occupies no space in the tab outlet.
+                // A native bar occupies no space in the page.
                 let mut position = a.clone();
                 position.name = "position".into();
                 position.value = Expr::Str("absolute".into(), a.span);
@@ -1146,6 +1151,7 @@ impl Lowerer<'_> {
                 if let Some(sites) = &mut self.sites {
                     let first = match prop {
                         PropId::Lang => Some(&mut sites.text_language),
+                        PropId::ScrollerStyle => Some(&mut sites.scroller_style),
                         PropId::ScrollClipMargin => Some(&mut sites.scroll_clip_margin),
                         PropId::MaxZoom => Some(&mut sites.max_zoom),
                         PropId::ImagePlaceholder | PropId::FadeDuration => {

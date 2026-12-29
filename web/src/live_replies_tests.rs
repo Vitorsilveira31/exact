@@ -144,9 +144,9 @@ component Tokens:
     }
 }
 
-/// Only Markdown draws the box of a task, so a field with atoms alone does not listen for a press on it.
+/// Only Markdown draws task boxes. Neither field needs the indexed search for font ranges.
 #[test]
-fn a_plain_atom_field_links_no_task_box() {
+fn atom_fields_link_only_the_editor_features_they_use() {
     for (markup, linked) in [(" markup=\"markdown\"", true), ("", false)] {
         let (_temp, request) = crate::regressions_tests::fixture(&format!(
             "atom mention prefix=\"@\"
@@ -165,6 +165,7 @@ component Tokens:
             })
             .collect();
         assert!(page.contains("function styledEditor("));
+        assert!(!page.contains("runs[first]"));
         assert_eq!(page.contains("function boxAt("), linked);
         assert_eq!(page.contains("'mousedown'"), linked);
     }

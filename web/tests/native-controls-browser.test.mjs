@@ -12,7 +12,7 @@ function once(s,a,b){const count=s.split(a).length-1;if(count!==1){seedFailures.
 beforeAll(async()=>{
  temp=process.env.EXACT_NATIVE_CONTROLS ?? mkdtempSync(resolve(tmpdir(),'exact-native-controls-'));
  if(!process.env.EXACT_NATIVE_CONTROLS){
-  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','native_controls'],{env:{...process.env,EXACT_NATIVE_CONTROLS:temp},stdout:'inherit',stderr:'inherit'});
+  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','native_controls::'],{env:{...process.env,EXACT_NATIVE_CONTROLS:temp},stdout:'inherit',stderr:'inherit'});
   expect(await child.exited).toBe(0);
  }
  server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async request=>{const path=new URL(request.url).pathname;if(path==='/leave')return new Response('<!doctype html><title>Away</title><p>Away</p>',{headers:{'content-type':'text/html'}});if(site&&path.endsWith('.js')){return new Response(Bun.file(resolve(site,'.'+path)),{headers:{'content-type':'text/javascript'}});}return new Response(html,{headers:{'content-type':'text/html'}})}});

@@ -1,0 +1,25 @@
+type Placement = { id: string, interactive: bool, width: number }
+type Allocation = { entries: Placement[] }
+routes nav:
+  home "/" split Home width=240 minWidth=600 empty=Calm:
+    detail "/detail" Detail
+component App:
+  resource allocation = exactSurface("exact.navigation") as shape Allocation
+  view:
+    main:
+      text allocation.entries.map(e => `${e.id}:${e.interactive}:${e.width}`).join(",") testId="allocations"
+      outlet
+component Home:
+  view:
+    column:
+      link "Detail" href=path("detail") testId="open-detail"
+component Calm:
+  view:
+    text "Pick one"
+component Detail:
+  state read = false
+  action finish:
+    read = true
+  view:
+    column:
+      button (read ? "Read" : "Mark as read") press=finish

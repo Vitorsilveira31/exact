@@ -83,15 +83,15 @@ fn plant_life_builds_embedded_hud_with_metal_world_and_hello_links_zero_world() 
     );
     assert!(
         plant_plist.contains(
-            "<key>UISceneDelegateClassName</key><string>Plant_Life.SceneDelegate</string>"
+            "<key>UISceneDelegateClassName</key><string>ExactHost.SceneDelegate</string>"
         ),
-        "Plant Life Info.plist must bind Plant_Life.SceneDelegate"
+        "Plant Life Info.plist must bind ExactHost.SceneDelegate"
     );
     let plant_symbols = std::fs::read_to_string(plant.bundle.parent().unwrap().join("symbols.txt"))
         .expect("read Plant Life symbols.txt");
     assert!(
-        plant_symbols.contains("10Plant_Life13SceneDelegate"),
-        "Plant Life symbols must define Plant_Life.SceneDelegate matching Info.plist"
+        plant_symbols.contains("9ExactHost13SceneDelegate"),
+        "Plant Life symbols must define ExactHost.SceneDelegate matching Info.plist"
     );
     assert!(
         plant_symbols.contains("exact_snapshot_admits_canvas"),

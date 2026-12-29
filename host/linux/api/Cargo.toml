@@ -49,7 +49,7 @@ exact-auth-oauth = { path = "../../../auth/oauth", optional = true }
 exact-module-schema = { path = "../../../modules/schema", optional = true }
 exact-motion = { path = "../../../motion" }
 exact-core-link = { path = "../../../engine/core-link" }
-exact-core-plan = { path = "../../../engine/core-plan", features = ["full-screen", "intersections"] }
+exact-core-plan = { path = "../../../engine/core-plan", features = ["before-unload", "full-screen", "intersections"] }
 exact-plan = { path = "../../../plan" }
 exact-svg-file = { path = "../../svg-file" }
 exact-kernel-style = { path = "../../../kernel/style" }

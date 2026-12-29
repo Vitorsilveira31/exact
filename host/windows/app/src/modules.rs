@@ -23,6 +23,14 @@ pub fn link(
     packages: fn() -> Result<Vec<Package>, String>,
     folder: impl FnOnce(&App) -> Option<PathBuf>,
 ) -> impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String> {
+    link_page(identity, move |_| packages(), folder)
+}
+
+fn link_page(
+    identity: &'static str,
+    packages: impl FnOnce(&Standard) -> Result<Vec<Package>, String>,
+    folder: impl FnOnce(&App) -> Option<PathBuf>,
+) -> impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String> {
     move |app, plan, page| {
         if app.providers.as_deref() != Some(identity) {
             return Err(
@@ -39,7 +47,7 @@ pub fn link(
         }
         let services = Services::start(
             plan,
-            packages()?,
+            packages(page)?,
             grants,
             folder.as_deref(),
             Target::Windows,
@@ -66,10 +74,10 @@ pub fn foreground(_: u32) -> bool {
     false
 }
 
-/// Check the app library against the digest the build put in this program.
-#[cfg(feature = "surfaces")]
-fn verify_surface(file: &std::path::Path, digest: [u8; 32]) -> Result<std::fs::File, String> {
+/// Check the library without loading it or running any of the app's code.
+fn verify_library(file: &std::path::Path, digest: [u8; 32]) -> Result<std::fs::File, String> {
     use sha2::{Digest, Sha256};
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
     let mut options = std::fs::File::options();
     options.read(true);
     // Keep the verified file open without sharing writes or deletion until the last worker exits.
@@ -78,15 +86,25 @@ fn verify_surface(file: &std::path::Path, digest: [u8; 32]) -> Result<std::fs::F
         use std::os::windows::fs::OpenOptionsExt;
         options.share_mode(1);
     }
-    let mut library = options
-        .open(file)
-        .map_err(|e| format!("surface.dll: {e}"))?;
+    let mut library = options.open(file).map_err(|e| format!("{name}: {e}"))?;
     let mut hash = Sha256::new();
     std::io::copy(&mut library, &mut hash).map_err(|e| e.to_string())?;
     if hash.finalize()[..] != digest {
-        return Err("surface.dll belongs to another build. Build the app again.".into());
+        return Err(format!(
+            "{name} belongs to another build. Build the app again."
+        ));
     }
     Ok(library)
+}
+
+fn verify_libraries(
+    program: &std::path::Path,
+    libraries: &[(&str, [u8; 32])],
+) -> Result<(), String> {
+    for (name, digest) in libraries {
+        verify_library(&program.with_file_name(name), *digest)?;
+    }
+    Ok(())
 }
 
 /// The entry of the program that the build generates.
@@ -94,20 +112,40 @@ pub fn main(
     runner: Runner,
     identity: &'static str,
     packages: fn() -> Result<Vec<Package>, String>,
+    libraries: &[(&str, [u8; 32])],
     #[cfg(feature = "surfaces")] digest: [u8; 32],
+    #[cfg(feature = "clipboard-image")] clipboard: &'static [u8],
 ) {
     #[cfg(windows)]
     let folder = |app: &App| crate::folder(app).ok();
     #[cfg(not(windows))]
     let folder = |_: &App| None;
+    #[cfg(all(feature = "clipboard-image", windows))]
+    let load = link_page(
+        identity,
+        move |page| {
+            let mut linked = packages()?;
+            let art = page.artwork.clone().ok_or("missing clipboard pictures")?;
+            linked.push(Package::linked(clipboard, move || {
+                Box::new(exact_windows::clipboard::Pictures(art))
+            })?);
+            Ok(linked)
+        },
+        folder,
+    );
+    #[cfg(not(all(feature = "clipboard-image", windows)))]
     let load = link(identity, packages, folder);
-    crate::start(runner, move |app, plan, page| {
+    crate::start(runner, move |request, app, plan, page| {
+        if request == crate::Request::Verify && !libraries.is_empty() {
+            let program = std::env::current_exe().map_err(|e| e.to_string())?;
+            verify_libraries(&program, libraries)?;
+        }
         #[cfg(feature = "surfaces")]
         {
             let file = std::env::current_exe()
                 .map_err(|e| e.to_string())?
                 .with_file_name("surface.dll");
-            page.surface = Some(verify_surface(&file, digest)?.into());
+            page.surface = Some(verify_library(&file, digest)?.into());
         }
         load(app, plan, page)
     });
@@ -120,13 +158,32 @@ fn verify_surface_requires_the_library_of_this_build() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("surface.dll");
     let digest = Sha256::digest(b"this build").into();
-    assert!(verify_surface(&file, digest)
+    assert!(verify_library(&file, digest)
         .unwrap_err()
         .contains("surface.dll"));
     std::fs::write(&file, b"this build").unwrap();
-    drop(verify_surface(&file, digest).unwrap());
+    drop(verify_library(&file, digest).unwrap());
     std::fs::write(&file, b"that build").unwrap();
-    assert!(verify_surface(&file, digest)
+    assert!(verify_library(&file, digest)
         .unwrap_err()
         .contains("another build"));
+}
+
+#[test]
+fn seeded_verification_requires_every_rust_library_from_this_build() {
+    use sha2::{Digest, Sha256};
+    let folder = tempfile::tempdir().unwrap();
+    let program = folder.path().join("Meter.exe");
+    let files = [
+        ("exact_module_first.dll", Sha256::digest(b"first").into()),
+        ("exact_module_meter.dll", Sha256::digest(b"meter").into()),
+    ];
+    std::fs::write(folder.path().join(files[0].0), b"first").unwrap();
+    let meter = folder.path().join(files[1].0);
+    let failure = || verify_libraries(&program, &files).unwrap_err();
+    assert!(failure().contains("exact_module_meter.dll"));
+    std::fs::write(&meter, b"other").unwrap();
+    assert!(failure().contains("another build"));
+    std::fs::write(&meter, b"meter").unwrap();
+    verify_libraries(&program, &files).unwrap();
 }

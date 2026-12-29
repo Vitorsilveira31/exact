@@ -483,11 +483,19 @@ impl Active {
             .handlers
             .iter()
             .filter(|(_, h)| h.event == EventKind::Press);
-        let single = buttons
-            .next()
-            .map(|((id, _), _)| *id)
-            .filter(|_| cold.press && !cold.reader && !cold.submit && !cold.media)
-            .filter(|_| buttons.next().is_none());
+        let first = buttons.next().map(|((id, _), _)| *id);
+        let multiple = buttons.next().is_some();
+        // This script can update attributes but never replaces the page's buttons.
+        if census.embed.is_none()
+            && !census.split_regions
+            && !census.tx_split
+            && (multiple
+                || first.is_some_and(|id| self.bindings.contains_key(&(id, PropId::Disabled))))
+        {
+            js.extend(crate::press_keys::held(plan, false));
+        }
+        let single = first
+            .filter(|_| !multiple && cold.press && !cold.reader && !cold.submit && !cold.media);
         if single.is_none() {
             js.push_str(&cold.replay(plan));
         }

@@ -3,6 +3,16 @@ routes nav:
   detail "/detail":
     picker "/detail/picker" modal
 component App:
+  state kept: string[] = []
+  state effects = ""
+  state replaced = false
+  action replaceDeck:
+    replaced = true
+  action move(e: DragEvent):
+    kept = kept.concat(e.items.map((it) => it.data))
+    effects = effects + e.dropEffect
+  action finish(e: DragEvent):
+    effects = effects + "/" + e.dropEffect
   state rows = range(80)
   state opened = 0
   state edits = 0
@@ -42,6 +52,8 @@ component App:
     dropEdge = e.clientY - e.offsetY
   action mark(i: number, phase: string):
     phases = phases + `${i}${phase}`
+  action exported(i: number, e: DragEvent):
+    mark(i, "E" + e.dropEffect)
   action accept(s: string):
     received = s
     edits = edits + 1
@@ -59,7 +71,7 @@ component App:
               list virtualized=true listStyle="none" width=240 height=240 estimated-item-height=96:
                 for i in rows key=`r${i}`:
                   row height=96:
-                    link href="/detail" springload=true dropAccept="x-exact/landmark" dropReject=members drop=collect(i) draggable=true -exact-lift-shape="inset(-12px round 27px)" -exact-lift-background="-exact-secondary-grouped-background" dataTransfer=DataTransfer(text="Landmark", html=`<p>Landmark</p><p><img src="assets/sender.png"></p>`, pictures=["assets/sender.png"], type="x-exact/landmark", data=`${i}`) dragstart=mark(i, "S") dragend=mark(i, "E") testId=`link-${i}` width=240 height=96:
+                    link href="/detail" springload=true dropAccept="x-exact/landmark" dropReject=members drop=collect(i) draggable=true -exact-lift-shape="inset(-12px round 27px)" -exact-lift-background="-exact-secondary-grouped-background" dataTransfer=DataTransfer(text="Landmark", html=`<p>Landmark</p><p><img src="assets/sender.png"></p>`, pictures=["assets/sender.png"], type="x-exact/landmark", data=`${i}`) dragstart=mark(i, "S") dragend=exported(i) testId=`link-${i}` width=240 height=96:
                       text `Collection ${i}`
               row testId="tile" width=240 height=64 dropAccept="x-exact/landmark" drop=place:
                 scroll testId="nest" width=96 height=48 overflow-x="scroll" scroll=moved dropAccept="x-exact/landmark" drop=land dragenter=enter dragover=aim dragleave=leave:
@@ -73,6 +85,16 @@ component App:
               text `${trail}/${gap}` testId="aim"
               text phases testId="lift"
               text `${members.join(",")}/${dropEdge}` testId="bucket"
+              row height=40:
+                link href="/detail" testId="private" draggable=true dataTransfer=DataTransfer(type="x-exact/card", data="47", effectAllowed="move") dragend=finish width=96 height=40:
+                  text "Private"
+                if !replaced:
+                  view testId="first-deck" dropAccept="x-exact/card" dragenter=replaceDeck drop=move width=96 height=40:
+                    text "First deck"
+                if replaced:
+                  view testId="deck" dropAccept="x-exact/card" dropReject=kept drop=move width=96 height=40:
+                    text "Deck"
+              text `${kept.join(",")}${effects}` testId="effects"
         if e.name == "detail":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto":
             header:

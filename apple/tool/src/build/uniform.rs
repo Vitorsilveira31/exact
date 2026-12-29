@@ -8,12 +8,15 @@ const SCENE: &[&str] = &[
     "access_sets",
     "advisory",
     "apple_backdrop",
+    "apple_motion",
     "audio",
     "background_layers",
     "box_edges",
     "canvas_field_events",
     "canvas_images",
+    "core_product",
     "field_decorations",
+    "field_length",
     "geometry_observers",
     "hatches",
     "host_appkit",
@@ -21,6 +24,8 @@ const SCENE: &[&str] = &[
     "image_fade",
     "inset_clip",
     "interest",
+    "keyboard_context",
+    "list_rotors",
     "mac_meter",
     "mac_table",
     "mac_type_select",
@@ -33,6 +38,7 @@ const SCENE: &[&str] = &[
     "scroll_zoom",
     "sdui",
     "shared_labels",
+    "sheet_stops",
     "shortcuts",
     "slider_limits",
     "suggestions",
@@ -153,13 +159,12 @@ mod tests {
         names.dedup();
         // The generator sets the first itself. The others are of an engine without the standard
         // library and of Android, neither of which this renderer reads.
-        let others = [
-            "scene_colours",
-            "core_no_std",
-            "core_product",
-            "android_canvas",
-        ];
+        let others = ["scene_colours", "core_no_std", "android_canvas"];
         names.retain(|name| !others.contains(&name.as_str()));
+        // A product's rows have such a field only when the app uses it.
+        let table = std::fs::read_to_string(root().join("scene/tables/scene.json")).unwrap();
+        let fields = table.split("\"optional\": \"").skip(1);
+        names.extend(fields.map(|rest| rest.split('"').next().unwrap().to_owned()));
         // Rows with a feature of their own are chosen by its name.
         names.extend(["advisory", "shortcuts"].map(String::from));
         names.sort();

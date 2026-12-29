@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, test } from 'bun:test';
 import { inspectWasm } from '../../../gpu/ring/tests/wasm-bytes.mjs';
-import { NIGHTLY, games, wireMode } from '../build.mjs';
+import { games, wireMode } from '../build.mjs';
 import { encode } from '../wire.mjs';
-import { cargoArtifact, compilerCache } from '../../scripts/artifact.mjs';
+import { cargoArtifact } from '../../scripts/artifact.mjs';
 import { assertDeviceExports, assertNoDeviceRules, assertOneCallDriver, DEVICE_EXPORTS } from './devices.mjs';
 import { devicePage } from './device-harness.mjs';
 
@@ -20,9 +20,7 @@ async function buildGreybox() {
   const { gamepadShape, argumentsShape, seed, input } = new Function(schema.replaceAll('export ', '') + '\nreturn {gamepadShape, argumentsShape, seed, input};')();
   const reader = wireMode(await readFile('game/web/wire.mjs', 'utf8'), true);
   const decode = new Function(reader.replaceAll('export ', '') + '\nreturn decode;')();
-  const file = await cargoArtifact(['build', ...args, '--lib', '--release', '--target', 'wasm32-unknown-unknown'],
-    { name: game.package.replaceAll('-', '_'), kind: 'cdylib', extension: 'wasm' });
-  const module = await WebAssembly.compile(await readFile(file));
+  const module = await WebAssembly.compile(await pageWasm(game));
   assertDeviceExports(game, WebAssembly.Module.exports(module).map(e => e.name));
   const start = [...encode(game.start({}), argumentsShape), ...encode(seed, 'U64')];
   return {module, start, gamepadShape, decode, input};
@@ -184,23 +182,10 @@ test('Grey box Wasm accepts a live stick release sampled by a delayed keyup in o
   }
 }), 600_000);
 
-// Each game's page under the pinned nightly and under stable, by name, where its
-// delivery build leaves its named wasm.
-// A page that plays by its game's own bindings (`devices`) is apart: it links them.
-const required = (nightly, devices = false) => [[nightly, `game/target/web-${nightly}`], ['stable', 'game/web/target']].flatMap(([toolchain, target]) =>
-  Object.values(games).filter(game => !!game.devices === devices).map(game => [`${game.name} (${toolchain})`, `${compilerCache(target, game.entry ? 'example' : 'cdylib')}/${game.entry ?? game.package.replaceAll('-', '_')}.wasm`, game]));
+const pageWasm = async (page, options) => readFile(await cargoArtifact(['build', '--manifest-path', 'game/Cargo.toml', '-p', page.package, '--lib', '--release', '--target', 'wasm32-unknown-unknown'],
+  { name: page.package.replaceAll('-', '_'), kind: 'cdylib', extension: 'wasm' }, options));
 
-// Each page's wasm; refuses when any required page has none.
-async function built(pages) {
-  const found = [], missing = [];
-  for (const [page, path, game] of pages) {
-    const wasm = await readFile(path).catch(() => null);
-    if (wasm) found.push([page, wasm, game]); else missing.push(`${page} at ${path}`);
-  }
-  assert.deepEqual(missing, [], `no page build for ${missing.join(', ')}; fix: run bun game/web/build.mjs --check --game <game>, on the pinned nightly and with --toolchain stable`);
-  return found;
-}
-
+// `build.mjs` holds every page it builds to these rules. Here one page of each kind passes them and the seeds are refused.
 describe('a page links none of the device rules', () => {
   test('a wasm that links the input crate or the session\'s device rules is refused', () => {
     // The last is a library function named for a closure of the rules: not theirs, and a
@@ -215,46 +200,28 @@ describe('a page links none of the device rules', () => {
     }
   });
 
-  test('each game\'s page under the pinned nightly and under stable links none of them', async () => {
-    const pages = await built(required(NIGHTLY));
-    assert.equal(pages.length, 2 * Object.values(games).filter(game => !game.devices).length);
-    for (const [page, wasm] of pages) assertNoDeviceRules(page, wasmNames(wasm));
-  });
+  test('Drift links none of them, exports none, and is refused if it says it plays by its bindings', async () => {
+    const wasm = await pageWasm(games.drift), exports = WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(e => e.name);
+    assertNoDeviceRules('drift', wasmNames(wasm));
+    assertDeviceExports(games.drift, exports);
+    assert.throws(() => assertDeviceExports({ name: 'drift', devices: true }, exports), /plays by its bindings and its wasm exports none of/);
+  }, 600_000);
 
-  test('a page that plays by its bindings links them and exports each of the rules\' calls; the others export none', async () => {
-    const pages = await built(required(NIGHTLY, true));
-    assert(pages.length >= 2, 'a page plays by its bindings');
-    for (const [page, wasm, game] of pages) {
-      const exports = WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(e => e.name);
-      assert.throws(() => assertNoDeviceRules(page, wasmNames(wasm)), /links the device rules/);
-      assertDeviceExports(game, exports);
-      // The seeds: the exports without the declaration, and the declaration with each export missing in turn.
-      assert.throws(() => assertDeviceExports({ name: page }, exports), /does not say it plays by its bindings/);
-      for (const missing of DEVICE_EXPORTS) assert.throws(() => assertDeviceExports({ name: page, devices: true }, exports.filter(name => name !== missing)), /plays by its bindings and its wasm exports .* of devices_install, .*; fix: add exact_game_web::export_devices!/, missing);
-    }
-    for (const [page, wasm] of await built(required(NIGHTLY))) {
-      const exports = WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(e => e.name);
-      assertDeviceExports({ name: page }, exports);
-      // The seed: a page that says it plays by its bindings and exports none of the rules.
-      assert.throws(() => assertDeviceExports({ name: page, devices: true }, exports), /plays by its bindings and its wasm exports none of/);
-    }
-  });
-
-  // The seed: the pinned nightly's drift page missing, as when only another
-  // nightly's pages were built.
-  test('seeded: a required page with no build is refused by name', async () => {
-    const pages = required(NIGHTLY).map(([page, path]) => [page, page.startsWith('drift (nightly') ? path.replace(NIGHTLY, 'nightly-2000-01-01') : path]);
-    await assert.rejects(built(pages), new RegExp(`no page build for drift \\(${NIGHTLY}\\) at game/target/web-nightly-2000-01-01/`));
-  });
+  test('Grey box plays by its bindings: it links them and exports each of the rules\' calls', async () => {
+    const wasm = await pageWasm(games.greybox), exports = WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(e => e.name);
+    assert.throws(() => assertNoDeviceRules('greybox', wasmNames(wasm)), /links the device rules/);
+    assertDeviceExports(games.greybox, exports);
+    // The seeds: the exports without the declaration, and the declaration with each export missing in turn.
+    assert.throws(() => assertDeviceExports({ name: 'greybox' }, exports), /does not say it plays by its bindings/);
+    for (const missing of DEVICE_EXPORTS) assert.throws(() => assertDeviceExports({ name: 'greybox', devices: true }, exports.filter(name => name !== missing)), /plays by its bindings and its wasm exports .* of devices_install, .*; fix: add exact_game_web::export_devices!/);
+  }, 600_000);
 
   // The seed: a session that installs the device rules for every world, which links
   // them into the fixture's page. No other step builds it, so the test does.
   test('seeded: a page whose session installs the device rules is refused', async () => {
     const target = 'game/target/web-seed-devices';
     const env = { ...process.env, CARGO_TARGET_DIR: target, CARGO_ENCODED_RUSTFLAGS: '--cfg=web_seed_devices' };
-    const path = await cargoArtifact(['build', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-web-fixture', '--release', '--target', 'wasm32-unknown-unknown'],
-      { name: 'exact_game_web_fixture', kind: 'cdylib', extension: 'wasm' }, { env });
-    const names = wasmNames(await readFile(path));
+    const names = wasmNames(await pageWasm(games.drift, { env }));
     assert.throws(() => assertNoDeviceRules('drift', names), /drift takes no device events and its wasm links the device rules/);
   }, 600_000);
 });

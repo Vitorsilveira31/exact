@@ -165,6 +165,23 @@ fn paginated_resources_negotiate_and_validate_before_loading() {
         );
     }
 
+    let mut edited = PlanBuilder::from_plan(plan.clone());
+    let start = edited.constant(&Value::str(""));
+    let query = edited.slot("query", cursor, start);
+    let mut read = Asm::new();
+    read.load_slot(query);
+    let replacement = edited.code(read);
+    edited
+        .rewrite_code(&mut |code| {
+            if *code == param {
+                *code = replacement;
+            }
+        })
+        .unwrap();
+    let edited = edited.finish().unwrap();
+    assert_eq!(edited.resource_pages[0].next_expr, replacement);
+    assert_ne!(edited.resource_pages[0].query_key_expr, key);
+
     let mut builder = PlanBuilder::from_plan(plan);
     let home = builder.route("home", "/", None, false, false);
     let info = builder.route("info", "/info", Some(home), false, false);

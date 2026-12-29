@@ -10,7 +10,6 @@ extension SessionView {
     if page.toolbarItems?.contains(item) == true { return !nav.isToolbarHidden }
     let bar = page.navigationItem
     return !nav.isNavigationBarHidden
-      && (bar.leftBarButtonItems?.contains(item) == true
-        || bar.rightBarButtonItems?.contains(item) == true)
+      && bar.anchor(for: item) != nil
   }
 }

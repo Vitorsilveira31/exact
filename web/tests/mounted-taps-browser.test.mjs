@@ -71,11 +71,18 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
       try {
         await page.goto(new URL(dev ? 'settings/editor' : '/',server.url).href);
         const ready = id => page.waitForFunction(id => !!document.querySelector('[data-testid="'+id+'"]')?.$gestureDetach, id, {timeout:5000});
-        const taps = (id,n) => page.getByTestId(id).evaluate((el,n) => {
-          for (let i=0;i<n;i++) for (const type of ['pointerdown','pointerup']) {
-            el.dispatchEvent(new PointerEvent(type,{pointerId:1,pointerType:'touch',clientX:10,clientY:10,bubbles:true}));
+        const taps = (id,n,swap) => page.getByTestId(id).evaluate(async (el,{n,swap}) => {
+          for (let i=0;i<n;i++) {
+            if (i && swap) {
+              swap.click();
+              await Promise.resolve();
+            }
+            for (const type of ['pointerdown','pointerup']) {
+              el.dispatchEvent(new PointerEvent(type,{pointerId:1,pointerType:'touch',clientX:10,clientY:10,bubbles:true}));
+            }
           }
-        },n);
+          if (swap) return el === document.querySelector('[data-testid=a], [data-testid=b]');
+        },{n,swap});
         const counter = async (n,name) => {
           expect(await page.getByTestId('count').textContent()).toBe(String(n));
           expect(await page.getByTestId('last').textContent()).toBe(name);
@@ -103,9 +110,10 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         await page.getByRole('button',{name:'Toggle'}).click(); await ready('later');
         await taps('later',1); await counter(1,'always 25,15');
         await taps('later',1); await counter(2,'later');
-        await taps('b',1);
-        await page.getByRole('button',{name:'Swap'}).evaluate(button => button.click());
-        await taps('b',1); await counter(3,'b');
+        // Keep the swap within the double-tap interval even on a busy test host.
+        const swap = await page.getByRole('button',{name:'Swap'}).elementHandle();
+        expect(await taps('b',2,swap)).toBe(true);
+        await counter(3,'b');
         await taps('b',1);
         await page.getByRole('button',{name:'Replace'}).click(); await ready('c');
         await taps('c',1); await counter(3,'b');
@@ -163,7 +171,7 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
           labels.push(twice(box('c'), true));
 
           // An ancestor without an action still participates in recognition.
-          const {engine} = await import(motion);
+          const {engine, mountMotion} = await import(motion);
           const parent = document.createElement('div'), child = document.createElement('div');
           document.body.append(parent);
           parent.append(child);
@@ -179,10 +187,28 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
           twice(child);
           detach();
           parent.remove();
-          return {labels,commits:commits.sort()};
+
+          const root = document.createElement('div');
+          root.append(parent);
+          child.dataset.exactGesture = 'tap(taps=2)';
+          const mounted = await mountMotion(root);
+          const installed = !!child.$gestureDetach;
+          let scanned = 0;
+          parent.querySelectorAll = query => {
+            const found = Element.prototype.querySelectorAll.call(parent, query);
+            scanned += found.length;
+            return found;
+          };
+          delete child.dataset.exactGesture;
+          parent.remove();
+          await Promise.resolve();
+          const retired = !child.$gestureDetach;
+          mounted.close();
+          return {labels,commits:commits.sort(),installed,retired,scanned};
         }, motion);
         expect(results).toEqual({
           labels:[[25,10],[25,10],[25,30],'c',[50.125,20.125]], commits:[1,2],
+          installed:true, retired:true, scanned:0,
         });
         await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
         await taps('always',2); await counter(13,'c');

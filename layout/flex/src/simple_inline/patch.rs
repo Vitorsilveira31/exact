@@ -44,6 +44,7 @@ fn earlier_layout(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_flex_child_container(
     it: &mut SimpleItem,
+    info: &NodeInfo<'_>,
     idx: usize,
     child_space: &ConstraintSpace,
     prev: Option<FragmentId>,
@@ -55,8 +56,7 @@ pub(super) fn resolve_flex_child_container(
     depth: u8,
 ) -> Option<FragmentId> {
     let ch = it.node;
-    let info = ctx.tree.node_info(ch);
-    if child_space.fixed[1].is_none() && breaks_by_percentage(ctx.tree, &info, calc) {
+    if child_space.fixed[1].is_none() && breaks_by_percentage(ctx.tree, info, calc) {
         return None;
     }
     it.set_obs_reused_prev(false);
@@ -69,7 +69,7 @@ pub(super) fn resolve_flex_child_container(
     }
     let mut child_prev = again;
     if prev.is_some() || cold.has_caches() {
-        match earlier_layout(it, &info, idx, child_space, prev, ctx, cold) {
+        match earlier_layout(it, info, idx, child_space, prev, ctx, cold) {
             Ok(id) => return Some(id),
             Err(earlier) => child_prev = again.or(earlier),
         }
@@ -89,7 +89,7 @@ pub(super) fn resolve_flex_child_container(
     cold.prev_of_this_run |= again.is_some();
     let taken = cold.answers_taken;
     let id = solve_child_container(
-        (ch, &info),
+        (ch, info),
         it.child_display,
         child_space,
         ctx,
@@ -97,6 +97,7 @@ pub(super) fn resolve_flex_child_container(
         child_prev,
         budget,
         depth,
+        Some(it),
     );
     (cold.prev_holds_taken, cold.prev_of_this_run) = outer;
     let id = id?;
@@ -402,6 +403,7 @@ impl<'a> FlexPatch<'a, '_> {
                 Some(old),
                 budget,
                 self.depth,
+                None,
             )?;
             (id, self.serial.map_or(0, |_| cold.last_serial()))
         };
@@ -991,6 +993,7 @@ pub(super) fn solve_child_container(
     child_prev: Option<FragmentId>,
     budget: &mut Budget,
     depth: u8,
+    item: Option<&SimpleItem>,
 ) -> Option<FragmentId> {
     let held = cold.hold_general(child_space.fixed[0].is_none());
     let general = cold.asks_generally();
@@ -1012,6 +1015,7 @@ pub(super) fn solve_child_container(
                 cold,
                 budget,
                 depth - 1,
+                item,
             );
             cold.prev = saved;
             if res.is_none() {

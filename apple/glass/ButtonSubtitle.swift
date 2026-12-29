@@ -1,5 +1,11 @@
 import UIKit
 
+@_cdecl("exact_uikit_scales_small_subtitles")
+func scalesSmallSubtitles() -> Bool {
+  if #available(iOS 27, *) { return true }
+  return false
+}
+
 /// What the signature of a button's face does not hold for a button with two lines.
 private struct ButtonSubtitle: Hashable {
   let text: [UInt8]
@@ -18,11 +24,12 @@ private struct ButtonSubtitle: Hashable {
   let lines = ids.map { scene.buttonCaption([$0]) }.filter { $0.first != nil }
   guard lines.count == 2, let node = lines[1].first else { return nil }
   let text = lines[1].title
-  // The subtitle of a mini or small button does not follow the reader's text size.
-  let plain =
-    1...2 ~= face.controlSize
-    ? UIFont.systemFont(ofSize: 12)
-    : .preferredFont(forTextStyle: .footnote, compatibleWith: limitedTraits(view, id))
+  let small = 1...2 ~= face.controlSize
+  let plain: UIFont =
+    small && !scalesSmallSubtitles()
+    ? .systemFont(ofSize: 12)
+    : .preferredFont(
+      forTextStyle: small ? .caption1 : .footnote, compatibleWith: limitedTraits(view, id))
   #if TEXT_STYLES
     let styled = view.styledFont(node, plain)
   #else

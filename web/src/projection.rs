@@ -542,6 +542,12 @@ pub(crate) fn project_plan<'p>(
     }
     crate::tooltip::publish(plan, &mut page);
     let root = crate::embed_build::script_root(context.census.fragment.as_deref());
+    // A deferred route can receive the press before its activation module arrives.
+    if active && context.census.tx_split {
+        if let Some(press) = crate::press_keys::held(&plan.selection(), false) {
+            page.run_once(&format!("{{const r={root};{press}}}"));
+        }
+    }
     crate::css_sheet::speech(plan);
     crate::css_sheet::window_regions(plan);
     if let Some(script) = crate::css_sheet::anchors(plan, &root) {

@@ -4,6 +4,13 @@ use exact_plan::Plan;
 use std::fmt::Write;
 use std::path::Path;
 
+/// AppKit may exit as soon as the last session closes. All hooks share one deadline.
+pub const FINISH_MAC_STREAMS: &str = r#"@MainActor func finishMacStreams() {
+  NotificationCenter.default.post(
+    name: Notification.Name("ExactMacClosingStreams"), object: DispatchTime.now() + 1)
+}
+"#;
+
 pub const WORKER: &str = "\
 bool exact_mac_calls_transfer(void *, void *);\n\
 void *exact_ibex_local_bridge_create(void);\n\
@@ -13,6 +20,7 @@ void exact_ibex_local_bridge_free(void *);\n\
 bool exact_ibex_carrier_call_local(void *, void *, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t), const uint8_t **, size_t *);\n";
 
 pub const HEADER: &str = "\
+bool exact_app_module_activation(void *, const char *, const char *, const uint8_t *, size_t);\n\
 void exact_app_modules_take(void *, void *, bool, void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, bool, uint32_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *, uint64_t));\n\
 bool exact_app_modules_live(void *, uint64_t);\n\
 const uint8_t *exact_app_modules_issuer(void *, uint64_t, size_t *);\n\
@@ -147,6 +155,16 @@ pub(in crate::build) fn adapter(
     provider_type: &str,
     out: &mut String,
 ) {
+    adapter_for(schema, module, provider_type, &[], out)
+}
+
+pub(super) fn adapter_for(
+    schema: &ModuleSchema,
+    module: &str,
+    provider_type: &str,
+    images: &[String],
+    out: &mut String,
+) {
     let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
     let types = codegen::reachable_types(schema, &slices);
     for shape in types.shapes {
@@ -205,10 +223,40 @@ pub(in crate::build) fn adapter(
         } else {
             ""
         };
+        writeln!(out, "  case {name:?}:").unwrap();
+        if images
+            .iter()
+            .any(|key| *key == format!("{}.{name}", schema.package_id))
+        {
+            // A reader consumes bytes directly. Avoid an array of JSON numbers on the main actor.
+            // Swift can silently erase @MainActor from an async function type. Resolve the
+            // overload before calling it so an isolated method gets a build diagnostic.
+            writeln!(out, r#"    if context.origin == .internal {{
+      @concurrent func image() async throws -> Data {{
+        struct _MainActorRead {{
+          @available(*, unavailable, message: "Declare `nonisolated func {method}` to read pictures off the main thread.")
+          func callAsFunction(_ context: CallContext, _ args: {arg}) async throws -> {result} {{ throw CancellationError() }}
+        }}
+        typealias _Read = (CallContext, {arg}) async throws -> {result}
+        func background(_ read: @escaping _Read) -> _Read {{ read }}
+        func background(_ read: @MainActor (CallContext, {arg}) async throws -> {result}) -> _MainActorRead {{ _MainActorRead() }}
+        let read = background(provider.{method}(context:args:))
+        let args = {decode}
+        try args.validate()
+        let value = try await read(context, args)
+        try Swift.Task.checkCancellation()
+        guard value.body.count <= 32 * 1024 * 1024, !value.type.utf8.contains(0) else {{ throw URLError(.cannotDecodeContentData) }}
+        var reply = Data(value.type.utf8)
+        reply.append(0)
+        reply.append(contentsOf: value.body)
+        return reply
+      }}
+      return try await image()
+    }}"#).unwrap();
+        }
         writeln!(
             out,
-            r#"  case {name:?}:
-{guard}    let args = {decode}
+            r#"{guard}    let args = {decode}
     try args.validate()
     let call: (CallContext, {arg}) async throws -> {result} = provider.{method}(context:args:)"#
         )
@@ -322,13 +370,119 @@ pub(super) fn swift_errors(text: String, lock: &Path) -> String {
     errors.join("\n")
 }
 
+/// Read provider declarations without mistaking examples in comments or strings for code.
+/// Keep line breaks so a diagnostic still points to the original declaration.
+fn swift_code(text: &str) -> String {
+    enum Skip<'a> {
+        Comment,
+        Quoted { end: String, hashes: &'a str },
+        Parenthesis,
+    }
+    use Skip::*;
+    let mut stack = Vec::new();
+    let mut code = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(ch) = rest.chars().next() {
+        let tail = &rest[ch.len_utf8()..];
+        if ch == '\n' {
+            code.push(ch);
+        }
+        match stack.last() {
+            Some(Quoted { end, hashes }) => {
+                if let Some(after) = rest.strip_prefix(end) {
+                    stack.pop();
+                    rest = after;
+                    continue;
+                }
+                if ch == '\\' {
+                    if let Some(escaped) = tail.strip_prefix(hashes) {
+                        let mut chars = escaped.chars();
+                        match chars.next() {
+                            Some('(') => stack.push(Parenthesis),
+                            Some('\n') => code.push('\n'),
+                            _ => {}
+                        }
+                        rest = chars.as_str();
+                        continue;
+                    }
+                }
+            }
+            Some(Comment) if rest.starts_with("*/") => {
+                stack.pop();
+                rest = &rest[2..];
+                continue;
+            }
+            _ if rest.starts_with("/*") => {
+                stack.push(Comment);
+                rest = &rest[2..];
+                code.push(' ');
+                continue;
+            }
+            Some(Comment) => {}
+            _ if rest.starts_with("//") => {
+                rest = rest.trim_start_matches(|c| c != '\n');
+                continue;
+            }
+            _ if ch == '"' || ch == '#' && rest.trim_start_matches('#').starts_with('"') => {
+                let quoted = rest.trim_start_matches('#');
+                let hashes = &rest[..rest.len() - quoted.len()];
+                let quotes = if quoted.starts_with("\"\"\"") { 3 } else { 1 };
+                let end = format!("{}{hashes}", &quoted[..quotes]);
+                stack.push(Quoted { end, hashes });
+                rest = &quoted[quotes..];
+                code.push(' ');
+                continue;
+            }
+            Some(Parenthesis) if ch == '(' => stack.push(Parenthesis),
+            Some(Parenthesis) if ch == ')' => {
+                stack.pop();
+            }
+            Some(Parenthesis) => {}
+            None if ch != '\n' => code.push(ch),
+            None => {}
+        }
+        rest = tail;
+    }
+    code
+}
+
+pub(super) fn declares_controller(text: &str) -> bool {
+    if !text.contains("viewController") {
+        return false;
+    }
+    let mut scopes = Vec::new();
+    let code = swift_code(text);
+    for section in code.split_inclusive(['{', '}']) {
+        let mut class = false;
+        let mut variable = false;
+        let words = section.split(|ch: char| !ch.is_alphanumeric() && ch != '_');
+        for word in words.filter(|w| !w.is_empty()) {
+            if variable && word == "viewController" && scopes.last() == Some(&true) {
+                return true;
+            }
+            if word == "class" {
+                class = true;
+            } else if matches!(word, "func" | "var" | "let") {
+                class = false;
+            }
+            variable = word == "var";
+        }
+        if section.ends_with('{') {
+            scopes.push(class);
+        } else {
+            scopes.pop();
+        }
+    }
+    false
+}
+
 /// An error in the generated calls comes from a method that the module's class lacks. Move it to
 /// that class, with the declaration that the calls need.
 pub(super) fn at_class(error: String, provider: &super::local::Provider) -> String {
     let class = provider.sources.iter().find_map(|path| {
         let text = std::fs::read_to_string(path).ok()?;
         let is_class = |line: &str| line.contains("class ") && line.contains(": ExactModule");
-        let at = text.lines().position(is_class)?;
+        let at = swift_code(&text).lines().position(is_class)?;
         Some(format!("{}:{}:1", path.display(), at + 1))
     });
     let generated = format!("{}Bindings.swift:", provider.module);
@@ -341,7 +495,12 @@ pub(super) fn at_class(error: String, provider: &super::local::Provider) -> Stri
             .and_then(|(args, rest)| Some((args, rest.split_once(" = provider.")?)))
             .map(|(args, (result, method))| {
                 let name = method.split('(').next().unwrap_or(method);
-                format!(". Declare `func {name}(context: CallContext, args: {args}) async throws -> {result}`")
+                let isolation = if provider.bindings.contains(&format!("background(provider.{method})")) {
+                    "nonisolated "
+                } else {
+                    ""
+                };
+                format!(". Declare `{isolation}func {name}(context: CallContext, args: {args}) async throws -> {result}`")
             });
         let class = class.as_ref()?;
         Some(format!(

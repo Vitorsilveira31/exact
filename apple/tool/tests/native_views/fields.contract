@@ -1,0 +1,43 @@
+component App:
+  state name = "Towering Peaks"
+  state automatic = true
+  state explicit = false
+  state day = "2026-09-28"
+  state empty = ""
+  state tongue = "en"
+  state days = ["2026-09-28"]
+  action edit(value: string):
+    name = value
+  action later:
+    day = "2026-05-01"
+  action translate:
+    tongue = "ar"
+  action mark:
+    name = "Pressed"
+  view:
+    main:
+      column:
+        text "00000000000000000000" white-space="pre"
+        input value=name input=edit border="none" padding=16 aria-label="Padded"
+        input value=name input=edit border="none" font-size=23 aria-label="Large"
+        input value=name input=edit height=47 border="none" aria-label="Fixed"
+        field-panel width=300 height=1
+        row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
+          column flex=1:
+            text "Automatic"
+          input type="checkbox" switch appearance="auto" bind=automatic aria-label="Automatic"
+        row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
+          column flex=1:
+            text "Explicit"
+          input type="checkbox" switch bind=explicit width=63 press=mark aria-label="Explicit"
+        column align-items="flex-start":
+          input type="date" appearance="auto" bind=day aria-label="Day"
+          input type="date" appearance="auto" bind=empty aria-label="Empty"
+          input type="date" appearance="auto" bind=day lang="ar" direction="rtl" aria-label="Arabic"
+          input type="date" appearance="auto" bind=day width=180 height=60 aria-label="Sized"
+          input type="date" appearance="auto" bind=day lang=tongue aria-label="Spoken"
+          input type="date" multiple bind=days aria-label="Days"
+          column width=90 align-items="flex-start":
+            input type="date" appearance="auto" bind=day aria-label="Narrow"
+          button "Later" press=later testId="later"
+          button "Translate" press=translate testId="translate"

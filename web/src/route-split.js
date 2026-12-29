@@ -69,9 +69,11 @@ function routeSplitSaveW(name,w){
   try{localStorage.setItem(routeSplitStorageKey(name),String(Math.round(w)));}catch{}
   routeSplitDeclCommit();
 }
-function routeSplitRestore(node){
+function routeSplitRestore(node,style){
   const kept=routeSplitKept.get(node);
-  if(kept)for(const [name,value]of kept)splitStyle(node).setProperty(name,value);
+  if(!kept)return;
+  for(const [name,value]of kept)splitStyle(node).setProperty(name,value);
+  node._split=[style,node.getAttribute('style')];
 }
 function routeSplitClamp(pref,spec,w,otherSum){
   const lo=spec[2],hi=Math.max(lo,Math.min(spec[3],w-otherSum-240));

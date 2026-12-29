@@ -52,6 +52,7 @@ pub(crate) struct Features {
     pull_refresh: bool,
     scroll_zoom: bool,
     image_fade: bool,
+    source_pictures: bool,
     rounded_clips: bool,
     gradients: bool,
     atoms: bool,
@@ -118,7 +119,7 @@ impl Features {
         let atoms = exact_core_plan::atom_faces(plan);
         let markdown = atoms || exact_core_plan::shows_markdown(plan);
         // An icon can be a picture that only the running app names.
-        let images = atoms || link::plan_uses_images(plan);
+        let images = atoms || plan.has_pictures() || link::plan_uses_images(plan);
         let image_sizes = exact_core_plan::native_tables::uses_image_sizes(plan);
         let tier2 = link::plan_needs_tier2_text(plan);
         let colours = link::plan_uses_android_palette(plan);
@@ -255,6 +256,7 @@ impl Features {
             pull_refresh: link::plan_uses_refresh(plan),
             scroll_zoom: exact_core_plan::max_zoom(plan),
             image_fade: exact_core_plan::image_fade(plan),
+            source_pictures: plan.has_pictures(),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
@@ -440,6 +442,7 @@ impl Features {
             (self.status_bar, "window", "StatusBar"),
             (self.image_blur, "paint", "ImageBlur"),
             (self.image_fade, "paint", "ImageFade"),
+            (self.source_pictures, "images", "SourcePictures"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.keyframes, "keyframes", "Keyframes"),
             (self.exits, "motion", "ExitMotion"),
@@ -787,6 +790,7 @@ pub(crate) fn compile_rust(
         (features.pull_refresh, "--cfg=exact_pull_refresh"),
         (features.scroll_zoom, "--cfg=exact_scroll_zoom"),
         (features.image_fade, "--cfg=exact_image_fade"),
+        (features.source_pictures, "--cfg=exact_source_pictures"),
         (features.slider, "--cfg=exact_android_slider"),
         (
             features.slider || features.own_spinbutton,

@@ -36,11 +36,13 @@ libc = { version = "0.2", optional = true }
 signal-hook = "0.4"
 libc = "0.2"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 exact-gpu-vulkan = { path = "../../gpu/vulkan" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = "0.14"
+
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
 exact-gpu-manifest.workspace = true
 

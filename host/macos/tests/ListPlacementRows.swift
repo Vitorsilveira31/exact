@@ -327,6 +327,7 @@ MainActor.assumeIsolated {
 }
 
 private final class PressedScroller: NSScroller {
+  override class var isCompatibleWithOverlayScrollers: Bool { true }
   var part = NSScroller.Part.incrementPage
   override var hitPart: NSScroller.Part { part }
 }

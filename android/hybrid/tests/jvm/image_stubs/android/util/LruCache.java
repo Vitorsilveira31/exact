@@ -1,6 +1,7 @@
 package android.util;
 
 import java.util.LinkedHashMap;
+import java.util.Map;
 
 public class LruCache<K, V> {
     private final LinkedHashMap<K, V> entries = new LinkedHashMap<>(16, 0.75f, true);
@@ -49,5 +50,6 @@ public class LruCache<K, V> {
             entryRemoved(true, key, prior, null);
         }
     }
+    public synchronized Map<K, V> snapshot() { return new LinkedHashMap<>(entries); }
     public void evictAll() { trimToSize(-1); }
 }

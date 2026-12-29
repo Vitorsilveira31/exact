@@ -12,6 +12,7 @@
 use crate::bake::{BakedSession, BootOptions, ViewId};
 use crate::{CompileError, Strings};
 use contract_lower::tags::style;
+use contract_syntax::inline::visit_visible;
 use contract_syntax::{
     Action, Attr, Component, Expr, File, Node, Param, PreviewDecl, Span, TypeExpr,
 };
@@ -452,6 +453,7 @@ pub(crate) fn isolate(manifest: &mut crate::Manifest) {
             "dataActor",
             "background_tasks",
             "quiet_push_when_shown",
+            "notification_actions",
             "shortcuts",
             "intents",
         ] {
@@ -566,6 +568,14 @@ fn build_preview_file(
             &mut provides,
         );
     }
+
+    // A preview shows one page. In a component's own file `base_file` takes the component for the
+    // root, so it cannot tell whether the component asks.
+    provides.push(contract_syntax::Binding {
+        name: visit_visible::VISIT_VISIBLE_INPUT.into(),
+        expr: Expr::Bool(true, p.span),
+        span: p.span,
+    });
 
     let vn = synth.names.vnext_mut();
     vn.asserts.clear();

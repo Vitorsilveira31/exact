@@ -30,7 +30,7 @@ At `9166f412`:
 - **Expected:** Under the HTML raw-text element parsing rules for `<script>` and `<style>` and matching exact3's own sibling emitters, every JSON literal emitted inside `<script>` must escape `<` as `\u003c` (and `markup.rs` should also store or serialize safe URLs without raw `<`), and every CSS declaration emitted inside `<style>` must escape `<` as `\3c `.
 
 ### Verification and Siblings Checked
-- **Verified by running:** Built both trigger apps with `exact_static_web` (via `cargo test -q -p exact-static-web --test cold-entries route_loading_publication`) in release mode and inspected the emitted `index.html`:
+- **Verified by running:** Built both trigger apps with `exact_static_web` (via `EXACT_ROUTE_LOADING_BUILD=<directory> cargo test -q -p exact-static-web --test all cold_entries::route_loading_publication -- --ignored`) in release mode and inspected the emitted `index.html`:
   - Markup case: cold HTML escaped `&lt;/script&gt;` via `projection::escape`, whereas the inline `<script>` contained literal `</script><script>alert(1)</script>` in `attrs`.
   - Pointer `font-family` case: `<style>` contained literal `font-family:"</style><script>alert(1)</script>"!important`.
 - **Siblings checked:**

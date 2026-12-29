@@ -22,6 +22,7 @@ mod assets;
 mod car;
 mod channels;
 mod icons;
+mod push_answers;
 mod streams;
 mod television;
 pub use activities::{Activity, LiveUpdate};
@@ -122,6 +123,18 @@ fn read_manifest(
 }
 
 impl Manifest {
+    /// Public HTTPS origin for browsing activities.
+    pub fn handoff_origin(&self) -> Result<&str, String> {
+        self.json["app"]["origin"].as_str().filter(|url| {
+            url.strip_prefix("https://").is_some_and(|authority| {
+                !authority.trim_end_matches('/').contains(['/', '\\', '?', '#', '@'])
+                    && !authority.ends_with("//")
+                    && !authority.contains(char::is_whitespace)
+                    && exact_grants::origin_of(url).is_ok()
+            })
+        }).ok_or_else(|| "Set app.origin to an HTTPS origin such as https://example.org or remove handoff=true from the route.".into())
+    }
+
     /// The standalone iOS host links the passive update observer only on request.
     pub fn frame_health_core(&self) -> bool {
         self.json["frame_health"]["mode"] == "core"

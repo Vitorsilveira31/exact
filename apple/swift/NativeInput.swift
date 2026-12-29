@@ -53,6 +53,7 @@ extension SessionView {
     _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0,
     value: String = "", reportError: Bool = true
   ) -> Bool {
+    settleFocusLoss(self)
     guard let session else { return false }
     var target = input.target
     let bytes = Array(value.utf8)
@@ -78,3 +79,5 @@ extension SessionView {
     return true
   }
 }
+
+@inline(__always) private func settleFocusLoss<T>(_: T) {}

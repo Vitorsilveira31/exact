@@ -17,6 +17,9 @@ class WindowHost {
   var committedWebpageURL: String?
   var committedTargetId: String?
   private var committedScene: ObjectIdentifier?
+  private weak var publisher: UIResponder?
+  private var published: NSUserActivity?
+  private var allowsHandoff = false
   private var originSynced = false
 
   private func decodeUTF8(_ ptr: UnsafePointer<UInt8>?, _ len: Int) -> String? {
@@ -41,12 +44,31 @@ class WindowHost {
     }
     let canonical = stringBytes { exact_session_url(session, $0) }
     let targetId = stringBytes { exact_session_target_id(session, $0) }
-    let target = targetId.isEmpty ? nil : targetId
-    let scene = view.window?.windowScene
+    publish(
+      canonical, target: targetId.isEmpty ? nil : targetId,
+      eligible: exact_session_allows_handoff(session), on: view.hostViewController() ?? view,
+      scene: view.window?.windowScene)
+  }
+
+  func withdraw() {
+    guard let published else { return }
+    if publisher?.userActivity === published { publisher?.userActivity = nil }
+    published.invalidate()
+    self.published = nil
+    publisher = nil
+  }
+
+  func publish(
+    _ canonical: String, target: String?, eligible: Bool = true, on responder: UIResponder,
+    scene: UIWindowScene?
+  ) {
     let sceneId = scene.map(ObjectIdentifier.init)
-    guard !canonical.isEmpty,
+    guard
       canonical != committedWebpageURL || target != committedTargetId || sceneId != committedScene
+        || eligible != allowsHandoff
     else { return }
+    withdraw()
+    allowsHandoff = eligible
     committedWebpageURL = canonical
     committedTargetId = target
     committedScene = sceneId
@@ -60,11 +82,27 @@ class WindowHost {
       }
       scene.activationConditions = conditions
     }
-    guard let url = httpURL(for: canonical) else { return }
+    guard eligible, !canonical.isEmpty, let url = httpURL(for: canonical) else { return }
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+    activity.isEligibleForHandoff = true
     activity.webpageURL = url
     if let target { activity.targetContentIdentifier = target }
-    (view.hostViewController() ?? view).userActivity = activity
+    publisher = responder
+    published = activity
+    responder.userActivity = activity
+  }
+
+  func openingActivity(_ url: String, webURL: URL?, reuse: Bool, epoch: UInt64) -> NSUserActivity {
+    let activity = NSUserActivity(
+      activityType: webURL == nil ? "exact.window.open" : NSUserActivityTypeBrowsingWeb)
+    let info: [AnyHashable: Any] = [
+      "exactUrl": url, "reuse": reuse, "rooted": true, "epoch": epoch,
+    ]
+    activity.isEligibleForHandoff = false
+    activity.userInfo = info
+    activity.requiredUserInfoKeys = Set(info.keys.compactMap { $0 as? String })
+    activity.webpageURL = webURL
+    return activity
   }
 
   func drainIntents(_ view: SessionView) {
@@ -84,15 +122,7 @@ class WindowHost {
       if kind == 0 { break }
       if kind == 1, let url = decodeUTF8(uPtr, uLen) {
         if UIApplication.shared.supportsMultipleScenes {
-          let webURL = httpURL(for: url)
-          let activity = NSUserActivity(
-            activityType: webURL == nil ? "exact.window.open" : NSUserActivityTypeBrowsingWeb)
-          let info: [AnyHashable: Any] = [
-            "exactUrl": url, "reuse": flag, "rooted": true, "epoch": epoch,
-          ]
-          activity.userInfo = info
-          activity.requiredUserInfoKeys = Set(info.keys.compactMap { $0 as? String })
-          activity.webpageURL = webURL
+          let activity = openingActivity(url, webURL: httpURL(for: url), reuse: flag, epoch: epoch)
           var existingSession: UISceneSession?
           if flag, let target = decodeUTF8(tPtr, tLen) {
             activity.targetContentIdentifier = target
@@ -141,6 +171,7 @@ class WindowHost {
     guard let ptr = exact_session_export_nav(session, &len), len > 0 else { return nil }
     let activity = NSUserActivity(activityType: "exact.window.restore")
     let rooted = (view.window?.rootViewController as? ScreenController)?.rootedLaunch == true
+    activity.isEligibleForHandoff = false
     activity.userInfo = ["nav": Data(bytes: ptr, count: len), "rooted": rooted]
     activity.requiredUserInfoKeys = ["nav", "rooted"]
     if let target = committedTargetId { activity.targetContentIdentifier = target }

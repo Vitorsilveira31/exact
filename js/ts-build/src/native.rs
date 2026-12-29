@@ -87,6 +87,14 @@ pub(super) fn product(
                 format!("{who} needs valid `net.fetch` grants for `exact:http`. Use `export const grants = \"net.fetch https://api.example.test\"` in app.ts with your server’s origin and no path."),
             ));
         }
+        if let Some(why) = (b.sockets.as_ref())
+            .and_then(|lines| exact_grants::GrantSet::parse(&lines.join("\n")).err())
+        {
+            return Err(BuildError::new(
+                "contract-ts-admission",
+                format!("Correct the `net.websocket` grants of app.ts: {why}"),
+            ));
+        }
         if actor {
             if b.secrets.is_some() {
                 return Err(BuildError::new(

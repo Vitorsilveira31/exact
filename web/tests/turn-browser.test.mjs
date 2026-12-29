@@ -27,7 +27,7 @@ async function shownRows(evaluate,n){
 }
 beforeAll(async()=>{
   temp=mkdtempSync(resolve(tmpdir(),'exact-turn-'));
-  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','turn'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_TURN_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});
+  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','turn::'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_TURN_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});
   expect(await child.exited).toBe(0);
   html=inlineDevelopment(resolve(temp,'dev'),readFileSync(resolve(temp,'dev/index.html'),'utf8'));releaseHTML=readFileSync(resolve(temp,'release/index.html'),'utf8');
   html=once(html,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){$work.cacheReads++;');

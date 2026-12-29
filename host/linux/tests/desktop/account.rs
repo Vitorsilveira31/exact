@@ -81,6 +81,7 @@ fn seeded_account_packages_bind_the_declared_login() {
         std::fs::write(&path, app.replacen("component Notes:", &read, 1)).unwrap();
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
         package::describe(&root, compiled.envelope, login.clone(), false)
+            .map_err(String::from)
             .and_then(|(app, p)| package::decode(&encode(&app, &p)?))
     };
     reads("exactViewport", "width: number").unwrap();

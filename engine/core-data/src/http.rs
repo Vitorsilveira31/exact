@@ -26,6 +26,11 @@ impl Drop for Release {
 pub struct Picture(Weak<spin::Once<Release>>);
 
 impl Picture {
+    /// Whether a resource still wants the picture.
+    pub fn live(&self) -> bool {
+        self.0.strong_count() != 0
+    }
+
     /// A picture has one release owner. Only the transport that accepts its answer
     /// may register this callback, once across all clones.
     pub fn on_release(&self, release: impl FnOnce() + Send + Sync + 'static) {

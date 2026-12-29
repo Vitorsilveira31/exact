@@ -10,7 +10,8 @@ and vectors, and refuses a page with anything else.
 
 The host says in `Pictures` which pictures it has and how large they are, and keeps the pictures
 itself. `Renderer::wanted` names those near the screen, and the host gives the pixels of each, made
-by `RasterKey::resample` on any thread. It says in `Vectors` what the build drew of each `svg`
+by `RasterKey::resample` on any thread. `Tiles::lacks` says when one that came after the page was
+lowered is near enough to lower it again. It says in `Vectors` what the build drew of each `svg`
 element (`exact_vector::lower::lower_catalogue` for `Catalogue::Desktop`). A host whose platform has a
 shaper gives it to layout with `BundledShaper::with_platform`, for what the bundled fonts do not have,
 and says with `Pictures::letter` what each glyph in the platform's fonts draws.

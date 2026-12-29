@@ -558,6 +558,9 @@ impl<C: Canvas> Backend for Mounted<C> {
     fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String> {
         Backend::pick_files(&mut self.host, target, wire)
     }
+    fn take_motions(&mut self) -> Vec<(u32, u32)> {
+        Backend::take_motions(&mut self.host)
+    }
     fn provider(&self) -> &impl Http {
         self.host.provider()
     }

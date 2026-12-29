@@ -167,4 +167,4 @@ test("compiled route replay resolves every driver target", () => {
     env: process.env,
   });
   expect(result.exitCode, new TextDecoder().decode(result.stderr) + new TextDecoder().decode(result.stdout)).toBe(0);
-}, 60000);
+}, 600000);

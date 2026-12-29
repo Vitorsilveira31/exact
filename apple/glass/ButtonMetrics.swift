@@ -196,6 +196,28 @@ final class ButtonSnapshot {
     return widest
   }
 
+  /// The whole pixels of a title in the room that the button's chrome leaves of an offer.
+  static func fit(
+    _ string: NSAttributedString, chrome: CGFloat, lineHeight: CGFloat, leading: CGFloat,
+    width: Int32, scale: CGFloat
+  ) -> CGSize? {
+    func snap(_ value: CGFloat) -> CGFloat { ceil(value * scale) / scale }
+    if width == 0 {
+      return minimumWidth(string).map { CGSize(width: snap($0), height: snap(lineHeight)) }
+    }
+    // The paragraph engine accounts for trailing whitespace in visual
+    // order and applies last-line push-out before measuring the widest line.
+    let contentWidth = CGFloat(width) / 64 - chrome
+    // UIKit fits the label to a whole number of pixels. When its chrome
+    // consumes the offer, it measures the natural title.
+    let limit = contentWidth > 0 ? snap(contentWidth) : CGFloat.greatestFiniteMagnitude
+    let bounds = string.boundingRect(
+      with: CGSize(width: limit, height: .greatestFiniteMagnitude),
+      options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+    // UILabel keeps leading between lines and omits it below the last.
+    return CGSize(width: snap(bounds.width), height: snap(max(lineHeight, bounds.height - leading)))
+  }
+
   /// Widths cross in 1/64 pt. A negative offer means max-content and zero means min-content.
   func measure(_ face: ButtonFace, title: String, symbol: CGSize, width: Int32)
     -> (size: CGSize, baseline: CGFloat)?
@@ -211,7 +233,6 @@ final class ButtonSnapshot {
     providedTitle: String? = nil
   ) -> (size: CGSize, baseline: CGFloat)? {
     guard let metrics = faces[face] else { return nil }
-    func snap(_ value: CGFloat) -> CGFloat { ceil(value * scale) / scale }
     let hasImage = symbol.width > 0 && symbol.height > 0
     let image = metrics.images[Dimensions(symbol)]
     if hasImage && image == nil { return nil }
@@ -240,28 +261,13 @@ final class ButtonSnapshot {
     }
     let title = providedTitle ?? String(decoding: titleBytes, as: UTF8.self)
     let string = NSAttributedString(string: title, attributes: metrics.attributes)
-    let widest: CGFloat
-    let block: CGFloat
-    if width == 0 {
-      guard let minimum = Self.minimumWidth(string) else { return nil }
-      widest = minimum
-      block = metrics.lineHeight
-    } else {
-      // The paragraph engine accounts for trailing whitespace in visual
-      // order and applies last-line push-out before measuring the widest line.
-      let contentWidth = CGFloat(width) / 64 - extra
-      // UIKit fits the label to a whole number of pixels. When its chrome
-      // consumes the offer, it measures the natural title.
-      let limit = contentWidth > 0 ? snap(contentWidth) : CGFloat.greatestFiniteMagnitude
-      let bounds = string.boundingRect(
-        with: CGSize(width: limit, height: .greatestFiniteMagnitude),
-        options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-      widest = bounds.width
-      // UILabel keeps leading between lines and omits it below the last.
-      block = max(metrics.lineHeight, bounds.height - metrics.leading)
-    }
-    let height = max(metrics.minimum.height, snap(block) + vertical)
-    let size = CGSize(width: max(metrics.minimum.width, snap(widest) + extra), height: height)
+    guard
+      let label = Self.fit(
+        string, chrome: extra, lineHeight: metrics.lineHeight, leading: metrics.leading,
+        width: width, scale: scale)
+    else { return nil }
+    let height = max(metrics.minimum.height, label.height + vertical)
+    let size = CGSize(width: max(metrics.minimum.width, label.width + extra), height: height)
     return (size, max(0, min(size.height, baseline)))
   }
 }

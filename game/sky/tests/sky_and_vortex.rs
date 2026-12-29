@@ -30,8 +30,7 @@ fn validate_wgsl(name: &str, text: &str) {
         .unwrap_or_else(|err| panic!("WGSL validation failure for {name}: {err}"));
 }
 
-fn render_pixels(frame: &Frame) -> Vec<u8> {
-    let mut device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+fn render_pixels(frame: &Frame, mut device: WgpuDevice) -> Vec<u8> {
     device.submit(SubmissionId(1), frame);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
@@ -138,7 +137,7 @@ impl<const OCCLUDER: bool> Game for SkyVortexScene<OCCLUDER> {
     }
 }
 
-fn render_sky_vortex<const OCCLUDER: bool>() -> Vec<u8> {
+fn sky_frame<const OCCLUDER: bool>(caps: Capabilities) -> Frame {
     let mut sim = Sim::new::<SkyVortexScene<OCCLUDER>>((), 1, Identity::default()).unwrap();
     let mut view = View::new(
         ViewId(0),
@@ -155,7 +154,7 @@ fn render_sky_vortex<const OCCLUDER: bool>() -> Vec<u8> {
     // Bright emissive red pillar so foreground occlusion is unmistakable.
     solids.material(Material::new([0.9, 0.08, 0.06]).emissive([45_000.0, 2_000.0, 1_500.0]));
 
-    let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
+    let mut renderer = Renderer::new(caps, 1, 1);
     renderer.add(solids);
     renderer.add(VolumetricSky::new());
     renderer.add(post!(
@@ -201,7 +200,85 @@ fn render_sky_vortex<const OCCLUDER: bool>() -> Vec<u8> {
         texture: Handle::new(0, 1),
         into: 1,
     });
-    render_pixels(&frame)
+    frame
+}
+
+fn render_sky_vortex<const OCCLUDER: bool>() -> Vec<u8> {
+    let caps = Capabilities::default();
+    render_pixels(
+        &sky_frame::<OCCLUDER>(caps),
+        pollster::block_on(WgpuDevice::new(caps)).unwrap(),
+    )
+}
+
+#[test]
+fn half_precision_keeps_the_sky_within_two_levels() {
+    let caps = Capabilities::SHADER_F16;
+    let device = pollster::block_on(WgpuDevice::new(caps));
+    if matches!(&device, Err(e) if e.contains("unavailable capability ShaderF16")) {
+        eprintln!("NOT RUN: adapter lacks ShaderF16");
+        return;
+    }
+    let baseline = render_sky_vortex::<false>();
+    let frame = sky_frame::<false>(caps);
+    let delta = |pixels: Vec<u8>| {
+        assert_eq!(pixels.len(), baseline.len());
+        pixels
+            .iter()
+            .zip(&baseline)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap()
+    };
+    let actual = delta(render_pixels(&frame, device.unwrap()));
+    assert!(actual <= 2, "maximum channel difference {actual}");
+    // Rescale one factor and undo it in f32. Only the intermediate overflows.
+    let overflow = |caps| {
+        let mut frame = sky_frame::<false>(caps);
+        let from = b" return f32(density * shading(thick)) * 0.0175;";
+        let pos = frame
+            .bytes
+            .windows(from.len())
+            .position(|w| w == from)
+            .unwrap();
+        frame.bytes[pos..pos + from.len()]
+            .copy_from_slice(b"return f32(density*shading(thick*1e6))*1.75e-8;");
+        delta(render_pixels(
+            &frame,
+            pollster::block_on(WgpuDevice::new(caps)).unwrap(),
+        ))
+    };
+    let control = overflow(Capabilities::default());
+    let seeded = overflow(caps);
+    eprintln!(
+        "maximum channel difference {actual}, rescaled f32 {control}, seeded overflow {seeded}"
+    );
+    assert!(control <= 2);
+    assert!(seeded > 2);
+}
+
+#[test]
+fn a_device_opens_the_sky_that_it_can_run() {
+    use exact_game_render_core::{text_key, Row};
+    let renderer = |caps| {
+        let mut r = Renderer::new(caps, 1, 0);
+        r.record_selections().unwrap();
+        r.add(VolumetricSky::new());
+        r
+    };
+    let full = renderer(Capabilities::default());
+    let half = renderer(Capabilities::SHADER_F16);
+    let mut keys = full.shader_table(text_key).unwrap();
+    let selection = full.selections().pop().unwrap().unwrap();
+    let promoted = half.shaders().pop().unwrap().text;
+    assert!(promoted.starts_with("enable f16; "));
+    keys.0
+        .insert(selection.half(), Row::new(text_key(&promoted), &promoted));
+    for mut r in [full, half] {
+        let key = text_key(&r.shaders()[0].text);
+        r.install_shader_keys(keys.clone()).unwrap();
+        assert_eq!(r.shader_keys(), vec![Some(key)]);
+    }
 }
 
 #[test]

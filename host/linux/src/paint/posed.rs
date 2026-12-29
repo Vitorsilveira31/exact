@@ -89,11 +89,13 @@ impl Matrix {
     }
 }
 
-/// Where a control or a scroller in a posed box takes the pointer.
+/// Where a target in a posed box takes the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Upright {
     /// From the frame to where the posed box was drawn upright.
     back: Matrix,
+    /// The whole target, and the part of it that its clips let through.
+    whole: Rect,
     part: Rect,
 }
 
@@ -101,6 +103,14 @@ impl Upright {
     pub(super) fn contains(&self, x: i32, y: i32) -> bool {
         let (x, y) = self.back.at(f64::from(x) + 0.5, f64::from(y) + 0.5);
         self.part.contains(x.floor() as i32, y.floor() as i32)
+    }
+
+    pub(super) fn offset(&self, x: f32, y: f32) -> [f32; 2] {
+        let (x, y) = self.back.at(x.into(), y.into());
+        [
+            (x - f64::from(self.whole.x)) as f32,
+            (y - f64::from(self.whole.y)) as f32,
+        ]
     }
 }
 
@@ -117,6 +127,19 @@ pub(super) struct Layer {
     controls: usize,
     scrollers: usize,
     posed: usize,
+    #[cfg(feature = "toggles")]
+    labels: usize,
+    #[cfg(feature = "pointing")]
+    hovers: usize,
+    #[cfg(feature = "pointer-events")]
+    pointers: usize,
+    #[cfg(feature = "places")]
+    places: usize,
+    /// What lies under the box. The box covers it where it shows, and not where it is upright.
+    #[cfg(feature = "native-fields")]
+    covers: Option<super::fields::Covers>,
+    #[cfg(feature = "pages")]
+    pages: Vec<super::PageBox>,
 }
 
 /// Draw what follows into a layer, until [`close`].
@@ -168,6 +191,18 @@ pub(super) fn open(
         controls: out.controls.len(),
         scrollers: out.scrollers.len(),
         posed: out.posed.len(),
+        #[cfg(feature = "toggles")]
+        labels: out.labels.len(),
+        #[cfg(feature = "pointing")]
+        hovers: out.hovers.len(),
+        #[cfg(feature = "pointer-events")]
+        pointers: out.pointers.len(),
+        #[cfg(feature = "places")]
+        places: out.places.len(),
+        #[cfg(feature = "native-fields")]
+        covers: out.covers.take(),
+        #[cfg(feature = "pages")]
+        pages: std::mem::take(&mut out.pages),
     };
     native.set_grid(grid);
     from.clip = Clip::to(seen.map_or(whole, |seen| seen.around(whole)));
@@ -187,18 +222,43 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
             inner.back = inner.back.after(back);
         }
         let controls = out.controls.iter().enumerate().skip(layer.controls);
-        let controls = controls.map(|(at, c)| (Target::Control(at), c.rect.intersect(c.clip)));
+        let controls = controls.map(|(at, c)| (Target::Control(at), c.rect, c.clip));
         let ports = out.scrollers.iter().enumerate().skip(layer.scrollers);
-        let ports = ports.map(|(at, s)| (Target::Scroller(at), s.port));
-        let own = |(target, part)| (target, Upright { back, part });
-        out.posed.extend(controls.chain(ports).map(own));
+        let ports = ports.map(|(at, s)| (Target::Scroller(at), s.port, s.port));
+        let targets = controls.chain(ports);
+        #[cfg(feature = "pointer-events")]
+        let targets = targets.chain(
+            (out.pointers.iter().enumerate().skip(layer.pointers))
+                .map(|(at, (p, _))| (Target::Pointer(at), p.rect, p.clip)),
+        );
+        out.posed.extend(targets.map(|(target, whole, clip)| {
+            let part = whole.intersect(clip);
+            (target, Upright { back, whole, part })
+        }));
     }
-    for control in &mut out.controls[layer.controls..] {
-        control.rect = layer.turned.around(control.rect);
-        control.clip = port(control.clip);
+    let boxes = out.controls[layer.controls..].iter_mut();
+    #[cfg(feature = "toggles")]
+    let boxes = boxes.chain(&mut out.labels[layer.labels..]);
+    #[cfg(feature = "pointing")]
+    let boxes = boxes.chain(&mut out.hovers[layer.hovers..]);
+    #[cfg(feature = "pointer-events")]
+    let boxes = boxes.chain((out.pointers[layer.pointers..].iter_mut()).map(|(p, _)| p));
+    #[cfg(feature = "places")]
+    let boxes = boxes.chain(&mut out.places[layer.places..]);
+    for target in boxes {
+        target.rect = layer.turned.around(target.rect);
+        target.clip = port(target.clip);
     }
     for scroller in &mut out.scrollers[layer.scrollers..] {
         scroller.port = port(scroller.port);
+    }
+    #[cfg(feature = "native-fields")]
+    {
+        out.covers = layer.covers;
+    }
+    #[cfg(feature = "pages")]
+    {
+        out.pages = layer.pages;
     }
     let Some((_, back)) = layer.back else {
         return;
@@ -211,6 +271,15 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
     let shown = shown.intersect(clip.rect).intersect(out.frame.bounds());
     if shown.is_empty() {
         return;
+    }
+    #[cfg(feature = "native-fields")]
+    if let Some(layout) = Matrix::pixels(layer.grid).inverse() {
+        let drawn = layout.around(shown);
+        if let Some(covers) = &mut out.covers {
+            covers.add(drawn);
+        }
+        #[cfg(feature = "pages")]
+        super::pages::cover(&mut out.pages, drawn);
     }
     let mut words = vec![0; shown.w as usize * shown.h as usize];
     let [a, b, ..] = back.0;

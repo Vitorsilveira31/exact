@@ -6,6 +6,9 @@
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
 
+/// The page size: smaller under Miri, where a whole page costs what its rows do.
+pub const ROWS: u32 = if cfg!(miri) { 64 } else { 512 };
+
 /// Where the rows are: `n` entities; with `holes`, one in seven has no `Step`
 /// and one in eleven is despawned; with `empty`, the entities of the second page
 /// have none of the components the tick reads. A tick at `panic_at` (other than
@@ -40,7 +43,10 @@ pub const LAYOUTS: [Layout; 3] = [
 
 /// Under Miri, one row and a whole page with one row past it.
 #[cfg(miri)]
-pub const LAYOUTS: [Layout; 2] = [Layout::of(1, false, false), Layout::of(513, false, false)];
+pub const LAYOUTS: [Layout; 2] = [
+    Layout::of(1, false, false),
+    Layout::of(ROWS + 1, false, false),
+];
 
 /// The last of the layouts: the one with the most pages.
 pub const LAST: Layout = LAYOUTS[LAYOUTS.len() - 1];
@@ -81,12 +87,12 @@ fn turn(spin: &Spin, t: &mut Transform) {
 impl<const DENSE: bool> Game for Twins<DENSE> {
     type Args = Layout;
     fn registration() -> Registration {
-        Registration::new().list(list())
+        Registration::new().page_rows(ROWS as usize).list(list())
     }
     fn setup(w: &mut World, l: &Layout) {
         for i in 0..l.n {
             let e = w.spawn(Heat(i));
-            if l.empty && (512..1024).contains(&i) {
+            if l.empty && (ROWS..2 * ROWS).contains(&i) {
                 continue;
             }
             let axis = Vec3::new(1.0, (i % 5) as f32, (i % 3) as f32 + 0.5).normalize_or_zero();

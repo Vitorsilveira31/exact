@@ -576,9 +576,11 @@ fn seeded_the_replaced_sentences_are_refused() {
 #[test]
 #[cfg(debug_assertions)]
 fn the_coverage_scan_is_counted_as_words_inspected() {
+    // Every word of a page is read, however many of its rows are present.
+    let n = if cfg!(miri) { 70 } else { 512u32 };
     let counted = |own_every: bool| {
         let mut s = store(512);
-        for i in 0..512u32 {
+        for i in 0..n {
             let e = s.spawn(Source(i));
             if own_every || i % 2 == 0 {
                 s.insert(e, DerivedVal(i));
@@ -599,7 +601,7 @@ fn the_coverage_scan_is_counted_as_words_inspected() {
     assert_eq!(counted(false), mixed);
     // No own page: the fallback's words alone, and no scan.
     let mut s = store(512);
-    for i in 0..512 {
+    for i in 0..n {
         s.spawn(Source(i));
     }
     s.work().reset();

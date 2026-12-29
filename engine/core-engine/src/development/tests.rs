@@ -970,3 +970,28 @@ fn a_fault_of_the_engine_says_that_it_is_not_the_apps() {
         "resource `note` refused because Malformed { pc: 0 }. This is a fault in Exact, not in the app: report it"
     );
 }
+
+#[test]
+fn notification_click_records_the_root_handler() {
+    use exact_plan::Value;
+    let dir = Path::new("../../modules/packages/notifications/tests/clicks");
+    let entry = dir.join("app.contract");
+    let contract::PortCompiled::Ordinary(plan, map) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let app = Compiled::mapped(plan, &map, dir).unwrap();
+    let mut engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
+    engine.open("/").unwrap();
+    let turn = engine.next_turn_index();
+    let package = app.plan().str(app.plan().module_events[0].package);
+    let verdict = engine.module_activation(package, "notificationclick", |_, _| {
+        Some(Value::Record(["gate", "", "", "{}"].map(Value::str).into()))
+    });
+    assert_eq!(verdict, Verdict::Accepted);
+    assert_eq!(
+        engine.detail(turn).unwrap().handler.as_deref(),
+        Some("receive")
+    );
+}

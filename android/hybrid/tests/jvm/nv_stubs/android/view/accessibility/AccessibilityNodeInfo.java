@@ -207,6 +207,9 @@ public class AccessibilityNodeInfo {
     public void setScreenReaderFocusable(boolean b) { screenReaderFocusable = b; }
     public boolean isScrollable() { return scrollable; }
     public void setScrollable(boolean b) { scrollable = b; }
+    private boolean password;
+    public boolean isPassword() { return password; }
+    public void setPassword(boolean b) { password = b; }
     public boolean isEditable() { return editable; }
     public void setEditable(boolean b) { editable = b; }
     public boolean isVisibleToUser() { return visibleToUser; }

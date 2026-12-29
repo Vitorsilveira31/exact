@@ -100,15 +100,15 @@ extension ExactMacAppDelegate {
     until("the silent left swipe") { text("score") == "0" && card.frame.minX == home }
     check(recorder.patterns == [.alignment, .alignment], "a silent swipe played a cue")
     toggle(true)
-    drag(start, 40)
-    check(abs(card.frame.minX - home - 40) < 6, "the card moved \(card.frame.minX - home)")
-    end(start, 40)
+    drag(start, 63)
+    check(abs(card.frame.minX - home - 63) < 1, "the card moved \(card.frame.minX - home)")
+    end(start, 63)
     until("the card at rest") { card.frame.minX == home }
     check(text("score") == "0", "a short drag counted")
-    swipe("card", 90)
+    swipe("card", 64)
     until("one swipe to the right") { text("score") == "1" }
     until("the card back") { card.frame.minX == home }
-    swipe("card", -90)
+    swipe("card", -64)
     until("one swipe to the left") { text("score") == "0" }
     until("the card back") { card.frame.minX == home }
     // A fast mouse sends few events.

@@ -82,6 +82,10 @@ impl exact_session::Carries for Panics {
         self.0.test_preference(name, value)
     }
 
+    fn reread(&mut self) -> bool {
+        self.0.reread()
+    }
+
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict {
         self.0.test_viewport(sample)
     }

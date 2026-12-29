@@ -25,7 +25,10 @@ pub(super) fn inherit(
     }
     // The holder has passed on its own look. Take that of the boxes between them.
     for &id in fixed.path.iter().rev().skip(1) {
-        let node = &scene.item(id).filter(|_| !scene.display_none(id))?.node;
+        if scene.display_none(id) || navigation.hidden.contains(&id) {
+            return None;
+        }
+        let node = &scene.item(id)?.node;
         below.origin.0 += node.x;
         below.origin.1 += node.y;
         below.palette = below.palette.enter(view.companion, id);

@@ -45,14 +45,32 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     types = PickedFiles.types(snapshot.text(id), owner: host)
   }
 
+  override var tag: Int {
+    didSet { if tag != oldValue { retire() } }
+  }
+
+  override var isEnabled: Bool {
+    didSet { if !isEnabled { retire() } }
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    guard window == nil, let pending = request else { return }
+    // Moving a mounted input between containers can detach it for part of a turn.
+    DispatchQueue.main.async { [self] in
+      if window == nil, request === pending { retire() }
+    }
+  }
+
   override var isUserInteractionEnabled: Bool {
     didSet { if !isUserInteractionEnabled { retire() } }
   }
 
   override func didMoveToSuperview() {
     super.didMoveToSuperview()
-    // Moving a live input between containers can detach it briefly.
-    if superview == nil, let id = request?.input.target.node, host?.views[id] !== self {
+    if superview == nil, let id = request?.input.target.node,
+      host?.snapshot == nil || host?.views[id] !== self
+    {
       retire()
     }
   }

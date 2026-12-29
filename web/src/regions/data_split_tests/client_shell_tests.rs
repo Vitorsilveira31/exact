@@ -290,6 +290,46 @@ fn a_whole_client_shell_names_its_reasons() {
     }
 }
 
+/// The policy of a split page admits the worker of the app's Rust sources and no other.
+#[test]
+fn a_client_shell_splits_beside_rust_sources() {
+    use serde_json::json;
+    let app = local_routes(true, 48);
+    let parts = [OUT, TWICE, "      text out.value.toString()\n"];
+    let rust = json!({"module": {"package": "answers"}});
+    shell_with(
+        &app,
+        json!({"modules": ["app-sources"], "rust": rust}),
+        parts,
+    );
+    let logic = app.path().join("logic");
+    std::fs::create_dir_all(logic.join("src")).unwrap();
+    let manifest = "[workspace]\n[package]\nname = \"answers\"\nedition = \"2021\"\n[lib]\ncrate-type = [\"cdylib\"]\n";
+    std::fs::write(logic.join("Cargo.toml"), manifest).unwrap();
+    std::fs::write(logic.join("src/lib.rs"), "").unwrap();
+    let helper = "export const start = () => new Worker('/own.js');";
+    std::fs::write(app.path().join("helper.ts"), helper).unwrap();
+    for (code, whole) in [
+        ("export {}", false),
+        (
+            "export const own = new Worker('/own.js'); own.onerror = null;",
+            true,
+        ),
+        // The bundler puts the helper in a file of its own.
+        ("export const own = () => import('./helper')", true),
+    ] {
+        std::fs::write(app.path().join("app.ts"), code).unwrap();
+        let dir = app.path().to_str().unwrap();
+        let (result, _temp) = publish(dir, ColdEntries::Automatic, Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(result.result["regions"].is_null(), whole);
+        if whole {
+            let why = json!([crate::route_loading::MODULE_POLICY]);
+            assert_eq!(result.result["route_loading"]["blocked_by"], why);
+        }
+    }
+}
+
 /// The policy of the split page would refuse the provider's code.
 #[test]
 fn a_client_shell_stays_whole_for_a_provider_that_evaluates_text() {

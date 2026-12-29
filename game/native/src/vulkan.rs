@@ -1,8 +1,8 @@
-//! Linux games presented by their baked Vulkan shaders (LLP 1187 D1, D3).
+//! Linux and Windows games presented by their baked Vulkan shaders (LLP 1187 D1, D3).
 use crate::{Executor, Gpu, Options, Seed, VIEW};
 use exact_game_core::Game;
 use exact_gpu_device::{Capabilities, Size, SurfaceId};
-#[cfg(feature = "wgpu")]
+#[cfg(all(feature = "wgpu", target_os = "linux"))]
 use exact_gpu_vulkan::DriverId;
 use exact_gpu_vulkan::{SurfacePlatform, VulkanAdapter, VulkanDevice};
 use std::marker::PhantomData;
@@ -12,7 +12,13 @@ use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use winit::window::Window;
 
 const SURFACE: SurfaceId = SurfaceId(VIEW.0);
-type Layer = Arc<Window>;
+/// A window a Vulkan screen presents to. On Windows it carries the handle that only the
+/// window's own thread can read.
+#[cfg(target_os = "linux")]
+pub type WindowLayer = Arc<Window>;
+#[cfg(target_os = "windows")]
+pub type WindowLayer = exact_gpu_vulkan::OwnedWindow<Window>;
+type Layer = WindowLayer;
 
 mod screen;
 pub use screen::VulkanScreen;
@@ -27,13 +33,26 @@ fn attach(
     size: Size,
     renewal: bool,
 ) -> Result<bool, String> {
-    if renewal {
+    #[cfg(target_os = "linux")]
+    return if renewal {
         device.reattach_window(SURFACE, size, window.clone())
     } else {
-        device
-            .attach_window(SURFACE, size, window.clone())
-            .map(|()| true)
-    }
+        (device.attach_window(SURFACE, size, window.clone())).map(|()| true)
+    };
+    #[cfg(target_os = "windows")]
+    return if renewal {
+        device.reattach_owned_window(SURFACE, size, window)
+    } else {
+        (device.attach_owned_window(SURFACE, size, window)).map(|()| true)
+    };
+}
+
+/// The window as its screen takes it. Call on the thread that owns the window.
+fn layer(window: Arc<Window>) -> Result<Layer, String> {
+    #[cfg(target_os = "linux")]
+    return Ok(window);
+    #[cfg(target_os = "windows")]
+    return exact_gpu_vulkan::OwnedWindow::new(window);
 }
 
 /// Runs a game on the Vulkan screen alone, or reports the executor's refusal and a fix.
@@ -70,11 +89,11 @@ impl Manifest for BuildManifest {
 }
 
 /// The vendor, PCI device and physical device type of a measured adapter.
-#[cfg(feature = "wgpu")]
+#[cfg(all(feature = "wgpu", target_os = "linux"))]
 pub(crate) type PopulationRow = (u32, u32, exact_gpu_vulkan::PhysicalDeviceType);
 
 // No Linux GPU has passed LLP 1187 §3 yet.
-#[cfg(feature = "wgpu")]
+#[cfg(all(feature = "wgpu", target_os = "linux"))]
 const MEASURED: &[(PopulationRow, DriverId)] = &[];
 
 /// Physical adapter selection precedes logical device creation. Both steps and
@@ -86,9 +105,9 @@ pub(crate) trait System: Clone + Send + Sync + 'static {
     type Screen: 'static;
     fn select(&self) -> Result<(Self::Adapter, String), String>;
     fn device(&self, adapter: Self::Adapter) -> Result<Self::Device, String>;
-    #[cfg(feature = "wgpu")]
+    #[cfg(all(feature = "wgpu", target_os = "linux"))]
     fn identity(&self, adapter: &Self::Adapter) -> (PopulationRow, Option<DriverId>);
-    #[cfg(feature = "wgpu")]
+    #[cfg(all(feature = "wgpu", target_os = "linux"))]
     fn population(&self) -> &[(PopulationRow, DriverId)] {
         MEASURED
     }
@@ -122,7 +141,7 @@ impl<M> Clone for Here<M> {
     }
 }
 
-#[cfg(feature = "wgpu")]
+#[cfg(all(feature = "wgpu", target_os = "linux"))]
 impl Default for Here {
     fn default() -> Self {
         Self::offscreen(false)
@@ -145,7 +164,8 @@ impl<M> Here<M> {
             .and_then(|d| match d.as_raw() {
                 RawDisplayHandle::Xlib(_) => Ok(SurfacePlatform::Xlib),
                 RawDisplayHandle::Wayland(_) => Ok(SurfacePlatform::Wayland),
-                _ => Err("the Vulkan screen needs an Xlib or Wayland display".into()),
+                RawDisplayHandle::Windows(_) => Ok(SurfacePlatform::Win32),
+                _ => Err("the Vulkan screen needs an Xlib, Wayland or Windows display".into()),
             });
         Self {
             target: Target::Window(platform),
@@ -166,7 +186,7 @@ impl<M: Manifest> System for Here<M> {
         };
         let adapter =
             crate::display::optional_timestamps(self.timed, Capabilities::BASE_INSTANCE, |caps| {
-                VulkanAdapter::select(caps, platform)
+                VulkanAdapter::select(caps, platform).map(VulkanAdapter::with_half_precision)
             })?;
         let name = adapter.name();
         Ok((adapter, name))
@@ -174,7 +194,7 @@ impl<M: Manifest> System for Here<M> {
     fn device(&self, adapter: VulkanAdapter) -> Result<VulkanDevice, String> {
         adapter.open()
     }
-    #[cfg(feature = "wgpu")]
+    #[cfg(all(feature = "wgpu", target_os = "linux"))]
     fn identity(&self, adapter: &VulkanAdapter) -> (PopulationRow, Option<DriverId>) {
         let properties = adapter.properties();
         let row = (
@@ -194,7 +214,7 @@ impl<M: Manifest> System for Here<M> {
     }
 }
 
-#[cfg(feature = "wgpu")]
+#[cfg(all(feature = "wgpu", target_os = "linux"))]
 pub(crate) fn admitted<S: System>(system: &S) -> Result<(S::Device, String), String> {
     let (adapter, name) = system.select().map_err(refusal)?;
     let (row, driver) = system.identity(&adapter);
@@ -255,8 +275,8 @@ impl Executor for Vulkan {
     type Screen = VulkanScreen;
     type Windows = ();
     fn windows() {}
-    fn surface(_: &(), window: Layer) -> Result<Layer, String> {
-        Ok(window)
+    fn surface(_: &(), window: Arc<Window>) -> Result<Layer, String> {
+        layer(window)
     }
     fn for_window(
         window: Layer,
@@ -277,8 +297,8 @@ impl<M: Manifest> Executor for VulkanWith<M> {
     type Screen = VulkanScreen<M>;
     type Windows = ();
     fn windows() {}
-    fn surface(_: &(), window: Layer) -> Result<Layer, String> {
-        Ok(window)
+    fn surface(_: &(), window: Arc<Window>) -> Result<Layer, String> {
+        layer(window)
     }
     fn for_window(
         window: Layer,

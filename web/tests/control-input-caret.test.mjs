@@ -213,10 +213,10 @@ function makeStyledEditor(maxLength, value) {
     getSelection: () => null,
     addEventListener() {},
   };
-  // The page binds no `beforeinput`, so it links the other branch.
-  const unbound = /\/\*beforeinput\{\*\/[^]*?\/\*\}else\{\*\/([^]*?)\/\*\}beforeinput\*\//g;
+  // This Markdown field has no beforeinput handler or font decorations.
+  const unbound = /\/\*(beforeinput|fonts)\{\*\/[^]*?\/\*\}else\{\*\/([^]*?)\/\*\}\1\*\//g;
   const sources = ['editor.js', 'replace-editor.js', 'styled_editor.js']
-    .map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8').replace(unbound, '$1'));
+    .map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8').replace(unbound, '$2'));
   const Observer = class { observe() {} takeRecords() { return []; } };
   const { styledEditor, replaceEditor } = new Function('document', 'r', 'InputEvent', 'MutationObserver', 'liveReader',
     `${sources.join('\n')}\nreturn {styledEditor, replaceEditor};`)(document, { addEventListener() {} }, Event, Observer, undefined);

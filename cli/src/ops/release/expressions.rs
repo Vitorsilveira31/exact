@@ -97,14 +97,12 @@ impl Build {
         });
         expressions["missing_uses"] = json!(bodies);
         out.result["ios_expressions"] = expressions;
-        if any {
-            let mut native = coverage.clone();
-            native["status"] = json!(if kinds == 0 { "checked" } else { "refused" });
-            native["scope"] =
-                json!("hello.plan kinds of element, attribute, event, command and declaration");
-            native["missing_kinds"] = json!(kinds);
-            out.result["ios_kinds"] = native;
-        }
+        let mut native = coverage.clone();
+        native["status"] = json!(if kinds == 0 { "checked" } else { "refused" });
+        native["scope"] =
+            json!("hello.plan kinds of element, attribute, event, command and declaration");
+        native["missing_kinds"] = json!(kinds);
+        out.result["ios_kinds"] = native;
         coverage["status"] = json!(style_status);
         coverage["scope"] =
             json!("hello.plan generated UIKit style cases and selected reader keys");
@@ -120,7 +118,7 @@ impl PlanCheck for Build {
         self.digest
     }
 
-    fn verify(&self, bootstrap_sha256: &str, bytes: &[u8]) -> Result<(), String> {
+    fn verify(&self, bootstrap_sha256: &str, prior: &[u8], bytes: &[u8]) -> Result<(), String> {
         if self.record.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
             return Err(
                 "iOS expressions and styles not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
@@ -128,6 +126,10 @@ impl PlanCheck for Build {
         }
         let plan = exact_plan::Plan::decode(bytes)
             .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
+        let recovery = (!self.record.links.native_controls)
+            .then(|| exact_plan::Plan::decode(prior).ok())
+            .flatten();
+        let kinds = self.record.missing_kinds(&plan, recovery.as_ref())?;
         let mut missing = 0;
         let mut offsets = Vec::new();
         self.record.each_missing(&plan, |offset| {
@@ -168,7 +170,6 @@ impl PlanCheck for Build {
                 "style.value-unlinked: {count} {noun} in hello.plan ({names})"
             ));
         }
-        let kinds = self.record.missing_kinds(&plan)?;
         if !kinds.is_empty() {
             self.missing_kinds.set(kinds.len());
             let names = kinds[..kinds.len().min(4)].join(", ");
@@ -190,6 +191,11 @@ impl PlanCheck for Build {
 }
 
 pub(super) fn unchecked(mut out: Outcome) -> Outcome {
-    out.result = json!({"ios_expressions":{"status":"not checked"},"ios_styles":{"status":"not checked"},"plan_decoding":"pending"});
+    out.result = json!({
+        "ios_expressions": {"status": "not checked"},
+        "ios_styles": {"status": "not checked"},
+        "ios_kinds": {"status": "not checked"},
+        "plan_decoding": "pending"
+    });
     out
 }

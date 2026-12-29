@@ -2,7 +2,7 @@
 //! shader bundle"): its table from selection to key, from a renderer of the
 //! game's producers, then the native manifest `bake_game` writes for every module
 //! and vertex layout a held run of the game requests.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+#![cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 #![allow(dead_code)]
 use exact_game_core::Game;
 use exact_game_native::{held, Command, Options, Renderer};
@@ -108,7 +108,7 @@ pub fn bundle_in<G: Game>(
         }
     }
     let ledger: GameShaderLedger<'_> = [(name, ledger)].into();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let target = GameTarget::Vulkan(
         exact_gpu_bake::SpirvValidator::open(
             std::env::var_os("EXACT_SPIRV_VAL").unwrap_or_else(|| "spirv-val".into()),

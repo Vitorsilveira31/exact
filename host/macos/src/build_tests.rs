@@ -6,6 +6,46 @@ use super::compiler_work_dir;
 use std::{fs, os::unix::fs::symlink};
 
 #[test]
+fn quit_drains_only_providers_with_rust_streams() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let module = app.join("modules/meter");
+    fs::create_dir_all(module.join("rust")).unwrap();
+    fs::write(module.join("rust/lib.rs"), "").unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"name":"Meter","id":"org.example.meter"},"packages":["local/meter"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use read from "local/meter"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read(label="a")
+  view:
+    button "Read" press=start
+"#,
+    )
+    .unwrap();
+    for streams in [false, true] {
+        let mut declaration = String::from("module:\n  async read(label: string) -> string\n");
+        if streams {
+            declaration.push_str("  stream newest: number latest-value\n");
+        }
+        fs::write(module.join("module.contract"), declaration).unwrap();
+        let compiled = super::compile_presented_app(app, None, false).unwrap();
+        let mut config = super::MacosAppConfig::defaults_for("Meter");
+        let selected = compiled.select(&mut config, true);
+        assert!(selected.archive_plan.app_modules);
+        let links = super::emit_links(&selected).1;
+        assert_eq!(links.contains("func finishMacStreams() {}"), !streams);
+        assert_eq!(links.contains("ExactMacClosingStreams"), streams);
+    }
+}
+
+#[test]
 fn seeded_output_alias_keeps_one_compiler_path() {
     let temp = tempfile::tempdir().unwrap();
     let real = temp.path().join("original");
@@ -662,7 +702,7 @@ fn swift_reuses_unchanged_inputs_and_reads_changed_bindings() {
     fs::write(work.join("Bridge.h"), "#include \"Links.h\"\n").unwrap();
     fs::write(
         work.join("App.swift"),
-        "@main struct App { static func main() { print(bound() + label) } }",
+        "import SwiftUI\n@main struct App { static func main() { print(bound() + label) } }",
     )
     .unwrap();
     for (stage, (bound, label, hit)) in [
@@ -687,7 +727,8 @@ fn swift_reuses_unchanged_inputs_and_reads_changed_bindings() {
         .unwrap();
         let generation = tmp.path().join(stage.to_string());
         fs::create_dir(&generation).unwrap();
-        let exe = generation.join("Test");
+        // SwiftUI imports Symbols through SwiftUICore. The executable may share its name.
+        let exe = generation.join("Symbols");
         let result = Command::new("xcrun")
             .current_dir(&work)
             .args([
@@ -1034,6 +1075,11 @@ fn an_app_that_chooses_the_uniform_renderer_links_it_and_every_row_it_reads() {
         ] {
             assert_eq!(args.contains(flag), uniform, "{flag}: {args}");
         }
+        // The host asks each text whether it has links or is in a dialog.
+        let work = tempfile::tempdir().unwrap();
+        super::write_host_headers(work.path(), &selected, (header, links), false).unwrap();
+        let rows = fs::read_to_string(work.path().join("Scene.swift")).unwrap();
+        assert_eq!(rows.contains("case `paragraphlinks`"), uniform);
         // Only an app that shows pictures has their rows, with either renderer.
         assert_eq!(args.contains("exact_canvas_images"), source == picture);
     }
@@ -1107,4 +1153,27 @@ component App:
             .any(|e| e.key.as_deref() == Some("prop.decorations")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn the_store_profile_refuses_a_process_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    for grant in ["process.run git", "process.run"] {
+        fs::write(
+            dir.path().join("app.json"),
+            format!(r#"{{"app":{{"id":"org.example.site","name":"Site"}},"grants":["{grant}"]}}"#),
+        )
+        .unwrap();
+        let mut options = crate::MacosBuildOptions::default();
+        super::configured(dir.path(), &options).unwrap();
+        options.profile = Some(exact_toolchain_api::DistributionProfile::AppStore);
+        let reason = super::configured(dir.path(), &options)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            reason.contains("process.run") && reason.contains("direct"),
+            "{reason}"
+        );
+    }
 }

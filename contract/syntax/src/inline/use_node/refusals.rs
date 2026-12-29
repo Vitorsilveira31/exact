@@ -8,6 +8,22 @@ pub(super) fn refuse_missing_injects<'a>(
     ctx: &mut Ctx<'a>,
     missing: Vec<usize>,
 ) {
+    let mut missing = missing;
+    let asks = |&i: &usize| c.injects[i].name == visit_visible::VISIT_VISIBLE_INPUT;
+    if let Some(i) = missing.iter().copied().find(asks) {
+        let name = c.declared_name();
+        ctx.refuse(
+            "syntax-visit-visible",
+            format!(
+                "`visitVisible()` asks about a page that an `outlet` shows, and `{name}` is also used outside of one. Use `{name}` only on the page of a declared route, or pass the condition as a prop"
+            ),
+            c.injects[i].span,
+        );
+        missing.retain(|m| *m != i);
+        if missing.is_empty() {
+            return;
+        }
+    }
     let (at, absent) = ctx
         .missing_injects
         .entry((span, c.name.as_str()))

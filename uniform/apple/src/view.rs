@@ -4,7 +4,7 @@ use crate::{
     fonts::{Drawn, Fonts, drawn},
     layers::Host,
 };
-use exact_gpu_device::{Capabilities, Format, Size};
+use exact_gpu_device::{Capabilities, Format, ShaderKey, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
 use exact_scene::{KeyframeAnim, Revision, Snapshot, Transform, exgl};
@@ -14,6 +14,7 @@ use exact_uniform::{
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
+use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::CALayer;
 use std::collections::{HashMap, HashSet};
 
@@ -30,6 +31,11 @@ fn wanted_soon() {
     let _ = pthread_set_qos_class_self_np(USER_INITIATED, 0);
 }
 
+/// After how many bytes of pictures a refresh leaves the others for the next. Each is copied to the
+/// GPU's memory before the refresh ends, a megabyte in about a millisecond, and a frame of a scroll
+/// can have two refreshes.
+const GIVEN: usize = 1 << 20;
+
 /// The first handle of the renderer's own textures and buffers.
 const FIRST: u32 = 16;
 
@@ -38,6 +44,8 @@ pub const PAGE: u32 = 0;
 
 /// A part of the scene in a layer of its own. The parts share the scene and the pictures.
 struct Surface {
+    /// The shader for the colours of a display.
+    display: ShaderKey,
     read: Option<Read>,
     tiles: Tiles,
     host: Host,
@@ -66,6 +74,22 @@ struct Scroller {
     layer: Option<Retained<CALayer>>,
 }
 
+impl Scroller {
+    /// How far, in device pixels, its content has moved right and down.
+    fn offset(&self, scale: f32) -> [i32; 2] {
+        std::array::from_fn(|i| -((self.by[i] + self.wider[i]) * scale).round() as i32)
+    }
+}
+
+/// When to refresh a part that nothing changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Again {
+    No,
+    Next,
+    /// Only [`View::tidy`], a little later.
+    Later,
+}
+
 pub struct View {
     scene: Snapshot,
     vectors: Vectors,
@@ -81,16 +105,21 @@ pub struct View {
 impl Surface {
     fn open(root: Retained<CALayer>) -> Result<Self, String> {
         let shader = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
-        let shader = exact_gpu_manifest::decode_metal_manifest(shader)
-            .map_err(|why| format!("{why:?}"))?
-            .remove(0);
-        let key = shader.reflection.key;
+        let shaders =
+            exact_gpu_manifest::decode_metal_manifest(shader).map_err(|why| format!("{why:?}"))?;
+        let has = |entry: &str| {
+            let mut shaders = shaders.iter().map(|shader| &shader.reflection);
+            let found = shaders.find(|it| it.entries.iter().any(|held| held.name == entry));
+            found.map(|it| it.key).ok_or("the build has no shader")
+        };
+        let (page, display) = (has("fs_main")?, has("fs_display")?);
         let mut device = MetalDevice::new(Capabilities::default())?;
-        device.register_shaders(vec![shader])?;
+        device.register_shaders(shaders)?;
         Ok(Self {
             read: None,
-            tiles: Tiles::new(Renderer::new(key, Format::Bgra8Unorm, FIRST)),
+            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST)),
             host: Host::new(device, root),
+            display,
             corner: None,
             changed: true,
             lowered: None,
@@ -246,13 +275,30 @@ impl View {
     }
 
     pub fn picture(&mut self, source: &str, picture: Encoded) {
+        // A part lowers its page again for one that it lacks.
+        if self.pictures.size(source).is_some() {
+            self.again();
+        }
         let number = self.pictures.insert(source, picture.size());
         self.workers.insert(number, picture);
-        self.again();
     }
 
-    pub fn scroll(&mut self, node: u32, to: [f32; 2]) {
-        self.scrollers.entry(node).or_default().by = to;
+    /// Says how far a scroller has scrolled. Whether that asks for a refresh: a view that moves its
+    /// content asks for none while the page has the tiles to show.
+    pub fn scroll(&mut self, node: u32, to: [f32; 2]) -> bool {
+        let scroller = self.scrollers.entry(node).or_default();
+        scroller.by = to;
+        if scroller.layer.is_none() {
+            return true;
+        }
+        let mut surfaces = self.surfaces.values();
+        surfaces.any(|surface| {
+            let Some((_, scale)) = surface.lowered.filter(|_| !surface.changed) else {
+                return true;
+            };
+            let holds = || !surface.placed && surface.tiles.holds(node, scroller.offset(scale));
+            surface.tiles.scrolls(node) && !holds()
+        })
     }
 
     /// Shows what a scroller holds in the layer that its view moves, which goes `wider` than the
@@ -267,8 +313,24 @@ impl View {
         }
     }
 
-    /// Shows a part of the page as it is now, over `ground` or over what is behind its layer.
-    /// Whether to call this again for the next refresh, though nothing else changes.
+    /// Lets the system have the memory that nothing on the screen needs. Whether to call it again.
+    pub fn tidy(&mut self) -> bool {
+        let surfaces = self.surfaces.values_mut();
+        surfaces.fold(false, |waits, surface| {
+            surface.host.tidy(&mut surface.tiles) || waits
+        })
+    }
+
+    /// Lets the system have the memory of what the parts show, while none is on a screen. The next
+    /// refresh of each draws again what the system took.
+    pub fn hide(&mut self) {
+        for surface in self.surfaces.values_mut() {
+            surface.host.hide(&mut surface.tiles);
+        }
+    }
+
+    /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
+    /// a window with the colours of `display`.
     pub fn refresh(
         &mut self,
         top: u32,
@@ -276,14 +338,16 @@ impl View {
         scale: f32,
         scheme: Scheme,
         ground: Option<[u8; 3]>,
-    ) -> bool {
+        display: &CGColorSpace,
+    ) -> Again {
         // The host can show its view before the first scene.
         if self.scene.header.revision == 0 {
-            return false;
+            return Again::No;
         }
         let Some(mut surface) = self.surfaces.remove(&top) else {
-            return false;
+            return Again::No;
         };
+        surface.host.show_on(display, surface.display);
         if surface.changed {
             let apart: Vec<u32> = self.surfaces.keys().copied().collect();
             let part = Part {
@@ -297,7 +361,13 @@ impl View {
             (surface.changed, surface.lowered) = (false, None);
         }
         let shift = surface.shift(&self.scene, top);
-        if surface.lowered != Some((scheme, scale)) {
+        let scrolled = |node: u32| match self.scrollers.get(&node) {
+            Some(scroller) => scroller.offset(scale),
+            None => [0, 0],
+        };
+        if surface.lowered != Some((scheme, scale))
+            || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
+        {
             let read = surface.read.as_ref();
             let (page, refused) =
                 read.map_or((None, vec![]), |read| self.page(read, shift, scheme, scale));
@@ -313,7 +383,7 @@ impl View {
         }
         self.surfaces.insert(top, surface);
         let surfaces = &mut self.surfaces;
-        self.workers.give(|key, pixels| {
+        self.workers.give(GIVEN, |key, pixels| {
             let mut asked: Vec<_> = surfaces
                 .values_mut()
                 .filter_map(|surface| surface.asked.remove(&key).then_some(surface))
@@ -328,14 +398,17 @@ impl View {
         });
         let (scrollers, scene) = (&self.scrollers, &self.scene);
         let scrolled = |node: u32| match scrollers.get(&node) {
-            Some(Scroller { by, wider, .. }) => {
-                std::array::from_fn(|i| -((by[i] + wider[i]) * scale).round() as i32)
-            }
+            Some(scroller) => scroller.offset(scale),
             None => [0, 0],
         };
+        let later = |surface: &Surface| match surface.host.waits() {
+            true => Again::Later,
+            false => Again::No,
+        };
         let surface = &surfaces[&top];
-        if !surface.placed && surface.host.rests() && surface.tiles.rests(size, ground, scrolled) {
-            return false;
+        let rests = !surface.placed && !surface.host.is_drawing();
+        if rests && surface.tiles.rests(size, ground, scrolled) {
+            return later(surface);
         }
         let carrier = |node: u32| {
             let layer = scrollers.get(&node)?.layer.clone()?;
@@ -355,7 +428,10 @@ impl View {
         let waits = !surface.asked.is_empty();
         let busy = plan.busy || plan.late || waits || surface.host.is_drawing();
         self.workers.ask(plan.wanted);
-        busy
+        match busy {
+            true => Again::Next,
+            false => later(surface),
+        }
     }
 
     /// The page without what this renderer does not draw, and why.

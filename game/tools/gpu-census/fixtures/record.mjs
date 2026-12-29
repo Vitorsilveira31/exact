@@ -42,7 +42,7 @@ const fixtures = { belfry: 'belfry', bridge: 'bridge', easel: 'easel', garden: '
   lantern: 'lantern-field', web_fixture: 'web-fixture', cubes: 'compare-browser',
   sounding: 'web-sounding', guide: 'guide', look_rows: 'look-rows-fixture',
   look_literal: 'look-rows-literal', options: 'compare', greybox: 'greybox',
-  starter_3d: 'starter-3d' };
+  stage: 'stage', starter_3d: 'starter-3d' };
 if (!keyed) build();
 
 function build() {

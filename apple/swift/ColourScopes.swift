@@ -16,6 +16,7 @@ extension SceneBox {
       host.refreshScopedPaint(id, layer, for: self)
     } else if host.layers[id] == nil {
       host.refreshDirectPaint(id)
+      refreshScopedPress(host, id)
     }
   }
 }
@@ -28,6 +29,7 @@ extension SessionView {
     }
     worked("scope-paint", id)
     style(id)
+    refreshScopedPress(self, id)
   }
 
   func resetRecycledColourScope(_ id: UInt32, _ view: UIView) {
@@ -137,6 +139,7 @@ extension SessionView {
         if let box = views[id] as? SceneBox, layers[id] == nil {
           if #available(iOS 17, *) { box.updateTraitsIfNeeded() }
           refreshDirectPaint(id)
+          refreshScopedPress(self, id)
           if mountedRoots.first == id { updateViewportGround() }
         }
         refreshScopedShadow(self, id)
@@ -163,3 +166,5 @@ extension SessionView {
 @inline(__always) private func refreshScopedShadow<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func refreshScopedHatches<T: UIView>(_: T, _: Set<UInt32>) {}
 @inline(__always) private func refreshBarSchemes<T: UIView>(_: T, _: Set<UInt32>) {}
+
+@inline(__always) private func refreshScopedPress(_: some UIView, _: UInt32) {}

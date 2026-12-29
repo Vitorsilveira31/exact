@@ -15,7 +15,11 @@ component App:
   state signedIn = true
   state rows = range(80)
   state requests = 0
+  state query = ""
   state starred = false
+  state message = 1
+  state archivedOne = false
+  state archivedTwo = false
   state deliveries = 0
   state draft = "empty"
   action orders:
@@ -55,6 +59,13 @@ component App:
     requests = requests + 1
   action fresh:
     openWindow(path("note"), reuse=false)
+  action selectMessage(id: number):
+    message = id
+  action archive(id: number):
+    if id == 1:
+      archivedOne = true
+    else:
+      archivedTwo = true
   action star:
     starred = !starred
   action leave:
@@ -64,8 +75,22 @@ component App:
     nav = reset(nav, "/login")
   view:
     main navigate=follow navigationKey=`${top(nav).id}` width="100%" height="100%":
+      row role="toolbar" toolbarPlacement="window" id="mail" display=(signedIn ? "flex" : "none"):
+        button id="archive" press=archive(message):
+          image "symbol:sf/archivebox" width=18 height=18
+          text (message == 1 ? "Archive" : "Archive 2")
+        button "Share" id="share" press=star display=(top(nav).name == "away" || (top(nav).name == "note" && !starred) ? "none" : "flex")
+        button "Refresh" id="refresh" press=star disabled=(archivedOne || archivedTwo)
       text `${page.visibilityState} ${page.persisted ? "kept" : "live"} ${page.restores} ${page.hasFocus ? "key" : "idle"}` testId="page"
       text `Window ${page.name}.` testId="window-name"
+      link href="/note" testId="selected" background-color="SelectedItem" color="SelectedItemText":
+        text "Deck" testId="selected-text"
+        svg width=16 height=16 viewBox="0 0 16 16" testId="icon":
+          path d="M2 8H14" stroke="currentColor" stroke-width=4
+      row background-color="SelectedItem" testId="caption-fill":
+        button "Item" buttonStyle="plain" press=star testId="native" color="SelectedItemText"
+      text "Fill" background-color="SelectedItem" testId="fill"
+      text "Note" role="button" press=star testId="fill-link" background-color="SelectedItem"
       if top(nav).name == "home":
         column:
           list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40 testId="rows":
@@ -90,13 +115,20 @@ component App:
             text "Move compose"
           button press=signOut testId="sign-out":
             text "Sign out"
-      if top(nav).name == "note":
-        button press=star testId="star":
-          text (starred ? "Starred" : "Message") testId="title"
-        button press=leave testId="leave":
-          text "Leave"
-      if top(nav).name == "away":
-        text "Other" testId="other"
+      for e in stack(nav) key=e.id:
+        if e.name == "note":
+          column navigationKey=`${e.id}`:
+            button press=star testId="star":
+              text (starred ? "Starred" : "Message") testId="title"
+            button press=leave testId="leave":
+              text "Leave"
+        if e.name == "away":
+          column navigationKey=`${e.id}`:
+            header:
+              h2 "Other"
+              button "Done" press=star -exact-return-presses="default" testId="done"
+              input type="search" bind=query aria-label="Find" testId="find"
+            text "Other" testId="other"
       if top(nav).name == "login":
         text "Signed out" testId="login"
       if top(nav).name == "order":
@@ -106,6 +138,9 @@ component App:
         button "Sign out" press=signOut testId="reset"
       if top(nav).name == "singleton" || top(nav).name == "fresh":
         text searchParam(top(nav), "source") testId="source"
+      button "Message 1" press=selectMessage(1) testId="first"
+      button "Message 2" press=selectMessage(2) testId="second"
+      text `${archivedOne ? "archived" : "inbox"} ${archivedTwo ? "archived" : "inbox"}` testId="folders"
       text `${deliveries} opens ${draft}` testId="deliveries"
 
 component Order:

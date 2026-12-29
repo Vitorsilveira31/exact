@@ -84,7 +84,8 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     lenient: false,
     #[cfg(not(exact_core_product))]
     authored: false,
-    kind: if support::FIELD_PAINT
+    kind: if cfg!(exact_confirm_leave)
+        || support::FIELD_PAINT
         || support::INLINE_ATOMS
         || support::VIDEO_POLICY
         || support::WAKE_ROWS
@@ -97,6 +98,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     {
         support::held_kind
     } else {
+        assert!(!cfg!(exact_confirm_leave));
         support::carried
     },
     flags,
@@ -386,19 +388,31 @@ fn state(properties: &exact_core::scene_delta::Properties) -> ColumnState {
     let Some(set) = properties.carried() else {
         return ColumnState::default();
     };
-    let held = |&&(prop, _, word): &&(u16, u32, &str)| match set.get(prop) {
-        Some(Value::Bool(on)) => (*on && word.is_empty()) || (!*on && word == "false"),
-        Some(Value::Str(text)) => !word.is_empty() && *text == word,
+    let held = |value: &Value, word: &str| match value {
+        Value::Bool(on) => (*on && word.is_empty()) || (!*on && word == "false"),
+        Value::Str(text) => !word.is_empty() && *text == word,
         _ => false,
     };
-    let bits = (catalog::STATES.iter().filter(held)).fold(0, |bits, row| bits | row.1);
+    // Both lists are in property order. A column can supply more than one state rule.
+    let mut states = catalog::STATES;
+    let mut bits = 0;
+    for (column, value) in set.rows() {
+        while let Some((&(prop, bit, word), rest)) = states.split_first() {
+            if prop > *column {
+                break;
+            }
+            if prop == *column && held(value, word) {
+                bits |= bit;
+            }
+            states = rest;
+        }
+    }
     // A range's `aria-valuenow` within `aria-valuemin` (0) and `aria-valuemax` (100), as
     // the current engine's reader of accessibility reads them: a string that is no
     // finite number is the default, and a range that is empty has no value.
     let number = |prop: u16| match set.get(prop) {
         Some(Value::Str(text)) => {
-            let text = text.try_string().ok();
-            Some(text.and_then(|t| t.trim().parse::<f32>().ok().filter(|v| v.is_finite())))
+            Some(text.with_str(|s| s.trim().parse::<f32>().ok().filter(|v| v.is_finite())))
         }
         _ => None,
     };

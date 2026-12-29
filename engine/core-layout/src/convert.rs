@@ -499,6 +499,7 @@ impl CoreLayoutDriver {
                 LayoutKind::Select
                 | LayoutKind::Time
                 | LayoutKind::Date
+                | LayoutKind::Dates
                 | LayoutKind::DateTimeLocal
                 | LayoutKind::Color
                     if native && !style.written(StylePropId::BOX_SIZING) =>

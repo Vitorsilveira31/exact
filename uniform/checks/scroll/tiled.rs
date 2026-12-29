@@ -6,8 +6,8 @@ use crate::{
 };
 use exact_gpu_device::*;
 use exact_gpu_metal::MetalDevice;
-use exact_uniform::{Renderer, Tiles};
-use exact_uniform_apple::layers::Host;
+use exact_uniform::{PAGE_WGSL, Renderer, Tiles, vertex_layout};
+use exact_uniform_apple::{display::DISPLAY_WGSL, layers::Host};
 use objc2::{
     AllocAnyThread, define_class, msg_send,
     rc::Retained,
@@ -15,6 +15,8 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::NSScreen;
+use objc2_core_foundation::CFRetained;
+use objc2_core_graphics::CGColorSpace;
 use objc2_foundation::{NSDefaultRunLoopMode, NSRunLoop};
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CALayer};
 use std::{cell::RefCell, time::Instant};
@@ -47,6 +49,7 @@ define_class!(
 pub struct Given {
     root: Retained<CALayer>,
     link: Retained<CADisplayLink>,
+    space: CFRetained<CGColorSpace>,
 }
 // SAFETY: Core Animation's layers may be changed on any thread inside a transaction, and only the
 // frame thread changes this one's sublayers. The link is only used on the frame thread.
@@ -63,21 +66,28 @@ impl Given {
             maximum: rate,
             preferred: rate,
         });
-        Self { root, link }
+        let space = screen.colorSpace().and_then(|space| space.CGColorSpace());
+        let space = space.expect("the colours of the screen");
+        let space = space.into();
+        Self { root, link, space }
     }
 }
 
 /// Scrolls the list for `seconds` on this thread, and reports.
 pub fn frames(given: Given, scale: u32, rate: f32, seconds: f64, rows: Rows) {
-    let shader = baked(&std::env::current_exe().unwrap().with_extension("shader"));
-    let key = shader.reflection.key;
+    let shaders = vec![
+        baked("shader", PAGE_WGSL, &[vertex_layout()]),
+        baked("display", DISPLAY_WGSL, &[]),
+    ];
+    let [key, display] = [0, 1].map(|at: usize| shaders[at].reflection.key);
     let mut device = MetalDevice::new(Capabilities::default()).unwrap();
-    device.register_shaders(vec![shader]).unwrap();
+    device.register_shaders(shaders).unwrap();
     eprintln!("{}, {rate} frames a second, {scale}x", device.name());
     let [width, height] = WINDOW.map(|side| side * scale);
     given.root.setGeometryFlipped(true);
     let mut host = Host::new(device, given.root);
     host.fit(Size { width, height }, scale.into());
+    host.show_on(&given.space, display);
     let mut list = List::new(scale, rows);
     let mut tiles = Tiles::new(Renderer::new(key, Format::Bgra8Unorm, 16));
     let mut workers = Workers::start();

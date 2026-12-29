@@ -31,6 +31,8 @@ fn only_sharing_requires_a_unique_command_target() {
       button id="shared" testId="second"
         text "Second"
       image "symbol:star" id="anchor" testId="anchor"
+      for i in range(64) key=i
+        text `Choice ${i}`
 "#,
     )
     .unwrap();
@@ -68,7 +70,21 @@ fn only_sharing_requires_a_unique_command_target() {
         share("anchor", None),
         share("anchor", Some("anchor")),
     ]);
+    #[cfg(debug_assertions)]
+    let reads = |h: &Host| {
+        h.engine
+            .session
+            .as_ref()
+            .unwrap()
+            .core()
+            .counters()
+            .reader_row_reads
+    };
+    #[cfg(debug_assertions)]
+    let before = reads(&host);
     let commands = host.engine.take_host_commands();
+    #[cfg(debug_assertions)]
+    assert!(reads(&host) - before < 32, "looked up unrelated rows");
     assert_eq!(commands.len(), 7);
     assert_eq!(commands[0], HostCommand::Focus(first));
     assert_eq!(commands[1], Reveal(first, position));
@@ -697,5 +713,48 @@ fn only_the_committed_restore_skips_transitions() {
             let shown = Acknowledgement::new(h.session, h.revision, h.generation);
             assert_eq!(host.engine.acknowledge(shown), Verdict::Accepted);
         }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["a", "b"]
+  state rename = false
+  action swap:
+    rows = ["b", "a"]
+  action change:
+    rename = true
+  view:
+    column:
+      dialog id="help":
+        text "Help"
+      button "Swap" press=swap testId="swap"
+      button "Rename" press=change testId="rename"
+      for row in rows key=row:
+        input id=(rename && row=="b" ? "other" : "field") testId=row aria-label=row
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let a = host.node("a");
+    let b = host.node("b");
+    let check = |h: &Host, node, unique| {
+        let target = h.engine.command_target("field", &[]).unwrap();
+        assert_eq!((target.node, target.unique), (node, unique));
+        let target = &h.engine.command_targets()["field"];
+        assert_eq!((target.node, target.unique), (node, unique));
+    };
+    check(&host, a, false);
+    for (action, node, unique) in [("swap", b, false), ("rename", a, true)] {
+        host.apply(&Op::Press(action));
+        check(&host, node, unique);
+        host.apply(&Op::Present);
+        check(&host, node, unique);
     }
 }

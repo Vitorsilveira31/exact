@@ -408,6 +408,14 @@ private final class TestPan: LayoutPan {
     gate.touchDown(.zero, on: row)
     precondition(gate.accepts(down))
     precondition(!gate.accepts(CGPoint(x: 0, y: -20)), "the list owns an upward drag at its top")
+    let refresh = UIRefreshControl()
+    inner.refreshControl = refresh
+    precondition(!gate.accepts(down), "pan took a pull from the refresh control")
+    gate.reset()
+    gate.touchDown(.zero, on: row)
+    refresh.isEnabled = false
+    precondition(gate.accepts(down))
+    inner.refreshControl = nil
     outer.contentOffset.y = 0
     precondition(!gate.accepts(down), "the outer list still has content above the row")
     outer.isScrollEnabled = false

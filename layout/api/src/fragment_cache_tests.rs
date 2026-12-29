@@ -40,7 +40,7 @@ fn compact_intrinsic_key_round_trips_all_solvers_and_extremes() {
                         fits_nested_table: b1 == db,
                         height_known: match (b1, db) {
                             (Some(_), None) => HeightKnown::Late,
-                            (Some(_), Some(_)) => HeightKnown::Limited,
+                            (Some(_), Some(_)) => HeightKnown::Probed,
                             _ => HeightKnown::First,
                         },
                     };
@@ -82,7 +82,7 @@ fn an_intrinsic_content_measurement_keeps_the_ignored_block_preference() {
 
 #[test]
 fn a_width_answers_only_for_a_height_known_as_early() {
-    use HeightKnown::{First, Late, Limited};
+    use HeightKnown::{First, Late, Probed};
     let arena = FragmentArena::default();
     let question = |height_known| IntrinsicInput {
         percent_basis: [None, Some(LayoutUnit::from_raw(640))],
@@ -90,10 +90,10 @@ fn a_width_answers_only_for_a_height_known_as_early() {
         ..IntrinsicInput::new(HeightKnown::First)
     };
     let size = MinMaxSizes::fixed(LayoutUnit::from_raw(640));
-    for kept in [First, Late, Limited] {
+    for kept in [First, Late, Probed] {
         let mut cache = NodeCache::new(&arena, NodeKey::default());
         cache.store_intrinsic(crate::Solver::Grid, question(kept), size);
-        for asked in [First, Late, Limited] {
+        for asked in [First, Late, Probed] {
             let found = cache.intrinsic(crate::Solver::Grid, question(asked));
             assert_eq!(found.is_some(), asked == kept);
         }

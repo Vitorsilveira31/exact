@@ -8,7 +8,7 @@ pub const PROBES: &[Probe] = &[
         swift: "oauth.swift",
         support: &["IdentitySupport.swift"],
         rust_core: None,
-        checks: 24,
+        checks: 25,
     },
     Probe {
         name: "sign-in-google",
@@ -44,7 +44,7 @@ pub const PROBES: &[Probe] = &[
         swift: "local-auth.swift",
         support: &["IdentitySupport.swift"],
         rust_core: None,
-        checks: 16,
+        checks: 19,
     },
 ];
 

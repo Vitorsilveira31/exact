@@ -317,3 +317,18 @@ component App:
         assert!(session.contains("index=saved&&new Map()"), "{calls}");
     }
 }
+
+#[test]
+fn many_scroll_boxes_share_key_prefix_tests() {
+    let boxes = "      scroll height=80\n        text \"Options\"\n".repeat(80);
+    let source = format!("component App\n  view\n    column\n{boxes}");
+    let compiled = contract::compile(&source).unwrap();
+    let plan = plan::Plan::new(&compiled);
+    let sites = route_scroll::scroll_kinds(&plan);
+    let selector = route_scroll::scroll_selector(&plan, &sites, false);
+    assert!(selector.contains("[data-k^=n1]:is("));
+    for site in sites {
+        let term = route_scroll::scroll_selector(&plan, &[site], false);
+        assert!(selector.contains(&term), "{term}");
+    }
+}

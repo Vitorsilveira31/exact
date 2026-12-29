@@ -91,17 +91,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Value::record(vec![zero(), zero(), Value::str("")])
                     })
             } else {
-                mouse().unwrap_or_else(|| {
-                    let record = mouse_record(0, 0., 0., 0., [0.; 2]);
-                    if crate::EVENT_FACTS {
-                        with_facts(record, self.press_facts(target, None))
-                    } else {
-                        record
-                    }
-                })
+                mouse().unwrap_or_else(|| self.keyboard_press(target))
             });
         }
         Ok((action, args, context))
+    }
+
+    /// A key or an assistive tool presses the original target without a pointer.
+    pub fn keyboard_press(&self, target: SlotId) -> Value {
+        let record = mouse_record(0, 0., 0., 0., [0.; 2]);
+        if crate::EVENT_FACTS {
+            with_facts(record, self.press_facts(target, None))
+        } else {
+            record
+        }
     }
 
     /// Resolve component bindings before allocating a mouse record.
@@ -129,13 +132,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if args.len() < s.plan.action(action).params.len as usize {
                 args.push(record());
             }
-            s.invoke(action, &args, context, |_, _| Ok(()))
+            s.invoke_input(action, &args, context)
         })
     }
 
     pub fn action(&mut self, id: ActionsId, params: &[Value]) -> Result<(), ActionError> {
         self.invoke(id, params, Context::default(), |_, _| Ok(()))
             .map(drop)
+    }
+
+    #[cfg(feature = "app-modules")]
+    pub fn root_activation(
+        &mut self,
+        id: ActionsId,
+        args: &[Value],
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.sampled(now, ActionError::UnknownAction(id), |s| {
+            s.invoke_input(id, args, Context::default())
+        })
     }
 
     pub fn action_at(
@@ -164,7 +179,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             args.extend_from_slice(selection::event_args(kind, extra_args, remaining));
             #[cfg(exact_host_appkit)]
             let before = s.commands().len();
-            let changed = s.invoke(action, &args, context, |_, _| Ok(()))?;
+            let changed = s.invoke_input(action, &args, context)?;
             #[cfg(exact_host_appkit)]
             if kind == EventKind::Wheel
                 || (crate::PARAGRAPH_MENUS && kind == EventKind::Contextmenu)
@@ -187,12 +202,36 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         context: Context<Value>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        self.invoke_from(id, params, context, before_settlement, false)
+    }
+
+    pub(super) fn invoke_input(
+        &mut self,
+        id: ActionsId,
+        params: &[Value],
+        context: Context<Value>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.invoke_from(id, params, context, |_, _| Ok(()), true)
+    }
+
+    fn invoke_from(
+        &mut self,
+        id: ActionsId,
+        params: &[Value],
+        context: Context<Value>,
+        before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
+        _user_move: bool,
+    ) -> Result<Vec<SlotsId>, ActionError> {
         let input = Call::new(&self.plan, id, params)?;
         let writes = |plan: &Plan, state: &State| {
             let snapshot = BTreeMap::new();
             let mut scope = Image::<DATA, SELECT>::new(state, &snapshot);
             scope.context = context.clone();
             scope.evaluate(plan, input)?;
+            #[cfg(exact_confirm_leave)]
+            {
+                scope.turn.user_move = _user_move;
+            }
             scope.intents()
         };
         self.settle(&context, writes, before_settlement)
@@ -371,6 +410,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let changes = BTreeMap::new();
                     let mut scope = Image::<DATA, SELECT>::new(state, &changes);
                     scope.context = context.clone();
+                    #[cfg(exact_confirm_leave)]
+                    {
+                        scope.turn.user_move = true;
+                    }
                     scope.evaluate(plan, report)?;
                     if !scope.turn.writes.iter().any(|(slot, _)| *slot == router) {
                         if let Some((action, params, frame)) = &next {

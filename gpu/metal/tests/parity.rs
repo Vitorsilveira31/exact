@@ -329,6 +329,9 @@ fn depth16_draw_and_sample_after_copy() {
     for (name, pixel) in [
         ("depth16 One", [64, 128, 191, 128]),
         ("sample Depth16Unorm Nearest", [191; 4]),
+        (device_frames::SHADOW_D16, [255; 4]),
+        ("dispatch D16 nearest", [191; 4]),
+        ("dispatch D16 load", [191; 4]),
     ] {
         let case = frames.iter().find(|g| g.name == name).unwrap();
         let images = assert_byte_equal_with_wgpu(std::slice::from_ref(&case.frame));
@@ -897,4 +900,72 @@ fn metal_refuses_each_malformed_frame_by_name() {
         }
     }
     eprintln!("Metal: {} frames as the validator names them", cases.len());
+}
+
+#[test]
+fn image_atomics_are_refused_before_creating_static_or_dynamic_layouts() {
+    let caps = Capabilities::default();
+    let mut metal = exact_gpu_metal::MetalDevice::new(caps).unwrap();
+    let mut wgpu = pollster::block_on(exact_gpu_wgpu::WgpuDevice::new(caps)).unwrap();
+    let metal = (
+        &mut metal as &mut dyn Device,
+        "image atomics require Vulkan",
+    );
+    let wgpu = (
+        &mut wgpu as &mut dyn Device,
+        "image atomics require native Vulkan; fix: keep the values in a storage buffer",
+    );
+    for (device, reason) in [metal, wgpu] {
+        for (i, kind) in [
+            BindingKind::StorageTextureAtomicR32Uint,
+            BindingKind::StorageTextureAtomicR64Uint,
+            BindingKind::StorageTextureWriteR32Uint,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let entries = vec![
+                BindingLayout {
+                    binding: 0,
+                    kind,
+                    visibility: Stages::Compute,
+                },
+                BindingLayout {
+                    binding: 1,
+                    kind: BindingKind::Uniform,
+                    visibility: Stages::Compute,
+                },
+            ];
+            for (j, c) in [
+                Command::CreateBindGroupLayout(Handle::new(0, 1), entries.clone()),
+                Command::CreateDynamicBindGroupLayout(Handle::new(1, 1), entries, vec![1]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let id = SubmissionId((2 * i + j + 1) as u64);
+                device.submit(
+                    id,
+                    &Frame {
+                        commands: vec![c],
+                        bytes: vec![],
+                    },
+                );
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                loop {
+                    if let Some(reply) = device.poll().into_iter().find(|r| r.submission == id) {
+                        match reply.body {
+                            ReplyBody::Refused(r) if i < 2 => {
+                                assert_eq!(r.reason, reason)
+                            }
+                            ReplyBody::Committed if i == 2 => {}
+                            other => panic!("{kind:?}: {other:?}"),
+                        }
+                        break;
+                    }
+                    assert!(std::time::Instant::now() < deadline);
+                }
+            }
+        }
+    }
 }

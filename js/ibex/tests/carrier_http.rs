@@ -1093,3 +1093,13 @@ fn a_wake_sends_only_from_its_handler_to_a_granted_origin() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].url, granted);
 }
+
+#[test]
+fn an_update_requires_the_installed_http_binding() {
+    let (carrier, _) = carrier(&["net.fetch https://api.example.test"]);
+    let bytes = carrier.bytecode();
+    IbexAppCarrier::verify_update_load::<false, false>(bytes).unwrap_err();
+    IbexAppCarrier::verify_update_load::<false, true>(bytes).unwrap_err();
+    IbexAppCarrier::verify_update_load::<true, false>(bytes).unwrap();
+    IbexAppCarrier::verify_update_load::<true, true>(bytes).unwrap();
+}

@@ -17,7 +17,9 @@ The delivery build compiles the wasm with the pinned nightly named once in
 `game/target/web-<toolchain>`. `--toolchain <name>` or `EXACT_GAME_WEB_TOOLCHAIN`
 (the flag wins) names another nightly, built the same way, or `stable`: the pin in
 `rust-toolchain.toml`, with no rebuilt library, into `game/web/target`. Development
-builds, tests and native builds use stable. On a nightly a panic is a trap: the
+builds, tests and native builds use stable. Both release toolchains omit panic
+locations from the crates they compile. Stable retains the locations in its
+prebuilt standard library. On a nightly a panic is a trap: the
 page reports `E0003` once and the loop stops. A refusal a capability raises keeps
 its sentence there: the capability writes its receipt before the trap.
 
@@ -45,7 +47,9 @@ module; its surviving names cannot identify all merged or inlined origins.
 Names are then removed from the shipped module. The helper refuses a changed
 export name or kind. Architecture and layered-frame checks run both modules;
 `bun game/scripts/digests.mjs` also compares nine pins with the native suites.
-The same path optimizes the game's module, its mixer and its check modules.
+The game and mixer take one more pass. Sorting functions by their encoded
+bodies puts common instruction sequences close enough for Brotli to reuse.
+Binaryen remaps calls, tables and exports. The ledger keeps the original names.
 Development builds keep the compiler's bytes.
 
 The build compares the sidecar names found in `fixture.wasm` with the page's
@@ -84,6 +88,10 @@ fn limit(x: f32, min: f32, max: f32) -> f32 {
 }
 ```
 
+`--probes` builds the instrumented copy for tests that need it. `--check`
+builds that same copy and checks the byte record after writing both copies.
+A size failure leaves both available for the remaining tests.
+
 `--check` holds the total under brotli to `bytes-recorded.json`, one row a toolchain
 kind: more than 512 over it fails (remove the bytes or add a grow entry; the 512
 are for where the tree is checked out, which moves the bytes by about a hundred), more than 1,024 under
@@ -102,8 +110,8 @@ and gesture retries, 5 for device bindings, 17 for startup and frame pacing,
 2 for input timestamps, 2 for GPU features, 1 for gamepad polling, 2 for
 pointer capture, 3 for text, 19 for render scale, 8 for optional pipeline
 hints, 12 for retiring a worker with pending requests, 7 for typed input
-refusals, 14 for capacity signals and 10 for multi-touch. The combined limit
-is 592 lines.
+refusals, 14 for capacity signals, 10 for multi-touch and 10 for optional half
+precision in game shaders. The combined limit is 602 lines.
 The build and embed tests read both the combined and shipped script
 limits from `runtimeCeilings`.
 
@@ -116,6 +124,7 @@ checks for `host.mjs` and `worker.mjs` measure the templates before generation.
 
 | What the lines cover | Rust | Shipped JS | Build script |
 |---|---:|---:|---:|
+| Optional half precision in game shaders | | 10 | |
 | Optional lazy pipeline hints after the first committed picture | 15 | 8 | 6 |
 | Typed bridge input, callbacks, withdrawals, acknowledgements, bounded sends and held actions | 120 | 86 | 11 |
 | Page record stored with its save | | 1 | |

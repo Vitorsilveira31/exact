@@ -27,7 +27,8 @@ pub(crate) enum Site {
 
 #[derive(Default)]
 pub(super) struct Numbers {
-    results: Vec<usize>,
+    /// Every operation that can produce a nonfinite number starts at this vertex.
+    origin: usize,
     checks: Vec<(Site, usize)>,
 }
 
@@ -85,16 +86,20 @@ impl Graph {
 
     /// The value that an instruction makes from its operands.
     pub(super) fn result(&mut self, op: &Instruction, args: &[usize], right: Option<f64>) -> usize {
-        if self.numbers.is_none() {
+        let Some(numbers) = &self.numbers else {
             return self.value(args.iter().copied());
-        }
-        let value = self.value(sources(op, args).iter().copied());
+        };
         let right = right.filter(|_| args.last() == Some(&self.clean));
-        let origin = crate::derive::arithmetic(op) && !stays_finite(op.op, right);
-        if let Some(numbers) = self.numbers.as_mut().filter(|_| origin) {
-            numbers.results.push(value);
+        if crate::derive::arithmetic(op) && !stays_finite(op.op, right) {
+            return numbers.origin;
         }
-        value
+        // Only a join needs a new vertex. A single source already carries this value.
+        match sources(op, args) {
+            [one] => *one,
+            [a, b] if *a == self.clean => *b,
+            [a, b] if *b == self.clean => *a,
+            inputs => self.value(inputs.iter().copied()),
+        }
     }
 
     /// End a value's way at the check of its site, which refuses what is not finite.
@@ -139,10 +144,13 @@ fn reached(plan: &Plan) -> Result<HashSet<Site>, String> {
     let arms = 0..plan.arms.len();
     graph.scopes = arms.clone().map(|arm| frame(&graph, arm, 0)).collect();
     graph.outer_arms = arms.map(|arm| frame(&graph, arm, 1)).collect();
-    graph.numbers = Some(Numbers::default());
+    graph.numbers = Some(Numbers {
+        origin: graph.value([]),
+        checks: Vec::new(),
+    });
     graph.walk(plan)?;
     let numbers = graph.numbers.take().unwrap_or_default();
-    let marked = graph.close(&numbers.results);
+    let marked = graph.close(&[numbers.origin]);
     let reached = numbers.checks.into_iter();
     Ok(reached
         .filter_map(|(site, value)| marked[value].then_some(site))
@@ -224,6 +232,12 @@ pub(crate) fn finish_derive(plan: &Plan, id: u32, body: &mut String, cached: boo
         && !row.unsettled
         && !name.starts_with('@')
         && arrives(plan, row.ty, Site::Derive(id));
+    // A string or boolean cannot fail the scalar number check.
+    let cached = cached
+        && !matches!(
+            plan.type_(row.ty).kind,
+            exact_plan::TypeKind::String | exact_plan::TypeKind::Bool
+        );
     let checked = guarded && (cached || crate::active::numeric(plan, row.ty) || parts);
     if checked {
         let check = if parts {

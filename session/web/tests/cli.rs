@@ -625,6 +625,8 @@ fn the_workload_selects_a_mounted_node_in_the_resident_browser() {
     for suite in [
         "apps/forma-workload/tests/web-selection.test.mjs",
         "apps/forma-workload/tests/web-selection-authored.test.mjs",
+        "apps/forma-workload/tests/selection-engine.test.mjs",
+        "apps/forma-workload/tests/web-reading.test.mjs",
         "session/tests/held-style.test.mjs",
         "session/tests/undo.test.mjs",
     ] {

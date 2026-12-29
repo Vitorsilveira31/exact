@@ -15,6 +15,10 @@ final class SessionView: UIView {
   }
   func takePooledLayer() -> CALayer? { nil }
   func poolRemovedLayer(_ layer: CALayer) { layer.removeFromSuperlayer() }
+  func mount(
+    _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
+    lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
+  ) { fatalError("unexpected material child") }
   func frameLayer(_ layer: CALayer, _ rect: CGRect) { layer.frame = rect }
   func placeLayer(_ layer: CALayer, below: CALayer, in parent: CALayer) {
     parent.insertSublayer(layer, below: below)
@@ -90,11 +94,15 @@ final class SessionView: UIView {
         frame: frame, identity: identity, exactApp: nil, isPrimary: true, rooted: true)
       probe.fault = String(name)
       superview!.addSubview(probe)
-      probe.runHitChecks { failures in
-        reports[probe.fault] = failures
-        probe.removeFromSuperview()
-        DispatchQueue.main.async { next() }
+      func run() {
+        probe.runHitChecks { failures in
+          reports[probe.fault] = failures
+          probe.removeFromSuperview()
+          DispatchQueue.main.async { next() }
+        }
       }
+      guard name == "baseline" else { return run() }
+      GestureInput().checkResults(in: probe) { probe.checkMotionResult(run) }
     }
     DispatchQueue.main.async { next() }
   }
@@ -733,6 +741,7 @@ final class SessionView: UIView {
     hold(0, 2)
     grow(80, 0)
     grow(160, 40)
+    CATransaction.flush()
     let started = copies(2)
     hold(0, 2.4)
     grow(80, 0)

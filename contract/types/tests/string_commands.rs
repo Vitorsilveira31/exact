@@ -64,3 +64,50 @@ fn every_enum_member_must_be_a_root_font_size() {
         assert_eq!(refusal(state, call), Some("type-root-font-size"), "{state}");
     }
 }
+
+#[test]
+fn a_popover_rect_needs_a_source_and_an_opening_command() {
+    let rect = "DOMRect(x=20, y=32, width=64, height=18)";
+    for name in ["showPopover", "togglePopover"] {
+        let call = format!(r#"{name}("definition", source="page", sourceRect={rect})"#);
+        assert_eq!(refusal("number = 0", &call), None);
+        for bad in [
+            call.replace(r#"source="page", "#, ""),
+            call.replace(rect, r#""word""#),
+            call.replace(name, "hidePopover"),
+        ] {
+            assert_eq!(
+                refusal("number = 0", &bad),
+                Some("type-popover-command"),
+                "{bad}"
+            );
+        }
+    }
+}
+
+#[test]
+fn popover_selection_requires_a_nonempty_editor_range() {
+    let call = r#"showPopover("reading", source="sentence", selectionStart=v, selectionEnd=8)"#;
+    assert_eq!(refusal("number = 2", call), None);
+    let reversed = call.replace(
+        "selectionStart=v, selectionEnd=8",
+        "selectionEnd=8, selectionStart=v",
+    );
+    assert_eq!(refusal("number = 2", &reversed.replace("=v", "=2")), None);
+    for bad in [
+        reversed.replace("=v", "=9"),
+        call.replace("selectionStart=v, ", ""),
+        call.replace(", selectionEnd=8", ""),
+        call.replace("=v", "=8"),
+        call.replace("=v", "=-1"),
+        call.replace("=v", "=2.5"),
+        call.replace("=v", "=true"),
+        call.replace("showPopover", "togglePopover"),
+    ] {
+        assert_eq!(
+            refusal("number = 2", &bad),
+            Some("type-popover-command"),
+            "{bad}"
+        );
+    }
+}

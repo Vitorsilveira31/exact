@@ -1,6 +1,6 @@
 //! Texture, render pipeline, compute pipeline, and compute dispatch preflight checks.
 use super::limits::{check_compute_workgroup_size, check_transient_texture, vertex_alignment};
-use super::{Minimums, Preflight, minimums};
+use super::{ComputeChecks, Minimums, Preflight, minimums};
 use crate::{convert as cv, *};
 use ash::vk;
 
@@ -212,7 +212,7 @@ impl Preflight<'_> {
         &self,
         desc: &ComputePipelineDesc,
         view: &ValidationView<'_, '_>,
-    ) -> Result<Minimums, String> {
+    ) -> Result<Rc<ComputeChecks>, String> {
         let limits = &self.cx.properties.limits;
         let shader = self
             .shader(desc.shader.index)
@@ -226,9 +226,9 @@ impl Preflight<'_> {
             .iter()
             .position(|e| e.stage == Stages::Compute && e.name.as_bytes() == name)
             .ok_or("Vulkan compute shader entry mismatch; fix: name a baked compute entry")?;
-        let local_size = shader.local_sizes.get(position).copied().flatten().ok_or(
+        let local_size = shader.compute_checks[position].as_ref().ok_or(
             "Vulkan compute shader missing OpExecutionMode LocalSize; fix: rebake compute shader",
-        )?;
+        )?.local_size;
         check_compute_workgroup_size(local_size, limits)?;
         // Validate the same module that staging will submit, including its
         // reflected buffer sizes. The portable dispatch still defines the grid.
@@ -241,7 +241,7 @@ impl Preflight<'_> {
                 .iter()
                 .position(|e| e.stage == Stages::Compute && e.name.as_bytes() == replacement)
                 .ok_or("missing replacement compute shader")?;
-            if shader.local_sizes[i] != Some(local_size) {
+            if shader.compute_checks[i].as_ref().map(|c| c.local_size) != Some(local_size) {
                 return Err("mesh producer workgroup size differs from the portable entry".into());
             }
             i
@@ -265,7 +265,10 @@ impl Preflight<'_> {
                 );
             }
         }
-        Ok(minimums(&[entry]))
+        Ok(shader.compute_checks[position]
+            .as_ref()
+            .expect("validated compute entry")
+            .clone())
     }
 
     pub(super) fn check_compute_dispatch(
@@ -276,9 +279,10 @@ impl Preflight<'_> {
             return Ok(());
         }
         let index = self.compute_pipeline.ok_or("validated compute pipeline")?;
-        for (&(group, slot), &minimum) in
-            self.compute_pipeline_minimums(index).into_iter().flatten()
-        {
+        let checks = self
+            .compute_checks(index)
+            .ok_or("missing compute pipeline checks")?;
+        for (&(group, slot), &minimum) in &checks.minimums {
             let size = view
                 .compute_group(group)?
                 .iter()
@@ -292,6 +296,32 @@ impl Preflight<'_> {
                         .into(),
                 );
             }
+        }
+        if let Some(pairs) = &checks.pairs {
+            let binding = |(group, slot)| {
+                view.compute_group(group)?
+                    .iter()
+                    .find(|b| b.binding == slot)
+                    .map(|b| &b.resource)
+                    .ok_or_else(|| "missing sampled image binding".to_owned())
+            };
+            for &(image, sampler) in pairs {
+                let BindingResource::Sampler(s) = binding(sampler)? else {
+                    return Err("expected a sampler for the sampled image".into());
+                };
+                if self.sampler(s.index) == (false, true) {
+                    for v in binding(image)?.sampled_views() {
+                        let format = view.attachment(v)?.format;
+                        if !self.filterable(format) {
+                            return Err(Self::filter_error(format));
+                        }
+                    }
+                }
+            }
+        } else {
+            self.sampling(&view.dispatching().layout, view, |slot| {
+                view.compute_group(slot)
+            })?;
         }
         self.compute_checked = true;
         Ok(())

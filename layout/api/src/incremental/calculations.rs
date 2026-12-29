@@ -149,18 +149,15 @@ impl Sharing for Owners {
     }
 
     fn change(&mut self, undo: &mut Chunked<TxnUndo>, change: Use, lengths: Lengths) {
-        let mut read = |value| {
-            let LengthValue::Calc(id) = value else {
-                return;
-            };
+        let mut read = |id| {
             if let Some(record) = self.records.get_mut(&id) {
                 record.users += usize::from(matches!(change, Use::Attached));
                 undo.push(TxnUndo::Calculation(id, change));
             }
         };
         match lengths {
-            Lengths::Box(style) => style.visit_all_lengths(&mut read),
-            Lengths::Text(style) => style.visit_lengths(&mut read),
+            Lengths::Box(style) => style.visit_calculations(&mut read),
+            Lengths::Text(style) => style.visit_calculations(&mut read),
         }
     }
 
@@ -201,7 +198,7 @@ impl Sharing for Owners {
 
     fn is_named_by(&self, style: &BoxStyle) -> bool {
         let mut found = false;
-        style.visit_all_lengths(&mut |l| found |= matches!(l, LengthValue::Calc(_)));
+        style.visit_calculations(&mut |_| found = true);
         found
     }
 

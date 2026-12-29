@@ -695,6 +695,7 @@ export function ask(token: string): string {
             "exact-windows/0.1.0/script/763870ce53f5b7d4",
             "exact-windows/0.1.0/script/ae220522f665294a",
             "exact-windows/0.1.0/script/ee57c7e01193c027",
+            "exact-windows/0.1.0/script/d9fb127578d5d4e2",
         ] {
             let error = verify_runner(runner, false, path.clone(), Some(old.into())).unwrap_err();
             assert!(error.contains("from another version"), "{error}");

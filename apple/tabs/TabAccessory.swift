@@ -1,5 +1,11 @@
 import UIKit
 
+@MainActor @inline(__always) private func accessoryContainer<T: UIView>(_: T, _ frame: CGRect)
+  -> UIView
+{
+  UIView(frame: frame)
+}
+
 extension TabBarHost {
   func syncAccessory(accessoryId: UInt32, tbc: UITabBarController, on session: SessionView) {
     guard #available(iOS 26.0, *) else {
@@ -29,7 +35,7 @@ extension TabBarHost {
       session.mount(old, ordering: true, framing: true)
     }
     let size = hatchesSelected(session) ? view.bounds.size : view.frame.size
-    let wrap = UIView(frame: CGRect(origin: .zero, size: size))
+    let wrap = accessoryContainer(session, CGRect(origin: .zero, size: size))
     wrap.backgroundColor = .clear
     view.removeFromSuperview()
     if !syncNativeAccessoryMaskHook(session, view, true) {

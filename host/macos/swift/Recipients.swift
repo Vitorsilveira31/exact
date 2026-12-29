@@ -26,6 +26,16 @@ final class SceneRecipientField: NSTokenField, NSTokenFieldDelegate, MacDraftEdi
   MacBorderSurface
 {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
   private(set) var nodeId: UInt32
   private(set) weak var host: SessionView?
   private weak var history: MacRecipients?

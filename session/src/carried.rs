@@ -3,7 +3,7 @@
 use crate::test_driver::CompileMode;
 use crate::test_faults::Faults;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Reply, Ticket};
-use exact_engine_carrier::{Answered, Asked, Carrier, Heard};
+use exact_engine_carrier::{Answered, Asked, Carrier, Given, Heard, Nothing, SourceHost};
 use exact_session_host::HostWake;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -168,6 +168,8 @@ pub(crate) struct Carried<C> {
     /// The call just asked, if its HTTP reply is withheld. It never gets an answer.
     withheld: Option<C>,
     write_failure: Option<String>,
+    /// What a query of the carrier may ask for.
+    host: Box<dyn SourceHost + Send>,
     inbox: Arc<Inbox>,
     #[cfg(test)]
     work: tests::Work,
@@ -207,6 +209,7 @@ impl<C> Carried<C> {
             sent: BTreeMap::new(),
             withheld: None,
             write_failure: None,
+            host: Box::new(Nothing),
             inbox: Arc::default(),
             #[cfg(test)]
             work: tests::Work::default(),
@@ -252,17 +255,32 @@ impl<C> Carried<C> {
         }
     }
 
-    fn heard(&mut self, heard: Heard) -> Vec<Delivery<C>> {
-        let Some(running) = self.running.as_mut() else {
+    /// `awaits` says whether the session still waits for the call that asks its host for something.
+    fn heard(&mut self, heard: Heard, awaits: impl FnOnce(&C) -> bool) -> Vec<Delivery<C>> {
+        if self.running.is_none() {
             return vec![];
-        };
+        }
         match heard {
             Heard::Answered(a) => self
                 .remove(a.key)
                 .map_or_else(Vec::new, |(capability, _)| vec![(capability, a.reply)]),
+            Heard::Needs(key, need) => {
+                let given = match self.sent.get(&key).is_some_and(|(call, _)| awaits(call)) {
+                    true => self.host.give(need),
+                    false => {
+                        self.cancel(key);
+                        Given::Dropped
+                    }
+                };
+                if let Some(Running::Process(process)) = &mut self.running {
+                    drop(process.give(given));
+                }
+                vec![]
+            }
+            Heard::Woke => vec![],
             Heard::WriteFailed(why) => {
                 self.write_failure = Some(why);
-                if let Running::Process(process) = running {
+                if let Some(Running::Process(process)) = &mut self.running {
                     process.interrupt();
                 }
                 vec![]
@@ -272,6 +290,12 @@ impl<C> Carried<C> {
                 self.ended(why)
             }
         }
+    }
+
+    /// Serve what the queries of a carrier process ask for.
+    pub fn serving(mut self, host: impl SourceHost + Send + 'static) -> Self {
+        self.host = Box::new(host);
+        self
     }
 
     /// Forget a call and any queued answer to it.
@@ -350,13 +374,24 @@ impl<C> Carried<C> {
         }
     }
 
-    pub fn receive(&mut self, within: Duration) -> Vec<Delivery<C>> {
+    /// Whether the data source woke since the last take. It waits until no call is out, so
+    /// that a source which wakes faster than it answers still gets its answers shown.
+    pub fn take_woken(&self) -> bool {
+        let mut wake = self.inbox.lock();
+        wake.slots.is_empty() && std::mem::take(&mut wake.woken)
+    }
+
+    pub fn receive(
+        &mut self,
+        within: Duration,
+        mut awaits: impl FnMut(&C) -> bool,
+    ) -> Vec<Delivery<C>> {
         let started = (!within.is_zero()).then(Instant::now);
         while let Some(notice) = self
             .inbox
             .next(started.map_or(Duration::ZERO, |t| within.saturating_sub(t.elapsed())))
         {
-            let replies = self.heard(notice);
+            let replies = self.heard(notice, &mut awaits);
             if !replies.is_empty() || started.is_none_or(|t| t.elapsed() >= within) {
                 return replies;
             }
@@ -384,6 +419,8 @@ struct Wake {
     posted: bool,
     /// The app has released a call that the owner has not been asked to take.
     released: bool,
+    /// The data source asks to be read again.
+    woken: bool,
     #[cfg(test)]
     admit_unmatched: bool,
 }
@@ -399,13 +436,18 @@ impl Wake {
         self.generation = generation;
         self.serial = 0;
         self.ended = false;
+        self.woken = false;
         self.slots.clear();
         self.notices.clear();
         self.compact();
     }
 
     fn post(&mut self, ready: bool) -> Option<HostWake> {
-        if self.armed && !self.posted && (ready || self.released || !self.notices.is_empty()) {
+        let ready = ready
+            || self.released
+            || !self.notices.is_empty()
+            || self.woken && self.slots.is_empty();
+        if self.armed && !self.posted && ready {
             let tell = self.tell.clone()?;
             self.posted = true;
             return Some(tell);
@@ -426,7 +468,8 @@ impl Wake {
                 *slot = Some(self.serial);
             }
             Heard::Ended(_) => self.ended = true,
-            Heard::WriteFailed(_) => {}
+            Heard::WriteFailed(_) | Heard::Needs(..) => {}
+            Heard::Woke => self.woken = true,
         }
         true
     }
@@ -443,10 +486,12 @@ impl Inbox {
             if generation != wake.generation || wake.ended || !wake.admit(&heard) {
                 return;
             }
-            let serial = wake.serial;
-            wake.serial += 1;
-            wake.notices.insert(serial, heard);
-            self.available.notify_one();
+            if heard != Heard::Woke {
+                let serial = wake.serial;
+                wake.serial += 1;
+                wake.notices.insert(serial, heard);
+                self.available.notify_one();
+            }
             wake.post(false)
         };
         if let Some(tell) = tell {
@@ -559,6 +604,11 @@ impl CarrierChannel {
         )
     }
 
+    /// Whether the data source asks to be read again, and no call is out.
+    pub fn take_woken(&mut self) -> bool {
+        self.carried.take_woken()
+    }
+
     /// Forget a cancelled ticket and discard any queued answer for it.
     pub fn cancel(&mut self, ticket: Ticket) {
         self.carried.cancel(ticket);
@@ -572,7 +622,8 @@ impl CarrierChannel {
     /// Wait up to `within` for typed replies or the process's failures. Each notice
     /// examines only its own ticket, except process loss, which fails each pending ticket once.
     pub fn receive(&mut self, within: Duration) -> Vec<(CapabilityInfo, Reply)> {
-        self.carried.receive(within)
+        // The owner cancels each ticket that it stops waiting for.
+        self.carried.receive(within, |_| true)
     }
 
     /// Retire the carrier and discard pending work. The next start advances the generation.
@@ -871,6 +922,20 @@ fn answers(
 /// requests and keeps its secrets.
 fn keeps_secrets(faults: Option<&Faults>, mode: CompileMode) -> bool {
     faults.is_some() || mode.is_verification()
+}
+
+/// The carrier of an app's data crate. Without a test, its queries get no secrets or files.
+pub(crate) fn for_process(
+    app: &Path,
+    starts: Result<Starts, String>,
+    faults: Option<&Faults>,
+    mode: CompileMode,
+) -> Hostless {
+    let carried = Hostless::new(starts, CarrierStarts::default());
+    match keeps_secrets(faults, mode) {
+        true => carried.serving(crate::test_faults::served(app, faults)),
+        false => carried,
+    }
 }
 
 /// The verifier withholds each HTTP reply to a script, as it does for a Contract source.

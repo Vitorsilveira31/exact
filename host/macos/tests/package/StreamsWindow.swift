@@ -1,7 +1,11 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let host = sessionView else { fatalError("Missing window") }
+    guard let original = window else { fatalError("Missing window") }
+    var host: SessionView {
+      precondition(window === original)
+      return sessionView!
+    }
     func texts() -> [String] {
       ["list", "count", "seen"].compactMap { id in
         host.testIds.first { $0.value == id }.flatMap { host.snapshot?.text($0.key) }

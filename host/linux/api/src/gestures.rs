@@ -84,29 +84,6 @@ pub(super) fn gesture_kind(text: &str) -> Option<Gesture> {
                 | (exact_motion::Property::Translate, InputChannel::PanY, ScrollPolicy::HandoffScroll, ReleaseRule::SnapDetents { .. }))).then_some(Gesture::Drag)
 }
 
-// A border shorthand distributes a condition over all four styles,
-// even when only the colours differ between the alternatives.
-pub(super) fn solid_choices(p: &Plan, expr: exact_plan::Code) -> bool {
-    use exact_plan::Opcode::*;
-    let Ok(code) = exact_plan::bytecode::instructions(p.code(expr)).collect::<Result<Vec<_>, _>>()
-    else {
-        return false;
-    };
-    let [item, field, branch, yes, skip, no, end] = code.as_slice() else {
-        return false;
-    };
-    item.op == LoadItem
-        && field.op == Field
-        && branch.op == JumpIfFalse
-        && branch.args[0] as usize == no.pc
-        && skip.op == Jump
-        && skip.args[0] as usize == end.pc
-        && end.op == Return
-        && [yes, no]
-            .iter()
-            .all(|v| v.op == Str && p.str(exact_plan::StrId(v.args[0] as u32)) == "solid")
-}
-
 pub(super) fn sheet_transitions(p: &Plan) -> Result<std::collections::BTreeSet<u32>, String> {
     use exact_core_plan::presentation;
     use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};

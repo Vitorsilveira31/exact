@@ -1,12 +1,44 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  @MainActor private func checkNotes(_ app: XCUIApplication) {
+    app.launch()
+    let row = app.buttons["Row 4"]
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.tap()
+    let toggle = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Sidebar'")).firstMatch
+    // The third column can be projected before its first page opens.
+    XCTAssertTrue(row.isHittable && app.buttons["Notes"].isHittable)
+    toggle.tap()
+    XCTAssertFalse(row.exists && row.isHittable)
+    toggle.tap()
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    app.buttons["Notes"].tap()
+    let selection = app.staticTexts["Notes for 4"]
+    XCTAssertTrue(selection.waitForExistence(timeout: 5))
+    XCTAssertTrue(row.isHittable && app.buttons["Notes"].isHittable)
+    app.staticTexts["Note 12"].swipeUp(velocity: .slow)
+    let note = app.staticTexts["Note 20"]
+    let scrolled = note.frame.minY
+    XCTAssertTrue(note.isHittable)
+    for hidden in [true, false] {
+      XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+      toggle.tap()
+      let label = hidden ? "Library hidden" : "Library shown"
+      XCTAssertTrue(app.staticTexts[label].firstMatch.waitForExistence(timeout: 5))
+      XCTAssertEqual(row.exists && row.isHittable, !hidden)
+      XCTAssertTrue(selection.isHittable)
+      XCTAssertEqual(note.frame.minY, scrolled, accuracy: 1)
+    }
+  }
+
   @MainActor func testPanes() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "org.exact.panes")
     let device = XCUIDevice.shared
     device.orientation = .landscapeLeft
     defer { device.orientation = .portrait }
+    checkNotes(app)
     app.launch()
     let toggle = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Sidebar'")).firstMatch
     let row = app.buttons["Row 3"]

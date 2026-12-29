@@ -203,6 +203,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             route_results: mask & 65536 != 0,
             shared_answers: mask & 1024 != 0,
             send_keys: mask & 262144 != 0,
+            update_script: mask & 6 == 6,
             app_http: mask & 1024 != 0,
             app_upload: mask & 32 != 0,
             app_download: mask & 64 != 0,
@@ -211,7 +212,12 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
             file_drops: mask & 8 != 0,
+            link_moves: false,
+            drag_results: false,
             gestures: mask & 1 != 0,
+            restart_session: mask & 24 == 24,
+            motion_results: mask & 2 != 0,
+            motion_transaction: mask & 4 != 0,
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
             live_options: false,
@@ -220,6 +226,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             shared_labels: false,
             suggestions: false,
             inset_clip: false,
+            button_subtitles: false,
             text_size_limit: false,
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
@@ -233,6 +240,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             list_rotors: false,
             accessibility_actions: false,
             access_focus: false,
+            focus_pairs: false,
             access_disabled: false,
             press_detail: mask & 2048 != 0,
             layout_pan: mask & 4096 != 0,
@@ -240,9 +248,11 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             modal_panels: false,
             popover_side: false,
             popover_anchor: false,
+            popover_rect: false,
             background_layers: false,
             box_edges: false,
             scroll_clip: false,
+            scroll_zoom: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
@@ -272,7 +282,27 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .iter()
             .find(|arg| arg.starts_with("build.rustflags="))
             .unwrap();
+        assert_eq!(
+            flags.contains("exact_restart_session"),
+            selected.restart_session
+        );
+        assert_eq!(
+            flags.contains("exact_motion_results"),
+            selected.motion_results
+        );
+        assert_eq!(
+            flags.contains("exact_motion_transaction"),
+            selected.motion_transaction
+        );
+        assert_eq!(
+            flags.contains("exact_apple_motion"),
+            selected.motion_transaction
+        );
         assert_eq!(flags.contains("exact_mac_file_drops"), selected.file_drops);
+        assert_eq!(
+            flags.contains("exact_update_script"),
+            selected.update_script
+        );
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert_eq!(flags.contains("exact_app_upload"), selected.app_upload);
         assert_eq!(flags.contains("exact_app_download"), selected.app_download);
@@ -450,9 +480,12 @@ fn resident_rust_flags_match_the_uikit_host() {
             let flags = recipe.rust_flags(development, None);
             assert_eq!(flags.contains("exact_shared_labels"), !kind.draws());
             assert!(flags.contains("exact_layout_pan"));
+            assert_eq!(flags.contains("exact_motion_results"), !kind.draws());
             assert!(flags.contains("exact_motion_transaction"));
             assert!(flags.contains("exact_apple_motion"));
             assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());
+            assert_eq!(flags.contains("exact_link_drags"), !kind.draws());
+            assert_eq!(flags.contains("exact_drag_results"), !kind.draws());
             assert!(flags.contains("exact_apple_markdown"));
             assert!(flags.contains("exact_apple_backdrop"));
             assert!(flags.contains("exact_popover_side"));
@@ -894,6 +927,47 @@ fn only_reading_the_sample_list_links_the_touch_history() {
             args.iter().any(|arg| arg.contains("exact_pointer_samples")),
             samples
         );
+    }
+}
+
+#[test]
+fn only_an_action_that_reads_the_other_element_links_the_focus_pairs() {
+    for (read, linked) in [
+        ("e.target", false),
+        ("e.relatedTarget ?? \"\"", true),
+        ("e.within ? \"in\" : \"out\"", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action left(e: FocusEvent):
+    last = {read}
+  view:
+    column focusout=left:
+      input id="name" aria-label="Name"
+"#
+        ))
+        .unwrap();
+        let bindings = crate::build::native_session::Host::default()
+            .field()
+            .native_hints()
+            .accessibility()
+            .command_drain()
+            .emit(&plan)
+            .unwrap();
+        let path = crate::root().join("apple/focus/FocusPairs.swift");
+        assert_eq!(bindings.required_sources.contains(&path), linked, "{read}");
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_focus_pairs"),
+            linked,
+            "{read}"
+        );
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for catalogue in ["rust-native", "rust-admission"] {
+            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, "session");
+            let flagged = args.iter().any(|arg| arg.contains("exact_focus_pairs"));
+            assert_eq!(flagged, linked, "{read}");
+        }
     }
 }
 

@@ -47,18 +47,33 @@ fn shared_root(workspace: &Path, output: &Path) -> Option<PathBuf> {
     (output.starts_with(dev.join("apps")) || source_app).then_some(dev)
 }
 
+pub(super) struct NativeWorkspace {
+    pub core: PathBuf,
+    pub imports: PathBuf,
+    pub cache: PathBuf,
+    _lease: fs::File,
+}
+
 pub(super) fn native_workspace(
     workspace: &Path,
     output: &Path,
     links: &str,
-) -> Option<(PathBuf, PathBuf, fs::File)> {
+) -> Option<NativeWorkspace> {
     let work = super::compiler_work_dir(&shared_root(workspace, output)?.join("native")).ok()?;
     let slots = std::env::var("EXACT_MACOS_CORE_SLOTS")
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|&count| count > 0)
         .unwrap_or(4);
-    super::reuse::core_slot(&work, links, slots).ok()
+    let (core, imports, lease) = super::reuse::core_slot(&work, links, slots).ok()?;
+    Some(NativeWorkspace {
+        core,
+        // Each build replaces the Swift imports. Keep Cargo's per-app
+        // provider workspaces beside the shared Swift job cache.
+        cache: work,
+        imports,
+        _lease: lease,
+    })
 }
 
 pub(super) fn directory_bytes(path: &Path) -> std::io::Result<u64> {

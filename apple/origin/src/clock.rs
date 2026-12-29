@@ -28,7 +28,7 @@ fn seed_wall(
     }
     launch.place.get_or_insert_with(|| {
         let place = Place::drawn();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", all(target_os = "ios", exact_localized)))]
         let place = {
             let (time_zone, locales) = exact_apple_session::collection_place();
             let mut place = Place { time_zone, ..place };

@@ -125,7 +125,7 @@ pub(super) fn headings(nodes: &[Node], styles: &[StyleDecl]) -> Option<usize> {
         }
         let found = if tag == "text" && computed(attrs, "role") {
             None
-        } else if tag == "text" && literal(attrs, "role") == Some("heading") {
+        } else if super::bar_heading(tag, attrs) {
             Some(1)
         } else if literal(attrs, "role") == Some("tablist") {
             Some(0)

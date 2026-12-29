@@ -245,7 +245,7 @@ test('Reduce Motion shows the picture without the fade', () => open(`${STAND_IN}
 }, { reduced: true }), 20000);
 
 test('a source that fails keeps the stand-in and reports it once', () => open(`${STAND_IN} fadeDuration=250 object-fit="fill"`, async at => {
-  await at.reply('/small');
+  await at.reply('/small', 'max-age=60');
   await at.reply('/photo');
   await at.paints([BLUE, NAVY]);
   await at.press('broken');

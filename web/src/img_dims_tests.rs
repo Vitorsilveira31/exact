@@ -146,7 +146,7 @@ fn seeded_tx_img_geometry_preservation_and_cache() {
             &serde_json::Value::Null,
             cached,
             false,
-            &mut crate::assets::Faces::new(false),
+            &mut crate::assets::Faces::new(false, Default::default()),
             &mut std::path::Path::canonicalize,
         )
         .unwrap()

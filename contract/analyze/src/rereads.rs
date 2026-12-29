@@ -530,11 +530,10 @@ impl<'a> Walk<'a> {
 fn merge<'a>(into: &mut Written<'a>, from: Written<'a>) {
     for (slot, ws) in from {
         let have = into.entry(slot).or_default();
-        for w in ws {
-            if !have
-                .iter()
-                .any(|x| x.span == w.span && x.guard == w.guard && x.calls == w.calls)
-            {
+        // Both arms inherit writes in order. Either arm can still change a guard.
+        for (i, w) in ws.into_iter().enumerate() {
+            let same = |x: &Write<'_>| x.span == w.span && x.guard == w.guard && x.calls == w.calls;
+            if !have.get(i).is_some_and(same) && !have.iter().any(same) {
                 have.push(w);
             }
         }
@@ -807,6 +806,35 @@ enum Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_guard_cleared_in_the_else_arm_exposes_an_earlier_write() {
+        let file = contract_syntax::parse(
+            r#"component App:
+  state k = 1
+  state n = 0
+  state m = 0
+  action go(flag: bool):
+    if k == 1:
+      n = 1
+    if flag:
+      m = 0
+    else:
+      k = 2
+    if k == 2:
+      m = n
+  view:
+    text m"#,
+        )
+        .unwrap();
+        let expanded = contract_syntax::expand(&file).unwrap();
+        let errors = check(&file, &expanded);
+        let reads: Vec<_> = errors
+            .iter()
+            .map(|e| (e.span.line, e.related[0].span.line))
+            .collect();
+        assert_eq!(reads, [(12, 11), (13, 7)]);
+    }
+
     #[test]
     fn fixtures_refuse_each_seeded_analysis_fault() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

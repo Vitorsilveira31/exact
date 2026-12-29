@@ -91,6 +91,8 @@ public final class RowRasterShelf {
   public var cachedCount: Int { keyToSlot.count }
   public var inFlightCount: Int { inFlight.count }
 
+  func isRendering(_ key: RowRasterKey) -> Bool { activeInFlightKeys[key] != nil }
+
   public func cachedImage(for key: RowRasterKey) -> CGImage? {
     guard let idx = keyToSlot[key], let image = slots[idx].image else { return nil }
     moveToTail(idx)

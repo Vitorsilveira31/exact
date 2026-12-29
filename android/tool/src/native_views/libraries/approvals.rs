@@ -28,6 +28,8 @@ pub(super) struct Approvals {
     /// Elements that the app has not approved as its libraries declare them, with those libraries.
     unapproved: BTreeMap<String, (Component, BTreeSet<String>)>,
     pub(super) protocols: BTreeSet<String>,
+    /// The hosts of `host.android.appLinks`.
+    pub(super) hosts: BTreeSet<String>,
     pub(super) selected: BTreeSet<BundleContribution>,
     pub(super) pending_sdk: bool,
     /// The slug of the local module whose manifest is read.
@@ -189,6 +191,7 @@ impl Approvals {
                 "Approve {key} from {sources} with this element in {APP}, or do without it:\n{xml}"
             ));
         }
+        self.check_hosts(package, errors);
         let mut activities = BTreeSet::new();
         let mut aliases = Vec::new();
         let mut authorities = BTreeSet::new();
@@ -451,6 +454,37 @@ impl Approvals {
             }
         }
         Ok(())
+    }
+
+    /// A library's filter names no path, so it takes every address of its hosts.
+    fn check_hosts(&self, package: &str, errors: &mut Vec<String>) {
+        if self.hosts.is_empty() {
+            return;
+        }
+        for item in &self.selected {
+            let AndroidComponent(c) = item else { continue };
+            if !matches!(c.element.as_str(), "activity" | "activity-alias") {
+                continue;
+            }
+            for filter in &c.filters {
+                // Android combines each scheme with every host and compares hosts without case.
+                if !filter.contains(r#"<action android:name="android.intent.action.VIEW""#)
+                    || !filter.contains(r#" android:scheme="https""#)
+                {
+                    continue;
+                }
+                let filter = filter
+                    .replace("${applicationId}", package)
+                    .to_ascii_lowercase();
+                for host in self
+                    .hosts
+                    .iter()
+                    .filter(|host| filter.contains(&format!(r#" android:host="{host}""#)))
+                {
+                    errors.push(format!("{} and app.json host.android.appLinks both handle https://{host}. Remove the host from appLinks or remove the library activity.", c.name));
+                }
+            }
+        }
     }
 
     fn select(&mut self, key: &str, item: BundleContribution) -> bool {

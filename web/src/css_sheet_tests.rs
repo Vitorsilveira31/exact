@@ -18,6 +18,17 @@ fn only_completely_static_groups_consume_duplicates() {
     assert!(kept.contains("margin-top:1px;margin-top:3px;"));
     assert!(kept.contains("row-gap:1px;row-gap:2px;"));
 
+    let border = "border-top-width:1px;border-right-width:2px;\
+                  border-bottom-width:3px;border-left-width:4px;";
+    assert_eq!(
+        normalize_css("", border, &BTreeSet::new()),
+        "border-width:1px 2px 3px 4px;"
+    );
+    assert_eq!(
+        normalize_css("", border, &BTreeSet::from([StyleId::BorderWidthBottom])),
+        border
+    );
+
     let corners = "border-top-left-radius:1px;border-top-right-radius:1px;\
                        border-bottom-right-radius:1px;border-bottom-left-radius:1px/2px;";
     let kept = normalize_css("", corners, &BTreeSet::new());
@@ -100,6 +111,8 @@ fn seeded_tx_css_dedup_shorthands_clean_floats_and_compact_rows() {
     assert_eq!(res.exit_code, 0, "{:?}", res.findings);
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
     assert!(!html.contains('\x1d'));
+    assert!(html.contains("border-color:#e7e5e4ff;"));
+    assert!(html.contains("border-width:1px;"));
     assert!(html.contains(".e0{"), "hoisted class emitted: {html}");
     assert!(
         html.contains("letter-spacing:-0.3px;"),
@@ -167,4 +180,21 @@ fn nested_workers_preserve_tokens() {
         attrs,
         r#" style="flex-direction:column;display:flex;" style="padding:12px;""#
     );
+}
+
+#[test]
+fn inline_styles_share_the_static_prefix_and_keep_the_live_width() {
+    let mut source = String::from(
+        "component App:\n  state wide = false\n  action toggle:\n    wide = !wide\n  view:\n    column --ink=\"#114477\":\n      button \"Change\" press=toggle\n",
+    );
+    for i in 0..48 {
+        source.push_str(&format!(
+            "      text \"Card {i}\" padding=8 color=\"#115599\" width=(wide ? 220 : 180)\n"
+        ));
+    }
+    let html = crate::expr_tests::build(&source).unwrap();
+    let js = crate::component_factories::component_dom::extract_scripts(&html);
+    assert_eq!(js.matches("padding:8px;").count(), 1);
+    assert!(js.contains("width:220px;"));
+    assert!(!js.contains('\0'));
 }

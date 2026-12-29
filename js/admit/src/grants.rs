@@ -158,6 +158,8 @@ pub struct GrantExport {
     /// The `fs.write` lines, for `exactBodyTo`.
     pub write_files: Vec<String>,
     pub secrets: Vec<String>,
+    /// The `net.websocket` lines, for the `WebSocket` of a session actor.
+    pub sockets: Vec<String>,
     /// Every line, for a host that reads more than the fetch grants.
     pub lines: String,
 }
@@ -197,6 +199,7 @@ pub fn app_grant_export(
         let mut files = Vec::new();
         let mut write_files = Vec::new();
         let mut secrets = Vec::new();
+        let mut sockets = Vec::new();
         for line in literal.lines().map(str::trim) {
             let kind = line.split_whitespace().next();
             match line {
@@ -204,6 +207,7 @@ pub fn app_grant_export(
                 "timers" => return Err(error(STATELESS_TIMER_ERROR)),
                 "crypto.random" => grants.crypto_random = true,
                 _ if kind == Some("net.fetch") => fetch.push(line.to_owned()),
+                _ if kind == Some("net.websocket") => sockets.push(line.to_owned()),
                 _ if kind == Some("fs.read") => files.push(line.to_owned()),
                 _ if kind == Some("fs.write") => write_files.push(line.to_owned()),
                 _ if matches!(kind, Some("secret.keep" | "secret.hold")) => {
@@ -223,6 +227,7 @@ pub fn app_grant_export(
             files,
             write_files,
             secrets,
+            sockets,
             lines: literal,
         }));
     }

@@ -39,7 +39,9 @@ extension SessionView {
       if snapshot.node(old.node)?.generation == old.generation {
         let target = ExactSceneTarget(
           revision: snapshot.header.revision, node: old.node, generation: old.generation)
-        if postAppNativeEvent(session, target, SceneNativeEvent.hoverleave.rawValue, "", snapshot) {
+        if postAppNativeEvent(session, target, SceneNativeEvent.hoverleave.rawValue, "", snapshot)
+          || !macCoreOffMain
+        {
           sent = true
         }
       }
@@ -59,7 +61,9 @@ extension SessionView {
       $0.node == target.node && $0.generation == target.generation
     }) {
       let box = hoverBox(self, target.node, run, snapshot)
-      if postAppNativeEvent(session, target, SceneNativeEvent.hoverenter.rawValue, box, snapshot) {
+      if postAppNativeEvent(session, target, SceneNativeEvent.hoverenter.rawValue, box, snapshot)
+        || !macCoreOffMain
+      {
         sent = true
       }
     }

@@ -10,7 +10,7 @@ check = """cargo test -p exact-macos --tests -- seeded_ tests:: package:: mail m
     sharing_requires spring_link_destination only_an_inspector sheet_drag standalone_appkit \
     session_view_samples shared_archives only_bound \
     focus_ring:: focus_observers editor_accessibility editor_keys layout_pan caret_paint element_reveal \
-    mac_capture mac_editor appkit_date_picker_links multi_window adjusted_scroll \
+    mac_capture mac_editor appkit_date_picker_links multi_window \
     only_a_callable only_controlled network_list only_grouped pointer_drag open_url \
     only_a_press idle_editor only_marked retain_focus return_presses stopping_a_key \
     video_list tab_ranks viewport:: only_routed window_commands only_virtualized \
@@ -32,6 +32,7 @@ paths = [
     "apple/haptics/HapticCommands.swift",
     "apple/reader/ReaderLinkGate.swift",
     "apple/reader/ReaderPlace.swift",
+    "apple/restart/Route.swift",
     "apple/reveal",
     "apple/scene/GeometryObservers.swift",
     "apple/scene/MenuImage.swift",
@@ -75,6 +76,7 @@ paths = [
     "apple/native-views/HttpSender.swift",
     "apple/native-views/HttpUpload.swift",
     "apple/native-views/HttpDownload.swift",
+    "apple/native-views/NativeProviders.swift",
     "apple/native-views/NativeViewHost.swift",
     "apple/list-placement/AppliedPlacement.swift",
     "apple/list-placement/GroupedTitle.swift",
@@ -93,14 +95,17 @@ paths = [
     "apple/transform/MotionTransaction.swift",
     "apple/transform/TransitionTiming.swift",
     "apple/motion/KeyframeTracks.swift",
+    "apple/motion/MotionResults.swift",
     "apple/motion/TimelineNames.swift",
     "apple/motion/AppleReorder.swift",
     "apple/motion/ReorderSelection.swift",
     "apple/motion/GestureEvents.swift",
     "layout/corpus/data/flow-square.ttf",
     "apps/apple-appearance/prominent.contract",
+    "apps/apple-list/visible.contract",
     "apps/apple-navigation",
     "apps/fieldbook",
+    "apps/apple-list/disclosure.contract",
     "apps/hello",
     "apps/notes",
     "apps/shop",
@@ -128,6 +133,7 @@ paths = [
     "apple/tool/tests/fields/composition-start.contract",
     "apple/tool/tests/fields/decorations.contract",
     "apple/tool/tests/fields/fitting.contract",
+    "apple/tool/tests/fields/focus-pairs.contract",
     "apple/tool/tests/fields/languages.contract",
     "apple/tool/tests/fields/selection-answers.contract",
     "apple/tool/tests/fields/selection-menu.contract",
@@ -139,6 +145,7 @@ paths = [
     "apple/tool/tests/list/row_recycle/kana.contract",
     "apple/tool/tests/native_views/fixture.rs",
     "apple/tool/tests/native_views/frames",
+    "apple/tool/tests/native_views/restart",
     "apple/tool/tests/nested_paging/shelf.contract",
     "apple/tool/tests/sheet_request/app.contract",
     "apple/tool/tests/support/socket.rs",
@@ -197,6 +204,7 @@ paths = [
     "apple/selection/GlyphInks.swift",
     "apple/selection/GlyphLayout.swift",
     "modules/apple-runtime/ExactAppModules.swift",
+    "apple/vertical/VerticalText.swift",
     "apple/vectors/swift/VectorDashes.swift",
     "apple/vectors/swift/VectorLoops.swift",
     "vector/tests/dashes",

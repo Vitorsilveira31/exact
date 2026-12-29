@@ -25,7 +25,7 @@ pub use projection::*;
 pub use redirect::{Redirect, RedirectTable, ResolvedRedirect};
 pub use url::{
     decode_url, encode_fragment, encode_route_segment, encode_uri_component, fragment_id,
-    fragment_of, location_of, protocol_location_of, search_param_url,
+    fragment_of, is_web_url, location_of, protocol_location_of, search_param_url,
 };
 
 #[cfg(test)]

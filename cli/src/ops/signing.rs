@@ -1,6 +1,6 @@
 //! Offline delivery commands (LLP 1172.014 E5).
 #[path = "../../../tools/signing.rs"]
-mod signer;
+pub(super) mod signer;
 
 use exact_diag::{ids, Diagnostic};
 use exact_op::{Outcome, Request};

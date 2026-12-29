@@ -1,5 +1,7 @@
 import AppKit
 
+func macScrollerLaunch(_: [String]) -> NSScroller.Style? { nil }
+
 struct ExactContentOwnerId {
   var node: UInt32 = 0
   var generation: UInt32 = 1
@@ -14,15 +16,19 @@ struct ExactSegmentRect {
 }
 
 precondition(MemoryLayout<ExactScrollMeasurement>.size == 52)
+precondition(MemoryLayout<ExactScrollMeasurement>.offset(of: \.phase) == 0)
 
 struct ExactScrollMeasurement {
   var phase: UInt8 = 0
+  var gutters: (UInt8, UInt8) = (0, 0)
   var adjusted = ExactSafeAreaInsets(top: 0, right: 0, bottom: 0, left: 0)
   var frame = ExactSegmentRect(x: 0, y: 0, width: 0, height: 0)
   var content = ExactSegmentRect(x: 0, y: 0, width: 0, height: 0)
 }
 
 final class SceneScrollView {
+  var tiledGutters = SIMD2<UInt8>.zero
+  var scrollerStyle: NSScroller.Style = .overlay
   var window: Bool? = true
   var isLiveScrolling = false
   var reads = 0
@@ -32,7 +38,10 @@ final class SceneScrollView {
     reads += 1
     return NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
   }
-  var bounds: CGRect { fatalError("unrequested frame") }
+  var bounds: CGRect {
+    precondition(scrollerStyle == .legacy)
+    return NSMakeRect(0, 0, 420, 200)
+  }
   var document: NSView?
   var documentView: NSView? {
     guard let document else { fatalError("unrequested content") }
@@ -44,6 +53,9 @@ let macCoreOffMain = true
 @MainActor final class SessionView {
   let geometry = MacScrollGeometry()
   let retired = false
+  var applied: SIMD2<UInt8>? = .zero
+  var sent: (UInt8, UInt8)?
+  func appliedGutters(_ node: UInt32) -> SIMD2<UInt8>? { applied }
   var session: SessionView? { self }
   var snapshot: SessionView? { self }
   var header: SessionView { self }
@@ -53,6 +65,7 @@ let macCoreOffMain = true
   var targets = Array(UInt32(1)...128)
   var visits = 0
   var fields: UInt8 = 1
+  var hasPrior = true
   var content: ExactSegmentRect?
   var full = false
   var reports: [UInt32: Float] = [:]
@@ -80,7 +93,7 @@ let macCoreOffMain = true
   prior = ExactScrollMeasurement()
   cursor += 1
   h.visits += 1
-  return 2
+  return h.hasPrior ? 2 : 1
 }
 
 @MainActor func exact_session_update_scroll_geometry(
@@ -89,12 +102,71 @@ let macCoreOffMain = true
 ) -> Int32 {
   precondition(revision == h.revision && id.generation == h.generation)
   if h.full { return -2 }
+  h.sent = value?.pointee.gutters
   h.content = value?.pointee.content
   h.reports[id.node] = value?.pointee.adjusted.top ?? -1
   return 1
 }
 
 @MainActor func checkScrollReaders() {
+  var tiling = MacScrollGeometry.Tiling(generation: 1, size: CGSize(width: 420, height: 200))
+  var prior = SIMD2<UInt8>.zero
+  let both = SIMD2<UInt8>(34, 34)
+  for pass in 0..<10 {
+    let actual = pass.isMultiple(of: 2) ? SIMD2<UInt8>(34, 0) : SIMD2<UInt8>(0, 34)
+    prior = tiling.resolve(actual, previous: prior, document: .zero)
+    if pass >= 4 { precondition(prior == both) }
+  }
+  precondition(
+    tiling.resolve(.zero, previous: prior, document: CGSize(width: 40, height: 40)) == .zero)
+  let plain = SessionView()
+  plain.targets = []
+  let pane = SceneScrollView()
+  plain.views[42] = pane
+  pane.document = NSView(frame: .zero)
+  pane.scrollerStyle = .legacy
+  pane.tiledGutters = both
+  plain.geometry.schedule(plain, node: 42)
+  plain.drain()
+  precondition(plain.sent! == (34, 34))
+  plain.sent = nil
+  plain.revision += 1
+  plain.applied = both
+  plain.geometry.schedule(plain)
+  plain.drain()
+  precondition(plain.sent == nil)
+  plain.applied = nil
+  plain.revision += 1
+  plain.geometry.schedule(plain)
+  plain.drain()
+  precondition(plain.sent! == (0, 0), "missing clip retained gutters")
+  plain.applied = both
+  plain.geometry.schedule(plain, node: 42)
+  plain.drain()
+  plain.sent = nil
+  pane.scrollerStyle = .overlay
+  pane.tiledGutters = .zero
+  plain.geometry.schedule(plain, node: 42)
+  plain.drain()
+  precondition(plain.sent! == (0, 0))
+
+  let fresh = SessionView()
+  fresh.targets = [42]
+  fresh.hasPrior = false
+  fresh.views[42] = pane
+  pane.scrollerStyle = .legacy
+  fresh.applied = both
+  pane.tiledGutters = both
+  for _ in 0..<4 {
+    fresh.revision += 1
+    fresh.geometry.schedule(fresh)
+    fresh.drain()
+  }
+  pane.tiledGutters = .zero
+  fresh.geometry.schedule(fresh, node: 42)
+  fresh.drain()
+  precondition(fresh.sent! == (0, 0), "a new reader ignored the published clip")
+
   let h = SessionView()
   for id in h.targets { h.views[id] = SceneScrollView() }
   h.geometry.schedule(h)

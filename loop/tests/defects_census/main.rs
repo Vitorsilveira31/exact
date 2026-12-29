@@ -316,6 +316,28 @@ fn launches_web() {
 }
 
 #[test]
+fn defects_census_follows_a_device_recipe_launch() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "shipping/tests/launch.rs",
+        r#"
+#[test]
+#[ignore = "compiles the engine"]
+fn launches_readings() {
+    run_by_device_recipe("cargo test -p shipping --test readings -- --ignored");
+}
+"#,
+    );
+    fixture.write("shipping/tests/readings.rs", "#[test]\n#[ignore]\nfn reading() {}\n");
+    let reading = "shipping/tests/readings.rs#reading: ignored Rust test has no scheduled unit; name a unit that runs it";
+    let launcher = "shipping/tests/launch.rs#launches_readings: ignored Rust test has no scheduled unit; name a unit that runs it";
+    fixture.refuses(&[launcher, reading]);
+    let unit = "loop/tables/units/launch.toml";
+    fixture.write(unit, "check = 'cargo test -p shipping --test launch -- --ignored'\n");
+    fixture.refuses(&[]);
+}
+
+#[test]
 fn defects_census_requires_the_selected_test_to_run_the_fixture_suite() {
     let fixture = Fixture::new();
     let source = r#"

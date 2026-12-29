@@ -223,8 +223,19 @@
     "automatic": false,
     "edits": [
       {
-        "to": ".sort((a,b)=>a.kind-b.kind||a.i-b.i)",
-        "from": ".sort((a,b)=>a.at-b.at||a.kind-b.kind||a.i-b.i)"
+        "to": "!m",
+        "from": "(!m||t<m.due)",
+        "count": 1
+      },
+      {
+        "to": "!q",
+        "from": "(!q||t<q.next)",
+        "count": 1
+      },
+      {
+        "to": "if(m)",
+        "from": "if(m&&(!q||m.due<=q.next))",
+        "count": 1
       }
     ]
   },

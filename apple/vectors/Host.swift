@@ -1,7 +1,10 @@
-import ExactVectors
 // The app owns its baked records. A session decodes each reached record once;
 // repeated list rows share CGPaths and keep one small layer set per view.
 import UIKit
+
+#if canImport(ExactVectors)
+  import ExactVectors
+#endif
 
 final class VectorCatalogue {
   private(set) var records: [UInt32: VectorRecord] = [:]

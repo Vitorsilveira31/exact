@@ -1,6 +1,6 @@
 // Timing of the two responses and the frames they make visible, under the mobile lab profile.
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {brotliCompressSync, constants as zlib} from 'node:zlib';
@@ -1149,9 +1149,11 @@ const server = Bun.serve({
 });
 const origin = server.url.origin;
 function publishFixtures(source, out, mainOut, ordinary = false) {
+  // A comparison checkout can predate the shared test program.
+  const target = existsSync(join(source, 'web/tests/all.rs'))
+    ? ['all', 'route_requests::publish_route_requests'] : ['route_requests', 'publish_route_requests'];
   const publish = Bun.spawnSync([
-    'cargo', 'test', '-p', 'exact-static-web', '--test', 'route_requests', 'publish_route_requests', '--', '--nocapture',
-  ], {cwd:source, stderr:'inherit', env:{
+    'cargo', 'test', '-p', 'exact-static-web', '--test', ...target, '--', '--nocapture'], {cwd:source, stderr:'inherit', env:{
     ...process.env, CARGO_INCREMENTAL:'0', EXACT_ROUTE_REQUESTS_OUT:out, EXACT_ROUTE_REQUESTS_ORIGIN:origin,
     EXACT_ROUTE_REQUESTS_TEST_ORDINARY:ordinary ? '1' : '0',
     ...(source !== root ? {CARGO_TARGET_DIR:join(root, 'target/route-requests-control')} : {}),

@@ -25,7 +25,7 @@ beforeAll(async () => {
   const env = {...process.env, EXACT_DIMENSION_MATRIX:matrixPath, EXACT_DIMENSION_BINDINGS:bindingsPath,
     EXACT_DIMENSION_PAGES:pagesPath, EXACT_DIMENSION_CONTEXTS:contextsPath, EXACT_DIMENSION_SHEET:sheetPath,
     EXACT_DIMENSION_WRITER_SEEDS:seedsPath};
-  for (const args of [['--test', 'dimensions'], ['--lib', 'asynchronous_writers_keep_length_choices_live']]) {
+  for (const args of [['--test', 'all', 'dimensions::'], ['--lib', 'asynchronous_writers_keep_length_choices_live']]) {
     const child = Bun.spawn(['cargo', 'test', '--locked', '-q', '-p', 'exact-static-web', ...args, '--', '--nocapture'], {
       cwd:root, env, stdout:'inherit', stderr:'inherit',
     });

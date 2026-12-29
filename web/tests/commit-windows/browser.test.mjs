@@ -28,8 +28,8 @@ beforeAll(async () => {
   temp = mkdtempSync(join(tmpdir(), 'exact-commit-windows-'));
   const publisher = process.env.EXACT_COMMIT_WINDOWS_PUBLISHER ||
     tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
-  const drawing = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-    'commit-window-drawing', '--', '--ignored'], {
+  const drawing = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'commit_window_drawing::', '--', '--ignored'], {
     cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_COMMIT_WINDOWS_DRAWING: join(temp, 'drawing')},
     stdout: 'inherit', stderr: 'inherit',
   });

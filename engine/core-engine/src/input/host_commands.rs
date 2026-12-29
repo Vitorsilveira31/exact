@@ -107,7 +107,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Vec::new();
         }
         self.resolve_host_commands();
-        core::mem::take(&mut self.window.resolved_host_commands)
+        // A turn with no revision cannot join tracks from the previous paint.
+        #[cfg(exact_motion_results)]
+        for command in &mut self.window.resolved_host_commands {
+            if let HostCommand::AwaitMotion(_, node) = command {
+                *node = 0;
+            }
+        }
+        let commands = core::mem::take(&mut self.window.resolved_host_commands);
+        self.accept_commands(commands)
     }
 
     /// The AppKit presenter applies an instant reveal with its scene or
@@ -148,6 +156,41 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let mut out = state::take_commands(&mut self.window.in_flight_host_commands, shown);
         out.append(&mut self.window.resolved_host_commands);
-        out
+        self.accept_commands(out)
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn accept_commands(&mut self, commands: Vec<HostCommand>) -> Vec<HostCommand> {
+        // A refused scene never reaches this drain. End the session before
+        // returning to the presenter, which still holds the engine borrow.
+        #[cfg(any(not(exact_core_product), exact_restart_session))]
+        if let Some(index) = commands
+            .iter()
+            .position(|c| matches!(c, HostCommand::RestartSession(_)))
+        {
+            self.window.pending_host_commands.clear();
+            self.window.in_flight_host_commands = None;
+            self.window.intents.clear();
+            #[cfg(any(not(exact_core_product), exact_text_ranges, exact_share_results))]
+            self.window.command_calls.clear();
+            #[cfg(exact_motion_results)]
+            {
+                self.window.motions.clear();
+                self.window.motion_exits.clear();
+            }
+            self.queue.clear();
+            self.calls.reset();
+            self.kept = None;
+            self.reply_epoch = None;
+            self.url.clear();
+            // The first step drops the session. The closing host can finish
+            // releasing a large layout in batches after this borrow ends.
+            self.retire_step();
+            let mut commands = commands;
+            commands.swap(0, index);
+            commands.truncate(1);
+            return commands;
+        }
+        commands
     }
 }

@@ -6,6 +6,7 @@ import UIKit
 @MainActor func placeTabs(_ tabs: UITabBarController, _ bar: ExactSceneTabBar) {
   let mode: UITabBarController.Mode = bar.adaptive == 0 ? .tabBar : .tabSidebar
   if tabs.mode != mode { tabs.mode = mode }
+  guard tabs.customizationIdentifier == nil else { return }
   // The app decides which tabs exist and their order. UIKit offers to edit other placements.
   for tab in tabs.tabs where mode == .tabSidebar && !(tab is UISearchTab) && !(tab is UITabGroup) {
     if tab.preferredPlacement != .fixed { tab.preferredPlacement = .fixed }

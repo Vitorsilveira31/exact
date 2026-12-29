@@ -13,7 +13,8 @@ fn compile_list_swift_object(dir: &Path, row_raster: bool) -> Result<String> {
     let obj = dir.join(if row_raster { "raster.o" } else { "plain.o" });
     fs::write(&scene_swift, exact_scene::SWIFT).map_err(|e| e.to_string())?;
     fs::write(dir.join("Scene.h"), exact_scene::C_HEADER).map_err(|e| e.to_string())?;
-    fs::write(&links_swift, emit_row_raster_list_links(row_raster)).map_err(|e| e.to_string())?;
+    fs::write(&links_swift, emit_row_raster_list_links(row_raster, false))
+        .map_err(|e| e.to_string())?;
     fs::write(&bridge_h, "#include \"Session.h\"\n#include \"Clock.h\"\n")
         .map_err(|e| e.to_string())?;
 

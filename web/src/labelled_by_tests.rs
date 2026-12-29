@@ -803,6 +803,7 @@ fn alert_ids_are_reserved_before_a_branch_or_row_mounts() {
     for view in [
         "if shown:\n        text \"Other\" id=\"_exact_alert_2\"",
         r#"text "Other" id=(shown ? "_exact_alert_2" : "normal")"#,
+        r#"text "Other" id=`_exact_${shown ? "alert_2" : "normal"}`"#,
         "for key in rows key=key:\n        text key id=`_exact_alert_${key}`",
     ] {
         let source = format!(
@@ -825,9 +826,7 @@ fn alert_ids_are_reserved_before_a_branch_or_row_mounts() {
             findings.iter().any(|d| d.message.contains("_exact_alert_")),
             "{findings:?}"
         );
-        assert!(
-            crate::check_source(&entry, &source.replace("_exact_alert_", "notice-")).is_empty()
-        );
+        assert!(crate::check_source(&entry, &source.replace("_exact_", "notice-")).is_empty());
     }
 }
 

@@ -67,8 +67,7 @@ impl BoxCache {
             return build(kind, &mut |key| record_gap(&key));
         }
         let kind_bits = u8::from(kind.text)
-            | (u8::from(kind.button) << 1)
-            | (u8::from(kind.control) << 2)
+            | (u8::from(kind.unmeasured_control) << 2)
             | (u8::from(kind.field) << 3)
             | (u8::from(kind.image) << 4)
             | (u8::from(kind.metadata) << 5)

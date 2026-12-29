@@ -1,5 +1,7 @@
 import AppKit
 
+let macCoreOffMain = true
+
 struct ExactSceneTarget {
   let revision: UInt64
   let node: UInt32

@@ -451,7 +451,7 @@ pub(crate) fn record_policies(
             import_map,
             split.verified_template_modules,
             plan.facts.motion.links_wasm(),
-            plan.facts.modules.local_workers,
+            plan.facts.modules.workers,
             head,
         )?;
         #[cfg(test)]

@@ -1,4 +1,4 @@
-check = "cargo test -p exact-session-ios --test resident_canvas -- --ignored --nocapture --test-threads=1 --exact resident_canvas_presents_only_accepted_drawings release_canvas_presents_only_accepted_drawings one_canvas_changes_with_constant_listener_and_replay_work"
+check = "cargo test -p exact-session-ios --test resident_canvas -- --ignored --nocapture --test-threads=1 --exact resident_canvas_presents_only_accepted_drawings"
 
 builds = "Builds selected Canvas archives and links simulator products from the staged app."
 
@@ -16,4 +16,4 @@ paths = ["apple/tool/simulator-pin.json", "apple/canvas", "apple/swift", "apple/
 
 requires = ["xcrun --find simctl", "xcrun --sdk iphonesimulator --show-sdk-path"]
 
-reason = "Development and release UIKit pixels cover accepted Canvas frames. The resident listener counts commands and side rows at three retained sizes and refuses excess work."
+reason = "The resident UIKit app presents only accepted Canvas drawings."

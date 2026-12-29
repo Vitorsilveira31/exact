@@ -1,0 +1,14 @@
+check = "bun test game/web/tests/architectures.test.mjs game/web/tests/away.test.mjs game/web/tests/away-start.test.mjs game/web/tests/bridge-edges.test.mjs game/web/tests/capture.test.mjs game/web/tests/capture-flight.test.mjs game/web/tests/development-doors.test.mjs game/web/tests/embed.test.mjs game/web/tests/embed-fix.test.mjs game/web/tests/embed-start.test.mjs game/web/tests/float.test.mjs game/web/tests/frames.test.mjs game/web/tests/ledger.test.mjs game/web/tests/lifecycle.test.mjs game/web/tests/look-rows.test.mjs game/web/tests/os-text.test.mjs game/web/tests/owner-model.test.mjs game/web/tests/render-scale.test.mjs game/web/tests/store.test.mjs game/web/tests/store-record.test.mjs game/web/tests/store-rule.test.mjs game/web/tests/store-settings.test.mjs game/web/tests/timestamps.test.mjs game/scripts/determinism.test.mjs gpu/ring/tests/compute-preflight.test.mjs gpu/ring/tests/encoder-refusal.test.mjs gpu/ring/tests/live.test.mjs gpu/ring/tests/mip-preflight.test.mjs gpu/ring/tests/mip-selection.test.mjs gpu/ring/tests/timestamps-capabilities.test.mjs gpu/ring/tests/wire-bounds.test.mjs gpu/ring/tests/wire-worker.test.mjs gpu/ring/tests/version5-legacy.test.mjs game/fixtures/belfry/web/frame-v4.test.mjs"
+
+builds = "The tests run the page's scripts, the ring and the build's own rules under Bun and compile nothing; the shell command retains build ownership."
+exclusive = ["build-directory"]
+
+gate = false
+platform = "linux"
+hourly_seconds = 60.0
+
+requires = ["command -v bun"]
+
+paths = ["game/web", "game/scripts", "game/dev", "game/fixtures/belfry/web", "game/render-core/tests/post_baseline.hex", "gpu/ring", "gpu/web/shared", "tools/browser/launch.mjs"]
+
+reason = "A web game's page and worker keep their laws without a browser: starting, stopping, time away, captures, saves, the embed, sizes, input edges and the seams the build cuts. The ring refuses commands and replies out of bounds, and its version 5 frames match the version 4 recording."

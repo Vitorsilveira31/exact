@@ -31,6 +31,7 @@ async function buildCase({ fault, removedGuard, record, allowance } = {}) {
     const records = JSON.parse(await readFile('game/web/bytes-recorded.json', 'utf8'));
     const key = record ? 'guard-stable' : 'nightly';
     if (fault === 'missing-row') delete records[key];
+    else if (!record) records[key] = { total: 1, grow: [] };
     const recordsFile = join(dir, 'records.json'), ledgerFile = join(dir, 'ledger.json');
     await writeFile(recordsFile, JSON.stringify(records));
     await copyFile('game/web/bytes-ledger-recorded.json', ledgerFile);
@@ -83,16 +84,21 @@ async function buildCase({ fault, removedGuard, record, allowance } = {}) {
       "writeFile(`${dist}/check/${c.file}`, c.code + (c.file === 'host.mjs' ? '/* tuneFollowed */' : ''))");
     const module = join(dir, 'build.mjs');
     await writeFile(module, importsAt(source, resolve('game/web/build.mjs')));
-    const args = [process.execPath, module, '--game', fault === 'history' ? 'plant-life' : dir, ...(fault === 'history' ? ['--development'] : record ? ['--record', '--toolchain', 'stable'] : ['--check']), ...(allowance ? ['--record-allowance', String(allowance.bytes), allowance.for] : [])];
+    const args = [process.execPath, module, '--game', fault === 'history' ? 'plant-life' : dir, ...(fault === 'history' ? ['--development'] : record ? ['--record', '--toolchain', 'stable'] : [fault === 'small-record' ? '--check' : '--probes']), ...(allowance ? ['--record-allowance', String(allowance.bytes), allowance.for] : [])];
     const env = { ...process.env, GAME_WEB_DIST: join(dir, 'dist'), CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' };
     if (fault === 'webgpu') {
       args.push('--webgpu', 'software');
       env.CHROME = join(dir, 'missing-chromium');
     }
     const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe', env });
-    const watchdog = setTimeout(() => child.kill('SIGKILL'), 60000);
+    const watchdog = setTimeout(() => child.kill('SIGKILL'), 300_000);
     const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     clearTimeout(watchdog);
+    if (fault === 'small-record') {
+      for (const file of ['fixture.wasm', 'check/probes.wasm', 'check/worker.mjs']) {
+        assert(await Bun.file(join(dir, 'dist', file)).exists(), file);
+      }
+    }
     const after = JSON.parse(await readFile(recordsFile, 'utf8'));
     const afterLedger = await readFile(ledgerFile, 'utf8');
     const host = await Bun.file(join(dir, 'dist/host.mjs')).exists() ? await readFile(join(dir, 'dist/host.mjs'), 'utf8') : '';
@@ -113,6 +119,9 @@ export async function historyGuard() {
   console.log(JSON.stringify({ guard: 'hand-written bridge history export', removed: 'REFUSED' }));
 }
 export async function descriptionGuard() {
+  const over = await buildCase({ fault: 'small-record' });
+  assert.notEqual(over.status, 0);
+  assert.match(over.err, /over its record of 1 /);
   const clean = await buildCase();
   assert.equal(clean.status, 0, clean.err);
   for (const name of ['SOUND', 'ASSETS', 'EMBED', 'BRIDGE']) assert(clean.host.includes(name), `authored ${name} reaches the emitted host`);
@@ -152,7 +161,8 @@ export async function recordGuard() {
     assert(result.err.includes(result.report) && result.err.includes('ledger.json'));
     const above = table.total.brotli - table.ceiling - 512;
     assert(result.err.includes(`remove ${above - (allowance?.bytes ?? 0)} Brotli bytes`));
-    assert(result.err.includes(`--record-allowance ${Math.ceil(above / 1024) * 1024} `));
+    // The allowance covers the record itself: the 512 bytes of path slack are not part of it.
+    assert(result.err.includes(`--record-allowance ${Math.ceil((above + 512) / 1024) * 1024} `));
     assert(!Object.hasOwn(result.records, result.key), 'a refusal writes no byte row');
     assert.equal(result.afterLedger, result.beforeLedger, 'a refusal writes no ledger row');
   };

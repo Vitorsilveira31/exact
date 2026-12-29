@@ -12,7 +12,12 @@ use std::{
 pub fn run(request: &Request) -> Outcome {
     let app = request.cwd.join(request.string("app").unwrap_or("."));
     let name = request.string("name").unwrap_or_default();
-    let package = format!("local/{name}");
+    let standard = request.target.as_deref() == Some("install") && name == "login-item";
+    let package = if standard {
+        exact_module_schema::local::login_item::PACKAGE_ID.to_owned()
+    } else {
+        format!("local/{name}")
+    };
     if request.target.as_deref() == Some("inspect") {
         return inspect(&app, name, request).unwrap_or_else(|reason| {
             if let Some(findings) = contract::module_findings(&app, name) {
@@ -27,7 +32,9 @@ pub fn run(request: &Request) -> Outcome {
     let result = match (request.target.as_deref(), request.string("receipt")) {
         (Some("new"), None) => create(&app, &package, |_| Ok(install::starter(name))),
         (Some("install"), None) => create(&app, &package, |manifest| {
-            if name == "group-storage" {
+            if standard {
+                Ok(vec![])
+            } else if name == "group-storage" {
                 install::group_files(manifest)
             } else {
                 install::files(name)
@@ -39,7 +46,11 @@ pub fn run(request: &Request) -> Outcome {
     };
     match result {
         Ok(files) => Outcome::new(json!({"package":package,"files":files}), {
-            let mut text = format!("Created {package} in modules/{name}/.\n");
+            let mut text = if standard {
+                format!("Added {package} to app.json.\n")
+            } else {
+                format!("Created {package} in modules/{name}/.\n")
+            };
             if let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT") {
                 let guide = Path::new(&root).join("examples/modules/AUTHORING.md");
                 if guide.is_file() {
@@ -139,7 +150,10 @@ fn create(
     package: &str,
     sources: impl FnOnce(&Value) -> Result<Vec<(String, String)>, String>,
 ) -> Result<Vec<String>, String> {
-    let name = slug(package)?;
+    let name = package
+        .strip_prefix("@exact/")
+        .map(Ok)
+        .unwrap_or_else(|| slug(package))?;
     let manifest = app.join("app.json");
     let info = manifest
         .symlink_metadata()
@@ -180,12 +194,6 @@ fn create(
         _ => return Err("app.json packages must be an array or object".into()),
     }
     let modules = app.join("modules");
-    if !modules.try_exists().map_err(|e| e.to_string())? {
-        fs::create_dir(&modules).map_err(|e| e.to_string())?;
-    }
-    if !modules.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-        return Err("Expected a modules directory inside the app.".into());
-    }
     let dir = modules.join(name);
     let mut next = tempfile::NamedTempFile::new_in(app).map_err(|e| e.to_string())?;
     next.as_file()
@@ -193,7 +201,15 @@ fn create(
         .map_err(|e| e.to_string())?;
     writeln!(next, "{doc:#}").map_err(|e| e.to_string())?;
     // Reserving the directory first makes concurrent creators refuse an existing package.
-    fs::create_dir(&dir).map_err(|e| format!("modules/{name}: {e}"))?;
+    if !files.is_empty() {
+        if !modules.try_exists().map_err(|e| e.to_string())? {
+            fs::create_dir(&modules).map_err(|e| e.to_string())?;
+        }
+        if !modules.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Err("Expected a modules directory inside the app.".into());
+        }
+        fs::create_dir(&dir).map_err(|e| format!("modules/{name}: {e}"))?;
+    }
     let write = || -> Result<(), String> {
         for (file, source) in &files {
             let path = dir.join(file);
@@ -218,7 +234,9 @@ fn create(
         Ok(())
     };
     if let Err(error) = write() {
-        let _ = fs::remove_dir_all(dir);
+        if !files.is_empty() {
+            let _ = fs::remove_dir_all(dir);
+        }
         return Err(error);
     }
     Ok(files

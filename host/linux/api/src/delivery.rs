@@ -187,7 +187,7 @@ pub fn product(
     p: &Plan,
     dev: bool,
     release: Option<Release<'_>>,
-) -> Result<App, String> {
+) -> Result<App, Refusals> {
     #[cfg(feature = "wall-clock")]
     let timed = services::needs_clock(p);
     #[cfg(not(feature = "wall-clock"))]
@@ -208,7 +208,9 @@ pub(super) fn standalone(
     page: bool,
 ) -> Result<(), String> {
     let allowed = |name: &str| {
-        name == "exactViewport" || (page && name == "exactPage") || status(name, timed)
+        matches!(name, "exactViewport" | "exactGeometry")
+            || (page && name == "exactPage")
+            || status(name, timed)
     };
     let sources = p.sources.iter().map(|s| p.str(s.name));
     let read = sources.chain(p.resources.iter().map(|r| p.str(r.source)));

@@ -118,18 +118,30 @@ impl Decodes {
     }
 }
 
-/// Decode a still for a box of `cover` device pixels, or bound its longer side to `limit`.
-/// Only a large JPEG follows the box. An app's `own` picture can be a whole display.
+/// Which limits a still has.
+#[cfg(feature = "web-pictures")]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum File {
+    /// The page names its address, on the network or in the package.
+    Named,
+    /// A declared source answered it, and the resource holds its bytes (LLP 1162.003).
+    Answered,
+    /// The app saved it. It can be a whole display.
+    Saved,
+}
+
+/// Decode a still for a box of `cover` device pixels, or bound its longer side to `EDGE`.
+/// Only a large JPEG follows the box.
 #[cfg(feature = "web-pictures")]
 pub(crate) fn still(
     bytes: &[u8],
-    own: bool,
+    file: File,
     codec: &Codec,
     cover: Option<(u32, u32)>,
 ) -> Result<Shown, String> {
-    let limit = if own { u16::MAX } else { EDGE };
+    let limit = if file == File::Saved { u16::MAX } else { EDGE };
     if heif(bytes) {
-        if !own {
+        if file != File::Saved {
             exact_linux_api::heif_fits(bytes)?;
         }
         let (raster, width, height) = codec.0.lock().unwrap()(bytes, limit)?;
@@ -139,10 +151,10 @@ pub(crate) fn still(
             held: None,
         });
     }
-    let decode = if own {
-        exact_linux_api::own_still
-    } else {
+    let decode = if file == File::Named {
         exact_linux_api::still
+    } else {
+        exact_linux_api::own_still
     };
     let still = decode(bytes, cover.unwrap_or((EDGE.into(), EDGE.into())))?;
     let (width, height) = still.natural;

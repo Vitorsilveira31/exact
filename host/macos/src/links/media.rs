@@ -5,6 +5,36 @@ pub(super) fn emit_media_and_vector_links(
     header: &mut String,
     swift: &mut String,
 ) {
+    if selected.selection_colours {
+        use std::fmt::Write;
+        for (index, role) in exact_schema::COLOR_ROLES.iter().enumerate() {
+            if role.window_selection() {
+                writeln!(
+                    swift,
+                    "private let mac{}: UInt32 = {}",
+                    role.name,
+                    (index + 1) << 8
+                )
+                .unwrap();
+            }
+        }
+        swift.push_str(include_str!("../../swift/SelectionColours.swift"));
+    }
+    if selected.system_backgrounds || selected.vector_colours {
+        use std::fmt::Write;
+        swift.push_str("func systemColour(_ role: UInt32) -> NSColor? {\n  switch role {\n");
+        for (index, role) in exact_schema::COLOR_ROLES.iter().enumerate() {
+            let property = match role.macos {
+                "@tint" => "controlAccentColor",
+                name if name.starts_with("system") || name.ends_with("SystemFillColor") => {
+                    name.strip_suffix("Color").unwrap()
+                }
+                name => name,
+            };
+            writeln!(swift, "  case {}: return .{property}", index + 1).unwrap();
+        }
+        swift.push_str("  default: return nil\n  }\n}\n");
+    }
     exact_apple_tool::build::emit_edges(
         selected.archive_plan.box_edges,
         selected.image_edges,
@@ -196,15 +226,15 @@ func configureMacVectorView(
         r#"  vecView.axHidden = snapshot.isAccessibilityHidden(id)
   vecView.configure(
     site: row.site, store: macVectorStore(host),
-    currentLight: row.light, currentDark: row.dark, hasCurrent: row.current != 0,
+    currentLight: row.light, currentDark: row.dark, hasCurrent: row.current != 0, currentKind: row.current,
     label: snapshot.name(id)
   ) { source, what, node in
     let row = subValues[source]
     let val = row ?? ExactSceneVectorPaint()
     switch (what, node) {
-    case (0, _): return val.fill != 0 ? (val.fill_light, val.fill_dark) : nil
-    case (1, _): return val.stroke != 0 ? (val.stroke_light, val.stroke_dark) : nil
-    case (2, _): return val.current != 0 ? (val.light, val.dark) : nil
+    case (0, _): return MacVectorInk.read(val.fill, val.fill_light, val.fill_dark)
+    case (1, _): return MacVectorInk.read(val.stroke, val.stroke_light, val.stroke_dark)
+    case (2, _): return MacVectorInk.read(val.current, val.light, val.dark)
 "#,
         optional(selected.archive_plan.bound_path, r#"    case (3, let node?):
       vecView.setPath(node, row == nil ? "" : stringBytes {

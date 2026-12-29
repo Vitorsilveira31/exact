@@ -9,7 +9,9 @@
 # The page keeps the presses and edits made before its script (LLP 1172.011.000 §9): document +1822 raw
 # and +721 Brotli, script +1847 raw and +696 Brotli.
 # A restored page asks last whether it was hidden, so a refused start cannot throw (+2 Brotli, script +18).
-raw = 8738
-brotli = 2763
-script = 7655
-script_brotli = 2457
+# A page with two buttons checks that a held press ends on the button it began on (LLP 1172.011 E6):
+# document and script +303 raw, +102 / +97 Brotli.
+raw = 9041
+brotli = 2865
+script = 7958
+script_brotli = 2554

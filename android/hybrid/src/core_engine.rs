@@ -168,6 +168,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "fastSeek and currentTime on an audio require --cfg exact_media_seek"
     } else if !cfg!(exact_video_picture) && native_tables::drives_picture(plan) {
         "picture in picture requires --cfg exact_video_picture"
+    } else if cfg!(target_os = "android") && !cfg!(exact_source_pictures) && plan.has_pictures() {
+        "a source that answers an Image requires --cfg exact_source_pictures"
     } else if !cfg!(exact_motion_transaction) && exact_core_plan::uses_motion_transaction(plan) {
         "motion requires --cfg exact_motion_transaction"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {

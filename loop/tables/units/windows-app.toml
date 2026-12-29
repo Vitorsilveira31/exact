@@ -12,6 +12,7 @@ paths = [
     "host/linux/api",
     "host/linux/tests/photos/large.rs",
     "apps/apple-images",
+    "apps/apple-list/visible.contract",
     "apps/apple-text",
     "modules/door",
     "modules/rust-runtime",

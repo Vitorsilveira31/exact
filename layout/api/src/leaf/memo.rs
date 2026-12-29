@@ -63,6 +63,20 @@ pub(super) fn lookup_memo(
     Some(out)
 }
 
+/// Whether the source of an image, or of another replaced box, answers with its natural height when
+/// it is given one. It measures nothing, so a development build can ask it twice.
+pub(super) fn keeps_natural_height(
+    style: &BoxStyle,
+    source: &dyn MeasureLeaf,
+    known: [Option<U>; 2],
+    answer: &LeafMetrics,
+) -> bool {
+    known[1].is_none()
+        || !style.leaf_sizing.is_replaced()
+        || (source.measure([known[0], None]))
+            .is_ok_and(|free| free.contributions[1] == answer.contributions[1])
+}
+
 #[inline]
 pub(super) fn record_memo(
     memo: &mut LeafMemo,

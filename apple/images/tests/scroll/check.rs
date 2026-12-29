@@ -213,6 +213,11 @@ impl Host {
 #[test]
 fn the_image_snapshot_exports_the_shelf_margin() {
     unsafe extern "C" {
+        fn exact_images_snapshot_scroll_zoom(raw: *const c_void, node: u32) -> f32;
+        fn exact_images_revision_scroll_zooms(
+            raw: *const c_void,
+            count: *mut usize,
+        ) -> *const scene::ScrollZoom;
         fn exact_images_snapshot_scroll_clip(
             raw: *const c_void,
             node: u32,
@@ -221,7 +226,7 @@ fn the_image_snapshot_exports_the_shelf_margin() {
     let plan = contract::compile(
         r#"component App:
   view:
-    scroll height=120 overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8:
+    scroll height=120 overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8 -exact-max-zoom=4:
       image "symbol:star" alt="" width=500 height=120
 "#,
     )
@@ -235,6 +240,13 @@ fn the_image_snapshot_exports_the_shelf_margin() {
     let node = held.scene.tables().roots[0];
     let raw = std::ptr::from_ref(&held).cast();
     unsafe {
+        let mut count = 0;
+        let rows =
+            exact_images_revision_scroll_zooms(std::ptr::from_ref(&revision).cast(), &mut count);
+        assert_eq!(count, 1);
+        assert_eq!(((*rows).node, (*rows).max), (node, 4.));
+        assert_eq!(exact_images_snapshot_scroll_zoom(raw, node), 4.);
+        assert_eq!(exact_images_snapshot_scroll_zoom(raw, u32::MAX), 0.);
         let row = exact_images_snapshot_scroll_clip(raw, node)
             .as_ref()
             .unwrap();
@@ -715,6 +727,7 @@ fn queued_input(earlier: usize, later: usize, handover: Handover) -> Result<(), 
     for _ in 0..later {
         post(&mut host);
     }
+    assert_eq!(unsafe { pending_inputs(host.0) }, earlier + 1 + later);
     if handover != Handover::InOrder {
         let session = host.session();
         let event = session.pending[earlier].input().event().clone();
@@ -746,7 +759,7 @@ fn queued_input(earlier: usize, later: usize, handover: Handover) -> Result<(), 
     assert!(dropped(turns.last().unwrap(), removed));
     assert_eq!(host.edges(edges), ["First: 0 Second: 0"]);
     assert!(host.session().pending.is_empty());
-    assert_eq!(host.session().base.engine().unwrap().engine.posted_len(), 0);
+    assert_eq!(unsafe { pending_inputs(host.0) }, 0);
     Ok(())
 }
 

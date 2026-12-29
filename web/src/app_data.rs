@@ -9,6 +9,8 @@ use std::path::Path;
 pub(crate) mod esm;
 #[path = "app_data_rust.rs"]
 mod rust;
+#[path = "app_data_rust_module.rs"]
+pub(crate) mod rust_module;
 #[path = "app_data_rust_plan.rs"]
 pub(crate) mod rust_plan;
 #[path = "app_data_snapshot.rs"]
@@ -100,7 +102,12 @@ pub(crate) fn specialize(
     let Some(name) = names.first().map(String::as_str) else {
         return Ok(None);
     };
-    if let Some(package) = manifest["rust"]["module"]["package"].as_str() {
+    // Trusted sources run the crate in the page, beside app.ts. Without app.ts it runs once, here.
+    let in_page = crate::modules::app_sources(manifest) && app.join(MODULE).is_file();
+    if let Some(package) = manifest["rust"]["module"]["package"]
+        .as_str()
+        .filter(|_| !in_page)
+    {
         let (plan, digest) = rust::specialize(compiled, map, app, name, package)?;
         *compiled = plan;
         return Ok(Some(Input::Wasm(digest)));
@@ -427,30 +434,12 @@ fn fold(
     for page in &mut folded.resource_pages {
         page.resource = position(page.resource)?;
     }
-    rekey_pages(&mut folded)?;
+    folded.rekey_pages()?;
     crate::resource::sources::renumber_guards(&mut folded, |id| {
         positions[id as usize].map(|place| place.0)
     });
     folded.validate().map_err(|error| error.to_string())?;
     Ok(folded)
-}
-
-/// Give each page chain the identity of its expressions as they now stand. Distinct reads can
-/// become one, or none, when their values are fixed.
-pub(crate) fn rekey_pages(plan: &mut exact_plan::Plan) -> Result<(), &'static str> {
-    for i in 0..plan.resource_pages.len() {
-        let page = &plan.resource_pages[i];
-        let key = exact_plan::bytecode::page_query_key(plan, page.resource, page.next_expr)?;
-        let key = key.finish();
-        if plan.code(page.query_key_expr) != key {
-            plan.resource_pages[i].query_key_expr = exact_plan::Code {
-                offset: plan.code_len() as u32,
-                len: key.len() as u32,
-            };
-            plan.code_mut().extend(key);
-        }
-    }
-    Ok(())
 }
 
 fn constant(b: &mut PlanBuilder, name: &str, ty: TypesId, value: &Value) -> DerivesId {

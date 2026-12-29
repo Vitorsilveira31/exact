@@ -128,6 +128,7 @@ grow = [
   [23, "The UI test of an iOS app with the canonical renderer extends the cold replay on the shared simulator."],
   [7, "The simulator applier row runs the field lifetime, stamped icon and player tests that no row had named."],
   [75, "Five JVM tests of the Android host, measured at 69 s, run hourly: surface glyphs, a quiet push, the camera, the gallery and a live activity."],
+  [6, "The script game tests, the browser test of a script game's page and the game API lookup tests add their rows to the cold replay."],
 ]
 
 [shared_writers]
@@ -281,6 +282,7 @@ grow = [
   [1, "The canonical renderer's Metal pages build in their own workspace."],
   [1, "The surface bake test compiles its shader baker beside the crate of a temporary app."],
   [1, "The shader canvas row builds the web compiler and the Android build tool in the shared build directory."],
+  [3, "The script game tests, the browser test of a script game's page and the game API lookup tests are three rows."],
 ]
 
 [measured_seconds]

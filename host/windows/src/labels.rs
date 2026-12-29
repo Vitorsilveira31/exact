@@ -1017,6 +1017,11 @@ impl Native for Labels {
         self.grid
     }
 
+    #[cfg(feature = "scales")]
+    fn set_grid(&mut self, grid: Grid) {
+        self.grid = grid;
+    }
+
     fn label(
         &mut self,
         view: &View<'_>,

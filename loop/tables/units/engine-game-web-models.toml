@@ -1,0 +1,15 @@
+check = "AWAY_LENGTH=3 bun test game/web/tests/away-model.test.mjs game/web/tests/capture-model.test.mjs"
+
+builds = "The models run the page's scripts under Bun and compile nothing; the shell command retains build ownership."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "linux"
+hourly_seconds = 460.0
+
+requires = ["command -v bun"]
+
+paths = ["game/web", "gpu/ring"]
+
+reason = "No order of three page events loses time away or tells it twice, and no order of four leaves pointer capture or a contact behind. The sequences take minutes, so they run daily."

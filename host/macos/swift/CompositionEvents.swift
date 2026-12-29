@@ -19,8 +19,10 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: field.nodeId, generation: generation)
     let request = UInt64(data.utf8.count) << 1 | (field is NSSecureTextField ? 1 : 0)
-    return postAppNativeEventWithRequest(
+    let delivered = postAppNativeEventWithRequest(
       session, target, kind.rawValue, request, data + value, snapshot)
+    if !delivered && !macCoreOffMain { take() }
+    return delivered
   }
 
   func deliverComposition(

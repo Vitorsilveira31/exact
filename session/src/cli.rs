@@ -20,6 +20,7 @@ mod lookup;
 pub use lookup::{lookup, provenance};
 mod answers;
 mod frames;
+mod ios_test;
 mod selection;
 mod test_files;
 mod unsaved;
@@ -130,7 +131,52 @@ fn offline_images() -> bool {
 }
 
 pub fn web_test(request: &Request, publish: &web_test::Publish) -> Outcome {
-    run_tests(request, None, Some(publish))
+    run_tests(request, None, Some(Driver::Web(publish)))
+}
+
+/// Reinstall the publication between cases, including after a live gesture.
+pub trait IosTestHost: exact_session_host::Host {
+    fn reset_case(&mut self) -> Result<(), String>;
+}
+
+type LaunchIos<'a> =
+    dyn Fn(&Path, &Path) -> Result<Box<dyn IosTestHost>, web_test::Unpublished> + 'a;
+
+#[derive(Clone, Copy)]
+enum Driver<'a> {
+    Web(&'a web_test::Publish<'a>),
+    Ios(&'a LaunchIos<'a>),
+}
+
+pub fn ios_test(request: &Request, launch: &LaunchIos) -> Outcome {
+    run_tests(request, None, Some(Driver::Ios(launch)))
+}
+
+fn platform_input(step: &contract_syntax::Step) -> Option<(Record, String)> {
+    use contract_syntax::{Step, TapForm};
+    Some(match step {
+        Step::Tap {
+            target,
+            form: TapForm::Press,
+            modifiers,
+            ..
+        } if modifiers.is_empty() => (Record::Press(target.clone()), format!("press {target}")),
+        Step::Type {
+            target,
+            text,
+            append: false,
+            ..
+        } => {
+            let edit = Record::Type {
+                test_id: target.clone(),
+                text: text.clone(),
+            };
+            // The field may be secure.
+            (edit, format!("type {target}"))
+        }
+        Step::Back { .. } => (Record::Back, "back".into()),
+        _ => return None,
+    })
 }
 
 fn attach(app: &Path) -> Result<Client, Diagnostic> {
@@ -645,6 +691,7 @@ pub fn scroll(request: &Request) -> Outcome {
                 Record::Drag {
                     test_id,
                     by,
+                    horizontal: None,
                     duration_ms,
                 },
             )

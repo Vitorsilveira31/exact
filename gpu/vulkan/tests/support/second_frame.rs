@@ -113,7 +113,10 @@ fn twice(timeline: bool, upload: bool, seed: Seed) -> (Vec<String>, Vec<String>,
 }
 
 fn errors(messages: &[String]) -> Vec<&String> {
-    messages.iter().filter(|m| m.contains("ERROR")).collect()
+    messages
+        .iter()
+        .filter(|m| m.starts_with("ERROR: "))
+        .collect()
 }
 
 #[test]

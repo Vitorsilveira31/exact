@@ -7,7 +7,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 let sites;
 beforeAll(async () => {
   sites = mkdtempSync(join(tmpdir(), 'exact-typed-fields-'));
-  const built = Bun.spawn(['cargo', 'test', '-q', '--locked', '-p', 'exact-static-web', '--test', 'typed_fields'], {
+  const built = Bun.spawn(['cargo', 'test', '-q', '--locked', '-p', 'exact-static-web', '--test', 'all', 'typed_fields::'], {
     cwd: resolve(import.meta.dir, '../..'), env: {...process.env, EXACT_TYPED_FIELDS: sites}, stdout: 'inherit', stderr: 'inherit'
   });
   expect(await built.exited).toBe(0);

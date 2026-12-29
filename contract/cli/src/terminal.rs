@@ -79,11 +79,6 @@ pub(crate) fn no_concentric_corner(target: &str) -> String {
     format!("`{target}` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.")
 }
 
-/// What to write for a target whose host does not report the display's corners yet.
-pub(crate) fn no_display_corner(target: &str) -> String {
-    format!("`{target}` does not report the corner radius of the display yet, so it has no `env(-exact-display-corner-radius)`. Write a length of your own there, such as `border-radius=44`, or `border-radius=\"-exact-concentric\"` for a box in a card with round corners.")
-}
-
 /// What to write for a target that cannot put room between lines.
 pub(crate) fn no_line_gap(target: &str) -> String {
     format!("`{target}` cannot put room between lines that keep their height. Write a height for every line, such as `line-height=1.5`.")

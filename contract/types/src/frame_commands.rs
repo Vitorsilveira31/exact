@@ -24,6 +24,10 @@ pub(super) fn is(name: &str) -> bool {
     )
 }
 
+pub(super) fn is_dom_rect(ty: Ty) -> bool {
+    matches!(ty, Ty::Record(shape) if shape == "DOMRect" || shape == "DOMRectReadOnly")
+}
+
 pub(super) fn command_args(
     name: &str,
     args: &[Expr],
@@ -67,10 +71,7 @@ pub(super) fn command_args(
         };
         let ok = match (name, n.as_str()) {
             ("reload", "ignoreCache") => Ty::Bool.unify(&infer(value, scope, shapes)?).is_some(),
-            ("captureScreenshot", "clip") => matches!(
-                infer(value, scope, shapes)?,
-                Ty::Record(shape) if shape == "DOMRect" || shape == "DOMRectReadOnly"
-            ),
+            ("captureScreenshot", "clip") => is_dom_rect(infer(value, scope, shapes)?),
             _ => false,
         };
         if !ok {

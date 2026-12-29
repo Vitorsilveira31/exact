@@ -228,6 +228,13 @@ pub(super) fn export_offset(source: &str, name: &str) -> Option<usize> {
         .map(|span| span.start as usize)
 }
 
+/// Whether `source` has an `export *`, whose names only the other module tells.
+pub(super) fn exports_all(source: &str) -> bool {
+    let arena = Allocator::default();
+    let parsed = Parser::new(&arena, source, SourceType::ts()).parse();
+    !parsed.module_record.star_export_entries.is_empty()
+}
+
 pub(super) fn export_position(source: &str, name: Option<&str>) -> (u32, u32) {
     let offset = name
         .and_then(|name| export_offset(source, name))

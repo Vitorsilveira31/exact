@@ -292,6 +292,8 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                 for (entry in info.headers.asList) {
                     respHeaders.add(entry.key to entry.value)
                 }
+                // The engine decides by it how many `live` reads the server holds (LLP 1016.004 D8).
+                respHeaders.add(":protocol" to info.negotiatedProtocol)
                 deliverOnce(HttpReply(info.httpStatusCode, respHeaders, out.toByteArray()))
             }
 

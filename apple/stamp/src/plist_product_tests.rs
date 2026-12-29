@@ -33,37 +33,9 @@ fn product_name_derives_safe_xcode_product_names() {
     assert!(bounded.len() <= 240 && bounded.is_char_boundary(bounded.len()));
 }
 
-#[test]
-fn product_module_name_derives_unicode_xid_swift_module_and_avoids_collisions() {
-    assert_eq!(product_module_name("Notes"), "Notes");
-    assert_eq!(product_module_name("Plant Life"), "Plant_Life");
-    assert_eq!(product_module_name("24x7"), "_4x7");
-    assert_eq!(product_module_name("123"), "_23");
-    assert_eq!(product_module_name("Café"), "Café");
-    assert_eq!(product_module_name("Cafe\u{0301}"), "Café");
-    assert_eq!(product_module_name("日"), "日");
-    assert_eq!(product_module_name("\u{FF21}pp"), "\u{FF21}pp");
-    assert_eq!(product_module_name(""), "ExactApp");
-    assert_eq!(product_module_name("!"), "ExactApp");
-    assert_eq!(product_module_name("___"), "ExactApp");
-    assert_eq!(product_module_name("class"), "classApp");
-    assert_eq!(product_module_name("Self"), "SelfApp");
-    assert_eq!(product_module_name("UIKit"), "UIKitApp");
-    assert_eq!(product_module_name("Foundation"), "FoundationApp");
-    assert_eq!(product_module_name("Swift"), "SwiftApp");
-    assert_eq!(product_module_name("ExactVectors"), "ExactVectorsApp");
-    assert_eq!(product_module_name("_Concurrency"), "_ConcurrencyApp");
-    assert_eq!(product_module_name("@Concurrency"), "_ConcurrencyApp");
-    assert_eq!(product_module_name("BackgroundTasks"), "BackgroundTasksApp");
-    assert_eq!(
-        product_module_name("ExactBackgroundAdapter"),
-        "ExactBackgroundAdapterApp"
-    );
-}
-
 /// Swift ignores imports that match the app's own module name.
 #[test]
-fn every_module_the_apple_host_sources_import_is_reserved() {
+fn the_host_does_not_import_its_own_module() {
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -122,8 +94,11 @@ fn every_module_the_apple_host_sources_import_is_reserved() {
         }
     }
     assert!(imports.contains_key("UIKit") && imports.contains_key("BackgroundTasks"));
-    imports.retain(|module, _| product_module_name(module) == *module);
-    assert!(imports.is_empty(), "unreserved Swift imports: {imports:?}");
+    assert!(
+        !imports.contains_key(APP_MODULE),
+        "{:?}",
+        imports.get(APP_MODULE)
+    );
 }
 
 #[test]
@@ -185,8 +160,14 @@ fn alternate_icons_follow_the_selected_device_families() {
     ] {
         let mut opts = ios_options(ios).unwrap();
         opts.asset_icon = Some("AppIcon".into());
-        opts.alternate_icons.push("Alt".into());
+        assert!(!render_info_plist(&opts).contains("ExactAlternateIcons"));
+        opts.alternate_icons = vec!["Paper".into(), "Alt".into()];
         let xml = render_info_plist(&opts);
+        let roster = "<key>ExactAlternateIcons</key><array><string>Paper</string><string>Alt</string></array>";
+        assert!(xml.contains(roster));
+        // Xcode owns the icon dictionaries when archiving.
+        opts.asset_icon = None;
+        assert!(render_info_plist(&opts).contains(roster));
         assert!(xml.contains("<key>CFBundleIcons</key>"));
         assert_eq!(xml.contains("<key>CFBundleIcons~ipad</key>"), ipad);
         assert_eq!(
@@ -253,14 +234,15 @@ fn plist_minimal_keeps_prebuilt_defaults_and_renders_parameterized_scene_delegat
         .contains("<key>UISceneDelegateClassName</key><string>ExactHello.SceneDelegate</string>"));
 
     opts.executable_name = product_name(&opts.bundle_name);
-    opts.module_name = product_module_name(&opts.executable_name);
+    opts.module_name = APP_MODULE.into();
     opts.display_name = Some("R&D".into());
     let xml = render_info_plist(&opts);
     assert!(xml.contains("<key>CFBundleExecutable</key><string>Plant Life</string>"));
     assert!(xml.contains("<key>CFBundleName</key><string>Plant Life</string>"));
     assert!(xml.contains("<key>CFBundleDisplayName</key><string>R&amp;D</string>"));
-    assert!(xml
-        .contains("<key>UISceneDelegateClassName</key><string>Plant_Life.SceneDelegate</string>"));
+    assert!(
+        xml.contains("<key>UISceneDelegateClassName</key><string>ExactHost.SceneDelegate</string>")
+    );
 }
 
 #[test]

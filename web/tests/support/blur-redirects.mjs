@@ -514,12 +514,6 @@ export function blurRedirectTests(page,once){
   const init="window.savedApi=navigation;"+(fallback?"Object.defineProperty(window,'navigation',{value:undefined})":"");
   return page(name,async e=>{
    await e(`(${watchNavigation})();
-    get('dialog-field').addEventListener('focus',()=>{
-     const heading=document.createElement('h2');
-     heading.dataset.testid='caption';
-     heading.textContent='Caption';
-     get('notice').appendChild(heading);
-    },{once:true});
     click('push');get('modal-blur').focus();
     new Promise(resolve=>{addEventListener('popstate',()=>resolve(true),{once:true});history.back()})`);
    if(name.endsWith('-release'))await fixtureReady({evaluate:e},name,"__exactLoaded.has('redirected')");

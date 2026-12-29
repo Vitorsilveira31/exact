@@ -1,4 +1,7 @@
+let macCoreOffMain = false
+
 struct ExactSceneDragOffer {
+  var moves: UInt32 = 0
   var drag_start: UInt32 = 0
   var drag_end: UInt32 = 0
   var plain_end: UInt32 = 3
@@ -408,6 +411,21 @@ MainActor.assumeIsolated {
   }
   let originalBytes = scene.bytes
   let originalOffer = scene.offer
+  scene.bytes = Data("x-exact/card42".utf8) as NSData
+  scene.offer = ExactSceneDragOffer(
+    moves: 1, plain_end: 0, html_end: 0, type_end: 12, data_end: 14, assets_end: 14)
+  let confined = initial.source(at: point)!
+  precondition(confined.operations(in: .withinApplication) == .move)
+  precondition(confined.operations(in: .outsideApplication).isEmpty)
+  precondition(confined.item.types == [.exactLocalItem])
+  precondition(link.registeredDraggedTypes.contains(.exactLocalItem))
+  precondition(confined.item.data(forType: .exactLocalItem)?.isEmpty == true)
+  precondition(confined.localTransfer?.data == "42")
+  scene.offer?.moves = 0
+  let copy = initial.source(at: point)!
+  precondition(copy.operations(in: .withinApplication) == .copy)
+  precondition(copy.operations(in: .outsideApplication).isEmpty)
+
   scene.bytes = Data((path + name).utf8) as NSData
   scene.offer = ExactSceneDragOffer(
     plain_end: 0, html_end: 0, type_end: 0, data_end: 0, assets_end: UInt32(path.utf8.count))
@@ -444,6 +462,8 @@ MainActor.assumeIsolated {
   precondition(link.lifts.count == 1, "expected one AppKit drag")
   precondition(link.lifts[0] == link.convert(link.bounds, to: nil))
   let retained = initial.source(at: point)!
+  precondition(retained.operations(in: .withinApplication) == .copy)
+  precondition(retained.operations(in: .outsideApplication) == .copy)
   precondition(retained.responds(to: #selector(NSDraggingSource.draggingSession(_:willBeginAt:))))
   precondition(
     retained.responds(to: #selector(NSDraggingSource.draggingSession(_:endedAt:operation:))))

@@ -6,7 +6,7 @@ use super::*;
 /// their room to the next.
 #[derive(Default)]
 pub struct WidthMemos {
-    pub(super) pages: Pages<(u32, Option<(bool, MinMaxSizes)>)>,
+    pub(crate) pages: Pages<(u32, Option<(bool, MinMaxSizes)>)>,
     pub(super) run: u32,
 }
 impl WidthMemos {

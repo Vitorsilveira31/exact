@@ -722,7 +722,9 @@ fn an_appkit_origin_acknowledges_a_popover_and_its_toggle_handler() {
         generation: u32,
         source: u32,
         mount: u32,
+        rect: *const f64,
     ) {
+        assert!(rect.is_null());
         unsafe { (*ctx.cast::<Vec<[u32; 5]>>()).push([id, action, generation, source, mount]) }
     }
     let app = timed_view(

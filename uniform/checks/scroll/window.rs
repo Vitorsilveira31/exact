@@ -4,7 +4,7 @@ use exact_gpu_device::*;
 use exact_gpu_metal::{HostLayer, MetalDevice};
 use exact_painted::Read;
 use exact_uniform::{
-    PAGE_WGSL, Page, Pictures, RasterKey, Renderer, Scheme, Vectors, lower, vertex_layout,
+    Bytes, PAGE_WGSL, Page, Pictures, RasterKey, Renderer, Scheme, Vectors, lower, vertex_layout,
 };
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
@@ -32,7 +32,7 @@ pub fn thread_time() -> u64 {
 /// Threads that resample the pictures the renderer wants.
 pub struct Workers {
     ask: mpsc::Sender<RasterKey>,
-    done: mpsc::Receiver<(RasterKey, Vec<u8>)>,
+    done: mpsc::Receiver<(RasterKey, Bytes)>,
     asked: std::collections::HashSet<RasterKey>,
 }
 
@@ -62,7 +62,7 @@ impl Workers {
     }
 
     /// Asks for what is wanted, and gives what is done.
-    pub fn serve(&mut self, wanted: Vec<RasterKey>, mut give: impl FnMut(RasterKey, Vec<u8>)) {
+    pub fn serve(&mut self, wanted: Vec<RasterKey>, mut give: impl FnMut(RasterKey, Bytes)) {
         for key in wanted {
             if self.asked.insert(key) {
                 self.ask.send(key).unwrap();
@@ -160,14 +160,19 @@ impl List {
     }
 }
 
-pub fn baked(file: &std::path::Path) -> exact_gpu_manifest::BakedMetalVariant {
+/// A shader that was baked once into a file beside this program, by this extension.
+pub fn baked(
+    extension: &str,
+    wgsl: &str,
+    vertices: &[VertexLayout],
+) -> exact_gpu_manifest::BakedMetalVariant {
+    let file = std::env::current_exe().unwrap().with_extension(extension);
     if !file.exists() {
         let math = exact_gpu_manifest::MetalMathMode::Safe;
         let target = exact_gpu_metal::target();
-        let shader =
-            exact_gpu_bake::bake_metal(PAGE_WGSL, &[vertex_layout()], target, math).unwrap();
+        let shader = exact_gpu_bake::bake_metal(wgsl, vertices, target, math).unwrap();
         std::fs::write(
-            file,
+            &file,
             exact_gpu_manifest::encode_metal_manifest(&[shader]).unwrap(),
         )
         .unwrap();
@@ -179,7 +184,7 @@ pub fn baked(file: &std::path::Path) -> exact_gpu_manifest::BakedMetalVariant {
 }
 
 fn frames(host: HostLayer, scale: u32, rate: f32, seconds: f64, rows: Rows) {
-    let shader = baked(&std::env::current_exe().unwrap().with_extension("shader"));
+    let shader = baked("shader", PAGE_WGSL, &[vertex_layout()]);
     let key = shader.reflection.key;
     // Timing the passes costs a little, so it is asked for.
     let timed = std::env::var_os("GPU_TIME").is_some();

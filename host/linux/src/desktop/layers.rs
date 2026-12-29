@@ -44,6 +44,14 @@ pub(super) struct Stack {
 }
 
 impl Stack {
+    pub fn menu_open(&self) -> bool {
+        !self.bindings.is_empty()
+    }
+
+    pub fn hint_open(&self) -> bool {
+        self.hint.is_some()
+    }
+
     #[cfg(test)]
     pub fn shown(&self) -> (u64, u64) {
         (self.active, self.serial)

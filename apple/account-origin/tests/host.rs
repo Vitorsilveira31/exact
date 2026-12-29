@@ -24,6 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod protocol;
 mod scenes;
 
 const HARNESS: &str = r#"
@@ -732,7 +733,12 @@ fn typecheck(links: &str) -> Result<(), String> {
     .concat();
     let header = write("Bridge.h", &header);
     let scene = include_str!("../../page/AccountPage.swift");
-    let hooks = read("Hooks.swift");
+    let sheet = if links.is_empty() {
+        read("Password.swift") + &read("PasswordIOS.swift")
+    } else {
+        read("Browser.swift")
+    };
+    let hooks = read("Hooks.swift") + &sheet;
     let registry = format!("import UIKit\n{auth}\n{hooks}{scene}{links}");
     assert_eq!(registry.matches("import UIKit").count(), 1);
     let sources = [
@@ -775,4 +781,40 @@ fn the_scene_controller_and_hooks_typecheck_for_the_simulator() {
     let origin = delivery().replace("_ startup: NSObject", "_ startup: OriginStartup");
     let refused = typecheck(&origin).unwrap_err();
     assert!(refused.contains("OriginStartup"), "{refused}");
+}
+
+#[test]
+#[ignore = "opens an AppKit sheet"]
+fn password_sheet_clears_both_fields_and_closes_with_the_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("Sheet");
+    let links = dir.path().join("Links.swift");
+    let mut swift = String::from("import AppKit\n");
+    for file in [
+        "../auth/swift/Hooks.swift",
+        "swift/Password.swift",
+        "swift/PasswordMac.swift",
+    ] {
+        swift.push_str(&std::fs::read_to_string(manifest().join(file)).unwrap());
+    }
+    std::fs::write(&links, swift).unwrap();
+    let status = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-Xlinker",
+            "-undefined",
+            "-Xlinker",
+            "dynamic_lookup",
+            "-import-objc-header",
+        ])
+        .arg(manifest().join("../auth/include/exact_apple_auth.h"))
+        .arg(manifest().join("../auth/swift/AuthHost.swift"))
+        .arg(links)
+        .arg(manifest().join("tests/Password.swift"))
+        .arg("-o")
+        .arg(&program)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(program).status().unwrap().success());
 }

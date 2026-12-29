@@ -51,10 +51,11 @@ fn text_replacements_save_only_the_old_label_until_another_property_changes() {
 
 #[test]
 fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
-    for hide_parent in [false, true] {
+    for (hide_parent, clamp) in [(false, 0), (true, 2)] {
         let attempts = Rc::new(Cell::new(0));
         let errors = attempts.clone();
         let measure = Rc::new(move |r: &TextRequest<'_>| {
+            assert_eq!(r.typography.clamp, clamp);
             if r.text == "hidden" {
                 return [0., f32::NAN, 0.];
             }
@@ -78,7 +79,9 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
             ..SessionInputs::from(1)
         }
         .session();
-        session.set_layout_driver(Some(crate::driver_block_without_inline()));
+        session.set_layout_driver(Some(
+            with_typography(crate::driver_block_without_inline()).unwrap(),
+        ));
         let mut root = SlotId::initial(0);
         let mut text = SlotId::initial(0);
         session
@@ -97,6 +100,13 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
                     Constraints::default(),
                     Default::default(),
                 )?;
+                if clamp != 0 {
+                    turn.set_style_value(
+                        text,
+                        StylePropId::LINE_CLAMP,
+                        Some(StyleOperand::Value(StyleValue::Integer(clamp))),
+                    )?;
+                }
                 turn.set_text(text, "first")
             })
             .unwrap();
@@ -271,7 +281,7 @@ fn a_fitting_flex_label_defers_its_minimum_until_shrink() {
     let mut session = SessionInputs {
         measure: Some(Rc::new(move |r: &TextRequest<'_>| {
             seen.borrow_mut().push((r.min_content, r.width));
-            if r.text == "invalid" && r.min_content {
+            if r.text == "not valid" && r.min_content {
                 [f32::NAN, 40., 15.]
             } else if r.min_content || r.width < 96. {
                 [48., 40., 15.]
@@ -346,7 +356,7 @@ fn a_fitting_flex_label_defers_its_minimum_until_shrink() {
         t.set_style_value(text, StylePropId::MIN_WIDTH, None)?;
         t.set_style_value(text, StylePropId::MAX_WIDTH, None)?;
         t.set_style_value(row, StylePropId::WIDTH, width(30.))?;
-        t.set_text(text, "invalid")
+        t.set_text(text, "not valid")
     });
     assert!(result.is_err());
     assert_eq!(session.layout_output(text).unwrap(), prior);

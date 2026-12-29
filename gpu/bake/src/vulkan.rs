@@ -212,6 +212,18 @@ pub(crate) fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String
         };
         let mut words = spv::write_vec(&shader.module, &shader.info, &options, Some(&pipeline))
             .map_err(|e| format!("Vulkan shader translation of {}: {e}", entry.name))?;
+        // Naga declares both storage capabilities even for local arithmetic.
+        // Devices can grant Float16 without either kind of buffer access.
+        if !crate::half::half_buffers(&shader.module) {
+            let mut i = 5;
+            while words[i] == (2 << 16 | spirv::Op::Capability as u32) {
+                if matches!(words[i + 1], 4433 | 4434) {
+                    words.drain(i..i + 2);
+                } else {
+                    i += 2;
+                }
+            }
+        }
         coordinate_one::match_coordinate_type(&mut words);
         crate::specialize::spirv(shader, modules.len(), &mut words)?;
         crate::inspect::spirv(shader, modules.len(), &words)?;
@@ -284,6 +296,19 @@ mod tests {
         @compute @workgroup_size(1) fn resolve() {
             result[0] = textureLoad(depth, vec2i(0)).x;
         }";
+
+    #[test]
+    fn fragment_cannot_load_an_atomic_storage_image() {
+        let wgsl = "
+        @group(0) @binding(0) var depth: texture_storage_2d<r32uint,atomic>;
+        @fragment fn read() -> @location(0) u32 {
+            return textureLoad(depth, vec2i(0)).x;
+        }";
+        let Err(reason) = Shader::parse(wgsl) else {
+            panic!("accepted atomic fragment binding")
+        };
+        assert!(reason.contains("compute"), "{reason}");
+    }
 
     #[test]
     fn atomic_depth_image() {
@@ -471,6 +496,19 @@ mod tests {
             .verify()
             .expect("f16 SPIR-V passes manifest verify");
         assert!(artifact.requires_shader_f16());
+
+        let buffers = exact_gpu_manifest::vulkan::spirv_uses_half_buffers;
+        assert!(artifact.modules.iter().any(|m| buffers(m)));
+        let local = Shader::parse(
+            "enable f16;
+            @fragment fn f(@location(0) c: vec4f) -> @location(0) vec4f {
+                return vec4f(vec4h(c) * 0.5h);
+            }",
+        )
+        .unwrap();
+        let local = translate_modules(&local).unwrap();
+        assert!(exact_gpu_manifest::vulkan::spirv_uses_f16(&local[0]));
+        assert!(!buffers(&local[0]));
 
         let plain = Shader::parse(SHADER).expect("parse plain WGSL");
         let plain_words = translate_modules(&plain).expect("translate plain SPIR-V");

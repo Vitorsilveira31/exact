@@ -104,6 +104,7 @@ fn a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it() {
         r#"component App:
   state open = false
   state selected = some("A")
+  state note = ""
   state values = [1, 2, 3]
   state muted = false
   state name = "start"
@@ -120,12 +121,15 @@ fn a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it() {
     name = "next"
   action clear:
     selected = none
+  action edit:
+    note = "changed"
   view:
     view:
       if open:
         text shared testId="drawer"
       match selected:
         some(label):
+          text note
           column inert=muted:
             for value, index in values key=value:
               if value > 0:
@@ -146,7 +150,9 @@ fn a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it() {
     let [fast, full] =
         core::array::from_fn(|i| sessions[i].state.as_ref().unwrap().evaluations - before[i]);
     assert_eq!(fast, 1);
-    assert_eq!(full, 8, "the control must visit the entire nested list");
+    assert_eq!(full, 9, "the control must visit the entire nested list");
+    // Editing the note leaves the match binding, column and all three buttons intact.
+    assert_eq!(action(&mut sessions, 6), 8);
     for id in [1, 2, 3, 4, 0, 3, 5, 0, 1, 0].into_iter().chain([0; 24]) {
         action(&mut sessions, id);
     }
@@ -481,7 +487,8 @@ component App:
                 assert!(s.target(&format!("item-{n}")).is_some());
             });
             // On the second landing the open drawer is also retained.
-            assert_eq!(skipped, if sole { n - 1 } else { 3 + usize::from(n == 2) });
+            let neighbours = if sole { 0 } else { 3 + usize::from(n == 2) };
+            assert_eq!(skipped, n - 1 + neighbours);
         }
     }
 }
@@ -1026,6 +1033,8 @@ fn keyed_siblings_retain_local_writes_across_insertions_and_key_changes() {
     names = ["a:/0", "a", "a:/"]
   action shrink:
     names = ["a:/", "a"]
+  action append:
+    names = ["a:/", "a", "b"]
   view:
     column:
       if open:
@@ -1049,8 +1058,11 @@ component Counter(label: string):
     .unwrap();
     let mut sessions = pair(&p, FRAMES);
     let slot = sessions[0].target("count-a:/").unwrap();
-    for (turn, id) in [0, 1, 0, 2, 0].into_iter().enumerate() {
-        action(&mut sessions, id);
+    for (turn, id) in [0, 1, 0, 2, 3, 0].into_iter().enumerate() {
+        let kept = action(&mut sessions, id);
+        if id == 3 {
+            assert!(kept >= 4, "both earlier buttons and labels stand");
+        }
         let saved = saved_nodes(&mut sessions, |s| {
             let button = s.target("a:/").unwrap();
             s.dispatch(button, EventKind::Press, None).unwrap();
@@ -1281,4 +1293,112 @@ fn a_guard_that_stays_on_the_same_arm_keeps_its_rows() {
     action(&mut sessions, 2);
     assert!(sessions[0].target("show-4").is_some());
     assert_eq!(action(&mut sessions, 0), 7);
+}
+
+#[test]
+fn a_resource_field_wakes_only_the_rows_that_read_it() {
+    for rows in [
+        "column:",
+        "list virtualized=true height=96 width=200 estimated-item-height=24:",
+    ] {
+        let source = r#"type Catalog = {
+  title: string,
+  items: number[],
+  available: bool,
+}
+component App:
+  resource stock = read() as shape Catalog
+  view:
+    column:
+      text stock.title testId="title"
+      ROWS
+        for n in stock.items key=n:
+          text (stock.available ? `sold ${n}` : `item ${n}`) testId=`row-${n}` height=24
+"#;
+        let p = contract::compile(&source.replace("ROWS", rows)).unwrap();
+        let mut sessions = pair(&p, crate::DYNAMIC);
+        let mut change = |title: &str, items: &[u8], sold: bool| {
+            let value = Value::record(vec![
+                Value::str(title),
+                Value::list(items.iter().map(|&i| Value::Number(i.into())).collect()),
+                Value::Bool(sold),
+            ]);
+            let before = sessions[0].state.as_ref().unwrap().evaluations;
+            saved_nodes(&mut sessions, |s| {
+                s.overlay_resources(vec![(0, value.clone())]).unwrap();
+                let text = |id| {
+                    s.reader()
+                        .get(s.target(id).unwrap())
+                        .unwrap()
+                        .text
+                        .try_string()
+                        .unwrap()
+                };
+                assert_eq!(text("title"), title);
+                assert_eq!(text("row-1"), if sold { "sold 1" } else { "item 1" });
+                assert_eq!(s.target("row-4").is_some(), items.contains(&4));
+            });
+            sessions[0].state.as_ref().unwrap().evaluations - before
+        };
+        change("a", &[1, 2, 3], false);
+        assert_eq!(change("b", &[1, 2, 3], false), 1);
+        change("b", &[1, 2, 3], true);
+        change("b", &[1, 3, 4], false);
+        assert_eq!(change("c", &[1, 3, 4], false), 1);
+    }
+}
+
+#[test]
+fn field_and_whole_reads_of_one_resource_keep_every_row_current() {
+    // Each row reads one record whole and then by a field, beside a second
+    // resource of the same type.
+    let source = r#"type Catalog = {
+  title: string,
+  items: number[],
+  available: bool,
+}
+component App:
+  resource stock = read() as shape Catalog
+  resource other = read() as shape Catalog
+  view:
+    column:
+      ROWS
+        for n in stock.items key=n:
+          column:
+            text `${other.available}${n}` testId=`other-${n}`
+            text `${[stock].map(c => `${c.title}${n}`).join("")} ${stock.available}` testId=`whole-${n}`
+"#;
+    for rows in [
+        "column:",
+        "list virtualized=true height=960 width=200 estimated-item-height=60:",
+    ] {
+        let p = contract::compile(&source.replace("ROWS", rows)).unwrap();
+        let mut sessions = pair(&p, crate::DYNAMIC);
+        for (id, title, items, available) in [
+            (0, "a", &[1u8, 2, 3][..], false),
+            (0, "b", &[1, 2, 3], false),
+            (1, "c", &[9], true),
+            (0, "b", &[3, 1, 2], true),
+            (1, "d", &[], true),
+            (0, "e", &[], true),
+            (0, "f", &[2, 2, 5], false),
+            (0, "g", &[2, 5], false),
+        ] {
+            let value = Value::record(vec![
+                Value::str(title),
+                Value::list(items.iter().map(|&i| Value::Number(i.into())).collect()),
+                Value::Bool(available),
+            ]);
+            saved_nodes(&mut sessions, |s| {
+                s.overlay_resources(vec![(id, value.clone())]).unwrap();
+            });
+        }
+        let s = &sessions[0];
+        let text = |id: &str| {
+            let node = s.reader().get(s.target(id).unwrap()).unwrap();
+            node.text.try_string().unwrap()
+        };
+        assert_eq!(text("whole-2"), "g2 false");
+        assert_eq!(text("other-5"), "true5");
+    }
 }

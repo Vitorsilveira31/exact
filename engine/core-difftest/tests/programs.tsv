@@ -373,11 +373,11 @@ case	corpus/routes	"corpus/routes/location-values.contract: decoded path and que
 case	corpus/routes	"corpus/routes/location-values.contract: unmatched location keeps its path and query"	equal
 case	corpus/routes	"corpus/routes/location-values.contract: text values exceed the trial byte limit"	equal
 case	corpus/routes	"corpus/routes/params.contract: path encodes and matching decodes"	equal
-case	corpus/routes	"corpus/routes/params.contract: empty and dot-only parameters are refused"	unverified	refusal-reason: core `Trap(PathParameter { pc: 27 })`, reference `refused: a path parameter cannot be empty, `.` or `..``
+case	corpus/routes	"corpus/routes/params.contract: empty and dot-only parameters are refused"	unverified	refusal-reason: core `Trap(PathParameter { pc: 15 })`, reference `refused: a path parameter cannot be empty, `.` or `..``
 case	corpus/routes	"corpus/routes/params.contract: a leading BOM is path parameter data"	equal
 case	corpus/routes	"corpus/routes/params.contract: leading BOMs are query key and value data"	equal
 case	corpus/routes	"corpus/routes/params.contract: queries and canonical locations"	equal
-case	corpus/routes	"corpus/routes/refused-continuation.contract: a refused continuation leaves the next queued send due before the press"	unverified	refusal-reason: core `Trap(PathParameter { pc: 47 })`, reference `refused: a path parameter cannot be empty, `.` or `..``
+case	corpus/routes	"corpus/routes/refused-continuation.contract: a refused continuation leaves the next queued send due before the press"	unverified	refusal-reason: core `Trap(PathParameter { pc: 35 })`, reference `refused: a path parameter cannot be empty, `.` or `..``
 case	corpus/routes	"corpus/routes/tabs.contract: select keeps stacks; reselect pops to root"	equal
 case	corpus/routes	"corpus/routes/tabs.contract: unknown tabs are refused"	equal
 case	corpus/routes	"corpus/routes/tabs.contract: push stays on the selected tab"	equal

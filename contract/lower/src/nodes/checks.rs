@@ -136,8 +136,69 @@ impl Lowerer<'_> {
         expanded: &[Attr],
         kind: Option<&str>,
     ) -> Result<(), LowerError> {
+        if let Some(a) = expanded.iter().find(|a| a.name == "-exact-confirm-leave") {
+            if let Some(sites) = &mut self.sites {
+                sites.confirm_leave.get_or_insert(a.span);
+            }
+        }
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
+        if let Some(attr) = expanded.iter().find(|a| a.name == "toolbarPlacement") {
+            let mut words = Vec::new();
+            crate::values::string_leaves(&attr.value, &mut words);
+            if words.iter().any(|(word, _)| *word == "menu") {
+                if !self.in_header || tag != "row" || !matches!(attr.value, Expr::Str(..)) {
+                    return Err(LowerError {
+                        id: "lower-attr-tag",
+                        message: r#"Write toolbarPlacement="menu" as a literal on a named header group or use a button that opens a menu."#.into(),
+                        span: attr.span,
+                    });
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.compact_group.get_or_insert(attr.span);
+                }
+            }
+            if words.iter().any(|(word, _)| *word == "title") {
+                controls::check_title_editor(tag, parent_tag, expanded, attr)?;
+                if let Some(sites) = &mut self.sites {
+                    sites.title_editor.get_or_insert(attr.span);
+                }
+            }
+            if words
+                .iter()
+                .any(|(word, _)| matches!(*word, "pinned-trailing" | "overflow"))
+            {
+                if !self.in_header || tag != "button" || !matches!(attr.value, Expr::Str(..)) {
+                    return Err(LowerError {
+                        id: "lower-attr-tag",
+                        message: r#"Write toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow" as a literal on an action button in the route's first native header. Elsewhere use a button that opens a menu."#.into(),
+                        span: attr.span,
+                    });
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.bar_placement.get_or_insert(attr.span);
+                }
+            }
+        }
+        if let Some(priority) = expanded
+            .iter()
+            .find(|a| a.name == "-exact-visibility-priority")
+        {
+            if let Some(sites) = &mut self.sites {
+                if self.in_bottom_toolbar {
+                    sites.bottom_priority.get_or_insert(priority.span);
+                } else {
+                    sites.visibility_priority.get_or_insert(priority.span);
+                }
+            }
+            if !(self.in_header || self.in_bottom_toolbar) || tag != "button" {
+                return Err(LowerError {
+                    id: "lower-attr-tag",
+                    message: "Use `-exact-visibility-priority` on a header button or an iOS bottom toolbar button.".into(),
+                    span: priority.span,
+                });
+            }
+        }
         if let Some(axis) = expanded.iter().find(|a| a.name == "-exact-bar-axis") {
             if let Some(sites) = &mut self.sites {
                 sites.bar_axis.get_or_insert(axis.span);
@@ -159,6 +220,17 @@ impl Lowerer<'_> {
         search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;
+        if let Some(attr) = expanded.iter().find(|a| a.name == "-exact-scroller-style") {
+            if tag != "scroll"
+                || !matches!(&attr.value, contract_syntax::Expr::Str(value, _) if matches!(value.as_str(), "system" | "overlay"))
+            {
+                return crate::err(
+                    "lower-attr-value",
+                    r#"Use `-exact-scroller-style="overlay"` or `-exact-scroller-style="system"` on a `scroll`."#,
+                    attr.span,
+                );
+            }
+        }
         crate::overflow::check_clip_margin(tag, expanded)?;
         Ok(())
     }

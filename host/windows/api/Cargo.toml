@@ -10,7 +10,7 @@ publish = false
 script = ["dep:exact-js-ibex", "dep:exact-grants"]
 surfaces = []
 # Accept an app's native modules. The ready-made programs run none (LLP 1271.008).
-modules = []
+modules = ["exact-linux-api/photos"]
 
 [dependencies]
 exact-grants = { path = "../../../grants", optional = true }

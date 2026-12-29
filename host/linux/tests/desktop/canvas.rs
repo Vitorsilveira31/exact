@@ -493,7 +493,9 @@ fn seeded_canvas_requests_a_new_session_only_on_bare_reload() {
 }
 
 fn mounted(engine: CoreDrawing) -> (Session<Motion>, std::thread::JoinHandle<()>) {
-    let (queries, thread) = crate::live::Queries::start(PathBuf::new()).unwrap();
+    let (queries, thread) =
+        crate::live::Queries::start(PathBuf::new(), Box::new(exact_engine_carrier::Nothing))
+            .unwrap();
     let mut app: Session<Motion> = Session {
         #[cfg(all(
             feature = "signed-live",

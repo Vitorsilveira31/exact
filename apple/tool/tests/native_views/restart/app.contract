@@ -1,0 +1,40 @@
+use words, readWord, editWord, releaseWork from "local/words"
+
+routes nav:
+  first "/"
+  second "/b":
+    confirm "/confirm" fullscreen
+  login "/login"
+
+component App:
+  derive account = top(nav).name == "second" || top(nav).name == "confirm" ? "B" : "A"
+  resource page = words(account=account) as shape string
+  mutation answer as shape string
+  action hold:
+    send answer = readWord()
+    editWord()
+  action switchAccount:
+    restartSession(path("second"))
+  action release:
+    releaseWork()
+  action confirmSignOut:
+    nav = push(nav, "/confirm")
+  action signOut:
+    restartSession(path("login"))
+  view:
+    main navigationBack="back" width="100%" height="100%" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        if e.name == "confirm":
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationBar="none" position="absolute" inset=0 background-color="#ffffff" padding=60:
+            button "Confirm" press=signOut
+        else:
+          column navigationKey=`${e.id}` navigationBar="none" padding=60 gap=8:
+            text page testId="list"
+            text top(nav).name testId="count"
+            text `Reply [${answer ?? ""}]` testId="seen"
+            if e.name == "second":
+              button "Release" press=release
+              button "Sign out" press=confirmSignOut
+            else:
+              button "Hold" press=hold
+              button "Switch" press=switchAccount

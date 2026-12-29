@@ -1,4 +1,4 @@
-check = "bun test modules/registry/tests/betapkg_web_browser.test.mjs modules/packages/media/web/playback.test.mjs modules/packages/media/web/viewfinder.test.mjs modules/packages/passkeys/web/passkeys.test.mjs"
+check = "bun test modules/registry/tests/betapkg_web_browser.test.mjs modules/packages/media/web/playback.test.mjs modules/packages/media/web/viewfinder.test.mjs modules/packages/passkeys/web/passkeys.test.mjs modules/packages/background/web/background.test.mjs modules/packages/device/web/device.test.mjs modules/packages/keyboard/web/keyboard.test.mjs modules/packages/local-server/web/local-server.test.mjs modules/packages/notifications/web/notifications.test.mjs modules/packages/photos/web/photos.test.mjs modules/packages/webview/web/webview.test.mjs"
 tool_build = "cargo build -p exact-cli --bin exact"
 builds = "The clipboard publication, playback level and viewfinder tests build their Contract apps with the prepared CLI."
 hourly_seconds = 60.0
@@ -31,6 +31,7 @@ paths = [
   "modules/packages/photos/web",
   "modules/packages/sign-in/web",
   "modules/packages/webview/web",
+  "modules/registry/declarations/local-server.json",
   "modules/registry/tests/betapkg_web_browser.test.mjs",
   "modules/registry/tests/betapkg_web_browser",
   "tools/browser/launch.mjs",
@@ -58,4 +59,4 @@ paths = [
   "web/tests/support/browser.mjs",
 ]
 
-reason = "Run the Beta Web adapters in real Chromium and Firefox pages under a no-eval policy, with their W1 seeds, and the level of a playing sound and the viewfinder in WebKit too, in the daily tier."
+reason = "Run the Beta Web adapters in real Chromium and Firefox pages under a no-eval policy, with their W1 seeds, and the level of a playing sound and the viewfinder in WebKit too, in the daily tier. The adapters' own tests drive each one without a browser."

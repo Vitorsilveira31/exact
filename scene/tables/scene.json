@@ -1088,6 +1088,11 @@
       "name": "horizontalGroup",
       "uikit": "",
       "source": "A horizontal menu group can present its radio actions in a symbol palette."
+    },
+    {
+      "name": "compactGroup",
+      "uikit": "",
+      "source": "A named group with toolbarPlacement=menu always presents its actions in a menu."
     }
   ],
   "relations": [
@@ -1974,7 +1979,7 @@
           "grouped_edges",
           "u32",
           [0, 4294967295],
-          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. On a row it selects the readable margin for the separator end and inside a swipe it marks the cell that supplies the start. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. On a swipe, bits 11 through 28 count the leading buttons. On a text, bit 11 alone marks the navigation count. Bit 31 marks the title that the separator of its row starts at."
+          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. On a row it selects the readable margin for the separator end and inside a swipe it marks the cell that supplies the start. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. On a swipe, bits 11 through 28 count the leading buttons. On a text, bit 11 alone marks the navigation count. On a disclosure button, bit 12 marks a section heading. Bit 31 marks the title that the separator of its row starts at."
         ]
       ],
       "key": [
@@ -2321,8 +2326,9 @@
           "u32",
           [
             0,
-            3
-          ]
+            7
+          ],
+          "Bits 0 and 1 select decoration lines. Bit 2 selects vertical-rl."
         ],
         [
           "direction",
@@ -2601,8 +2607,8 @@
         [
           "editor_events",
           "u32",
-          [0, 63],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength."
+          [0, 127],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad."
         ],
         [
           "content_sizing",
@@ -3262,7 +3268,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list), bits 18 and 19 bar axis (0 automatic, 1 horizontal only, 2 vertical preferred), bit 20 Back control that shows its title when nonempty and the chevron otherwise (header is 0 when the bar has no other item for it); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list), bits 18 and 19 bar axis (0 automatic, 1 horizontal only, 2 vertical preferred), bit 20 Back control that shows its title when nonempty and the chevron otherwise (header is 0 when the bar has no other item for it), bit 25 inline title field (bit 1 also set when read-only); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -4240,6 +4246,14 @@
           "u32",
           [
             0,
+            2
+          ]
+        ],
+        [
+          "moves",
+          "u32",
+          [
+            0,
             1
           ]
         ],
@@ -4825,8 +4839,9 @@
           "u32",
           [
             0,
-            2
-          ]
+            6
+          ],
+          "Bits 0 and 1 select indicator inset adjustment. Bit 2 requests AppKit overlay scrollers."
         ],
         [
           "content_top",
@@ -5751,6 +5766,7 @@
       "box_shadow",
       "clip_path",
       "cursor",
+      "touch_callout",
       "content_visibility",
       "contain_intrinsic_height",
       "direction",

@@ -46,7 +46,7 @@ In `app.json`, set `width` and `height` under `host.macos.window` to choose the 
 
 Buttons in a page's `header` go in the window's toolbar. If the first of them appears after the page has opened, the window keeps its size and the content gets shorter by the height of the toolbar. To keep the content still, show the buttons from the start and disable them until they apply.
 
-Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
+The Mac host requires macOS 14.0 or later. Set `host.macos.minimumOS` to a later version if your app needs one. Omitting it targets macOS 14.0.
 
 Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host. A plain HTTP request from `app.ts` to [a device on the local network](../typescript.md#talk-to-a-device-on-the-local-network) needs neither setting.
 
@@ -173,6 +173,51 @@ With `only`, the item takes the button's place. The window has no button, no gap
 With `alternate`, Option reveals the item in the place of the one above it. Write it directly after that button, in the same menu, with the same shortcut plus Alt. Both shortcuts work with the menu closed. When an editor or a standard command takes one shortcut, the menu hides both shortcut labels to keep the pair on one row. The other shortcut still works.
 
 The standard menus are in the language of your app's [translated text](../contract.md#translated-text). With `strings/en.json` and `strings/ja.json`, the Edit menu reads 編集 for a person whose Mac is in Japanese, and System Settings lists both languages for your app. A choice with `setLocale` changes the menus at the next launch. Without strings tables, set `"lang": "ja"` in `app.json` for Japanese menus. Languages without a table in `host/macos/src/menu_titles.rs` use English menu titles.
+
+### Choose when the app is in the Dock
+
+For an app that lives in the menu bar, put `-exact-menu="status"` on a button and set `host.macos.activationPolicy` in `app.json`:
+
+```json app.json
+{
+  "host": { "macos": { "activationPolicy": "automatic" } }
+}
+```
+
+- `regular` is the default. The app has a Dock icon and the standard menus.
+- `accessory` gives the app no Dock icon and no standard menus. `exact check macos` refuses it when `launch_handler.client_mode` selects `navigate-new`. Use `automatic` for an app that opens each document in a new window.
+- `automatic` starts the app as an accessory. It becomes a regular app while an ordinary window is open, and an accessory again when no such window is left.
+- An app whose collection has [`partition account`](../sign-in.md#keep-records-per-account) takes only `regular`. `exact check macos` refuses the other two.
+
+With `accessory` or `automatic`, the main window starts hidden if the first page has an enabled status button. Call `focus()` in an action to show it. Without such a button, the window opens at launch.
+
+With `automatic`, minimized windows, tabs and document windows count as open. Panels, popovers, sheets and a main window that is hidden behind its status item do not.
+
+### Open at login
+
+On macOS 13 and later, run `exact module install login-item` in the app directory. Use the setting in a menu bar app without a helper. If macOS needs approval, offer a button to open Login Items in System Settings.
+
+```contract
+use loginItem, setLoginItem, openLoginItemSettings, LoginItem from "@exact/login-item"
+
+component App:
+  resource login = loginItem() as shape LoginItem
+  mutation saved as shape LoginItem
+  mutation opened as shape bool
+  action toggle:
+    send saved = setLoginItem(enabled=!login.enabled)
+  action settings:
+    send opened = openLoginItemSettings()
+  view:
+    column:
+      if current(login):
+        text login.status
+        button "Open at login" aria-checked=login.enabled press=toggle testId="toggle"
+        if login.status == "requiresApproval":
+          button "Review in System Settings" press=settings
+```
+
+When the app becomes active again, `login` reflects the person's choice in System Settings. Use `login.launchedAtLogin` to decide whether to show your usual startup content. A person can open the app by hand even when `login.enabled` is true.
 
 ## Lay out a window with panes and a table
 
@@ -629,7 +674,29 @@ component App:
 3. Close A. Only B’s observation remains. Press **Elm** in B, then **Open**. Both windows show **oak elm**, with one observation each.
 4. Press **Sign out**. Both show **Signed out** and the observation count falls to zero. An old window can no longer write.
 
-In a real app, call `WordStore.signIn()` after successful authentication. On sign-out, call `signOut()` on that store, clear any private state in the UI and close the old account’s windows before the next login. Finishing a stream alone can leave its last value on screen.
+To keep the current window open on macOS or iOS, add `login "/login"` to the routes. Show the login form there and start the words resource only on signed-in routes. Keep the Swift provider bound to the store it captured. After authentication, open a separate database for that account and start a fresh session on the signed-in route.
+
+For sign-out, let `endLogin()` revoke the store first. Close the account’s other windows in the app and cancel queued writes. Check cancellation inside the database queue before starting each edit. A write already sent to an outside service can still finish.
+
+```swift
+try await db.write { db in
+  try Task.checkCancellation()
+  try Word.insert { Word.Draft(text: word) }.execute(db)
+}
+```
+
+Wait for the successful reply before replacing the session. Keep the existing `signOut` action and add the following to the component.
+
+```text
+  task signedOut when ended == some(true):
+    after(1, showLogin)
+  action showLogin:
+    restartSession(path("login"))
+```
+
+If you already call an action, action prop or injected action named `restartSession`, rename it and its bindings first. As with `close()`, the compiler refuses a call that could also name a host command. A direct binding such as `press=restartSession` still refers to your action.
+
+`restartSession` ends the action. The initiating window drops its route history, undo actions, providers, pending calls and resource values. A late reply for row 7 from the first account cannot update row 7 in the second. The app still owns any data it saved outside the session.
 
 ### Open a persistent store while windows load
 
@@ -747,7 +814,7 @@ let account = try Account.signIn(UUID(uuidString: "00000000-0000-4000-8000-00000
 return { account.signOut() }
 ```
 
-Import Foundation in that file. On iOS call `Account.signIn(id)` once from the app's sign-in flow before mounting the signed-in screen. A window that closes cancels its own wait in `open()`. Only sign-out cancels the shared task. A migration already inside SQLite can finish, but its cancelled task cannot install the result. Close the account's windows and clear their private state on sign-out.
+Import Foundation in that file. On iOS call `Account.signIn(id)` once from the app's sign-in flow before mounting the signed-in screen. A window that closes cancels its own wait in `open()`. Only sign-out cancels the shared task. A migration already inside SQLite can finish, but its cancelled task cannot install the result. On sign-out, close the account’s other windows and [restart the current session](#check-the-window-lifetimes).
 
 ### Observe an existing fetch
 

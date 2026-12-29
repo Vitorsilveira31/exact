@@ -97,9 +97,17 @@ pub(crate) fn check_fields<'a>(
 pub fn compile_path_for_rust(
     path: &Path,
 ) -> Result<(Plan, BTreeSet<String>), Vec<crate::CompileError>> {
+    compile_with(path, |_, _, _| {})
+}
+
+pub(crate) fn compile_with(
+    path: &Path,
+    loaded: impl FnOnce(&Path, &contract_syntax::File, &crate::sources::Sources),
+) -> Result<(Plan, BTreeSet<String>), Vec<crate::CompileError>> {
     let src = crate::read_source(path)?;
     let app_root = crate::app_root(path)?;
     let (file, sources) = crate::sources::load(path, &src, &app_root)?;
+    loaded(&app_root, &file, &sources);
     let call_records = file
         .modules
         .iter()

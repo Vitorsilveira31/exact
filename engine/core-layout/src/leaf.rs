@@ -7,8 +7,7 @@ use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
-        MeasureFont, Measurement, OwnedTextRun, TextSource, BASELINE_NOT_KNOWN, BUTTON_SUBTITLES,
-        SIZING_TITLES,
+        MeasureFont, Measurement, OwnedTextRun, TextSource, BUTTON_SUBTITLES, SIZING_TITLES,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -201,6 +200,33 @@ impl CoreLeaf {
         Ok(Some(
             [m.width, m.height, m.baseline].map(LayoutUnit::from_raw),
         ))
+    }
+
+    fn text_offer_with(
+        &self,
+        width: Option<LayoutUnit>,
+        typography: Option<&TypographyRows>,
+        runs: Option<&[OwnedTextRun]>,
+    ) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        if self.kind != LayoutKind::Text
+            || self.multiple_widths.get()
+            || self.intrinsic.get().is_some()
+            || self.extras.is_some()
+            || !self.natural_block_is_final()
+        {
+            return Ok(None);
+        }
+        // At a known width only the natural height and unclamped baseline can
+        // vary with the label. They determine the answer at every block cap.
+        if let Some(w) = width {
+            self.measure_with([Some(w), None], typography, runs)?;
+        }
+        Ok(self
+            .at_width
+            .get()
+            // The box does not tell how far a wider line reaches.
+            .filter(|(w, m)| m.width <= w.saturating_add(1))
+            .map(|(w, m)| [w, m.height, m.baseline].map(LayoutUnit::from_raw)))
     }
 
     fn measure_with(
@@ -493,13 +519,16 @@ impl CoreLeaf {
         } else {
             let measurer = self.measurer.borrow();
             let mut nat = self.unwrapped(&measurer, font)?;
-            self.asked.host.set(self.asked.host.get() + 1);
-            let mut min = runs
-                .is_none()
-                .then(|| self.text.measure(&measurer, font, 0))
-                .flatten()
-                .unwrap_or_else(|| measurer.min_content(&self.text, font))
-                .map_err(|_| LeafFailure::InvalidReply)?;
+            let mut min = if runs.is_none() && self.is_one_word(&measurer, typography) {
+                nat
+            } else {
+                self.asked.host.set(self.asked.host.get() + 1);
+                runs.is_none()
+                    .then(|| self.text.measure(&measurer, font, 0))
+                    .flatten()
+                    .unwrap_or_else(|| measurer.min_content(&self.text, font))
+                    .map_err(|_| LeafFailure::InvalidReply)?
+            };
             if let Some((res_w, res_h)) = self.reservation_bounds(&measurer, font)? {
                 nat.width = nat.width.max(res_w);
                 nat.height = nat.height.max(res_h);
@@ -559,25 +588,7 @@ impl MeasureLeaf for CoreLeaf {
         &self,
         width: Option<LayoutUnit>,
     ) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
-        if self.kind != LayoutKind::Text
-            || self.multiple_widths.get()
-            || self.intrinsic.get().is_some()
-            || self.extras.is_some()
-            || !self.natural_block_is_final()
-        {
-            return Ok(None);
-        }
-        // At a known width only the natural height and unclamped baseline can
-        // vary with the label. They determine the answer at every block cap.
-        if let Some(w) = width {
-            self.measure([Some(w), None])?;
-        }
-        Ok(self
-            .at_width
-            .get()
-            // The box does not tell how far a wider line reaches.
-            .filter(|(w, m)| m.width <= w.saturating_add(1))
-            .map(|(w, m)| [w, m.height, m.baseline].map(LayoutUnit::from_raw)))
+        self.text_offer_with(width, None, None)
     }
 
     fn text_can_overflow(&self) -> bool {
@@ -643,6 +654,7 @@ impl super::CoreLayoutDriver {
 
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
     pub(crate) fn first_line_in_box(&self, id: SlotId) -> Option<i32> {
+        use exact_core::layout_seam::BASELINE_NOT_KNOWN;
         let meta = self.nodes.find(&super::slot_key(id))?;
         let key = meta.key.filter(|_| meta.participates)?;
         let ask = |leaf: &dyn MeasureLeaf| {
@@ -695,6 +707,23 @@ impl super::CoreLayoutDriver {
                 || kind != LayoutKind::Image
                 || style.needs_image_size()
         });
+        #[cfg(exact_date_metrics)]
+        if kind == LayoutKind::Date {
+            if let Some(metrics) = self.measurer.borrow().buttons() {
+                // Button styles start at one. Style zero carries a language prefix and the ISO day.
+                let bytes = style.typography().language.bytes();
+                let tag = core::str::from_utf8(&bytes)
+                    .unwrap_or_default()
+                    .trim_end_matches('\0');
+                return Rc::new(button::ButtonLeaf::new(
+                    [0, tag.len() as u32],
+                    metrics.clone(),
+                    format!("{tag}{}", &**text),
+                    None,
+                    None,
+                ));
+            }
+        }
         let reservation = self.reservations.get(&id).cloned();
         #[cfg(exact_select_control)]
         let reservation = self.option_labels(id, kind).or(reservation);
@@ -797,7 +826,9 @@ impl super::CoreLayoutDriver {
                 let key = meta.key?;
                 let kind = meta.kind;
                 #[cfg(not(exact_host_appkit))]
-                if kind != LayoutKind::Button {
+                if kind != LayoutKind::Button
+                    && !(cfg!(exact_date_metrics) && kind == LayoutKind::Date)
+                {
                     return None;
                 }
                 if meta.is_caption

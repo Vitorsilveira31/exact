@@ -144,3 +144,9 @@ pub(super) fn buffer_usage(d: &BufferDesc) -> vk::BufferUsageFlags {
     }
     flags
 }
+
+pub(super) fn image_atomic32(properties: vk::FormatProperties) -> bool {
+    properties
+        .optimal_tiling_features
+        .contains(vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC)
+}

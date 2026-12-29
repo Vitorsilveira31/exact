@@ -349,13 +349,14 @@ function checkPixels(width, height) {
   if (width * height > MAX_PIXELS) throw makeError("PAYLOAD_TOO_LARGE", "the picture has more than 64 million pixels");
 }
 
-/** Whether a PNG has EXIF data, which can turn it. */
-function hasExif(png) {
+/** The data of each chunk of one type in a PNG. */
+function chunksOf(png, type) {
   const view = new DataView(png.buffer);
+  const found = [];
   for (let at = 8; at + 8 <= png.length; at += view.getUint32(at) + 12) {
-    if (view.getUint32(at + 4) === 0x65584966) return true;
+    if (view.getUint32(at + 4) === type) found.push(png.subarray(at + 8, at + 8 + view.getUint32(at)));
   }
-  return false;
+  return found;
 }
 
 /** The PNG of a picture, upright as the page shows it, with its metadata. */
@@ -375,8 +376,15 @@ async function pngOf(blob, env) {
   }
   try {
     checkPixels(bitmap.width, bitmap.height);
-    // A canvas can change the pixels, so a PNG that is already upright keeps its own.
-    if (isPng && !hasExif(bytes)) return bytes;
+    // A canvas can change the pixels, so a PNG without EXIF, which can turn it, keeps its own.
+    if (isPng && !chunksOf(bytes, 0x65584966).length) {
+      // Firefox and Safari draw a damaged PNG as far as it goes. Another app may refuse the copy.
+      const data = new Blob(chunksOf(bytes, 0x49444154)).stream();
+      await data.pipeThrough(new DecompressionStream("deflate")).pipeTo(new WritableStream()).catch(() => {
+        throw makeError("INVALID_IMAGE", "the pixels of the picture are damaged");
+      });
+      return bytes;
+    }
     const canvas = env.document.createElement("canvas");
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;

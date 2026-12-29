@@ -35,10 +35,7 @@ private let macLineBreak: Character = "\u{2029}"
       }
       var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph]
       if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
-        // Two dynamic colours are equal only when their names are.
-        attributes[.foregroundColor] = NSColor(name: "\(ink.light) \(ink.dark)") {
-          packedNSColor(macAppearanceIsDark($0) ? ink.dark : ink.light)
-        }
+        attributes[.foregroundColor] = macButtonInk(face, ink)
       }
       markLanguage(&attributes, snapshot, id)
       let text = id == texts[0] ? "\(line)\(macLineBreak)" : String(line)
@@ -54,7 +51,7 @@ private let macLineBreak: Character = "\u{2029}"
 typealias MacTitleCell = MacStackCell
 
 /// AppKit leaves the second line out of a cell that is a point too short for both.
-class MacStackCell: NSButtonCell {
+class MacStackCell: MacCaptionCell {
   override func drawTitle(
     _ title: NSAttributedString, withFrame frame: NSRect, in view: NSView
   ) -> NSRect {

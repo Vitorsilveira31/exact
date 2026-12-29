@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 29 standard packages, named `@exact/<name>`. Their
+Exact includes 30 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -72,7 +72,7 @@ a host that cannot link these providers.
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, embed a [browser tab](#exactwebview) and
+with MapKit, [open at login](#exactlogin-item), embed a [browser tab](#exactwebview) and
 [translate text](#exacttranslation) on the device. Standalone iOS apps
 without collections or Canvas drawers in `data/` can display the map,
 translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
@@ -101,7 +101,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
-| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on Android | Refused |
+| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | Refused |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
@@ -115,6 +115,7 @@ Check each package's entry for browser requirements.
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
+| [`@exact/login-item`](#exactlogin-item) | Open a Mac app at login | Refused |
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
@@ -166,15 +167,15 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml`, `writePng` and `writeUrl` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
-`getSupportedFormats` and `exitReasons`. Importing one in `app.ts` reports
-`contract-module-kind`. Views also stay in Contract. On iOS,
+`getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
+`app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders and set the number on the icon there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
@@ -331,9 +332,9 @@ Each row includes the grants of the part of the package it belongs to.
 
 ### `@exact/app-icon`
 
-Let a person choose the app's icon on Android. Use a standalone app without
-collections. `exact check` refuses the package on every other host. An iOS
-build packages `alternate_icons`, but the app cannot change its icon there.
+Let a person choose the app's icon on iOS or Android. Use a standalone app
+without collections. Build iOS alternate icons with Xcode. `exact check`
+refuses the package on every other host.
 
 List the icons in `app.json`. Each needs a PNG:
 
@@ -372,12 +373,15 @@ component Settings:
 
 `AppIcon` is `{ available: bool, icon: string?, icons: [string] }`. `icon` is
 `none` for the app's own icon, and `icons` has the names from `app.json`.
-`available` is `false` for an app without `alternate_icons`.
+Without `alternate_icons`, `available` is `false` unless iOS still has a retired
+icon selected. In that case the person can restore the original.
 
-Call `setAppIcon` from a press. The app stays open, and the launcher shows the
-new icon after a few seconds. Recents keeps the app's own icon. The compiler
-refuses a literal name that `app.json` does not list. If the app computes the
-name, the call checks it at runtime.
+Call `setAppIcon` from a press. iOS shows an alert after the change.
+While iOS is changing the icon, a second call fails with `busy` for `app-icon`.
+On Android the launcher can take a few seconds to show the new icon and
+Recents keeps the app's own icon. The compiler refuses a literal name that
+`app.json` does not list. If the app computes the name, the call checks it
+at runtime.
 
 #### Keep the icons of a release
 
@@ -676,7 +680,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-Android, Linux and the web support `writeImage`.
+Android, Linux, Windows and the web support `writeImage`.
 On the other hosts, `exact check` refuses each of these calls and says what
 to use instead. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
@@ -792,7 +796,7 @@ then keeps what it had.
 
 #### Copy a picture by its address
 
-On Android, Linux and the web, `writeImage` copies a picture file of the app:
+On Android, Linux, Windows and the web, `writeImage` copies a picture file of the app:
 
 ```contract
 use writeImage from "@exact/clipboard"
@@ -810,10 +814,12 @@ component App:
 |---|---|
 | Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
 | Linux | A PNG, JPEG or WebP below `assets/`, or one below `app:/data/` |
+| Windows | A PNG, JPEG or WebP below `assets/` named in full in the call, or one below `app:/data/` |
 | Web | A picture below `assets/`, or an address that the page can fetch. Another origin must [allow it with CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) |
 
-The other app always gets a PNG. The host turns the picture as its orientation
-says, and leaves out the place, dates and other data of the file. Android
+Windows puts a bitmap on the clipboard and composites transparent pixels
+on white. The other hosts supply a PNG. Each host applies the orientation
+and leaves out the place, dates and other data of the file. Android
 turns a PNG only if `image` shows it turned there. The colors of a file with a
 color profile, such as Display P3, can change a little on Linux, and in a PNG
 on every host.
@@ -825,7 +831,10 @@ names the picture, or your app computes the name, list the picture there.
 A picture can have at most 64 MiB and 64 million pixels. In the app
 package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
 The Linux build leaves out a picture that is larger, damaged or a symbolic
-link, and stops if Contract names it.
+link, and stops if Contract names it. A Windows package can hold 64 MiB
+of pictures used only for copying. A picture shown on the page must also
+meet the display limits. On Windows, leaving the window or copying something
+else while a picture loads cancels the copy.
 `writeImage` has no reply in Contract. From `app.ts`, `await` it to learn
 whether the copy failed. The clipboard then keeps what it had. On Android
 and the web, the error's `code` is one of these:
@@ -1378,23 +1387,23 @@ use hasDefinition, lookUp from "@exact/dictionary"
 
 component App:
   state word = "tide"
-  mutation known as shape bool
+  resource known = hasDefinition(term=word) as shape bool
   mutation shown as shape bool
   action turn(next: string):
     word = next
-    send known = hasDefinition(term=next)
   action define:
     send shown = lookUp(term=word, element="headword")
   view:
     column:
       text word id="headword"
       button "Next word" press=turn("ephemeral")
-      if known ?? false:
+      if current(known) && known:
         button "Look up" press=define
 ```
 
 `hasDefinition` searches the dictionaries that the person has installed.
-Send it when the word changes.
+Read it as a resource. It searches again whenever the word changes, and
+`current(known)` is false until the answer for the new word arrives.
 
 Call `lookUp` from a press. On iPhone and iPad it opens the system's
 dictionary over the screen, also for a word without a definition, because the
@@ -1589,7 +1598,7 @@ no explanation there.
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `canAuthenticate` | none | `LocalAuthCapabilities` | `local-auth` |
-| `authenticate` | `reason: string` | `LocalAuthResult` | `local-auth` |
+| `authenticate` | `reason: string`, `secret?: string` | `LocalAuthResult` | `local-auth` |
 
 Call `authenticate` from a press. The system shows `reason`, which can take up
 to 256 bytes. If the person cannot use biometry, the system offers the device
@@ -1627,6 +1636,33 @@ systems do not say which one the person used, so it is absent there. A call
 fails if the reason is blank, no press started it or a prompt is already open.
 On iOS and Android, a prompt closes when the screen with the pressed button
 goes away. The call then has no answer, so nothing unlocks.
+
+In a standalone iOS app without an account collection, pass `secret` to
+unlock a protected name declared in `app.ts`, such as
+`secret.keep vault.key biometry-current-set`. The prompt follows that policy.
+For example, `biometry-current-set` requires enrolled biometry and
+does not accept the passcode. A successful prompt allows one `read`, `write`
+or `remove` on that name in the same session within 10 seconds. Another
+prompt for the name or the end of the module session cancels an unused unlock.
+Android and macOS refuse `secret`, as does iOS for an unprotected name.
+
+The mutation's `then` action also runs after cancellation. Check the status
+before sending the operation that uses the unlock.
+
+```contract
+use authenticate, LocalAuthResult from "@exact/local-auth"
+component App:
+  mutation unlocked as shape LocalAuthResult then save
+  mutation saved as shape string
+  derive status = match unlocked { case some(r) => r.status, case none => "locked" }
+  action unlock:
+    send unlocked = authenticate(reason="Save the vault key", secret="vault.key")
+  action save:
+    if status == "authenticated":
+      send saved = saveVaultKey()
+  view:
+    button "Save" press=unlock
+```
 
 `LocalAuthCapabilities` is
 `{ available: bool, biometry: string, biometryType?: string }`.
@@ -1688,6 +1724,28 @@ component App:
 `lock` leaves an open prompt alone, because a passcode screen of the system can
 hide the app while the person types. [Page fields](BUILTINS.md#page-fields) says when
 each host reports `"hidden"`, and how to cover content in the iOS app switcher.
+
+### `@exact/login-item`
+
+Run `exact module install login-item` to add `"@exact/login-item"` to
+`packages` in `app.json`. On macOS 13 and later, `loginItem()` reports
+the app's registration at launch, after a change and whenever the app
+becomes active. Other hosts refuse the import.
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `setLoginItem` | `enabled: bool` | `LoginItem` | none |
+| `openLoginItemSettings` | none | `bool` | none |
+
+The [Mac example](../docs/site/pages/platforms/macos.md#add-commands-to-the-menu-bar)
+uses two actions that need a press. `setLoginItem(enabled=true)` registers
+the main app and `setLoginItem(enabled=false)` unregisters it. Both return
+a fresh `LoginItem`. A failed request sets the mutation's error.
+`openLoginItemSettings()` opens Login Items in System Settings.
+
+- `status` is `"enabled"`, `"notRegistered"`, `"requiresApproval"` or `"notFound"`.
+- `enabled` is true only for `"enabled"`. A request can succeed and still need approval.
+- `launchedAtLogin` tells whether macOS opened this app at login. Changing the setting leaves this value alone.
 
 ### `@exact/local-network`
 
@@ -2774,7 +2832,7 @@ component App:
 | iOS | The first call with a count above zero asks for permission to notify, so make it after a press. The system asks once for alerts, sounds and badges together. The number stays when the app ends. |
 | macOS | The Dock shows the number while the app runs. No permission is needed. |
 | Linux | The number shows while the app runs, and no permission is needed. An [icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) asks for attention, carries a digit or, from 10, a dot, and adds the number to its title. The task bar of KDE Plasma and the docks that read the [launcher API](https://wiki.ubuntu.com/Unity/LauncherAPI), such as that of Ubuntu, show the number on an app that is installed with its desktop file. Elsewhere the call succeeds and nothing shows. |
-| Web | An installed app shows the number where the browser has the [Badging API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/setAppBadge#browser_compatibility): Chrome and Edge on macOS and Windows, and Safari on macOS and iOS. Safari on iOS needs permission to notify. Elsewhere, as in Firefox, the call fails with `Unavailable`. |
+| Web | An installed app shows the number where the browser has the [Badging API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/setAppBadge#browser_compatibility): Chrome and Edge on macOS and Windows, and Safari on macOS and iOS. Safari on iOS needs permission to notify. Elsewhere, as in Firefox, a call from Contract does nothing, and one from `app.ts` fails with `Unavailable`. |
 
 `exact check` refuses both calls on Android, where a launcher counts the app's
 notifications itself, and on Windows. An app that also ships there
@@ -2886,8 +2944,85 @@ On iOS, `token` is a hex string. The development build answers `sandbox` in
 `apnsEnvironment` and a distribution build `production`.
 Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
-Silent background wakes and notification actions are outside this API.
+Silent background wakes are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
+
+#### Answer a push from its buttons on iOS
+
+A push can carry buttons, such as Accept and Refuse, that answer without opening
+the app. A press sends one POST from native code, also with the app closed. No
+app code runs. Declare the address, the login and the buttons in `app.json`:
+
+```json
+"notification_actions": {
+  "swap": {
+    "url": "https://api.example.com/swaps/answer",
+    "headers": [{ "name": "authorization", "value": "Bearer {secret:session}" }],
+    "buttons": [
+      { "id": "accept", "title": "Accept" },
+      { "id": "refuse", "title": "Refuse" }
+    ],
+    "unconfirmed": "Your answer is not confirmed. Open the request to check."
+  }
+}
+```
+
+`{secret:session}` stands for the text that `app.ts`
+[keeps with `exact:secrets`](../docs/site/pages/typescript.md#keep-a-secret)
+under that name. Write the token alone at sign-in and remove it at sign-out.
+The build refuses a name without a plain `secret.keep` grant. The app needs
+routes and a call of `subscribePush()`.
+
+The web cannot load `exact:secrets`, so an app that shares `app.ts` with a web build
+sends no login. Leave `headers` out, and let `answer` be a token that your service
+made for this person and this request, works once and expires soon.
+
+The push names the row in `category`. `answer` is text of at most a few hundred
+bytes that tells your service what the person answers, such as the ID of a
+request:
+
+```json
+{
+  "aps": {
+    "alert": { "title": "Swap request", "body": "Friday 15 January, night" },
+    "category": "swap", "badge": 3
+  },
+  "navigate": "/requests/17",
+  "answer": "17"
+}
+```
+
+A press on Accept sends `{"action": "accept", "answer": "17"}` as JSON to `url`.
+A push cannot change the address. The request has no cookies, follows no
+redirect and ends after 8 seconds. iOS asks the person to unlock the phone first.
+
+| The service answers | The person sees |
+| --- | --- |
+| A status from 200 to 299 or 400 to 499 with `{"title": "Accepted", "body": "Friday night is yours."}` | A notification with that text. Without `title` it keeps the title of the push. |
+| 204 | Nothing more. |
+| Anything else, or nothing in time | `unconfirmed`, without buttons. |
+
+`unconfirmed` also shows when no login is stored, and then nothing is sent. After a lost
+reply the service may have stored the answer, so do not write that it was not
+sent. The host does not try again. A tap on either notification opens `navigate`.
+
+Your service has four things to do:
+
+- Check that the signed-in person may give this action on this request. Another
+  person can have signed in on the phone since the push arrived.
+- Treat the same answer sent again as the first one, and give the same reply.
+- Refuse a different answer to a request that is already answered, with a text
+  that says so.
+- Tell the person's other devices. Send them a push with the same
+  [`apns-collapse-id`](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns),
+  the new `badge`, `"interruption-level": "passive"`, and no `sound` or `category`. It
+  replaces the request with a quiet notice. APNs does not promise delivery, so
+  the app also needs to show the current state when it opens.
+
+Apple can read a push, so keep private details out of `answer`. Buttons show only
+on iOS yet: `exact check` warns for other hosts. Send `category` and `answer` only to
+iOS devices, because elsewhere [`pushEvents`](#push-on-android) can give the data of a
+push to app code. Titles are fixed text and do not follow the app's translations.
 
 #### Push on Android
 
@@ -3718,6 +3853,36 @@ Dynamic Type does not resize the document. Use `load=` to hear when the
 document opens, including when iOS reclaims its process and the reader opens
 it again. A tap on an HTTP or HTTPS link sends its destination to `navigate=`
 and leaves the chapter in place.
+
+In a standalone iOS app, put a button immediately after the passive reader
+to add an action to the text selection menu. Name the frame with
+`aria-controls`. The button appears only in the menu. Several buttons appear
+in declaration order and can use `disabled`.
+
+```contract
+component App:
+  state chapter = "data:text/html;charset=utf-8,%3Cp%3EHello%3C/p%3E"
+  state marked = ""
+  action mark(s: Selection):
+    marked = `${s.start}-${s.end}: ${s.text}`
+  view:
+    column:
+      iframe src=chapter id="chapter" sandbox="" width="100%" height=600 title="Chapter"
+      button "Mark Read" aria-controls="chapter" -exact-menu="selection" press=mark
+      text marked
+```
+
+When the person chooses the action, WebKit reads the current selection.
+Omit the trailing `Selection` parameter if the action needs only the arguments
+you supply. In the record, `text` is plain text as copied. `rects` gives one
+rectangle per line in the reader's coordinates, one per column for vertical text.
+To locate the passage, count UTF-16 code units in `document.body.textContent`
+from zero up to `start` and stop before `end`. Count every text node,
+including spaces, line breaks and ruby readings. In
+`<ruby>漢字<rt>かんじ</rt></ruby>を読む`, selecting `を読む` gives
+`start=5` and `end=8`. Copy can collapse spaces, so the length of `text`
+alone cannot tell you where the selection ends. Replacing the chapter
+invalidates an open menu action.
 
 A standalone macOS app can mount a separate browser for each tab. Give each
 mount an ID and keep it mounted to preserve its page and history. The

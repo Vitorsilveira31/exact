@@ -11,7 +11,8 @@ export function shopFailures(rows,sizes=shopSizes,actions=shopActions){
     if(r.calls>(r.action==='append'?r.n+4:0))fail('pure',r.calls,r.action==='append'?r.n+4:0);
     if(r.parses>(r.action==='append'?4:0))fail('numbers',r.parses,r.action==='append'?4:0);
     if(r.leafWork>(r.action==='append'?16*(r.n+4)+256:64*(r.action==='reply'?3:1)))fail('scopes',r.leafWork,64);
-    if(r.replyVisits>(r.action==='append'?3*(r.n+4)+1:r.action==='reply'?3:0))fail('numbers',r.replyVisits,0);
+    const visits=r.action==='append'?3*r.n+1:r.action==='reply'?3:0;
+    if(r.replyVisits>visits)fail('numbers',r.replyVisits,visits);
     const nativeBound=r.action==='append'?160:r.action==='open'?96:r.action==='edit'?12:24*(r.action==='reply'?3:1);
     if(r.domCalls>nativeBound)fail('writes',r.domCalls,nativeBound);
     if(r.action==='edit'&&r.patchRows>4)fail('scopes',r.patchRows,4);

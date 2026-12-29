@@ -101,6 +101,7 @@ struct ExactSceneAuthored { var node: UInt32 }
 struct ExactSceneCovered { var node: UInt32 }
 
 typealias Revision = SceneRevision
+func withTextSizeLimits<T>(_ nodes: T, _: Revision) -> T { nodes }
 final class SceneRevision {
   var header = ExactSceneHeader()
   var nodes: [ExactSceneNode] = []
@@ -108,6 +109,7 @@ final class SceneRevision {
   var entries: [ExactSceneEntry] = []
   var roles: [ExactSceneAuthored] = []
   var presented: [UInt32] = []
+  let scroll_extents: [Never] = []
   var removals: [ExactSceneRemoval] = []
   var chrome: [ExactSceneChrome] = []
   var chrome_items: [ExactSceneChromeItem] = []

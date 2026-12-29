@@ -13,6 +13,15 @@ component App:
     openWindow("/", reuse=false)
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      row role="toolbar" toolbarPlacement="window" id="reader":
+        button id="share" press=send testId="window-share" aria-label="Share article":
+          image "symbol:sf/square.and.arrow.up" width=18 height=18
+        button id="sync" press=stop aria-label="Sync article" testId="sync" contextPopover="options":
+          if !off:
+            progress aria-label="Syncing"
+          text "Sync"
+      column id="options" role="menu" popover="auto":
+        button "Stop" press=stop
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
           header:

@@ -1,4 +1,4 @@
-check = "cargo test -p exact-static-web --test delivery"
+check = "cargo test -p exact-static-web --test all delivery::"
 
 gate = false
 hourly_seconds = 44.5

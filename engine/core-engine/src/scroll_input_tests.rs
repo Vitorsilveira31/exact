@@ -35,7 +35,7 @@ component App
       button "Resize" press=resize testId="resize"
       button "Open" press=open testId="open"
       button "Next" press=next testId="next"
-      button "Show" press=show testId="show"
+      button "Show" press=show testId="show" disabled=(inertNow && disabledNow)
       button "Hide" press=hide testId="hide"
       dialog id="sheet"
         text "Edit"
@@ -157,6 +157,13 @@ fn scroll_checks_follow_the_live_projection_across_edits_and_receipts() {
         compare(&h, button, port);
     }
     assert!(h.apply(&Op::Present).starts_with("taken"));
+    // Changes in two subtrees leave neither one to the published scene.
+    let show = target(&mut h, "show");
+    for op in ["block", "disable", "block", "disable"] {
+        assert_eq!(h.apply(&Op::Press(op)), "(Queued, Accepted)", "{op}");
+        compare(&h, show, port);
+        compare(&h, button, port);
+    }
     assert_eq!(h.apply(&Op::Press("toggle")), "(Queued, Accepted)");
     assert!(h.apply(&Op::Present).starts_with("taken"));
     let rebound = target(&mut h, "target");
@@ -223,6 +230,7 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
     let mut h = boot();
     let port = target(&mut h, "feed");
     let button = target(&mut h, "target");
+    let other = target(&mut h, "resize");
     let before = h.engine.table_work().unwrap();
     for tick in 1..=96 {
         let y = tick * 128 + tick % 2;
@@ -251,6 +259,11 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
 
     assert_eq!(h.apply(&Op::Press("block")), "(Queued, Accepted)");
     let before_block = h.engine.table_work().unwrap().pending_projected;
+    compare(&h, other, port);
+    assert_eq!(
+        h.engine.table_work().unwrap().pending_projected,
+        before_block
+    );
     assert!(h.engine.navigable(button, NativeEvent::Activate).is_none());
     assert!(h.engine.table_work().unwrap().pending_projected > before_block);
     compare(&h, button, port);
@@ -260,6 +273,11 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
 
     assert_eq!(h.apply(&Op::Press("disable")), "(Queued, Accepted)");
     let before_disable = h.engine.table_work().unwrap().pending_projected;
+    compare(&h, other, port);
+    assert_eq!(
+        h.engine.table_work().unwrap().pending_projected,
+        before_disable
+    );
     assert!(h.engine.navigable(button, NativeEvent::Activate).is_none());
     assert!(h.engine.table_work().unwrap().pending_projected > before_disable);
     compare(&h, button, port);
@@ -355,4 +373,48 @@ component App
     assert_eq!(h.apply(&Op::Press("change")), "(Queued, Accepted)");
     assert!(h.engine.navigable(button, NativeEvent::Activate).is_none());
     assert!(h.engine.take_revision().unwrap_err().contains("relative"));
+}
+
+#[cfg(all(debug_assertions, exact_invokers))]
+#[test]
+fn pending_input_keeps_a_unique_target_and_resolves_a_new_first_match() {
+    let source = r#"routes nav
+  home "/"
+component App
+  state edits = 0
+  action edit
+    edits = edits + 1
+  view
+    column
+      button "Edit" press=edit testId="edit"
+      button "Open" commandfor="panel" command="show-modal" testId="open"
+      for i in (edits == 3 ? [1, 2] : [2, 1]) key=i
+        if i == 1
+          dialog id="panel" testId="panel"
+            text "Details"
+        else
+          text (edits == 0 ? "A" : "B") id=(edits < 2 ? "count" : "panel")
+"#;
+    let mut h = Host::new(&contract::compile(source).unwrap());
+    h.engine.open("/").unwrap();
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    let open = h.node("open");
+    let panel = Some(h.node("panel"));
+    let command = |s: &exact_scene::Snapshot| {
+        s.row::<exact_scene::Invocation>(open)
+            .map(|(call, _)| call.target)
+    };
+    assert_eq!(command(&h.scene), panel);
+    // Edit the text, shadow the dialog's id, then move the dialog before the text.
+    for (expected, walk) in [(panel, false), (None, true), (panel, true)] {
+        assert_eq!(h.apply(&Op::Press("edit")), "(Queued, Accepted)");
+        let before = h.engine.table_work().unwrap().pending_projected;
+        assert_eq!(h.engine.with_input_scene(command).unwrap(), expected);
+        assert_eq!(
+            h.engine.table_work().unwrap().pending_projected > before,
+            walk
+        );
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+        assert_eq!(command(&h.scene), expected);
+    }
 }

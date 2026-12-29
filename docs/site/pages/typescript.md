@@ -165,7 +165,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 **Only development builds support this declaration. Release builds refuse it.** With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
-Add this field to `app.json` to keep one TypeScript client in memory between calls. Name every Contract app source that uses the client. Export each one from `app.ts`.
+Add this field to `app.json` to keep one TypeScript client in memory between calls. List every Contract app source that uses the client. The list takes 1 to 32 distinct names. Export each one from `app.ts`.
 
 ```json
 {
@@ -230,13 +230,55 @@ With `exact:http`, use `await fetch(url, {})` for a GET. The options also accept
 
 The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels its requests. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 
-The actor returns one answer per call. It has no sockets or timers. Save anything you need after a restart separately.
+The actor returns one answer per call. Save anything you need after a restart separately.
+
+A source that `dataActor` names can call `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval`. Use them to try a request again after a pause or to refresh a token before it expires, here with a `refresh` function of your own:
+
+```ts
+let retry: ReturnType<typeof setTimeout> | undefined
+
+export function refreshSoon(): number {
+  clearTimeout(retry)
+  retry = setTimeout(() => { void refresh() }, 30_000)
+  return 30
+}
+```
+
+The timers keep running after the call returns, and each one runs alone, in order. At most 256 can wait at a time, and the next `setTimeout` throws a `RangeError`. While the app is suspended no timer runs. One that came due runs once when the app returns, and so does an interval that came due several times. All of them end when a reset, a reload or the end of the session discards the client. In a function that `dataActor` does not name, these calls throw a `ReferenceError`.
+
+A source that `dataActor` names can also open a `WebSocket`. Grant its origin with `net.websocket`:
+
+```ts
+export const grants = "net.websocket wss://feed.example.com"
+
+let socket: WebSocket | undefined
+let last = ""
+
+export function latest(): string {
+  if (!socket || socket.readyState === WebSocket.CLOSED) {
+    socket = new WebSocket("wss://feed.example.com/prices", "v1")
+    socket.onopen = () => socket?.send(JSON.stringify({ watch: "EUR" }))
+    socket.onmessage = ({ data }) => { last = String(data) }
+  }
+  return last
+}
+```
+
+Name `latest` in `dataActor.sources`. The socket is the one of the web, with its events, `readyState`, `bufferedAmount`, `send` and `close`:
+
+- A message is text or an `ArrayBuffer`, never a `Blob`, and takes at most 1 MiB. A longer one from the server ends the connection.
+- Each event is one turn, in the order it arrived. A new message changes the screen when a source next returns it, so ask again, for example with a [task](contract-grammar.md#tasks).
+- An actor can have eight sockets open. The next `new WebSocket` throws a `RangeError`.
+- Without a grant for the origin, the socket fires `error` and `close`, and nothing leaves the device. The `message` of the `error` event names the grant to add.
+- Everything that discards the client closes its sockets with code 1000, and no handler runs for what arrives later. The system can close a socket while the app is suspended. Its `close` event then runs when the app returns.
+
+In a function that `dataActor` does not name, `new WebSocket` throws a `ReferenceError`. A package that opens sockets must also pass [the check for computed keys](#split-code-into-files) of an app with `dataActor`. To show a feed without code of your own, [declare the socket](../../@main/contract/reference/docs/recipes/socket-ticket.md) in `app.json`.
 
 **Reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state or letting a guard redirect to the login page leaves the previous user’s client in memory. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, release builds stay closed until the owner decides whether this contract protects users.
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
-A reset fails outstanding actor calls. Ordinary calls still deliver their replies. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
+A reset fails outstanding actor calls. Ordinary calls still deliver their replies. In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
 Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, account and collection apps, Canvas products, web, Android, Linux, Windows and `render=build` refuse this declaration.
 
@@ -422,7 +464,9 @@ export async function addKey(key: string): Promise<number> {
 - Set `app.id` in `app.json`. The Apple and Android hosts keep values under the app’s identifier. A Mac app needs a signature with a provisioning profile for that identifier. In an ad hoc build each call fails with `SecretUnavailable`.
 - An iOS app keeps each value in the Keychain on this device only. After a restart, each call fails with `SecretUnavailable` until the first unlock. In an iOS app with an [account collection](sign-in.md#keep-records-per-account), values belong to the app and remain available across sign-ins. Use a separate name for each value you want to keep apart.
 - An Android app keeps each value encrypted with an Android Keystore key, in a folder that backup and device transfer leave out.
-- iOS, macOS and Android builds do not apply presence policies yet, so `exact check` and `exact build` for those hosts refuse a grant with one, such as `secret.keep totp.entries user-presence`. Under `exact test`, a call on such a name fails with `PresenceRequired` before the store is read.
+- To require authentication for each use in a standalone iOS app without an account collection, add a policy after the name, as in `secret.keep vault.key biometry-current-set`. The other policies are `user-presence`, `biometry-any` and `device-credential`. You can append `apple.accessible=whenUnlockedThisDeviceOnly` or `apple.accessible=whenPasscodeSetThisDeviceOnly`. Each policy and accessibility setting has separate storage. Switching back can reveal the value saved under the earlier setting.
+- Call [`authenticate`](../../@main/modules/PACKAGES.md#exactlocal-auth) from a press with `secret` set to the name. In the mutation’s `then` action, check for `"authenticated"` before sending a `read`, `write` or `remove`. The unlock lasts for one operation in the same session within 10 seconds. Without it the call fails with `PresenceRequired` and shows no prompt.
+- iOS refuses `optional`, `apple.orWatch` and `apple.orCompanion`. macOS and Android builds refuse every presence policy. Under `exact test`, a call on a protected name fails with `PresenceRequired` before the store is read.
 - An answer, a console line or an error that holds a string the call read or wrote fails instead, and the failure names the secret but not the value. In development the failure also says where the string lies in the value, as `[0].key`, with `*` for an object key of 8 or more characters. The console lines of a call that fails are dropped.
 
 Keep what the screen shows outside the secret. An authenticator app keeps issuer and account names in ordinary storage and only the keys in `totp.entries`, because an answer that held a name from the secret is refused.
@@ -442,7 +486,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | `crypto.randomUUID()` | With `crypto.random`, on a page from HTTPS or `localhost` | With `crypto.random` |
 | `crypto.getRandomValues()`, `crypto.subtle.digest()` | No | With the `crypto.random` grant |
 | `Math.random()` | No | No |
-| `fetch` and `setTimeout` | No | No |
+| `fetch`, `setTimeout` and `WebSocket` | No | No. A [session actor](#share-typescript-state-across-calls) has `setTimeout` and `WebSocket` |
 | `window`, `document`, `navigator`, `self` | No | No |
 
 The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects global `fetch`. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
@@ -571,7 +615,7 @@ While an ordinary function sends a file, the other functions in `app.ts` wait fo
 
 In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. When several files are on their way, it adds them up. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
-In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, slice the `File` in a page module.
+In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It supports file uploads from `app:/data` and `app:/cache` and has no upload progress counter. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
 
 ### Save a reply to an app file
 
@@ -670,4 +714,4 @@ The build uses the first value it finds in the process environment, `.env.local`
 
 Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts: fixed answers run on the web, iOS and Linux, and live queries on Linux. macOS reads live data from `store.rs`.
 
-An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux and Windows. On Linux, `app.ts` can await the module's `async` operations, within the limits listed under [Wait for a promise](#wait-for-a-promise). Request a `read` operation from a Contract resource, not from `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.
+An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux, Windows and the web. On Linux, `app.ts` can await the module's `async` operations, within the limits listed under [Wait for a promise](#wait-for-a-promise). Request a `read` operation from a Contract resource, not from `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.

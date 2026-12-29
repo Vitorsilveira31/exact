@@ -1,0 +1,48 @@
+type Placement = { id: string, interactive: bool, width: number }
+type Allocation = { entries: Placement[] }
+routes nav:
+  tab home "/" render=client:
+    detail "/detail" render=client
+    settings "/settings" modal
+  tab library "/library" render=client
+  notfound render=client
+style Folded:
+  visibility="hidden"
+style Panel:
+  @media (max-width: 500px):
+    visibility="hidden"
+component App:
+  state folded = false
+  resource allocation = exactSurface("exact.navigation") as shape Allocation
+  action open(url: string):
+    nav = push(nav, url)
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    nav = go(nav, url)
+  action fold:
+    folded = !folded
+  view:
+    main navigationKey=top(nav).url navigate=follow position="relative" width=450 height=600:
+      text allocation.entries.map(e => `${e.id}:${e.interactive}:${e.width}`).join(",") testId="allocations"
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" press=pick("home") testId="tab-home"
+        button "Library" role="tab" aria-controls="panel-library" press=pick("library") testId="tab-library"
+      button "Detail" press=open("/detail") testId="open-detail"
+      button "Settings" press=open("/settings") testId="open-sheet"
+      button "Fold" press=fold testId="fold"
+      for t in nav.tabs key=t.name:
+        if t.name == nav.tab:
+          column role="tabpanel" id=`panel-${t.name}` class=(folded ? Folded : Panel) position="relative" width=300 height=200:
+            if top(nav).name == "library":
+              column navigationKey=top(nav).url testId="library-pane":
+                text `${top(nav).id}` testId="library-visit"
+            for visit in t.stack key=visit.id:
+              if visit.name == "settings":
+                Page(visit=`${visit.id}`, url=visit.url, name="sheet")
+              if visit.name != "library" && visit.name != "settings":
+                Page(visit=`${visit.id}`, url=visit.url, name=visit.name)
+component Page(visit: string, url: string, name: string):
+  view:
+    column navigationKey=url position="absolute" inset=0 testId=`${name}-pane`:
+      text visit testId=`${name}-visit`

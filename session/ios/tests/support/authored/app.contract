@@ -1,0 +1,13 @@
+component App:
+  state title = "Title"
+  action clear:
+    title = ""
+  view:
+    column:
+      text title testId="title" width=150 height=40
+      button "Clear" press=clear testId="clear" width="100%" height=44
+      button "Disabled" press=clear disabled=true testId="disabled" width="100%" height=44
+      input bind=title testId="draft" aria-label="Title" width="100%" height=44
+      scroll testId="list" overflow="auto" width="100%" height=300:
+        text "A long row" height=1200
+        text "Hidden" testId="hidden"

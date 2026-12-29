@@ -125,14 +125,30 @@ extension SessionView {
     window.makeFirstResponder(self)
   }
 
-  // Send any pending focus loss before the next key, pointer, IME or menu event.
-  func flushPendingFocusOut() {
-    guard let pending = fieldFocus, pending.ending else { return }
+  func noteFieldBlur(_ nodeId: UInt32) {
+    guard fieldFocus?.node == nodeId, fieldFocus?.ending == false else { return }
+    fieldFocus?.ending = true
+    // AppKit can end editing inside a responder change. A subsequent input
+    // flushes this first. Without another input, blur still needs a turn.
+    DispatchQueue.main.async { [weak self] in self?.flushPendingFocusOut() }
+  }
+
+  // Send any pending focus loss before the next key, pointer, IME or menu event. `next` is the
+  // element that takes the focus, if AppKit already says so. Returns the element that lost it.
+  @discardableResult func flushPendingFocusOut(to next: UInt32? = nil) -> String {
+    guard let pending = fieldFocus, pending.ending else { return "" }
     guard snapshot?.node(pending.node)?.generation == pending.generation else {
       fieldFocus = nil
-      return
+      return ""
     }
-    deliverMacNodeFocus(pending.node, focused: false)
+    deliverMacNodeFocus(pending.node, focused: false, other: focusWire(next))
+    return macFocusPairs ? "\(pending.node) \(pending.generation)" : ""
+  }
+
+  /// An element as the engine reads the other one of a focus event: its node and generation.
+  func focusWire(_ id: UInt32?) -> String {
+    guard macFocusPairs, let id, let node = snapshot?.node(id) else { return "" }
+    return "\(id) \(node.generation)"
   }
 
   // One viewport hit serves both hover and the cursor (LLP 1252 D3).
@@ -349,6 +365,8 @@ extension SessionView {
         }
         take()
         return true
+      } else if !macCoreOffMain {
+        take()
       }
     }
     return toWorld && forwardMacWorldKey(self, event: event, down: true)
@@ -394,9 +412,10 @@ extension SessionView {
     guard stillEligible() else { return false }
     // A checkbox or a switch has a new value to send, and no press.
     if let view = views[id], scriptMacToggleControl(view) { return true }
-    func done() -> Bool {
+    func done(_ delivered: Bool) -> Bool {
+      // A button with only a double-click handler has no press to deliver.
       postMacDoubleClick(self, id, node.generation, mouse)
-      return true
+      return delivered
     }
     var mouseValue = ""
     if macMouseValues, let mouse {
@@ -411,24 +430,30 @@ extension SessionView {
     if let done = takeMacListKeys(self, snapshot, node, shortcut: shortcut) {
       return done || queuedGeneration != nil
     }
-    if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return done() }
-    if macosHasHrefs && followAppHref(self, id, snapshot) { return done() }
+    if macosHasDialogs, let delivered = handleAppDialogPress(self, id, snapshot, mouseValue) {
+      return done(delivered)
+    }
+    if macosHasHrefs, let followed = followAppHref(self, id, snapshot) { return done(followed) }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     let activation = editorData.textExport.activation(self)
+    let delivered: Bool
     if shortcut && (macOrderedKeys || activation == 0 && mouseValue.isEmpty) {
-      guard shortcutInput.post(self, target, snapshot, activation, mouseValue) else {
-        return false
-      }
+      delivered = shortcutInput.post(self, target, snapshot, activation, mouseValue)
     } else if let kind = macMouseActivation, !mouseValue.isEmpty || activation != 0 {
-      guard postAppNativeEventWithRequest(session, target, kind, activation, mouseValue, snapshot)
-      else { return false }
-    } else if !postAppPress(session, target, snapshot) {
-      return false
+      delivered = postAppNativeEventWithRequest(
+        session, target, kind, activation, mouseValue, snapshot)
+    } else {
+      delivered = postAppPress(session, target, snapshot)
     }
-    activateNativeModules(self)
-    take()
-    return done()
+    return done(finishActivation(delivered))
+  }
+
+  // A direct run can publish a timer even when the input lost its target.
+  @discardableResult func finishActivation(_ delivered: Bool) -> Bool {
+    if delivered { activateNativeModules(self) }
+    if delivered || !macCoreOffMain { take() }
+    return delivered
   }
 }
 

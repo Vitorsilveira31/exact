@@ -2,7 +2,8 @@
 
 async function write(name, ...count) {
   if (!navigator[name]) {
-    throw Object.assign(Error("Unavailable: This browser shows no badge on an app's icon"), {code: "Unavailable"});
+    // A statement in Contract cannot handle a failure, so a browser without badges logs none for it.
+    throw Object.assign(Error("Unavailable: This browser shows no badge on an app's icon"), {code: "Unavailable", quiet: true});
   }
   try {
     await navigator[name](...count);

@@ -7511,6 +7511,24 @@
    "same": true,
    "absent": true,
    "inherited": false
+  },
+  "touch_callout=\"default\"": {
+   "generated": "position:relative;display:flex;-webkit-touch-callout:default;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "touch_callout=\"none\"": {
+   "generated": "position:relative;display:flex;-webkit-touch-callout:none;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "touch_callout=<absent>": {
+   "generated": "position:relative;display:flex;",
+   "same": true,
+   "absent": true,
+   "inherited": true
   }
  }
 }

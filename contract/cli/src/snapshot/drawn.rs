@@ -400,6 +400,40 @@ mod tests {
     }
 
     #[test]
+    fn the_widget_reads_props_without_opening_the_apps_collection() {
+        let source = r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for n in notes:
+        text n.title
+type Props = { title: string }
+component Card:
+  props:
+    title: string
+  view:
+    text title
+"#;
+        let manifest = serde_json::json!({
+            "app": {"id": "example.card", "name": "Card"},
+            "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
+                "props": "Props", "refresh": "card", "preview": {"title": "Card"}}]
+        });
+        for (view, allowed) in [("title", true), ("notes.length", false)] {
+            let source = source.replace("text title", &format!("text {view}"));
+            let app = crate::watch::tests::App::new(&[
+                ("app.contract", &source),
+                ("app.json", &manifest.to_string()),
+            ]);
+            let manifest = Manifest::read(&app.0).unwrap();
+            let result = compile_drawn(&app.0, &manifest);
+            assert_eq!(result.is_ok(), allowed, "{:?}", result.err());
+        }
+    }
+
+    #[test]
     fn what_the_extension_draws_is_admitted() {
         for view in [
             "column gap=8 padding=6 border=\"1px solid red\" border-radius=8 background-color=\"light-dark(white, black)\"\n  text title font-weight=600 font-family=\"ui-rounded\" line-clamp=2",

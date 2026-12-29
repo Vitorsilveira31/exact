@@ -22,6 +22,6 @@ extension SessionView {
     let editor = sender.firstResponder as? NSTextView
     let value = macKeyboardPayload(
       macKeyFocus, target.node, event, composing: editor?.hasMarkedText() == true, up: !down)
-    if postAppNativeEvent(session, target, 6, value, snapshot) { take() }
+    if postAppNativeEvent(session, target, 6, value, snapshot) || !macCoreOffMain { take() }
   }
 }

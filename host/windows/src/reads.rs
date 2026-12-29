@@ -91,6 +91,7 @@ type Install<C> = Box<dyn FnOnce(&mut Host<C>) -> Result<(), String>>;
 pub(crate) fn provider<C: Sources>(
     _plan: &Plan,
     calls: &C,
+    _http: &Carrier,
     _wake: std::sync::Weak<impl Fn() + Send + Sync + 'static>,
 ) -> Result<Option<Install<C>>, String> {
     if let Some(preview) = calls.preview().cloned() {
@@ -106,6 +107,7 @@ pub(crate) fn provider<C: Sources>(
             true => Some(crate::web_pictures::open(
                 artwork.codec.clone(),
                 detail.clone(),
+                display::Http::pictures(_http).cloned(),
                 _wake.clone(),
             )?),
             false => None,
@@ -118,8 +120,12 @@ pub(crate) fn provider<C: Sources>(
     }
     #[cfg(feature = "web-pictures")]
     if web_pictures(_plan, calls) {
-        let (pictures, _) =
-            crate::web_pictures::open(Default::default(), Default::default(), _wake)?;
+        let (pictures, _) = crate::web_pictures::open(
+            Default::default(),
+            Default::default(),
+            display::Http::pictures(_http).cloned(),
+            _wake,
+        )?;
         return Ok(Some(Box::new(move |host| {
             host.still_pictures_with(pictures);
             Ok(())
@@ -172,7 +178,8 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), String> {
     for read in plan.fetches.iter() {
         if plan.str(read.method) != "GET"
             || !plan.str(read.body).is_empty()
-            || !exact_linux_api::request_headers(plan, &read)
+            || !(exact_linux_api::request_headers(plan, &read)
+                || exact_linux_api::picture_headers(plan, &read))
             || plan.str(read.origin) == Plan::SERVING_ORIGIN
             || !exact_linux_api::read_url(plan.str(read.url))
         {

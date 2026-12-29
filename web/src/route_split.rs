@@ -253,7 +253,10 @@ pub(crate) fn has_resizable(plan: &Plan) -> bool {
 pub(crate) fn keep_rails(dom: &mut String, viewport_lists: bool) -> Result<(), String> {
     // A style write clears the measured widths. A layout read before the
     // commit would then clamp a strip against the default divider position.
-    dom.before("if(row.text!==undefined){", "routeSplitRestore(node);")?;
+    dom.before(
+        "if(row.text!==undefined){",
+        "routeSplitRestore(node,row.attrs.style);",
+    )?;
     // The viewport list cursor and key map already skip unkeyed children.
     if viewport_lists {
         return Ok(());
@@ -554,6 +557,8 @@ pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
         "dialog",
         declared_sheets(plan),
     );
+    // Declared sheets are dialogs with their own backdrop.
+    let css = super::select_template(&css, "pane", has_route_modal(plan));
     let placed = !plan.route_sheet_placements.is_empty();
     let css = super::select_template(&css, "placement", placed);
     let css = limit_template(plan, &css);

@@ -692,9 +692,7 @@ impl Plan {
             let mut next = self.root_timers() as u32;
             for (i, row) in self.component_def_timers.iter().enumerate() {
                 if (i > 0 && self.component_def_timers[i - 1].def.0 >= row.def.0)
-                    || self
-                        .def_frame(row.def)
-                        .is_none_or(|frame| frame.slots.len == 0)
+                    || self.def_frame(row.def).is_none()
                 {
                     return Err(bad("component_def_timers", i, "def"));
                 }

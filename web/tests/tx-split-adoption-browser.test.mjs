@@ -65,7 +65,7 @@ test('Waves 0-2 & Cold-Dormant Wake-Up, fast /order hydration, zero SSR destruct
   let browser, server;
   try {
     const child = Bun.spawn(
-      ['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'tx_split_adoption', 'build_tx_split_storefront_fixture', '--', '--nocapture'],
+      ['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'tx_split_adoption::build_tx_split_storefront_fixture', '--', '--nocapture'],
       {cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_TX_SPLIT_OUT: dir}, stdout: 'pipe', stderr: 'inherit'},
     );
     const out = await new Response(child.stdout).text();
@@ -480,7 +480,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
   let browser, server;
   try {
     const child = Bun.spawn(
-      ['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'tx_split_adoption', 'build_tx_split_browser_fixtures', '--', '--nocapture'],
+      ['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'tx_split_adoption::build_tx_split_browser_fixtures', '--', '--nocapture'],
       {cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_TX_BROWSER_OUT: dir}, stdout: 'pipe', stderr: 'inherit'},
     );
     const out = await new Response(child.stdout).text();

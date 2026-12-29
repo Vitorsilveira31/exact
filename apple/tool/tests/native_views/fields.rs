@@ -20,38 +20,9 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
     fs::create_dir_all(app.join("modules/apple")).unwrap();
-    fs::write(app.join("app.json"), r#"{"name":"Field","app":{"id":"dev.exact.field","name":"Field"},"modules":["field-panel"]}"#).unwrap();
+    fs::write(app.join("app.json"), r#"{"name":"Field","app":{"id":"dev.exact.field","name":"Field"},"host":{"ios":{"minimumOS":"17.0"}},"modules":["field-panel"]}"#).unwrap();
     let source = app.join("app.contract");
-    fs::write(
-        &source,
-        r#"component App:
-  state name = "Towering Peaks"
-  state automatic = true
-  action edit(value: string):
-    name = value
-  action setAutomatic(on: bool):
-    automatic = on
-  action mark:
-    name = "Pressed"
-  view:
-    main:
-      column:
-        text "00000000000000000000" white-space="pre"
-        input value=name input=edit border="none" padding=16 aria-label="Padded"
-        input value=name input=edit border="none" font-size=23 aria-label="Large"
-        input value=name input=edit height=47 border="none" aria-label="Fixed"
-        field-panel width=300 height=1
-        row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
-          column flex=1:
-            text "Automatic"
-          input type="checkbox" switch checked=automatic change=setAutomatic aria-label="Automatic"
-        row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
-          column flex=1:
-            text "Explicit"
-          input type="checkbox" switch width=63 press=mark aria-label="Explicit"
-"#,
-    )
-    .unwrap();
+    fs::write(&source, include_str!("fields.contract")).unwrap();
     fs::write(app.join("modules/apple/FieldPanel.swift"), r#"import UIKit
 let exactModule: ExactModule.Type = FieldModule.self
 final class FieldModule: ExactModule {
@@ -117,20 +88,127 @@ final class FieldProbe: ExactNativeInstance {
     if let label = labels.first, abs(label.bounds.height - label.intrinsicContentSize.height) > 0.5 {
       failures.append("field measurement changed a label")
     }
+    let pixel = 1 / window.screen.scale
     let fitted = UISwitch().sizeThatFits(.zero)
     switches.sort { $0.minY < $1.minY }
     if switches.count != 2 { failures.append("switches \(switches.count)") }
     for (frame, width) in zip(switches, [fitted.width, 63]) {
       let gap = child.bounds.maxX - frame.maxX
       let expected = 16 + (width - fitted.width) / 2
-      if abs(gap - expected) > 0.5 { failures.append("switch gap \(gap) expected \(expected)") }
+      if abs(gap - expected) > pixel { failures.append("switch gap \(gap) expected \(expected)") }
     }
-    if let first = switches.first, abs(first.minY - child.bounds.maxY - 20) > 0.5 {
+    if let first = switches.first, abs(first.minY - child.bounds.maxY - 20) > pixel {
       failures.append("switch top \(first.minY) expected \(child.bounds.maxY + 20)")
     }
-    let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    try? (failures.isEmpty ? "visible" : failures.joined(separator: ", ")).write(
-      to: dir.appendingPathComponent("result"), atomically: true, encoding: .utf8)
+    failures += checkDates("first", window, "2026-09-28", "en")
+    // Each step changes one input of the date measurements.
+    let steps: [(String, String, String, () -> Void)] = [
+      ("value", "2026-05-01", "en", { press("later") }),
+      ("language", "2026-05-01", "ar", { press("translate") }),
+      ("text size", "2026-05-01", "ar", {
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
+      }),
+      ("locale", "2026-05-01", "ar", {
+        UserDefaults.standard.set("de_DE", forKey: "AppleLocale")
+        // The system posts this after a person changes the region.
+        CFNotificationCenterPostNotification(
+          CFNotificationCenterGetDarwinNotifyCenter(),
+          CFNotificationName("AppleDatePreferencesChangedNotification" as CFString), nil, nil, true)
+      }),
+    ]
+    func press(_ name: String) {
+      func find(_ view: UIView) {
+        if view.accessibilityIdentifier == name {
+          (view as? UIControl)?.sendActions(for: .touchUpInside)
+        }
+        view.subviews.forEach(find)
+      }
+      find(window)
+    }
+    func run(_ index: Int) {
+      guard index < steps.count else {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        try? (failures.isEmpty ? "visible" : failures.joined(separator: ", ")).write(
+          to: dir.appendingPathComponent("result"), atomically: true, encoding: .utf8)
+        return
+      }
+      let (name, day, tongue, change) = steps[index]
+      change()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        failures += self.checkDates(name, window, day, tongue)
+        if name == "locale", Locale.current.identifier != "de_DE" { failures.append("no locale") }
+        run(index + 1)
+      }
+    }
+    run(0)
+  }
+  private func checkDates(_ step: String, _ window: UIWindow, _ iso: String, _ tongue: String)
+    -> [String]
+  {
+    var failures = [String]()
+    var dates = [String: UIButton]()
+    var calendars = [CGSize]()
+    func visit(_ view: UIView) {
+      if view is UICalendarView { return calendars.append(view.bounds.size) }
+      if let date = view as? UIButton, let name = date.accessibilityLabel,
+        ["Day", "Empty", "Arabic", "Sized", "Spoken", "Narrow"].contains(name)
+      {
+        dates[name] = date
+        return
+      }
+      view.subviews.forEach(visit)
+    }
+    visit(window)
+    let pixel = 1 / window.screen.scale
+    if dates.count != 6 { failures.append("\(step) dates \(dates.keys)") }
+    // The calendar of several days keeps its own size.
+    if calendars != [CGSize(width: 164, height: 360)] {
+      failures.append("\(step) calendars \(calendars)")
+    }
+    let category = window.traitCollection.preferredContentSizeCategory
+    for (name, date) in dates {
+      let native = UIButton(type: .system)
+      native.traitOverrides.preferredContentSizeCategory = category
+      native.updateTraitsIfNeeded()
+      let tag = name == "Arabic" ? "ar" : name == "Spoken" ? tongue : nil
+      native.semanticContentAttribute =
+        name == "Arabic" ? .forceRightToLeft : .forceLeftToRight
+      var face = UIButton.Configuration.gray()
+      if name == "Empty" {
+        face.image = UIImage(systemName: "calendar")
+      } else {
+        let calendar = Calendar(identifier: .gregorian)
+        let parts = iso.split(separator: "-").map { Int($0)! }
+        let day = calendar.date(
+          from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))!
+        face.title = day.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted,
+          locale: tag.map { Locale(identifier: $0) } ?? .current, calendar: calendar,
+          timeZone: calendar.timeZone))
+      }
+      native.configuration = face
+      // The symbol of an empty button takes the text size of its window.
+      child.addSubview(native)
+      native.updateTraitsIfNeeded()
+      // The narrow column wraps the title, but never inside a word.
+      let narrow = name == "Narrow"
+      let width = narrow ? date.bounds.width : 4096
+      var expected = native.sizeThatFits(CGSize(width: width, height: 4096))
+      native.removeFromSuperview()
+      if narrow {
+        let whole = native.sizeThatFits(CGSize(width: 4096, height: 4096)).width
+        if width < 90 || width > whole - 20 || expected.width > width + pixel {
+          failures.append("\(step) narrow \(width) of \(whole)")
+        }
+        expected.width = width
+      }
+      if name == "Sized" { expected = CGSize(width: 180, height: 60) }
+      if date.configuration?.title != face.title || abs(date.bounds.width - expected.width) > pixel
+        || abs(date.bounds.height - expected.height) > pixel
+      {
+        failures.append("\(step) \(name) \(date.bounds.size) \(date.configuration?.title ?? "-") expected \(expected) \(face.title ?? "-")")
+      }
+    }
+    return failures
   }
 }
 "#).unwrap();

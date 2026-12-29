@@ -2,6 +2,33 @@
 use super::*;
 use crate::leaf::{reads_baseline, Role, Unread};
 
+/// Finds the vertical texts in a root and the boxes around them, which can read the height of the
+/// page. None in a hidden box is among them.
+pub(crate) struct PageWalk {
+    found: Vec<NodeKey>,
+    /// The box it is at, and the first of its children that is left.
+    at: usize,
+    child: usize,
+}
+
+impl PageWalk {
+    /// The next of them, or `None` at the end and when `room` is used up. A child it looks at
+    /// takes one of `room`, and so does a box.
+    pub(crate) fn next(&mut self, tree: &SimpleTree, room: &mut usize) -> Option<NodeKey> {
+        let node = *self.found.get(self.at)?;
+        let left = &tree.children(node)[self.child..];
+        let some = left.len().min(*room);
+        let holds_one = |n: &NodeKey| tree.deps(*n).viewport != 0;
+        (self.found).extend(left[..some].iter().copied().filter(holds_one));
+        self.child += some;
+        *room -= some;
+        *room = room.checked_sub(1)?;
+        self.at += 1;
+        self.child = 0;
+        Some(node)
+    }
+}
+
 impl SimpleTree {
     #[inline]
     fn noted(&self, node: &TreeNode) -> Option<Unread> {
@@ -123,19 +150,26 @@ impl SimpleTree {
         self.pages.insert(root, height)
     }
 
-    /// The vertical texts in `root` and the boxes around them, which can read the height of the
-    /// page. None in a hidden box is among them.
+    /// The height that the page of `root` has, once it is given one.
+    pub(crate) fn page(&self, root: NodeKey) -> Option<Option<LayoutUnit>> {
+        self.pages.get(&root).copied()
+    }
+
+    pub(crate) fn page_walk(&self, root: NodeKey) -> PageWalk {
+        let holds_one = self.deps(root).viewport != 0;
+        PageWalk {
+            found: Some(root).into_iter().filter(|_| holds_one).collect(),
+            at: 0,
+            child: 0,
+        }
+    }
+
+    /// All that [`PageWalk`] finds in `root`.
     #[cold]
     pub(crate) fn page_readers(&self, root: NodeKey) -> Vec<NodeKey> {
-        let holds_one = |n: &NodeKey| self.deps(*n).viewport != 0;
-        let mut found: Vec<_> = Some(root).into_iter().filter(holds_one).collect();
-        let mut next = 0;
-        while let Some(&n) = found.get(next) {
-            let children = self.children(n).iter().copied();
-            found.extend(children.filter(holds_one));
-            next += 1;
-        }
-        found
+        let (mut walk, mut room) = (self.page_walk(root), usize::MAX);
+        while walk.next(self, &mut room).is_some() {}
+        walk.found
     }
 
     #[cold]

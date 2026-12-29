@@ -8,6 +8,8 @@ pub enum Reach {
     /// None: the product holds the steps of its plan's expressions.
     #[default]
     Plan,
+    /// The plan's evaluator and a check of the kinds a signed update needs.
+    Updates,
     /// The whole evaluator. A signed update can then use an expression that the
     /// build's plan lacks. Everything else stays selected by the plan.
     Expressions,

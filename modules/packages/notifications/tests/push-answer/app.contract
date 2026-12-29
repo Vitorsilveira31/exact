@@ -1,0 +1,29 @@
+use PushSubscription, subscribePush from "@exact/notifications"
+
+routes nav:
+  home "/" Home:
+    request "/requests/:id" Request
+
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+
+component Home:
+  mutation phone as shape PushSubscription
+  mutation login as shape bool
+  action enable:
+    send phone = subscribePush()
+  action enter:
+    send login = signIn()
+  view:
+    column padding=80 gap=20:
+      button "Enable" press=enable height=48
+      button "Sign in" press=enter height=48
+      if login == some(true):
+        text "Signed in"
+
+component Request(id: string):
+  view:
+    column padding=80:
+      text `Request ${id}`

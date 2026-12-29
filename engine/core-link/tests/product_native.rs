@@ -40,6 +40,24 @@ fn a_border_links_on_apple_hosts_with_or_without_a_colour() {
 }
 
 #[test]
+fn computed_headings_link_both_title_weights_on_apple_hosts() {
+    let plan = contract::compile(
+        r#"component App:
+  state active = true
+  view:
+    column:
+      text "Title" role=(active ? "heading" : "none")
+      if active:
+        text "Section" role=(active ? "heading" : "none") aria-level=3
+"#,
+    )
+    .unwrap();
+    for emit in [exact_core_link::emit_appkit, exact_core_link::emit_uikit] {
+        emit(&plan, false, false, true, false).unwrap();
+    }
+}
+
+#[test]
 fn rem_font_sizes_admit_on_ios() {
     let ios_links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Ios);
     let rem_font = "component App:\n  view:\n    text \"Small\" font-size=\"0.66rem\"\n";

@@ -1,12 +1,22 @@
 // A drawer over tabs whose pages are in a column without a view of its own. The root clips.
 routes nav:
-  tab first "/"
+  tab first "/":
+    edit "/edit" fullscreen
   tab second "/second"
 
 component Drawer:
   state pressed = "nothing"
   state open = true
   state card = false
+  state clipped = false
+  state expanded = false
+  state draft = ""
+  action unfold(event: ToggleEvent):
+    expanded = event.newState == "open"
+  action edit:
+    nav = push(nav, "/edit")
+  action back:
+    nav = back(nav)
   action pick(tab: string):
     nav = select(nav, tab)
   action press(name: string):
@@ -15,22 +25,33 @@ component Drawer:
     match name:
       "open":
         open = !open
+      "clip":
+        clipped = !clipped
       _:
         card = !card
   view:
     main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%" background-color="light-dark(#ffffff, #000000)" overflow="hidden":
-      column flex=1 min-height=0 background-color=(card ? "#d0d0d0" : "transparent"):
+      column flex=1 min-height=0 margin-bottom=(clipped ? 120 : 0) overflow=(clipped ? "hidden" : "visible") background-color=(card ? "#d0d0d0" : "transparent"):
         button "Below" position="absolute" left=20 top=200 width=200 height=60 press=press("below")
         column flex=1 min-height=0 position="relative":
           for t in nav.tabs key=t.name:
             column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
               for e in t.stack key=e.id:
-                column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 background-color="light-dark(#e3edff, #102040)":
-                  text `${t.name} saw ${pressed}`
-                  for name in ["open", "card"] key=name:
-                    button name height=44 press=toggle(name)
-                  button "Page" position="absolute" left=20 top=200 width=200 height=60 press=press("page")
-                  button "Under" position="absolute" left=20 top=400 width=200 height=60 press=press("under")
+                if e.name == "edit":
+                  column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationBar="none" position="absolute" inset=0 background-color="white" padding=60 gap=16:
+                    button "Dismiss" press=back height=44
+                    details open=expanded toggle=unfold:
+                      summary:
+                        text "Add note"
+                      textarea bind=draft placeholder="Note" aria-label="Note" height=80
+                else:
+                  column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 background-color="light-dark(#e3edff, #102040)":
+                    text `${t.name} saw ${pressed}`
+                    for name in ["open", "card", "clip"] key=name:
+                      button name height=44 press=toggle(name)
+                    button "Edit" height=44 press=edit
+                    button "Page" position="absolute" left=20 top=200 width=200 height=60 press=press("page")
+                    button "Under" position="absolute" left=20 top=400 width=200 height=60 press=press("under")
         row role="tablist" position="absolute" left=0 right=0 bottom=0 height=50:
           button role="tab" aria-controls="panel-first" aria-selected=(nav.tab == "first") press=pick("first") flex=1:
             image "symbol:book"

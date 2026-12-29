@@ -47,6 +47,9 @@ pub struct Store {
     /// A read of a locked name's value this answer made, which a Rust
     /// source's answer fails for (`InvalidAccessError`, D5).
     locked_read: std::cell::RefCell<Option<String>>,
+    /// A read of a name outside the grant, which reads as absent: a host that
+    /// refuses such a read by name takes it.
+    ungranted_read: std::cell::RefCell<Option<String>>,
     writes: Vec<StoreWrite>,
     /// Monotonic within a transaction; restored with a refused transaction.
     revision: u64,
@@ -303,6 +306,7 @@ impl Store {
             opened_with_secrets,
             opened_locked,
             locked_read: Default::default(),
+            ungranted_read: Default::default(),
             writes: Vec::new(),
             revision: 0,
             reads: ReadCount::new(0),
@@ -495,6 +499,7 @@ impl Store {
         }
         self.reads.set(self.reads.get() + 1);
         if !self.is_granted(name) {
+            *self.ungranted_read.borrow_mut() = Some(name.to_owned());
             return Ok(None);
         }
         if self.occupancy(name).is_some_and(|o| o.locked()) {
@@ -504,6 +509,11 @@ impl Store {
             .values
             .get(name)
             .and_then(|v| std::str::from_utf8(v).ok()))
+    }
+
+    /// The last name outside the grant that was read since the last take.
+    pub fn take_ungranted_read(&self) -> Option<String> {
+        self.ungranted_read.borrow_mut().take()
     }
 
     /// Keep `value` under `name`, replacing what was there; refused outside
@@ -871,6 +881,7 @@ impl Store {
             opened_with_secrets,
             opened_locked,
             locked_read,
+            ungranted_read,
             writes,
             revision,
             reads,
@@ -888,9 +899,9 @@ impl Store {
             copied,
         } = self;
 
-        // `reads`, `entropy`, `copied`, `revision` are bookkeeping/diagnostic counters;
+        // `reads`, `ungranted_read`, `entropy`, `copied`, `revision` are bookkeeping/diagnostic counters;
         // `clock_ms` is overwritten before each call from `Runner.now_ms` (projected in Runner).
-        let _ = (revision, reads, entropy, clock_ms, copied);
+        let _ = (revision, reads, ungranted_read, entropy, clock_ms, copied);
 
         enc.tag(b"STORE");
         enc.count_item();

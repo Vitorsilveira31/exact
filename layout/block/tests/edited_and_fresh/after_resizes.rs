@@ -689,6 +689,16 @@ fn a_box_that_a_resize_measured_can_be_removed() {
 /// the box around the grid, which asks for one width, and lays no grid out at each of them.
 #[test]
 fn an_edit_in_a_large_box_does_not_lay_it_out_at_every_width_on_record() {
+    assert_edits_cost_less_than_a_page(|width, _, _| width);
+    // An app that sets a text from the width of its window does both in one turn.
+    assert_edits_cost_less_than_a_page(|width, _, text| Edit::Together(vec![width, text]));
+    // A bar beside the grid becomes wider, and the page stays as wide as it is.
+    assert_edits_cost_less_than_a_page(|_, bar, _| bar);
+}
+
+/// `resize` makes a turn from a new width of the page, one of the bar beside the grid, and a text
+/// in a card.
+fn assert_edits_cost_less_than_a_page(resize: impl Fn(Edit, Edit, Edit) -> Edit) {
     let words = |n| text(style(Display::Block), n);
     let page = |width| sized(px(width), LengthValue::Auto);
     let wrapping = BoxStyle {
@@ -717,7 +727,12 @@ fn an_edit_in_a_large_box_does_not_lay_it_out_at_every_width_on_record() {
     let last = 131;
     let mut edits = vec![];
     for n in 0..6 {
-        edits.push(Edit::Style(0, page(1270. - 10. * n as f32)));
+        let bar = sized(px(110. + 10. * n as f32), px(50.));
+        edits.push(resize(
+            Edit::Style(0, page(1270. - 10. * n as f32)),
+            Edit::Style(3, bar),
+            Edit::Text(126, 5 + n as i32 % 3),
+        ));
         edits.push(Edit::Text(28 + 5 * n, 9 + n as i32 % 2));
         edits.push(Edit::Text(last, 3 + n as i32 % 3));
     }

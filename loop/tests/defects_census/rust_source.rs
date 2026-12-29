@@ -7,6 +7,8 @@ pub struct Source<'a> {
     pub modules: Vec<(String, &'a str, Option<&'a str>)>,
     pub includes: Vec<(String, bool, &'a str)>,
     pub launches: Vec<(String, Vec<&'a str>)>,
+    /// Each test that opens by running a Cargo test command, with the command.
+    pub cargo: Vec<(String, &'a str)>,
 }
 
 pub struct Scan {
@@ -16,6 +18,7 @@ pub struct Scan {
     include: Regex,
     launch: Regex,
     fixture_launch: Regex,
+    device_recipe: Regex,
     argument: Regex,
     noise: Regex,
     character: Regex,
@@ -64,6 +67,9 @@ impl Scan {
                 bun,
             ))
             .unwrap(),
+            // Only a launch that opens the test's body counts, as for `fixture_launch`.
+            device_recipe: Regex::new(r#"^\s*run_by_device_recipe\(\s*"(cargo test [^"\\]+)",?\s*\);"#)
+                .unwrap(),
             argument: Regex::new(r#""([^"]+)""#).unwrap(),
             noise: Regex::new(r#"//|/\*|\b(?:br|cr|r)#*"|"|'"#).unwrap(),
             character: Regex::new(r"^'(?:[^'\\\n]|\\(?:u\{[^}]*\}|x[0-9A-Fa-f]{2}|.))'").unwrap(),
@@ -78,7 +84,9 @@ impl Scan {
             .captures_iter(text)
             .map(|hit| (hit.get(2).unwrap().start(), hit.get(1).unwrap().as_str()))
             .collect();
-        let has_launch = text.contains("Command::new(\"bun\")");
+        let has_launch = [r#"Command::new("bun")"#, "run_by_device_recipe("]
+            .iter()
+            .any(|call| text.contains(call));
         let mut frames = Vec::new();
         let mut other = 0;
         for at in self.token.find_iter(&code) {
@@ -119,6 +127,9 @@ impl Scan {
                     }
                     if !ignored {
                         let body = &text[end + decl[0].len()..];
+                        if let Some(command) = self.device_recipe.captures(body) {
+                            result.cargo.push((name.clone(), command.get(1).unwrap().as_str()));
+                        }
                         if let Some(launch) = self
                             .launch
                             .captures(body)

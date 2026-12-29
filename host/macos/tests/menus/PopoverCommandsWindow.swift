@@ -174,6 +174,103 @@ extension ExactMacAppDelegate {
       dialogs.dismissDialog(sheet, notifyClose: true)
       until("closed dialog") { dialogs.openDialogIds.isEmpty }
     }
+    let sentence = find("sentence")
+    let reading = find("reading")
+    let scroll = host.views[sentence] as! NSScrollView
+    let area = scroll.documentView as! NSTextView
+    let surface = host
+    let word = NSRange(location: 5, length: 2)
+    func expected() -> CGRect {
+      let line = area.firstRect(forCharacterRange: word, actualRange: nil)
+      let local = area.convert(window.convertFromScreen(line), from: nil)
+      return area.convert(local.intersection(area.visibleRect), to: surface)
+    }
+    func readingPanel() -> NSView? { dialogs.openBackgroundOverlays[reading] }
+    func checkRange(_ label: String) {
+      until(label) {
+        guard let rect = readingPanel()?.frame else { return false }
+        let box = expected()
+        return !box.isEmpty && rect.minX == floor(max(8, box.minX))
+          && rect.minY == floor(max(8, box.maxY + 6))
+      }
+    }
+    dialogs.applyDialogCommands([
+      MacDialogCommand(
+        target: reading, action: 4, generation: scene.node(reading)!.generation,
+        source: sentence, sourceGeneration: scene.node(sentence)!.generation &+ 1,
+        sourceRect: CGRect(x: 5, y: 7, width: -CGFloat.infinity, height: 0))
+    ])
+    precondition(readingPanel() == nil)
+    press("readWord")
+    checkRange("second occurrence")
+    let initial = expected()
+    scroll.setFrameSize(NSSize(width: 80, height: 66))
+    scroll.layoutSubtreeIfNeeded()
+    followAppNamedBoxes(host, host.snapshot!)
+    checkRange("reflow")
+    precondition(expected() != initial)
+    let line = area.convert(expected(), from: surface)
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: ceil(line.midY)))
+    checkRange("partial clipping")
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: ceil(line.maxY + 5)))
+    until("offscreen") { readingPanel() == nil }
+    scroll.contentView.scroll(to: .zero)
+    press("readWord")
+    checkRange("reopen")
+    host.views[sentence] = NSScrollView()
+    followAppNamedBoxes(host, host.snapshot!)
+    precondition(readingPanel() == nil)
+    area.string = String(repeating: "abc def ghi\n", count: 300)
+    area.scrollToEndOfDocument(nil)
+    window.layoutIfNeeded()
+    area.textLayoutManager!.textViewportLayoutController.layoutViewport()
+    scroll.contentView.scroll(to: .zero)
+    let range = CGRect(x: 5, y: 7, width: -CGFloat.infinity, height: 0)
+    precondition(macPopoverFragment(scroll, range, surface) != nil)
+
+    let field = NSTextField(string: "iiiiiAB")
+    let other = NSTextField(string: "other")
+    for (index, control) in [field, other].enumerated() {
+      control.frame = CGRect(x: 20, y: 150 + 40 * index, width: 160, height: 32)
+      host.addSubview(control)
+    }
+    host.views[sentence] = field
+    precondition(window.makeFirstResponder(other))
+    dialogs.applyDialogCommands([
+      MacDialogCommand(
+        target: reading, action: 4, generation: scene.node(reading)!.generation,
+        source: sentence, sourceGeneration: scene.node(sentence)!.generation, sourceRect: range)
+    ])
+    let idle = readingPanel()!.frame.minX
+    precondition(window.makeFirstResponder(field))
+    let shared = field.currentEditor() as! NSTextView
+    let all = NSRange(location: 0, length: 7)
+    shared.insertText("WWWWWAB", replacementRange: all)
+    precondition(readingPanel()!.frame.minX > idle)
+    precondition(window.makeFirstResponder(other))
+    precondition(other.currentEditor() === shared)
+    shared.insertText("x", replacementRange: NSRange(location: 0, length: 5))
+    precondition(readingPanel() != nil)
+    precondition(window.makeFirstResponder(field))
+    shared.insertText("x", replacementRange: all)
+    precondition(readingPanel() == nil)
+    precondition(window.makeFirstResponder(other))
+    field.cell!.isScrollable = true
+    field.stringValue = String(repeating: "W", count: 40)
+    precondition(window.makeFirstResponder(field))
+    shared.moveToEndOfDocument(nil)
+    shared.scrollRangeToVisible(NSRange(location: 40, length: 0))
+    window.layoutIfNeeded()
+    let tail = CGRect(x: 38, y: 40, width: -CGFloat.infinity, height: 0)
+    dialogs.applyDialogCommands([
+      MacDialogCommand(
+        target: reading, action: 4, generation: scene.node(reading)!.generation,
+        source: sentence, sourceGeneration: scene.node(sentence)!.generation, sourceRect: tail)
+    ])
+    precondition(readingPanel() != nil)
+    precondition(window.makeFirstResponder(other))
+    until("idle field clips the tail") { readingPanel() == nil }
+    host.views[sentence] = scroll
     window.resignKey()
     precondition(menu() == nil)
   }

@@ -594,6 +594,144 @@ fn an_absolute_box_with_a_height_and_a_ratio_is_as_wide_as_its_content() {
     );
 }
 
+/// An absolute image in a box of 100 by 80. Between two insets it keeps the size that its style, its
+/// natural size of 40 by 20 and its ratio give, where another box would fill the room (CSS 2 §10.3.8,
+/// §10.6.5). One that has not loaded is empty, and an SVG without a `viewBox`, 300 by 150, has
+/// no ratio. The boxes are Chromium's and Firefox's.
+#[test]
+fn an_absolute_image_keeps_its_natural_size_between_insets() {
+    const CONTENT: LengthValue = LengthValue::Keyword(SizeKeyword::MaxContent);
+    let auto = LengthValue::Auto;
+    let part = LengthValue::Percent;
+    // What gives the size, then the size of a loaded image, of one that is not and of an SVG.
+    type Case = (fn(&mut BoxStyle), [f32; 2], [f32; 2], [f32; 2]);
+    let sizes: [Case; 13] = [
+        (|_| {}, [40., 20.], [0., 0.], [300., 150.]),
+        (
+            |s| s.size[0] = LengthValue::Percent(0.5),
+            [50., 25.],
+            [50., 0.],
+            [50., 150.],
+        ),
+        (|s| s.size[0] = px(60.), [60., 30.], [60., 0.], [60., 150.]),
+        (|s| s.size[1] = px(30.), [60., 30.], [0., 30.], [300., 30.]),
+        (
+            |s| s.max_size[0] = px(30.),
+            [30., 15.],
+            [0., 0.],
+            [30., 150.],
+        ),
+        // Its height is whole units, and gives the width. In Firefox a unit is 1/60 px.
+        (
+            |s| s.max_size[0] = px(30. + 1. / 64.),
+            [30., 15.],
+            [0., 0.],
+            [30. + 1. / 64., 150.],
+        ),
+        (
+            |s| s.max_size[0] = LengthValue::Percent(1.),
+            [40., 20.],
+            [0., 0.],
+            [100., 150.],
+        ),
+        (
+            |s| s.min_size[0] = px(50.),
+            [50., 25.],
+            [50., 0.],
+            [300., 150.],
+        ),
+        (
+            |s| (s.size[0], s.max_size[1]) = (px(60.), px(20.)),
+            [60., 20.],
+            [60., 0.],
+            [60., 20.],
+        ),
+        (
+            |s| s.max_size[1] = px(10.),
+            [20., 10.],
+            [0., 0.],
+            [300., 10.],
+        ),
+        (
+            |s| s.min_size[1] = px(30.),
+            [60., 30.],
+            [0., 30.],
+            [300., 150.],
+        ),
+        (|s| s.size[1] = CONTENT, [40., 20.], [0., 0.], [300., 150.]),
+        (
+            |s| (s.size[1], s.max_size[1]) = (CONTENT, px(10.)),
+            [20., 10.],
+            [0., 0.],
+            [300., 10.],
+        ),
+    ];
+    let insets = [
+        [auto; 4],
+        [px(5.), auto, auto, px(7.)],
+        [auto, px(7.), px(5.), auto],
+        [px(5.), px(7.), px(5.), px(7.)],
+        [part(0.1), auto, part(0.1), auto],
+        [px(-20000.), auto, auto, auto],
+    ];
+    for (change, loaded, empty, drawn) in sizes {
+        for (inset, centred) in insets
+            .map(|i| (i, false))
+            .into_iter()
+            .chain([([px(0.); 4], true)])
+        {
+            let mut image = BoxStyle {
+                position: Position::Absolute,
+                inset,
+                ..style(Display::Block)
+            };
+            change(&mut image);
+            // The limit gives such an image its width too, which the general solver finds.
+            let is_cold = !image.size[0].is_auto()
+                || !image.size[1].is_auto_or_intrinsic()
+                || image.min_size[1] == image.max_size[1];
+            if centred {
+                image.margin = [auto; 4];
+            }
+            for (source, [w, h]) in [
+                (Source::Loaded, loaded),
+                (Source::Unloaded, empty),
+                (Source::Drawing, drawn),
+            ] {
+                // Its place on an axis between a low and a high inset; the low one wins.
+                let place = |low, high, room: f32, size: f32| match [low, high].map(|v| match v {
+                    LengthValue::Px(v) => Some(v),
+                    LengthValue::Percent(v) => Some(v * room),
+                    _ => None,
+                }) {
+                    _ if centred => (32. * (room - size)).floor() / 64.,
+                    [Some(low), _] => low,
+                    [None, Some(high)] => room - high - size,
+                    [None, None] => 0.,
+                };
+                // Horizontally, automatic margins take no space that is not there (§10.3.8).
+                let x = place(inset[3], inset[1], 100., w).max(if centred { 0. } else { -20000. });
+                let y = place(inset[0], inset[2], 80., h);
+                for display in [Display::Block, Display::Flex] {
+                    let mut around = style(display);
+                    around.position = Position::Relative;
+                    around.size = [px(100.), px(80.)];
+                    let mut image = super::unread_ratios::host_image(image.clone());
+                    image.1 = source;
+                    let root = node(style(Display::Block), vec![node(around, vec![image])]);
+                    if is_cold {
+                        super::implicit_column::assert_cold_with_blocks(&root);
+                    }
+                    assert_boxes(
+                        root,
+                        &[[0., 0., 320., 80.], [0., 0., 100., 80.], [x, y, w, h]],
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// At given sizes the limits of an image, percentages too, leave nothing to its natural size of
 /// 40 by 20. The fast path lays it out as an empty box of the style. The boxes are Chromium's.
 #[test]
@@ -671,6 +809,38 @@ fn an_absolute_image_with_given_sizes_keeps_its_limits() {
             }
             let charges = |root| solve_and_charge(root, u32::MAX).1;
             assert_eq!(charges(&image), charges(&empty), "declined {expected:?}");
+        }
+    }
+}
+
+/// A box between two insets of 10px in 100 by 80 fills 80 by 60, within its minimum and maximum.
+/// Each limit counts without the other, on each axis. The sizes of Chromium and Firefox.
+#[test]
+fn a_box_between_two_insets_keeps_to_a_minimum_or_a_maximum() {
+    for display in [Display::Block, Display::Flex] {
+        for axis in [0, 1] {
+            for (min, max, size) in [
+                (None, None, [80., 60.][axis]),
+                (Some(95.), None, 95.),
+                (None, Some(30.), 30.),
+                (Some(20.), Some(90.), [80., 60.][axis]),
+            ] {
+                let limit = |n: Option<f32>| n.map_or(LengthValue::Auto, px);
+                let mut inner = style(Display::Block);
+                inner.position = Position::Absolute;
+                inner.inset = [px(10.); 4];
+                inner.min_size[axis] = limit(min);
+                inner.max_size[axis] = limit(max);
+                let around = BoxStyle {
+                    position: Position::Relative,
+                    size: [px(100.), px(80.)],
+                    ..style(display)
+                };
+                let mut expected = [10., 10., 80., 60.];
+                expected[2 + axis] = size;
+                let root = node(around, vec![node(inner, vec![])]);
+                assert_boxes(root, &[[0., 0., 100., 80.], expected]);
+            }
         }
     }
 }

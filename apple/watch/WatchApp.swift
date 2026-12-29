@@ -2,24 +2,6 @@ import CoreText
 import SwiftUI
 import WatchKit
 
-private func measureText(
-  _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
-  _ out: UnsafeMutablePointer<ExactSceneMetrics>?
-) {
-  let text = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
-  let font = CTFontCreateUIFontForLanguage(.system, CGFloat(size), nil)!
-  let run = NSAttributedString(
-    string: text, attributes: [.init(kCTFontAttributeName as String): font])
-  let framesetter = CTFramesetterCreateWithAttributedString(run)
-  let measured = CTFramesetterSuggestFrameSizeWithConstraints(
-    framesetter, CFRange(), nil, CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude),
-    nil)
-  let height = ceil(measured.height)
-  out?.pointee = ExactSceneMetrics(
-    width: Float(ceil(measured.width)), height: Float(height),
-    baseline: Float(min(height, CTFontGetAscent(font))))
-}
-
 @MainActor
 private final class WatchModel: ObservableObject {
   @Published private(set) var frame: WatchFrame?
@@ -130,7 +112,7 @@ private struct WatchContent: View {
             ZStack(alignment: .topLeading) {
               ForEach(frame.items) { item in
                 control(item)
-                  .font(.system(size: item.font))
+                  .font(Font(watchFont(item.font, item.weight)))
                   .accessibilityLabel(Text(verbatim: item.name.isEmpty ? item.title : item.name))
                   .accessibilityHidden(item.hidden)
                   // watchOS sets a button's height and greatest width. Centre it in its box.
@@ -139,6 +121,7 @@ private struct WatchContent: View {
                     alignment: item.target == nil ? .leading : .center
                   )
                   .offset(x: item.frame.minX, y: item.frame.minY)
+                  .zIndex(Double(item.rank))
               }
             }
             .frame(
@@ -161,16 +144,33 @@ private struct WatchContent: View {
 
   @ViewBuilder
   private func control(_ item: WatchItem) -> some View {
-    if let target = item.target {
+    if let symbol = item.symbol {
+      Image(systemName: symbol).resizable().scaledToFit().foregroundColor(item.colour.map(color))
+    } else if let progress = item.progress {
+      ProgressView(value: progress).progressViewStyle(.linear)
+    } else if let target = item.target {
       Button {
         model.post(.press(target))
       } label: {
-        Text(verbatim: item.title).frame(maxWidth: .infinity)
+        label(item).frame(maxWidth: .infinity)
       }
       .disabled(!item.enabled)
     } else {
-      Text(verbatim: item.title)
+      label(item)
     }
+  }
+
+  private func label(_ item: WatchItem) -> Text {
+    let text = Text(verbatim: item.title)
+    guard let rgba = item.colour else { return text }
+    return text.foregroundColor(color(rgba))
+  }
+
+  private func color(_ rgba: UInt32) -> Color {
+    Color(
+      .sRGB, red: Double(rgba >> 24) / 255,
+      green: Double(rgba >> 16 & 255) / 255, blue: Double(rgba >> 8 & 255) / 255,
+      opacity: Double(rgba & 255) / 255)
   }
 }
 

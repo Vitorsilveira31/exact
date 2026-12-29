@@ -769,6 +769,7 @@ impl<'a> Sites<'a> {
                 Value::text,
                 crate::held,
                 self.program.publish,
+                self.program.literals,
                 |key, id| self.placed(key, id),
             )?;
         }

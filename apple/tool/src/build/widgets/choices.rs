@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 /// iOS saves the generated identifiers. Encode each non-alphanumeric byte, including the
 /// escape character, so names stay distinct even when Swift considers two strings equal.
-fn name(text: &str) -> String {
+pub(super) fn name(text: &str) -> String {
     let mut name = String::new();
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() {

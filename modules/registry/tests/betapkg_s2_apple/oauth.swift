@@ -61,6 +61,15 @@ let unreserved = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345
 struct Probe {
   static func main() async throws {
     let checks = Checks()
+    let logout = try ExactOAuthSession.buildLogoutUrl(
+      endSessionEndpoint: "https://example.org/logout?route=a%2Bb%2Fc&route=%2F",
+      clientId: "a&b", idTokenHint: nil, postLogoutRedirectUri: nil, state: "s=1",
+      grantedOrigins: ["https://example.org"])
+    checks.that(
+      logout.absoluteString
+        == "https://example.org/logout?route=a%2Bb%2Fc&route=%2F&client_id=a%26b&state=s%3D1",
+      "logout changed the endpoint query or did not escape the new parameters")
+
     // RFC 7636 Appendix B.
     let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
     let challenge = try? ExactOAuthSession.pkceS256Challenge(verifier: verifier)

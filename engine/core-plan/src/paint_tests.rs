@@ -18,6 +18,7 @@ fn reader<'a>(plan: &'a Plan, paint: &'a paint::PaintRows, core: &'a CoreSession
     Reader {
         plan,
         windows: None,
+        geometry: None,
         paint: Some(paint),
         core,
     }
@@ -808,4 +809,25 @@ fn a_slider_keeps_the_current_symbol_level_inline() {
     for n in [-0.1, 1.1, f64::NAN] {
         assert_eq!(choice(Value::Number(n)), None);
     }
+}
+
+#[test]
+fn touch_callout_is_neither_shared_nor_painted() {
+    let p = plan("component App:\n  view:\n    text \"Hold\" -webkit-touch-callout=\"none\"\n");
+    assert!(rows(&p).is_none());
+    boot(&p, 1, Default::default()).unwrap();
+    let guarded = plan(
+        r#"component App:
+  state on = true
+  view:
+    column:
+      if on:
+        text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    );
+    boot(&guarded, 1, Default::default()).unwrap();
+    assert!(
+        crate::support::binding(exact_plan::BindingKind::Style, StyleId::TouchCallout as u16)
+            .is_none()
+    );
 }

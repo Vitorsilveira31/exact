@@ -119,8 +119,7 @@ pub struct MusicBridge {
     scheduler: exact_game_music::MusicScheduler,
     music_bus_gain: f32,
     master_gain: f32,
-    scratch_sfx: Vec<f32>,
-    scratch_music: Vec<f32>,
+    converter: exact_game_music::Resampler,
 }
 
 #[cfg(feature = "music")]
@@ -134,8 +133,7 @@ impl MusicBridge {
             scheduler,
             music_bus_gain,
             master_gain,
-            scratch_sfx: Vec::new(),
-            scratch_music: Vec::new(),
+            converter: Default::default(),
         }
     }
 
@@ -150,7 +148,7 @@ impl MusicBridge {
 
     /// Renders `frames` stereo frames from `player`, advances the `EXM1` music
     /// scheduler across exact tick boundaries, and combines both through
-    /// [`exact_game_music::mix_pre_clamp`]. Returns clipped sample count.
+    /// [`exact_game_music::mix_sample`]. Returns clipped sample count.
     ///
     /// When the player pauses or refuses, music fades out with its effects and holds
     /// its place; it continues, faded in, when the player resumes.
@@ -161,32 +159,115 @@ impl MusicBridge {
         mut make_queue: impl FnMut(usize) -> exact_game_music::StreamQueue,
         out_clamped: &mut Vec<f32>,
     ) -> u64 {
-        let [sfx, music] = [&mut self.scratch_sfx, &mut self.scratch_music].map(|scratch| {
-            scratch.clear();
-            scratch.reserve(frames * 2);
-            scratch
-        });
-        player.unclamped = true;
-        player.mix_with(frames, |level, effects| {
-            sfx.extend(effects);
-            let frame = match level == 0.0 {
-                true => [0.0; 2],
-                false => self.scheduler.next_frame(&mut make_queue),
-            };
-            music.extend(frame.map(|x| x * level));
-        });
-        player.unclamped = false;
-        let clipped = exact_game_music::mix_pre_clamp(
-            &self.scratch_sfx,
-            &self.scratch_music,
+        let rate = self.scheduler.sample_rate();
+        out_clamped.clear();
+        out_clamped.reserve(frames * 2);
+        mix(
+            player,
+            frames,
             self.music_bus_gain,
             self.master_gain,
-            out_clamped,
-        );
-        for frame in out_clamped.as_chunks_mut::<2>().0 {
+            Some(out_clamped),
+            |output| {
+                self.converter
+                    .frame(rate, output, || self.scheduler.next_frame(&mut make_queue))
+            },
+        )
+    }
+}
+
+#[cfg(feature = "music")]
+fn mix(
+    player: &mut Player,
+    frames: usize,
+    gain: f32,
+    master: f32,
+    mut interleaved: Option<&mut Vec<f32>>,
+    mut read: impl FnMut(u32) -> [f32; 2],
+) -> u64 {
+    let mut clipped = 0;
+    let rate = player.rate;
+    if !player.started() && (player.paused != 0 || player.refused.is_some()) {
+        player.level = 0.0;
+    }
+    let mut started = false;
+    player.mix_with(frames, |level, effects, padding| {
+        if padding && interleaved.is_none() {
+            return None;
+        }
+        let music = if level == 0.0 {
+            [0.0; 2]
+        } else {
+            started = true;
+            read(rate)
+        };
+        let frame = std::array::from_fn(|i| {
+            exact_game_music::mix_sample(effects[i], music[i] * level, gain, master, &mut clipped)
+        });
+        if let Some(out) = &mut interleaved {
+            out.extend(frame);
+            None
+        } else {
+            Some(frame)
+        }
+    });
+    player.music_started |= started;
+    if let Some(out) = interleaved {
+        for frame in out.as_chunks_mut::<2>().0 {
             let gain = player.gain();
             *frame = frame.map(|x| x * gain);
         }
-        clipped
+    } else {
+        player.apply_volume(frames);
+    }
+    clipped
+}
+
+/// A looping EXM1 track. Only one decoded block is resident.
+#[cfg(feature = "music")]
+pub struct MusicStream {
+    bytes: Vec<u8>,
+    queue: exact_game_music::StreamQueue,
+    converter: exact_game_music::Resampler,
+    gain: f32,
+}
+
+#[cfg(feature = "music")]
+impl MusicStream {
+    pub fn new(
+        bytes: Vec<u8>,
+        gain: exact_game_audio::Gain,
+    ) -> Result<Self, exact_game_music::BlockError> {
+        use exact_game_music::{parse_exm1_header, BlockError, StreamQueue};
+        let header = parse_exm1_header(&bytes)?;
+        if header.sample_rate > exact_game_host::MAX_AUDIO_SAMPLE_RATE {
+            return Err(BlockError::InvalidRate);
+        }
+        header.validate_blocks(&bytes)?;
+        let mut queue = StreamQueue::new(header, 1);
+        queue.feed_from_blob(&bytes)?;
+        Ok(Self {
+            bytes,
+            queue,
+            converter: Default::default(),
+            gain: gain.to_f32(),
+        })
+    }
+
+    /// Writes planar stereo to the player's reserved output.
+    pub fn render(&mut self, player: &mut Player, frames: usize) {
+        let rate = self.queue.header().sample_rate;
+        mix(player, frames, self.gain, 1.0, None, |output| {
+            self.converter.frame(rate, output, || {
+                if self.queue.buffered_blocks() == 0 {
+                    self.queue
+                        .feed_from_blob(&self.bytes)
+                        .expect("validated EXM1 blocks");
+                }
+                let mut frame = [0.0; 2];
+                self.queue.render_add(1, 1.0, &mut frame);
+                frame
+            })
+        });
     }
 }

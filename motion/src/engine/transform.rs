@@ -80,6 +80,11 @@ impl TransformTrack {
         self.running = Some(curve);
     }
 
+    /// The list that a transition is on its way to.
+    pub fn underway(&self) -> Option<&TransformList> {
+        self.running.as_ref().map(|_| &self.target)
+    }
+
     /// Finish the transition at once.
     pub fn snap(&mut self) {
         self.running = None;

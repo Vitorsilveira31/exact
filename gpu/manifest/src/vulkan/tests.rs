@@ -149,6 +149,7 @@ fn f16_spirv_capabilities_are_admitted_and_detected() {
         a.modules[0].extend([2 << 16 | 17, cap]);
         a.manifest_sha256 = a.digest();
         a.verify().expect("f16 capability admitted");
+        assert_eq!(spirv_uses_half_buffers(&a.modules[0]), cap != 9);
         assert!(a.requires_shader_f16(), "cap {cap} must be detected");
     }
 }
@@ -236,4 +237,20 @@ fn visibility_atomic64_is_compute_buffer_only() {
     a.modules[0].extend([4 << 16 | 32, 2, 4, 3]);
     assert!(sealed(a).unwrap_err().contains("workgroup"));
     assert!(!spirv_uses_int64(&base().modules[0]));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn image_atomic_bindings_require_compute_even_with_a_matching_digest() {
+    let mut a = base();
+    a.reflection.entries[0]
+        .bindings
+        .push(exact_gpu_device::ShaderBindingReflection {
+            group: 0,
+            binding: 0,
+            visibility: Stages::Vertex,
+            kind: exact_gpu_device::BindingKind::StorageTextureAtomicR32Uint,
+            min_binding_size: 0,
+        });
+    assert!(sealed(a).unwrap_err().contains("stage map"));
 }

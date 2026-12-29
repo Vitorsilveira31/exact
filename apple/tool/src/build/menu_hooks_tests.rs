@@ -279,7 +279,7 @@ fn a_symbol_in_a_paragraph_selects_its_room() {
 }
 
 #[test]
-fn only_axis_requests_link_the_bar_axis_setter() {
+fn bar_setters_follow_each_request() {
     let source = include_str!("../../tests/duo_panes/axis/app.contract");
     let plain = source
         .replace(r#" -exact-bar-axis="horizontal-only""#, "")
@@ -287,13 +287,65 @@ fn only_axis_requests_link_the_bar_axis_setter() {
             r#" -exact-bar-axis=(reset ? "automatic" : "vertical-preferred")"#,
             "",
         );
-    for (source, linked) in [(source, true), (plain.as_str(), false)] {
-        let plan = contract::compile(source).unwrap();
+    let with = |attr: &str| plain.replacen("press=play", &format!("press=play {attr}"), 1);
+    let group = plain.replace(
+        r#"button "12 of 40" press=play"#,
+        r#"row role="group" aria-label="Text size":
+              button "Smaller" press=play
+              button "Reset" press=play"#,
+    );
+    for (source, axis, priority, placement) in [
+        (group.clone(), false, false, false),
+        (
+            group.replace("row role", "column role"),
+            false,
+            false,
+            false,
+        ),
+        (
+            group.replace("header:", r#"header appearance="none":"#),
+            false,
+            false,
+            false,
+        ),
+        (plain.clone(), false, false, false),
+        (source.to_owned(), true, false, false),
+        (
+            with(r#"-exact-visibility-priority="high""#),
+            false,
+            true,
+            false,
+        ),
+        (with(r#"toolbarPlacement="overflow""#), false, false, true),
+        (
+            with(r#"toolbarPlacement="pinned-trailing""#),
+            false,
+            false,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
         let mut hooks = swift_hooks::SwiftHooks::default();
-        hooks.select_chrome_extras(true, &plan, false, &mut Vec::new());
+        let mut config = CoreArchivePlan::default();
         let mut links = String::new();
+        hooks.select_plan_chrome(&mut links, &mut Vec::new(), &plan, &mut config, true, false);
         hooks.emit(&mut links);
-        assert_eq!(links.contains("item.axisBehavior ="), linked);
+        assert_eq!(links.contains("item.axisBehavior ="), axis);
+        assert_eq!(config.bar_priority, priority);
+        assert_eq!(config.bar_groups, source == group);
+        assert_eq!(config.bar_placement, placement);
+        assert_eq!(
+            links.contains(include_str!("../../../panes/BarGroups.swift")),
+            source == group
+        );
+        assert_eq!(
+            links.contains(include_str!("../../../panes/BarPriority.swift")),
+            priority
+        );
+        assert_eq!(
+            links.contains(include_str!("../../../panes/BarPlacement.swift")),
+            placement
+        );
     }
 }
 

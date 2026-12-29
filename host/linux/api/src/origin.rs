@@ -31,6 +31,7 @@ pub(super) fn validated(
         CollectionPlan::decode_with_account(bytes, Admission::Open, CollectionPlan::decode)
             .map_err(|e| format!("unsupported Linux collection: {e}"))?;
     let p = envelope.plan();
+    presenter::check_geometry(p)?;
     if envelope.account_partition().is_some()
         || p.account_call().is_some()
         || envelope.declaration().authority != ORIGIN
@@ -39,8 +40,10 @@ pub(super) fn validated(
         || (!linked && !p.modules.is_empty())
         || p.sources.iter().any(|s| {
             let name = p.str(s.name);
-            !matches!(name, "exactTime" | "exactViewport" | "exactSurface")
-                && !(linked && p.module_named(name).is_some())
+            !matches!(
+                name,
+                "exactTime" | "exactViewport" | "exactSurface" | "exactGeometry"
+            ) && !(linked && p.module_named(name).is_some())
                 && (!scripted || exact_plan::host_owned_source(name))
         })
         || !p.fetches.is_empty()
@@ -123,6 +126,7 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
                 Cancel | Error
                     if cfg!(feature = "commands") && exact_core_plan::file_input(p, &node) => {}
                 Focus | Blur if field => {}
+                Select if cfg!(feature = "commands") && field => {}
                 Submit if field && !tag("textarea") => {}
                 _ => return Err(format!("unsupported Linux collection event {event:?}")),
             }
@@ -194,7 +198,7 @@ pub fn field_actions(plan: &Plan) -> bool {
         })
 }
 
-pub fn describe(root: &Path, bytes: Vec<u8>, dev: bool) -> Result<(App, Plan), String> {
+pub fn describe(root: &Path, bytes: Vec<u8>, dev: bool) -> Result<(App, Plan), Refusals> {
     let p = plan(&bytes)?.into_plan();
     let app = super::describe_inner(root, &p, dev, Some(Payload::Device(bytes)))?;
     Ok((app, p))
@@ -242,7 +246,7 @@ pub fn describe_script(
     bytes: Vec<u8>,
     dev: bool,
     module: Vec<u8>,
-) -> Result<(App, Plan), String> {
+) -> Result<(App, Plan), Refusals> {
     let check = match script::sends(&module) {
         true => script::IbexAppCarrier::verify_sending,
         false => script::verify,

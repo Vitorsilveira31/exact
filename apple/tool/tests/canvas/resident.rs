@@ -147,7 +147,12 @@ fn output() -> PathBuf {
 }
 
 fn stage(out: &Path, app: &str, witness: Value) -> Result<PathBuf, String> {
-    let staged = out.join(app);
+    // Each fixture builds its drawer under .exact/drawing/target. Let the
+    // hourly worker reclaim those compiler files while keeping products in out.
+    let staged = std::env::var_os("EXACT_HOURLY_PRODUCTS")
+        .map(|products| PathBuf::from(products).with_file_name("canvas-fixtures"))
+        .unwrap_or_else(|| out.to_owned())
+        .join(app);
     exact_session::copy_app(&root().join("apple/tool/tests/canvas/resident"), &staged)
         .map_err(|error| error.to_string())?;
     fs::create_dir_all(staged.join("assets")).map_err(|error| error.to_string())?;

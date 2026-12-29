@@ -45,8 +45,10 @@ impl MeasureLeaf for Mono {
         let width = known[0].unwrap_or(unit(chars * 8));
         let per_line = (width.raw() / unit(8).raw()).max(1);
         let lines = (chars.max(1) + per_line - 1) / per_line;
-        let height = known[1].unwrap_or(unit(lines * 16));
+        let natural = unit(lines * 16);
+        let height = known[1].unwrap_or(natural);
         let mut m = LeafMetrics::fixed([width, height]);
+        m.contributions[1] = MinMaxSizes::fixed(natural);
         m.baseline = Some(unit(12).min(height));
         m.contributions[0] = MinMaxSizes {
             min_content: unit(longest.unwrap_or(0) * 8),

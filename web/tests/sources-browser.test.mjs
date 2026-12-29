@@ -11,7 +11,7 @@ beforeAll(async()=>{
   mkdirSync(target,{recursive:true});
   temp=mkdtempSync(resolve(target,'sources-browser-'));
   const cases=resolve(temp,'cases.json');
-  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','sources','sources_table_matches_engine','--','--include-ignored'],{cwd:root,env:{...process.env,EXACT_SOURCES_CASES_OUT:cases},stdout:'inherit',stderr:'inherit'});
+  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','sources::sources_table_matches_engine','--','--include-ignored'],{cwd:root,env:{...process.env,EXACT_SOURCES_CASES_OUT:cases},stdout:'inherit',stderr:'inherit'});
   if(run.exitCode)throw Error('source comparison failed');
   data=JSON.parse(readFileSync(cases,'utf8'));
   browser=await suiteBrowser();

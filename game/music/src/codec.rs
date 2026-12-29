@@ -83,6 +83,21 @@ impl Exm1Header {
         blob.get(start..end).ok_or(BlockError::Truncated)
     }
 
+    /// Check the predictor indices without decoding the samples.
+    pub fn validate_blocks(&self, bytes: &[u8]) -> Result<(), BlockError> {
+        if !matches!(self.channels, 1 | 2) {
+            return Err(BlockError::InvalidChannels(self.channels));
+        }
+        self.block_slice(bytes, self.block_count.saturating_sub(1))?;
+        for index in 0..self.block_count {
+            let block = self.block_slice(bytes, index)?;
+            for channel in 0..usize::from(self.channels) {
+                check_step(block[channel * 4 + 2])?;
+            }
+        }
+        Ok(())
+    }
+
     /// Valid frame count in block `index` (trims partial final block).
     pub fn valid_frames(&self, index: u32) -> usize {
         let base = u64::from(index) * (BLOCK_FRAMES as u64);
@@ -318,6 +333,14 @@ pub fn parse_exm1_header(bytes: &[u8]) -> Result<Exm1Header, BlockError> {
     })
 }
 
+fn check_step(step: u8) -> Result<(), BlockError> {
+    if step > 88 {
+        Err(BlockError::CorruptStepIndex(step))
+    } else {
+        Ok(())
+    }
+}
+
 /// Decodes one `EXM1` block into interleaved stereo `out_stereo` (`>= valid_frames * 2`),
 /// performing zero heap allocations and returning the number of valid stereo frames written.
 pub fn decode_exm1_block(
@@ -337,9 +360,7 @@ pub fn decode_exm1_block(
     if header.channels == 1 {
         let p0 = i16::from_le_bytes([block_bytes[0], block_bytes[1]]);
         let idx_u8 = block_bytes[2];
-        if idx_u8 > 88 {
-            return Err(BlockError::CorruptStepIndex(idx_u8));
-        }
+        check_step(idx_u8)?;
         let mut pred = i32::from(p0);
         let mut idx = i32::from(idx_u8);
         if valid > 0 {
@@ -360,12 +381,8 @@ pub fn decode_exm1_block(
         let il_u8 = block_bytes[2];
         let r0 = i16::from_le_bytes([block_bytes[4], block_bytes[5]]);
         let ir_u8 = block_bytes[6];
-        if il_u8 > 88 {
-            return Err(BlockError::CorruptStepIndex(il_u8));
-        }
-        if ir_u8 > 88 {
-            return Err(BlockError::CorruptStepIndex(ir_u8));
-        }
+        check_step(il_u8)?;
+        check_step(ir_u8)?;
         let mut pred_l = i32::from(l0);
         let mut idx_l = i32::from(il_u8);
         let mut pred_r = i32::from(r0);

@@ -227,17 +227,7 @@ impl Publication {
     }
 }
 
-/// Whether a UIKit host can open a second scene of `plan`: a route declares a `window=`
-/// policy, an action calls `openWindow`, or a link asks for a new window. Gates
-/// `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
-pub(super) fn supports_multiple_scenes(plan: &exact_plan::Plan) -> bool {
-    // Without a router there is no other URL to root a second scene at. A product links no
-    // window host then; a development host does, so the plist holds it to the same answer.
-    plan.router.is_some()
-        && (!plan.route_windows.is_empty()
-            || exact_core_link::plan_uses_open_window(plan)
-            || exact_core_plan::native_tables::plan_uses_scene_links(plan))
-}
+pub(super) use exact_apple_stamp::plist::supports_multiple_scenes;
 
 /// Derive a per-app RFC-3986 URL scheme from its bundle identifier so multiple
 /// installed `exact3` iOS apps do not collide on the global `exact3://` scheme
@@ -277,7 +267,7 @@ pub(super) struct ProductNames {
 }
 
 impl ProductNames {
-    /// Derive `PRODUCT_NAME`, NFC Unicode XID Swift module name, and optional
+    /// Derive `PRODUCT_NAME`, the Swift module name, and optional
     /// `CFBundleDisplayName` for a linked Apple app. App-independent shared hosts
     /// (resident, `dev-device`, module-host, and reference builds) keep `"Hello"` and
     /// `"ExactHello"`.
@@ -296,11 +286,10 @@ impl ProductNames {
         let (display_key, declared) = exact_apple_stamp::plist::manifest_display_entry(manifest);
         exact_apple_stamp::plist::validate_plist_xml_string(display_key, declared)
             .map_err(crate::Failure::check)?;
-        let module = exact_apple_stamp::plist::product_module_name(&product);
         let display_name = (declared != product).then(|| declared.to_owned());
         Ok(Self {
             product,
-            module,
+            module: exact_apple_stamp::plist::APP_MODULE.into(),
             display_name,
         })
     }
@@ -519,6 +508,7 @@ pub(super) fn extension_info(
     name: &str,
     suffix: &str,
     extension: serde_json::Value,
+    simulator: bool,
 ) -> serde_json::Value {
     let mut info = serde_json::json!({
         "CFBundleIdentifier": format!("{}.{suffix}", opts.bundle_id),
@@ -532,6 +522,9 @@ pub(super) fn extension_info(
         "UIDeviceFamily": opts.device_family,
         "NSExtension": extension
     });
+    if !simulator {
+        info["UIRequiredDeviceCapabilities"] = serde_json::json!(["arm64"]);
+    }
     declare_languages(&mut info, opts);
     info
 }

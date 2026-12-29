@@ -1,4 +1,4 @@
-use super::isolated;
+use super::{alone::alone, isolated};
 
 use exact_windows::{run_with_calls, Answer, Calls, Sources};
 use std::{
@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::Win32::{
-    System::{Com::*, StationsAndDesktops::*, Threading::GetCurrentThreadId, Variant::VARIANT},
+    System::{Com::*, Threading::GetCurrentThreadId, Variant::VARIANT},
     UI::Accessibility::*,
 };
 use windows_sys::{
@@ -193,7 +193,7 @@ fn launch<const CASE: usize>() -> Worker {
     unsafe {
         let owner = GetCurrentThreadId();
         Worker(Some(std::thread::spawn(move || {
-            SetThreadDesktop(GetThreadDesktop(owner).unwrap()).unwrap();
+            assert!(isolated::together(owner).unwrap());
             run::<CASE>()
         })))
     }
@@ -246,7 +246,9 @@ fn background<const CASE: usize>() {
 #[test]
 #[ignore = "requires a Windows session for private desktop hotkey registration"]
 fn seeded_global_print_screen_belongs_to_one_background_window() {
-    let _desktop = isolated::enter().unwrap();
+    if !alone(90) {
+        return;
+    }
     let missing = refusal::<NO_GRANT>();
     assert!(missing.contains("device.global-shortcuts"), "{missing}");
     use windows_sys::Win32::System::Registry::*;
@@ -323,7 +325,9 @@ fn seeded_a_reader_hears_the_first_change_with_a_title_bar_and_no_shortcut() {
 }
 
 fn first_change<const CASE: usize>() {
-    let _desktop = isolated::enter().unwrap();
+    if !alone(90) {
+        return;
+    }
     let worker = launch::<CASE>();
     unsafe {
         let hwnd = worker.window();

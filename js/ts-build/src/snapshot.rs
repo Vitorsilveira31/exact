@@ -28,6 +28,7 @@ pub(super) struct CheckerWork {
     pub(super) env_reads: BTreeSet<String>,
     pub(super) storage: bool,
     pub(super) http: bool,
+    pub(super) runtime_http: bool,
     pub(super) reader: bool,
     pub(super) secrets: bool,
     /// Whether a file imports more than types from `exact:secrets`.
@@ -432,6 +433,7 @@ impl Stager<'_> {
             for (spec, runtime) in refs.specifiers {
                 self.work.reader |= runtime && spec == "exact:fetch";
                 self.work.http |= spec == "exact:fetch" || spec == crate::HTTP_CAPABILITY;
+                self.work.runtime_http |= runtime && spec == crate::HTTP_CAPABILITY;
                 self.work.keeps |= runtime && spec == exact_js_admit::secrets::IMPORT;
                 self.work.secrets |= spec == exact_js_admit::secrets::IMPORT;
                 if spec.is_empty()

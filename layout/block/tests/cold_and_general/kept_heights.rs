@@ -74,6 +74,13 @@ fn an_item_given_its_content_height_is_laid_out_once() {
     let album = node(album, vec![declined(), photo()]);
     assert_eq!(added(&album), added(&declined()));
     assert_eq!(cost(&album, 3) - cost(&album, 0), 3 * added(&album));
+    // Nor can rows without a minimum height give a wrapping column another width.
+    let mut wrapping = flex(FlexDirection::Column);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let mut lines = columns(Display::Grid, &[200.]);
+    lines.grid.rows = vec![GridTrackSize::Fr(1.)].into();
+    let lines = node(lines, vec![declined(), node(wrapping, vec![photo()])]);
+    assert_eq!(added(&lines), added(&declined()));
 }
 
 /// Each column is measured at its content height and laid out again at the height it takes, which

@@ -16,6 +16,8 @@ mod route_results;
 #[cfg(all(exact_native, exact_geometry_observers))]
 #[path = "session/sizes.rs"]
 mod sizes;
+#[path = "session/source_pictures.rs"]
+mod source_pictures;
 mod wire;
 
 #[cfg(not(all(exact_native, exact_geometry_observers)))]

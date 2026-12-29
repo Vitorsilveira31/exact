@@ -126,6 +126,9 @@ fn classify_read<const LISTS: bool, const ROWS: u32>(
     styles: Option<RegionStyles<'_>>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<Option<Field>, &'static str> {
+    if crate::support::browser_only(b) {
+        return Ok(None);
+    }
     if const { ROWS & crate::HIDDEN_TEXT != 0 }
         && crate::visibility::declaration(b)
         && !columns.is_some_and(crate::ColumnLink::authored)
@@ -160,7 +163,7 @@ fn classify_read<const LISTS: bool, const ROWS: u32>(
                     .ok_or("regions.arm-bindings");
             };
             if let Field::Style(property, _) = f {
-                if !scalar {
+                if !scalar && b.kind == exact_plan::BindingKind::Style {
                     let closed = super::code::guarded_values::<ROWS>(p, b, |v| {
                         crate::baked::region_value(p, b, property, &v, styles)
                     });

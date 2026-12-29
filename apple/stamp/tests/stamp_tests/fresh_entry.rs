@@ -50,11 +50,30 @@ fn the_plist_carries_a_first_page_other_than_the_root() {
 
 /// Every prebuilt host opens the location it reads, and an app without routes has only the root.
 #[test]
-fn a_stamped_app_starts_at_its_start_url_if_it_has_routes() {
+fn a_stamped_app_selects_its_start_url_and_scenes_from_its_routes() {
     let sdk = SdkTarget::Simulator;
     let pack = TempDir::new().unwrap();
-    build_host_pack(pack.path(), sdk, COMMIT_A, "core");
-    for routes in ["", "routes nav:\n  home \"/\"\n  gallery \"/gallery\"\n"] {
+    let mut host = build_host_pack(pack.path(), sdk, COMMIT_A, "core");
+    host.hosts[0].plan_readers = true;
+    fs::write(
+        pack.path().join(HOST_MANIFEST_REL_PATH),
+        serde_json::to_vec(&host).unwrap(),
+    )
+    .unwrap();
+    let routes = "routes nav:\n  home \"/\"\n  gallery \"/gallery\"\n";
+    let link = r#"component App:
+  action follow(url: string):
+    openWindow(url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link "Gallery" href="/gallery"
+"#;
+    let plain = "component App:\n  view:\n    text \"Entry\"\n";
+    for (routes, body, scenes) in [
+        ("", plain, false),
+        (routes, plain, false),
+        (routes, link, true),
+    ] {
         let app = TempDir::new().unwrap();
         write_hello_app(
             app.path(),
@@ -62,8 +81,8 @@ fn a_stamped_app_starts_at_its_start_url_if_it_has_routes() {
                 "app":{"id":"com.example.entry","name":"Entry"}, "start_url":"/gallery"
             }),
         );
-        let source = format!("{routes}component App:\n  view:\n    text \"Entry\"\n");
-        fs::write(app.path().join("app.contract"), source).unwrap();
+        let source = format!("{routes}{body}");
+        fs::write(app.path().join("app.contract"), &source).unwrap();
         let out = TempDir::new().unwrap();
         let request = StampRequest {
             app_dir: app.path(),
@@ -83,6 +102,12 @@ fn a_stamped_app_starts_at_its_start_url_if_it_has_routes() {
         let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
         let starts = plist.contains("<key>ExactStartLocation</key><string>/gallery</string>");
         assert_eq!(starts, !routes.is_empty(), "{plist}");
+        assert!(
+            plist.contains(&format!(
+                "<key>UIApplicationSupportsMultipleScenes</key><{scenes}/>"
+            )),
+            "{source}"
+        );
     }
 }
 

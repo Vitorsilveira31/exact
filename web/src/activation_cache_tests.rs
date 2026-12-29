@@ -150,7 +150,7 @@ fn route_workers_compute_each_script_once() {
             for rule in [
                 "[data-exact-layout=h]{margin-block:0}",
                 "[data-exact-layout=d]{margin-block:1em}",
-                ":active{",
+                ":active[data-exact-control=",
             ] {
                 assert!(page.contains(rule), "page {n} has no {rule}");
             }

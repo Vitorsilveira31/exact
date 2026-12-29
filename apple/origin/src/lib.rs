@@ -379,6 +379,8 @@ fn open_styled(
     };
     let mut collecting =
         Collecting::from_styled_dynamic(selection, session, platform, viewport, origin)?;
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    exact_apple_session::prepare_buttons(collecting.engine_mut());
     collecting.set_row_pairs(row_pairs);
     #[cfg(exact_root_settings)]
     if let Some(store) = exact_apple_session::root_settings() {

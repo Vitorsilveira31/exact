@@ -1,10 +1,36 @@
 test "a word with a definition":
+  before data
   answer call "hasDefinition" with true
   answer call "lookUp" with false
   tap "next"
-  clock data
   tap "define"
-  clock data
   expect state sought == 1
   expect text "result" == "Not shown"
+  expect no failures
+
+test "the latest word decides":
+  before data
+  answer call "hasDefinition" with false
+  clock data
+  expect tree missing "define"
+  answer call "hasDefinition" with true
+  defer call "hasDefinition"
+  tap "next"
+  clock settle
+  answer call "hasDefinition" with false
+  tap "other"
+  clock settle
+  expect tree missing "define"
+  release call "hasDefinition"
+  expect tree missing "define"
+  answer call "hasDefinition" with true
+  tap "next"
+  expect tree has "define"
+  answer call "hasDefinition" with false
+  defer call "hasDefinition"
+  tap "other"
+  clock settle
+  expect tree missing "define"
+  release call "hasDefinition"
+  expect tree missing "define"
   expect no failures

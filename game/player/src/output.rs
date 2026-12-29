@@ -242,6 +242,8 @@ enum RenderOutcome {
 }
 
 struct MixerSlot {
+    #[cfg(feature = "music")]
+    music: Option<Box<crate::MusicStream>>,
     player: Option<Player>,
     rate: u32,
     generation: u32,
@@ -336,6 +338,8 @@ impl AudioRenderNode {
             held,
             ring: Arc::new(Mutex::new(PreallocatedRing::new(MAX_HANDOFF_BATCHES))),
             mixer: Mutex::new(MixerSlot {
+                #[cfg(feature = "music")]
+                music: None,
                 player: None,
                 rate: 0,
                 generation: 0,
@@ -351,6 +355,17 @@ impl AudioRenderNode {
     /// Set this session's output level, from mute (0) to unity (1000).
     pub fn set_master_volume(&self, level: u16) -> Result<(), &'static str> {
         self.volume.set(level, self.pause_bits() != 0)
+    }
+
+    /// Attach, replace or remove the looping track on the control thread.
+    /// Its cursor survives hardware reconfiguration.
+    #[cfg(feature = "music")]
+    pub fn set_music(&self, music: Option<crate::MusicStream>) {
+        let music = music.map(Box::new);
+        let mut slot = self.mixer.lock().unwrap_or_else(|e| e.into_inner());
+        let old = std::mem::replace(&mut slot.music, music);
+        drop(slot);
+        drop(old);
     }
 
     /// Returns a cloneable frame-thread sender bound to this render node.
@@ -406,7 +421,13 @@ impl AudioRenderNode {
         if slot.rate != sample_rate_hz {
             return RenderOutcome::RateMismatch(sample_rate_hz);
         }
-        let Some(player) = slot.player.as_mut() else {
+        let MixerSlot {
+            player,
+            #[cfg(feature = "music")]
+            music,
+            ..
+        } = &mut *slot;
+        let Some(player) = player.as_mut() else {
             return RenderOutcome::RateMismatch(sample_rate_hz);
         };
         // Non-blocking drain: if frame thread is mid-memcpy (~100 ns), keep playing
@@ -420,6 +441,12 @@ impl AudioRenderNode {
         let mut offset = 0usize;
         while offset < total_frames {
             let chunk = (total_frames - offset).min(MAX_REALTIME_CHUNK);
+            #[cfg(feature = "music")]
+            match music {
+                Some(track) => track.render(player, chunk),
+                None => player.render(chunk),
+            }
+            #[cfg(not(feature = "music"))]
             player.render(chunk);
             let left = &player.output[..chunk];
             let right = &player.output[chunk..chunk * 2];
@@ -444,13 +471,18 @@ impl AudioPull for AudioRenderNode {
         player.open_bank(&self.bank);
         player.input.reserve(MAX_BATCH_BYTES);
         player.reserve(MAX_REALTIME_COMMANDS, MAX_REALTIME_CHUNK);
-        player.paused = self.pause_bits.load(Ordering::Acquire);
 
         // Swap under locks; clear stale queued batches and advance generation
         // atomically so same-rate reconnects reopen `Sound` with fresh history.
         {
             let mut slot = self.mixer.lock().unwrap_or_else(|e| e.into_inner());
             let mut ring = self.ring.lock().unwrap_or_else(|e| e.into_inner());
+            player.paused = self.pause_bits.load(Ordering::Acquire);
+            if player.paused != 0 {
+                player.level = 0.0;
+            } else if let Some(previous) = &slot.player {
+                player.level = previous.level;
+            }
             ring.clear();
             let next_gen = slot.generation.wrapping_add(1).max(1);
             slot.player = Some(player);

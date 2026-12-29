@@ -52,6 +52,12 @@ extension FoldHostProbeMain {
         "a short page left its bar, \(label): \(inset.top) at \(page.contentOffset.y)")
       check(inset.left == 0 && inset.right == 0, "a short page moved sideways, \(label)")
     }
+    host.entryByNode[73] = ProbeEntry(
+      presentation: ScenePresentation.sheet.rawValue, modal_group: 88, route: 3)
+    let fitted = mount(11, 73, height: 844, content: host.bounds.size)
+    host.applyScrollInsets(cover: true, barChanges: [73])
+    window.layoutIfNeeded()
+    inspect("fitted sheet", fitted)
     inspect("mounted", page)
     inspect("mounted tight", tight)
     for height: CGFloat in [1800, 120, 844, 800, 120] {

@@ -5,6 +5,8 @@ use gtk4::{graphene::Point, PickFlags};
 
 #[path = "drags.rs"]
 mod drags;
+#[path = "motion_ends.rs"]
+mod ends;
 
 const CARD: &str = r##"component App:
   state open = false
@@ -44,7 +46,7 @@ impl Stage {
     fn show(frames: Vec<Frame>, target: Target, held: bool) -> Self {
         let mut state = super::semantics::button_window(mpsc::channel().0);
         state.window.set_default_size(400, 300);
-        let player = player(&state.window);
+        let player = player(&state.window, None);
         player.held.set(held);
         state.motion = Some(Box::new(player.clone()));
         state.gesture = Some(gesture::attach);

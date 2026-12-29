@@ -1121,6 +1121,21 @@ pub unsafe extern "C" fn exact_gesture_observe_style(
     session.observe_authored(node, prop, Value::new(x, y), now_s)
 }
 
+/// Whether this channel still has a curve or a finger holding it after the last sample.
+///
+/// # Safety
+/// `raw` must be a live gesture session.
+#[cfg(exact_motion_results)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_style_active(
+    raw: *mut c_void,
+    node: u64,
+    channel: u32,
+) -> bool {
+    let session = &*raw.cast::<AppleGestureSession>();
+    session.engine.is_active(node, CHANNELS[channel as usize])
+}
+
 /// Finish just the authored channel that changed during this update.
 ///
 /// # Safety

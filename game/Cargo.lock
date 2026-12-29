@@ -1312,6 +1312,7 @@ dependencies = [
  "exact-game-core",
  "exact-game-drift",
  "exact-game-input",
+ "exact-game-music",
  "exact-game-native",
  "exact-game-session",
  "exact-game-sound",
@@ -1638,6 +1639,17 @@ dependencies = [
  "exact-game-core",
  "exact-game-data",
  "exact-game-math",
+]
+
+[[package]]
+name = "exact-game-stage"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-game-web",
 ]
 
 [[package]]

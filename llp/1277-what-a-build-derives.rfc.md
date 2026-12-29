@@ -95,7 +95,7 @@ The others stay at "z", and each can be changed on its own if its price becomes 
 
 ## D4. Read the bounds from the recipe that ships
 
-`core-cost-deciding-hourly` compiles its test with `--config toolchain/device/release.toml`, and the row's paths include `toolchain/device`. Each bound is set again to 5 % above its reading under that recipe, as LLP 1190 C9.1 sets them. The growth laws do not change. The readings are up to 21 % above those recorded for the workspace's profile. An installed app already pays that difference. The test refuses to run when the recipe did not compile it, since the new bounds would hide a slower path in a faster build.
+`core-cost-deciding-hourly` compiles its test with `--config toolchain/device/release.toml`, through the snapshot of `remap-rustc` that the Apple tool publishes for every device build, and the row's paths include `toolchain/device`. Each bound is set again to 5 % above its reading under that recipe, as LLP 1190 C9.1 sets them. The growth laws do not change. The readings are up to 21 % above those recorded for the workspace's profile. An installed app already pays that difference. The test refuses to run when the recipe did not compile it, since the new bounds would hide a slower path in a faster build.
 
 This is what keeps D3 true. When hot code moves to a crate that the recipe compiles for size, a bound fails and names the operation. No crate list has to be reviewed by hand, and no profile has to be stored or kept current.
 

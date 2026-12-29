@@ -121,21 +121,21 @@ impl Keys {
         self.release_of(sequence, issued_at, plan, &[], None)
     }
 
-    /// The same for a release that also brings a drawing file or lists a capability.
+    /// The same for a release that also brings another file or lists a capability.
     fn release_of(
         &self,
         sequence: u64,
         issued_at: u64,
         plan: &[u8],
         capabilities: &[&str],
-        vectors: Option<&[u8]>,
+        extra: Option<(&str, &[u8])>,
     ) -> Release {
         let blob = |bytes: &[u8]| Blob {
             sha256: sha256(bytes),
             bytes: bytes.len() as u64,
         };
         let mut assets = BTreeMap::from([("hello.plan".to_string(), blob(plan))]);
-        assets.extend(vectors.map(|bytes| ("vectors.bin".to_string(), blob(bytes))));
+        assets.extend(extra.map(|(name, bytes)| (name.to_owned(), blob(bytes))));
         let manifest = serde_json::to_string(&BundleManifest {
             target: TARGET.into(),
             runtime_abi: 1,
@@ -447,6 +447,10 @@ impl Journey {
     }
 
     fn launch(&mut self) -> Launch {
+        self.launch_with(&[])
+    }
+
+    fn launch_with(&mut self, args: &[&str]) -> Launch {
         self.launches += 1;
         let name = format!("delivery-{}", self.launches);
         let documents = self.device.documents(&self.app).unwrap();
@@ -456,16 +460,19 @@ impl Journey {
         for path in [&stdout, &stderr] {
             let _ = fs::remove_file(path);
         }
-        let answer = simctl(&[
+        let output = format!("--stdout={}", stdout.display());
+        let errors = format!("--stderr={}", stderr.display());
+        let mut command = vec![
             "launch",
-            &format!("--stdout={}", stdout.display()),
-            &format!("--stderr={}", stderr.display()),
+            &output,
+            &errors,
             &self.device.id,
             &self.app.identifier,
             "--tree",
             &name,
-        ])
-        .unwrap();
+        ];
+        command.extend_from_slice(args);
+        let answer = simctl(&command).unwrap();
         let pid: i32 = answer.rsplit(':').next().unwrap().trim().parse().unwrap();
         self.device.adopt(pid);
         let tree = self.device.tree_in(&documents, &name, pid).unwrap();
@@ -1174,7 +1181,13 @@ fn an_update_draws_the_shapes_of_its_own_plan() {
     let vectors = exact_apple_stamp::vectors::bake(&successor).unwrap();
     let successor = successor.encode();
     let capability = "host.ios.v1.vectors";
-    let v2 = keys.release_of(2, base + 20, &successor, &[capability], Some(&vectors));
+    let v2 = keys.release_of(
+        2,
+        base + 20,
+        &successor,
+        &[capability],
+        Some(("vectors.bin", &vectors)),
+    );
     let v3 = keys.release_of(3, base + 30, &successor, &[capability], None);
     let origin = Origin::start(BTreeMap::from([
         v2.blob.clone(),
@@ -1327,3 +1340,7 @@ fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[path = "delivery/kinds.rs"]
+mod kinds;

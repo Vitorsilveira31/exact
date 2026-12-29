@@ -82,6 +82,12 @@ component App:
         button width=300 gap=6 text-align="end":
           image "symbol:plus"
           text "Rtl symbol end"
+        button width=300 gap=6 flex-direction=(turned ? "column" : "row") text-align="start":
+          image "symbol:plus"
+          text "Rtl folds"
+        button width=300 gap=6 flex-direction=(turned ? "column" : "row") text-align=(turned ? "end" : "center"):
+          image "symbol:plus"
+          text "Rtl changes"
 
 component Wide(label: string):
   view:

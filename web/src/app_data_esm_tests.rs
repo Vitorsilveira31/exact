@@ -363,3 +363,46 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
         assert!(refused.contains(reason), "{constants}: {refused}");
     }
 }
+
+#[test]
+fn unchanged_owned_read_skips_copying_its_list_but_forcing_still_copies() {
+    let compiled = contract::compile(
+        r#"component App:
+  state names = ["elm", "ash"]
+  resource label = describe(names) as shape string
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.app_module = AppModule::owned(vec!["describe".into()]);
+    let source = resource_row(&plan, &plan.resources[0]).unwrap();
+    let check = r#"
+const forced=new Set(), names=['elm','ash'];
+let copies=0,s0=names;
+names.slice=function(){copies++;return [...this]};
+appEsmSync();
+$appPending[0][3][0].reverse();
+if(appEsmSync()||copies!==1)throw Error('copied a stable list '+copies);
+forced.add(0);
+appEsmSync();
+if($appPending[0][3][0][0]!=='elm'||copies!==2)throw Error('reused a call argument');
+forced.clear();
+s0=[...names];
+if(appEsmSync())throw Error('restarted an equal request');
+const prior={...resources[0]};
+s0=['oak'];
+if(!appEsmSync()||$appPending[0][3][0][0]!=='oak')throw Error('missed a new list');
+resources[0]=prior;
+if(!appEsmSync())throw Error('a refused turn poisoned the next read');
+resources[0].gate=()=>false;
+appEsmSync();
+resources[0].gate=()=>true;
+if(!appEsmSync())throw Error('lost the read after reopening');
+"#;
+    crate::tests::run_js(&format!(
+        "const r=new EventTarget(),resources=[{source}];{}{check}",
+        runtime(&plan)
+    ));
+}

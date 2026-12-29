@@ -397,37 +397,8 @@ fn a_panel_can_request_adaptive_sheet_heights_without_a_route() {
     }
 }
 
-#[test]
-fn a_button_opener_cannot_mask_an_invalid_popover_command() {
-    for command in [
-        r#"showPopover("details", source="absent")"#,
-        r#"showPopover("details", source=(on ? "absent" : "anchor"))"#,
-        r#"showPopover(on ? "missing" : "details")"#,
-        r#"hidePopover("missing")"#,
-    ] {
-        let source = format!(
-            r#"component App:
-  state on = true
-  action invoke:
-    {command}
-  view:
-    main:
-      button "Open" popovertarget="details"
-      button "Invoke" id="anchor" press=invoke
-      column id="details" popover="manual":
-        text "Details"
-"#
-        );
-        let (dir, plan) = compile_ios_plan(&source);
-        let errors = admit_ios_plan(&plan, dir.path(), false).expect_err(command);
-        assert!(
-            errors
-                .iter()
-                .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
-            "{command}: {errors:?}"
-        );
-    }
-}
+#[path = "popover_tests.rs"]
+mod popover;
 
 #[test]
 fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
@@ -1410,29 +1381,47 @@ component App:
 }
 
 #[test]
-fn canvas_refuses_local_size_classes_by_name() {
+fn canvas_refuses_local_traits_by_name() {
     let drawers = crate::root().join("apple/tool/tests/canvas/resident");
-    for field in ["horizontalSizeClass", "verticalSizeClass"] {
+    let check = |fields: &str, text: &str, expected: &[&str]| {
         let plan = contract::compile(&format!(
-            r#"type Box = {{ {field}: string? }}
-component App
+            r#"type Box = {{ {fields} }}
+component App:
   resource card = exactGeometry("card") as shape Box
-  view
-    column id="card"
+  view:
+    column id="card":
       canvas surface=rectangle(20,"red") width=40 height=32
-      text (card.{field} ?? "unknown")
+      text ({text})
 "#
         ))
         .unwrap();
         let errors = admit_ios_plan(&plan, &drawers, false).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e.message.contains(field)),
-            "{errors:?}"
-        );
-        for resident in [false, true] {
-            assert!(canvas_hosts(&plan, resident).any(|message| message.contains(field)));
+        for &field in expected {
+            assert!(
+                errors.iter().any(|e| e.message.contains(field)),
+                "{errors:?}"
+            );
+            for resident in [false, true] {
+                assert!(canvas_hosts(&plan, resident).any(|message| message.contains(field)));
+            }
         }
+    };
+    for field in [
+        "horizontalSizeClass",
+        "verticalSizeClass",
+        "tabBarPlacement",
+    ] {
+        check(
+            &format!("{field}: string?, tabAccessoryEnvironment: string?"),
+            &format!(r#"card.{field} ?? "unknown""#),
+            &[field, "tabAccessoryEnvironment"],
+        );
     }
+    check(
+        "isTabBarShowingSections: bool?",
+        r#"(card.isTabBarShowingSections ?? false) ? "groups" : "flat""#,
+        &["isTabBarShowingSections"],
+    );
 }
 
 #[test]

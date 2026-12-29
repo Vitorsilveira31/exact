@@ -103,6 +103,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
                     return Err(format!("{flag} is repeated"));
                 }
             }
+            "--release" => return Err("A build without --dev is already a release build".into()),
             _ => return Err(format!("Unexpected argument {flag}")),
         }
     }

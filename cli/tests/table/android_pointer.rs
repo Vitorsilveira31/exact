@@ -61,3 +61,46 @@ fn phones_and_linux_hear_a_pointer_except_where_another_view_or_paragraph_takes_
         assert_eq!(found.is_some(), refused, "{body}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn gesture_handlers_need_a_recognizer_on_the_same_element() {
+    let check = |host: &str, body: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action go:\n    n = n + 1\n  view:\n    column:\n      {body}\n"
+        );
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        )
+        .0
+    };
+    let bare = "box dblclick=go longpress=go swipeleft=go swiperight=go";
+    for host in ["macos", "android", "linux"] {
+        let out = check(host, &format!("box gesture=\"swipe(both)\"\n      {bare}"));
+        for event in ["dblclick", "longpress", "swipeleft", "swiperight"] {
+            let refusal = finding(&out, &format!("handlers.gesture.{event}"));
+            if host == "macos" && event == "dblclick" {
+                assert!(refusal.is_none());
+                continue;
+            }
+            let refusal = refusal.unwrap_or_else(|| panic!("{host} {event}: {:?}", out.findings));
+            assert!(refusal.range.is_some());
+            assert!(refusal.expected.as_deref().unwrap().contains("gesture="));
+        }
+        let (tap, hold) = if host == "linux" {
+            (
+                "photo-transform; tap(taps=2); simultaneous(0, 1)",
+                "long-press(duration=0.35); pan; sequence(0, 1)",
+            )
+        } else {
+            ("tap(taps=2)", "long-press")
+        };
+        let body = format!(
+            r#"box gesture="swipe(both)" swipeleft=go swiperight=go
+      box gesture="{tap}" dblclick=go
+      box gesture="{hold}" longpress=go"#
+        );
+        let out = check(host, &body);
+        assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
+    }
+}

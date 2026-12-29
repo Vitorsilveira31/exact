@@ -148,6 +148,53 @@ fn reopen_asks_nothing(seed: Option<Seed>) -> Checked {
     Ok(())
 }
 
+/// A source that wakes has its mounted resources read again, and a reopen after the
+/// wake asks the same calls under the same tickets.
+#[test]
+#[ignore = "blocks in its own row, apart from notes: cargo test -p exact-session --lib --test calls_cli -- --ignored caltrain_"]
+fn caltrain_reopen_replays_a_wake_of_the_source() {
+    let mut state = caltrain(None);
+    state.handle(Op::Open("/".into())).unwrap();
+    answer(&mut state);
+    let before = calls(&mut state).len();
+    state.reread();
+    let asked = answer(&mut state);
+    assert!(asked >= 5, "the wake asked {asked}");
+    let listed = calls(&mut state);
+    assert_eq!(listed.len(), before + asked);
+    let woken = state.checkpoint();
+    let change = node(&mut state, "change-station").unwrap();
+    input(&mut state, Event::Press { node: change }).unwrap();
+    answer(&mut state);
+    state.handle(Op::Reopen(woken.clone())).unwrap();
+    assert_eq!(state.checkpoint(), woken);
+    assert!(state.take_asked().is_empty());
+    let tickets = |calls: Vec<Called>| calls.iter().map(|c| c.ticket).collect::<Vec<_>>();
+    assert_eq!(tickets(calls(&mut state)), tickets(listed));
+}
+
+/// A checkpoint from before a wake reopens the state from before it, whether or not the
+/// calls of the wake were answered.
+#[test]
+#[ignore = "blocks in its own row, apart from notes: cargo test -p exact-session --lib --test calls_cli -- --ignored caltrain_"]
+fn caltrain_reopen_before_a_wake_leaves_the_wake_out() {
+    for answered in [false, true] {
+        let mut state = caltrain(None);
+        state.handle(Op::Open("/".into())).unwrap();
+        answer(&mut state);
+        let (home, before) = (state.checkpoint(), calls(&mut state).len());
+        state.reread();
+        assert_ne!(state.checkpoint(), home, "answered: {answered}");
+        if answered {
+            assert!(answer(&mut state) >= 5);
+        }
+        state.handle(Op::Reopen(home.clone())).unwrap();
+        assert_eq!(state.checkpoint(), home);
+        assert_eq!(calls(&mut state).len(), before, "answered: {answered}");
+        assert!(state.take_asked().is_empty());
+    }
+}
+
 /// On the station picker, `search` asked for "m", then "", then "m": the first answer comes
 /// after it was cancelled and is neither delivered nor journaled, and the third, equal to
 /// the first, is listed apart under a ticket of its own.

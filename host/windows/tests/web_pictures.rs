@@ -154,3 +154,79 @@ fn seeded_plain_http_from_data_is_never_requested() {
     assert!(paths.recv_timeout(Duration::from_millis(300)).is_err());
     assert!(!window.red());
 }
+
+const GRID: &str = r#"source thumb(id: string, token: string) -> Image:
+  url "ORIGIN/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state token = "ana"
+  state page = 0
+  derive shown = page < 20 && token != "" ? range(10).map(i => `${page * 10 + i}`) : []
+  resource pictures = thumb(id, token) for id in shown
+  derive there = shown.filter((id, i) => (pictures.at(i)?.width ?? 0) == 4).length
+  action turn:
+    page = page + 1
+  action leave:
+    token = ""
+  view:
+    column:
+      row:
+        for id, i in shown key=id:
+          image (pictures.at(i)?.src ?? "") aria-label=id width=20 height=20
+      text `${there} of page ${page}` testId="there"
+      button "Next" press=turn testId="turn" height=8
+      button "Sign out" press=leave testId="leave" height=8
+"#;
+
+impl Window {
+    /// Step the window until each picture of its page is drawn.
+    fn page(&mut self, page: usize) {
+        let there = format!("10 of page {page}");
+        while self.0.host.text("there").as_deref() != Some(&there) || self.drawn() < 5 {
+            self.woken();
+        }
+    }
+
+    /// How many of the five pictures inside the window show.
+    fn drawn(&self) -> usize {
+        let Frame { width, pixels, .. } = &self.0.host.presented().unwrap().frame;
+        let row = *width as usize * 10;
+        let shown = |i: &usize| pixels[row + i * 20 + 10] == 0xffd02010;
+        (0..5).filter(shown).count()
+    }
+
+    fn press(&mut self, name: &str) {
+        let node = self.0.host.find(name).unwrap();
+        self.0.host.press(node).unwrap();
+        self.show(Input::Tick);
+    }
+
+    fn held(&self) -> usize {
+        self.0.host.pictures_held()
+    }
+}
+
+/// LLP 1162.003 D3.
+#[test]
+fn two_hundred_pictures_of_a_source_show_and_are_freed() {
+    let (origin, go, _paths) = serve(still());
+    (0..200).for_each(|_| go.send(()).unwrap());
+    let mut window = Window::load(&GRID.replace("ORIGIN", &origin));
+    for page in 0..20 {
+        window.page(page);
+        assert_eq!(window.held(), 10, "page {page}");
+        window.press("turn");
+    }
+    assert_eq!((window.held(), window.drawn()), (0, 0));
+}
+
+#[test]
+fn signing_out_takes_the_pictures_of_a_source_away() {
+    let (origin, go, _paths) = serve(still());
+    (0..10).for_each(|_| go.send(()).unwrap());
+    let mut window = Window::load(&GRID.replace("ORIGIN", &origin));
+    window.page(0);
+    window.press("leave");
+    assert_eq!((window.held(), window.drawn()), (0, 0));
+}

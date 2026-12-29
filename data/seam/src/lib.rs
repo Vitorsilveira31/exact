@@ -24,6 +24,7 @@ pub mod request;
 pub mod retirement;
 pub mod secrets;
 pub mod source;
+pub mod storage;
 pub mod store;
 pub mod upload;
 

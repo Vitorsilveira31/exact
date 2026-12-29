@@ -1,0 +1,6 @@
+{
+  "name": "Reversi",
+  "app": { "name": "Reversi", "id": "dev.exact.reversi" },
+  "packages": ["local/engine"],
+  "host": { "web": {}, "macos": {}, "ios": {} }
+}

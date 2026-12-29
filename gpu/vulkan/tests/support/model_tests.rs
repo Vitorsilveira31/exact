@@ -92,6 +92,8 @@ fn expected(selection: Option<Model>) -> Vec<(&'static str, &'static str)> {
         if matches!(m, Adreno620 | Minimum11 | NarrowFormats) {
             rows.push(("sample Depth32Float Linear", "linear filtering"));
             rows.push(("sample Depth16Unorm Linear", "linear filtering"));
+            rows.push(("dispatch D16 linear", "linear filtering"));
+            rows.push(("indirect dispatch D16 linear", "linear filtering"));
         }
         if m == NarrowFormats {
             rows.push(("pipeline only R8Unorm", "COLOR_ATTACHMENT_BLEND"));
@@ -150,7 +152,17 @@ fn run(
     let shaders = baked();
     let device_shaders: Vec<_> = shaders
         .into_iter()
-        .filter(|(wgsl, _)| [COLOR, UINT, SAMPLE, SAMPLE_DEPTH, COMPARE_DEPTH].contains(wgsl))
+        .filter(|(wgsl, _)| {
+            [
+                COLOR,
+                UINT,
+                SAMPLE,
+                SAMPLE_DEPTH,
+                COMPARE_DEPTH,
+                COMPUTE_DEPTH,
+            ]
+            .contains(wgsl)
+        })
         .collect();
     d.register(device_shaders.iter().map(|(_, s)| s.clone()).collect())
         .unwrap();
@@ -170,6 +182,7 @@ fn run(
         for message in d.take_validation_messages() {
             // Vulkan discards an output with no attachment; the layer warns of it.
             if !(g.name == "fragment output at location 5"
+                && message.starts_with("WARNING: ")
                 && message.contains("ShaderOutputNotConsumed"))
             {
                 out.failures
@@ -185,6 +198,24 @@ fn run(
         match actual {
             Ok(actual) => {
                 out.served += 1;
+                let pixel = match g.name.as_str() {
+                    "depth16 One" => Some([64, 128, 191, 128]),
+                    SHADOW_D16 => Some([255; 4]),
+                    "dispatch D16 nearest"
+                    | "dispatch D16 load"
+                    | "dispatch D16 linear"
+                    | "indirect dispatch D16 linear" => Some([191; 4]),
+                    _ => None,
+                };
+                if let Some(pixel) = pixel
+                    && !actual.values().any(|(image, bytes)| {
+                        let expected =
+                            (!g.name.contains("dispatch")).then_some((4, 4, Format::Rgba8Unorm));
+                        *image == expected && *bytes == pixel.repeat(16)
+                    })
+                {
+                    out.failures.push(format!("{}: wrong depth result", g.name));
+                }
                 if selection.is_none() {
                     if draws_indirect(&g.name) && !direct(caps, &device_shaders, frame, &actual) {
                         out.failures.push(format!(
@@ -393,7 +424,14 @@ fn every_generated_frame_is_served_or_refused_before_the_driver_on_every_model()
         for (why, names) in &out.refused {
             eprintln!("  {:3} {why}: {}", names.len(), names.join(", "));
         }
-        for name in [SHADOW_FRAME, "depth16 One", "sample Depth16Unorm Nearest"] {
+        for name in [
+            SHADOW_FRAME,
+            SHADOW_D16,
+            "depth16 One",
+            "sample Depth16Unorm Nearest",
+            "dispatch D16 nearest",
+            "dispatch D16 load",
+        ] {
             if let Some(why) = out.refusals.get(name) {
                 failures.push(format!("{selection:?}: {name} refused: {why}"));
             }

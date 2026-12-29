@@ -31,7 +31,6 @@ mod header_bar;
 mod idle_button;
 mod launch;
 pub(crate) mod line_height;
-mod live_held;
 mod live_page;
 mod lowest_param;
 mod miswiring;
@@ -274,9 +273,6 @@ pub(crate) fn with_text_styles(
     if cx.named_host != Some("web") {
         live_page::check(checked, &mut out);
     }
-    if matches!(cx.named_host, Some("ios" | "macos" | "android")) {
-        live_held::check(checked, &mut out);
-    }
     signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
     saved_size::check(checked, &mut out);
@@ -420,6 +416,11 @@ fn styled_attrs(tag: &str, attrs: &[Attr], styles: &[StyleDecl]) -> Option<Vec<A
             .chain(attrs.iter().filter(|a| a.name != "class").cloned())
             .collect(),
     )
+}
+
+fn bar_heading(tag: &str, attrs: &[Attr]) -> bool {
+    (tag == "text" && literal(attrs, "role") == Some("heading"))
+        || (tag == "input" && literal(attrs, "toolbarPlacement") == Some("title"))
 }
 
 /// An attribute's value when it is a string literal (the last one written).

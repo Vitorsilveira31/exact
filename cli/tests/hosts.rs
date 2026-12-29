@@ -216,6 +216,7 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
                 Record::Drag {
                     test_id,
                     by,
+                    horizontal: None,
                     duration_ms,
                 } if self.live => {
                     assert_eq!((test_id.as_str(), by, duration_ms), ("s", 100., 100));

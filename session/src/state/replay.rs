@@ -179,6 +179,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             while b_idx < cursor && self.between[b_idx].0 == i {
                 let record = &self.between[b_idx].1;
                 b_idx += 1;
+                if matches!(record, Between::Reread) {
+                    engine.reread();
+                    books.take(&mut engine, None, None);
+                    continue;
+                }
                 let Some(op) = record.call() else {
                     if engine.finish_journal_replay() {
                         (taken, applied) = (None, None);

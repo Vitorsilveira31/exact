@@ -8,7 +8,7 @@ use std::rc::Rc;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Tell an app that reads points how far the window has scrolled its page.
+    /// Tell an app that asks what is under a point how far the window has scrolled its page.
     #[cfg(not(exact_core_product))]
     pub fn scroll_page(&mut self, page: [f32; 2]) {
         let known = self.view.measured.as_ref().map_or([0.; 2], |m| m.page);
@@ -29,7 +29,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    fn points(&self) -> Option<Points> {
+    pub(super) fn points(&self) -> Option<Points> {
         let session = self.session.as_ref()?;
         if let Some(last) = &self.view.last {
             let scene = self.view.scene.snapshot();

@@ -111,6 +111,20 @@ struct MacFrameCommands {
   guard doc != 0 else { reader.detach(); return true }
   let source = snapshot.sideText(id, .webviewsource)
 "#);
+    if selected.archive_plan.reader_fetch {
+        use exact_pkg_webview::artifact_jail::{READER_IMAGE_POLICY, READER_IMAGE_RULES};
+        swift.push_str("  reader.illustrations = nil\n  switch doc {\n");
+        for (doc, operation, path) in &selected.illustrations {
+            writeln!(swift, r#"  case {doc}:
+    reader.illustrations = {{ [weak host] in
+      ReaderImages(policy: {READER_IMAGE_POLICY:?}, rules: {READER_IMAGE_RULES:?}) {{ [weak host] path in
+        guard let host, !host.retired, host.session == session else {{ throw CancellationError() }}
+        return try await host.readerImage(sessionID, id, node.generation, {operation:?}, source, {path:?}, path)
+      }}
+    }}"#).unwrap();
+        }
+        swift.push_str("  default: break\n  }\n");
+    }
     swift_sources!(swift; edges => [r#"  let edges: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)
   (reader as? AppReader)?.covered = edges.map {
     NSEdgeInsets(
@@ -138,8 +152,8 @@ struct MacFrameCommands {
         &Answers {
             live: "!host.retired, ",
             post: r"    let event = ExactSceneTarget(revision: shown.header.revision, node: id, generation: target.generation)
-    guard postAppNativeEventWithRequest(current, event, kind.rawValue, request, value, shown) else {
-      return !macCoreOffMain
+    guard postAppNativeEventWithRequest(current, event, kind.rawValue, request, value, shown) || !macCoreOffMain else {
+      return false
     }
     host.take()
     return true
@@ -149,4 +163,8 @@ struct MacFrameCommands {
         swift,
     );
     swift.push_str("  return true\n}\n");
+    swift_sources!(swift; selected.archive_plan.reader_fetch => [
+        include_str!("../../../modules/packages/webview/swift/reader/ReaderImages.swift"),
+        include_str!("../swift/ReaderProvider.swift")
+    ]);
 }

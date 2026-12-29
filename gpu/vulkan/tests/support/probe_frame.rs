@@ -134,7 +134,9 @@ fn held(
     for (clock, name) in ["CPU", "elapsed"].into_iter().enumerate() {
         let sum: u64 = sums.phases.iter().map(|phase| phase[clock]).sum();
         let whole = times[clock] * 1000. * frames as f64;
-        if sum as f64 > whole + 1. || (sum as f64) < 0.95 * whole {
+        // The wait lasts as long as the GPU does: counted here, it would hide a lost phase.
+        let own = whole - sums.phases[Phase::Wait as usize][clock] as f64;
+        if sum as f64 > whole + 1. || (sum as f64) < whole - 0.05 * own {
             return Err(format!(
                 "the phases' {name} time is {sum} ns of the frames' {whole:.0}"
             ));
@@ -162,15 +164,15 @@ fn held(
 /// seed of the record, a seed of the executor, or neither. With `waited` the device reads
 /// each frame's completion late, so that every frame waits for the oldest on any driver.
 fn checked(fault: Fault, seed: crate::trace::Seed, waited: bool) -> Result<(), String> {
-    checked_as(fault, seed, waited, |_| {})
+    checked_as(fault, seed, waited, |_, _| {})
 }
 
-/// `checked`, with the block's record changed before it is held.
+/// `checked`, with the block's record and times changed before they are held.
 fn checked_as(
     fault: Fault,
     seed: crate::trace::Seed,
     waited: bool,
-    change: impl FnOnce(&mut Sums),
+    change: impl FnOnce(&mut Sums, &mut [f64; 3]),
 ) -> Result<(), String> {
     let (frames, draws) = (80, 2000);
     let mut d = native(Capabilities::default());
@@ -183,8 +185,8 @@ fn checked_as(
         d.cx.trace.borrow_mut().late.delay = crate::trace::Delay::Fixed(64);
     }
     d.cx.laps.fault.set(fault);
-    let (times, mut sums) = split(&mut d, &work, frames, &mut serial);
-    change(&mut sums);
+    let (mut times, mut sums) = split(&mut d, &work, frames, &mut serial);
+    change(&mut sums, &mut times);
     if waited && sums.calls[Call::Wait as usize] < frames - 3 {
         return Err("a frame did not wait for the oldest of three".into());
     }
@@ -238,7 +240,7 @@ fn seeded_pool_calls_and_extra_allocations_are_refused_by_the_call_counts() {
         (DestroyPool, "vkDestroyCommandPool"),
     ];
     for (call, name) in pooled {
-        let made = |sums: &mut Sums| sums.calls[call as usize] += 80;
+        let made = |sums: &mut Sums, _: &mut [f64; 3]| sums.calls[call as usize] += 80;
         let reason = checked_as(Fault::None, Default::default(), false, made).unwrap_err();
         assert!(
             reason.contains(&format!("{name}: 80 calls in 80 frames, not 0 a frame")),
@@ -246,7 +248,7 @@ fn seeded_pool_calls_and_extra_allocations_are_refused_by_the_call_counts() {
         );
     }
     // Set, not shifted: timing decides whether the window already allocated a buffer.
-    let allocated = |sums: &mut Sums| {
+    let allocated = |sums: &mut Sums, _: &mut [f64; 3]| {
         sums.calls[Allocate as usize] = 5;
         sums.calls[ResetBuffer as usize] = 75;
     };
@@ -274,7 +276,34 @@ fn seeded_lap_not_taken_after_the_wait_is_refused_by_the_timed_waits() {
 fn seeded_phase_given_no_time_is_refused_by_the_sum() {
     let refused = checked(Fault::Lost(Phase::Commands), Default::default(), false);
     let reason = refused.unwrap_err();
-    assert!(reason.contains("the phases' CPU time is"), "{reason}");
+    // Without a thread CPU clock both CPU totals are zero, so elapsed time catches the loss.
+    let expected = if cfg!(any(target_os = "android", target_os = "linux")) {
+        "the phases' CPU time is "
+    } else {
+        "the phases' elapsed time is "
+    };
+    assert!(reason.starts_with(expected), "{reason}");
+}
+
+/// The elapsed clock alone refuses a phase given no time, however long the GPU takes: here
+/// a second longer, on a thread with no CPU clock.
+#[test]
+fn seeded_phase_given_no_time_is_refused_by_the_elapsed_sum_on_a_slow_gpu() {
+    let slow = |sums: &mut Sums, times: &mut [f64; 3]| {
+        for phase in &mut sums.phases {
+            phase[0] = 0;
+        }
+        times[0] = 0.;
+        sums.phases[Phase::Wait as usize][1] += 1_000_000_000;
+        times[1] += 1_000_000. / sums.frames as f64;
+    };
+    checked_as(Fault::None, Default::default(), false, slow).unwrap();
+    let lost = Fault::Lost(Phase::Commands);
+    let reason = checked_as(lost, Default::default(), false, slow).unwrap_err();
+    assert!(
+        reason.starts_with("the phases' elapsed time is "),
+        "{reason}"
+    );
 }
 
 fn triple(values: [f64; 3]) -> String {

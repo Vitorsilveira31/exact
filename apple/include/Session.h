@@ -44,6 +44,7 @@ void exact_session_set_dual_screen(void *, bool);
 void exact_session_set_fold_geometry(void *, bool, uint32_t, uint32_t);
 int32_t exact_session_set_split_width(void *, uint32_t, uint32_t);
 int32_t exact_session_set_modal_bounds(void *, uint32_t, float, float);
+bool exact_session_allows_handoff(void *);
 const uint8_t *exact_session_target_id(void *, size_t *);
 bool exact_session_sync_auth_fence(void *);
 uint32_t exact_session_take_window_intent(void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *);
@@ -167,7 +168,7 @@ typedef struct {
 } ExactScrollTerms;
 typedef struct { float x, y, width, height; } ExactSegmentRect;
 typedef struct {
-    uint8_t phase;
+    uint8_t phase, gutters[2];
     ExactSafeAreaInsets adjusted;
     ExactSegmentRect frame, content;
 } ExactScrollMeasurement;
@@ -210,11 +211,13 @@ typedef struct {
     bool present;
     float edges[5][4];
 } ExactLayoutRegions;
-// Request bit 8 selects the mounted view’s size classes.
+// Request bits 8, 9 and 10 select size classes, accessory environment and tab presentation.
+// Placement bits 4–6 give absent, top, bottom, leading, trailing or sidebar. Bit 7 marks sections.
 uint16_t exact_session_next_view_geometry(void *, size_t *cursor, ExactContentOwnerId *);
 // The guides are the readable content's and a bar's. The arrangement is 0 outside of one. Else bit 0
 // is set, bit 1 if the pane lies in front, and bits 2 and 3 are 1 for a horizontal split, 2 for a vertical.
-// Bits 8–11 and 12–15 hold horizontal and vertical size classes (0 unspecified, 1 compact, 2 regular).
+// Bits 8–11 and 12–13 hold horizontal and vertical size classes (0 unspecified, 1 compact, 2 regular).
+// Bits 14–15 give the tab accessory environment (0 absent, 1 regular, 2 inline).
 int32_t exact_session_update_view_geometry(void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *, const ExactSafeAreaInsets *, uint16_t);
 typedef struct {
     uint32_t relation;
@@ -262,6 +265,7 @@ typedef struct {
 } ExactColumnRect;
 int32_t exact_session_resize_with_insets(void *, float, float, float, ExactSafeAreaInsets);
 int32_t exact_session_resize_with_sample(void *, const ExactViewportSample *);
+int32_t exact_session_display_corner(void *, float);
 int32_t exact_session_keyboard_settled(void *, float);
 int32_t exact_session_resize_placed(void *, const ExactViewportSample *, float);
 int32_t exact_session_resize_native(void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t, const ExactReservedRegions *);

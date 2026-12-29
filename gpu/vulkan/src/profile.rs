@@ -54,6 +54,7 @@ pub struct Profile {
     pub texture_compression_bc: bool,
     pub texture_compression_etc2: bool,
     pub shader_f16: bool,
+    pub(crate) half_buffers: bool,
     pub compute_subgroups: bool,
     pub timestamp_queries: bool,
     pub timestamp_valid_bits: u32,
@@ -138,10 +139,9 @@ impl Profile {
             texture_compression_bc: features.core.texture_compression_bc != vk::FALSE,
             texture_compression_etc2: features.core.texture_compression_etc2 != vk::FALSE,
             compute_subgroups: false,
-            shader_f16: (core12
-                || (has(khr::shader_float16_int8::NAME) && has(khr::_16bit_storage::NAME)))
-                && features.float16_int8.shader_float16 != vk::FALSE
-                && features.storage16.storage_buffer16_bit_access != vk::FALSE
+            shader_f16: (core12 || has(khr::shader_float16_int8::NAME))
+                && features.float16_int8.shader_float16 != vk::FALSE,
+            half_buffers: features.storage16.storage_buffer16_bit_access != vk::FALSE
                 && features.storage16.uniform_and_storage_buffer16_bit_access != vk::FALSE,
             timestamp_queries: features.timestamp_valid_bits > 0
                 && limits.timestamp_period.is_finite()
@@ -442,8 +442,6 @@ mod anisotropy_tests {
         features.core.texture_compression_bc = vk::TRUE;
         features.core.texture_compression_etc2 = vk::TRUE;
         features.float16_int8.shader_float16 = vk::TRUE;
-        features.storage16.storage_buffer16_bit_access = vk::TRUE;
-        features.storage16.uniform_and_storage_buffer16_bit_access = vk::TRUE;
         features.timestamp_valid_bits = 64;
         features.has_lazily_allocated_heap = true;
         let limits = vk::PhysicalDeviceLimits {
@@ -463,16 +461,17 @@ mod anisotropy_tests {
         assert!(!p11_no_ext.shader_f16);
         assert!(p11_no_ext.grant(Capabilities::SHADER_F16).is_err());
 
-        // Vulkan 1.1 with both KHR extensions admits ShaderF16.
+        // Vulkan 1.1 with float16 arithmetic alone admits ShaderF16.
         let p11_ext = Profile::select::<crate::presentation_mode::Plain>(
             vk::API_VERSION_1_1,
             &features,
-            |name| name == khr::shader_float16_int8::NAME || name == khr::_16bit_storage::NAME,
+            |name| name == khr::shader_float16_int8::NAME,
             &limits,
             None,
         )
         .unwrap();
         assert!(p11_ext.shader_f16);
+        assert!(!p11_ext.half_buffers);
         assert!(p11_ext.grant(Capabilities::SHADER_F16).is_ok());
 
         // Vulkan 1.2 admits core ShaderF16 without KHR extension strings.

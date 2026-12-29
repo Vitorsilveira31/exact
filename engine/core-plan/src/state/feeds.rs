@@ -72,11 +72,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         })
     }
 
-    /// Schedule the ask that follows a reply to `target`.
-    pub fn heard(&mut self, target: Target, heard: Heard<'_>) {
+    /// Schedule the ask that follows a reply to `target`, `shared` when it came over HTTP/2 or 3.
+    pub fn heard(&mut self, target: Target, heard: Heard<'_>, shared: bool) {
         let now = self.now_ms;
         if let (Target::Resource(index), Some(data)) = (target, self.data_mut()) {
-            data.feed_heard(index, heard, now);
+            data.feed_heard(index, heard, shared, now);
         }
     }
 

@@ -10,6 +10,7 @@ description = "The core engine over a plan with an origin collection (LLP 1172.0
 default = []
 app-modules = ["exact-core-engine/app-modules"]
 context-input = ["exact-core-engine/context-input"]
+motion-results = ["exact-core-engine/motion-results"]
 clipboard-order = ["exact-core-engine/clipboard-order"]
 intersections = ["exact-core-engine/intersections"]
 event-streams = ["app-modules", "exact-core-engine/event-streams"]

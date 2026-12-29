@@ -13,7 +13,7 @@
 //! case, which a change to a module's text leaves as they are, with its pipeline creation
 //! time in milliseconds on the software driver and, for a launch module, the game's name.
 use super::draw::{make, pipeline_only, priority};
-use super::{layouts, validator};
+use super::{layouts_of, validator};
 use crate::corpus::{Census, Module, Variant, join, short};
 use exact_gpu_bake::{SpirvValidator, bake_vulkan};
 use exact_gpu_device::*;
@@ -139,8 +139,21 @@ pub fn place(times: &[Timed], at: usize) -> Option<(f64, usize, usize)> {
     Some((ms, dearer + 1, kind.count()))
 }
 
-fn baked(m: &Module, validator: &SpirvValidator) -> Result<BakedVulkanShader, String> {
-    let layouts = layouts(m).values().copied().collect::<Vec<_>>();
+/// The pipelines a line reads of its module: the ones its game's launch requests, or every
+/// recorded one where the line names no game. Games that share a module may request
+/// different pipelines from it.
+pub fn requested<'a>(m: &'a Module, game: Option<&str>) -> Vec<(&'a [u8; 32], &'a Variant)> {
+    let asks = |v: &Variant| game.is_none_or(|game| v.games.contains(game));
+    m.variants.iter().filter(|(_, v)| asks(v)).collect()
+}
+
+fn baked(
+    m: &Module,
+    read: &[(&[u8; 32], &Variant)],
+    validator: &SpirvValidator,
+) -> Result<BakedVulkanShader, String> {
+    let layouts = layouts_of(read.iter().map(|(_, v)| *v));
+    let layouts = layouts.into_values().collect::<Vec<_>>();
     let shader = bake_vulkan(&m.text, &layouts, validator)?;
     let bytes = exact_gpu_manifest::encode_vulkan_manifest(std::slice::from_ref(&shader))?;
     let mut decoded = exact_gpu_manifest::decode_vulkan_manifest(&bytes)?;
@@ -152,7 +165,7 @@ fn baked(m: &Module, validator: &SpirvValidator) -> Result<BakedVulkanShader, St
 #[cfg(target_os = "linux")]
 fn creation(m: &Module, validator: &SpirvValidator) -> Result<f64, String> {
     use super::draw::{Outcome, submit};
-    let shader = baked(m, validator)?;
+    let shader = baked(m, &requested(m, None), validator)?;
     let mut vk = exact_gpu_vulkan::VulkanDevice::new(Default::default())?;
     // SAFETY: the entry came directly from bake_vulkan with the pinned validator.
     unsafe { vk.register_shaders(vec![shader.clone()])? };
@@ -283,7 +296,7 @@ fn alone(mut frame: Frame, module: Handle<ShaderModule>) -> Frame {
 
 /// A module's fixture: its frames in the order they are replayed, and a row for each.
 ///
-/// The first frame makes the module. Then each recorded pipeline, in the census's order, is
+/// The first frame makes the module. Then each pipeline of `read`, in the census's order, is
 /// made alone as preflight makes it and destroyed. Then the pipeline parity's priority
 /// ranks first (the earliest of equals) is made once more with what its draw needs, its
 /// one triangle is drawn in a frame that is replayed twice, and a last frame retires all.
@@ -292,6 +305,7 @@ fn fixture(
     at: usize,
     digest: &[u8],
     m: &Module,
+    read: &[(&[u8; 32], &Variant)],
     shader: &BakedVulkanShader,
     game: Option<&str>,
 ) -> (Vec<Frame>, String, bool) {
@@ -303,35 +317,35 @@ fn fixture(
     let of_module = if lit(m) { "lit" } else { "ordinary" };
     let game = game.map(|game| format!("\t{game}")).unwrap_or_default();
     let mut rows = format!("module\t{at}\t{}\t{of_module}{game}\n", short(digest));
-    for (place, (id, v)) in m.variants.iter().enumerate() {
+    for (place, (id, v)) in read.iter().enumerate() {
         let frame = pipeline_only(v, reflection, (place as u32 + 1) * 256);
         frames.push(alone(frame, module));
-        rows += &format!("pipeline\t{place}\t{}\t{}\n", short(id), class(m, v));
+        rows += &format!("pipeline\t{place}\t{}\t{}\n", short(*id), class(m, v));
     }
-    let mut drawn = m.variants.iter().next().expect("a module has a pipeline");
-    for candidate in &m.variants {
+    let mut drawn = read.first().expect("a line reads a pipeline");
+    for candidate in read {
         if priority(candidate.1) > priority(drawn.1) {
             drawn = candidate;
         }
     }
-    let draw = make(drawn.1, reflection, (m.variants.len() as u32 + 1) * 256).frame;
+    let draw = make(drawn.1, reflection, (read.len() as u32 + 1) * 256).frame;
     let pass = draw
         .commands
         .iter()
         .position(|c| matches!(c, Command::BeginRenderPass(p) if p.pass == 1))
         .unwrap();
-    let read = draw
+    let readback = draw
         .commands
         .iter()
         .rposition(|c| matches!(c, Command::ReadTexture { .. }))
         .unwrap();
-    let mut retire = draw.commands[read + 1..].to_vec();
+    let mut retire = draw.commands[readback + 1..].to_vec();
     retire.push(Command::Destroy(
         Kind::ShaderModule,
         Handle::new(module.index, 1),
     ));
     frames.push(only(draw.commands[..pass].to_vec(), draw.bytes));
-    frames.push(only(draw.commands[pass..=read].to_vec(), vec![]));
+    frames.push(only(draw.commands[pass..=readback].to_vec(), vec![]));
     frames.push(only(retire, vec![]));
     rows += &format!("draw\t{}\t{}\n", short(drawn.0), class(m, drawn.1));
     (
@@ -368,8 +382,9 @@ pub fn fixtures(set: &str, dir: Option<&std::path::Path>) -> Result<Vec<String>,
     for recorded in set.lines() {
         let (name, _, _, game) = line(recorded)?;
         let (at, digest, m) = named(&c, recorded)?;
-        let shader = baked(m, &validator)?;
-        let (frames, rows, observes_depth) = fixture(at, digest, m, &shader, game);
+        let read = requested(m, game);
+        let shader = baked(m, &read, &validator)?;
+        let (frames, rows, observes_depth) = fixture(at, digest, m, &read, &shader, game);
         let mut encoded = Vec::new();
         for frame in &frames {
             let bytes = encode(frame);
@@ -389,11 +404,30 @@ pub fn fixtures(set: &str, dir: Option<&std::path::Path>) -> Result<Vec<String>,
         written.push(format!(
             "{name}\tmodule {at} {}\t{} pipelines\t{} B of frames",
             short(digest),
-            m.variants.len(),
+            read.len(),
             encoded.len()
         ));
     }
     Ok(written)
+}
+
+/// Holds every line of a set to the pipelines the ledgers give it, and returns each line's
+/// name with their count.
+pub fn agrees(c: &Census, recorded: &Recorded) -> Result<BTreeMap<String, usize>, String> {
+    let modules = recorded.modules()?;
+    let mut counts = BTreeMap::new();
+    for of in recorded.set.lines() {
+        let (name, _, _, game) = line(of)?;
+        let (at, _, m) = named(c, of)?;
+        let read = requested(m, game).into_iter().map(|(id, _)| short(id));
+        let read = read.collect::<Vec<_>>();
+        let (_, ledger) = &modules[&[at.to_string(), game.unwrap_or_default().to_string()]];
+        if read != *ledger {
+            return Err(format!("{name}: it reads {read:?}, the ledgers {ledger:?}"));
+        }
+        counts.insert(name.to_string(), read.len());
+    }
+    Ok(counts)
 }
 
 /// The recorded ledgers a reading's rows are held to, each file's text.
@@ -413,8 +447,8 @@ type Member = [String; 2];
 impl Recorded<'_> {
     /// Each module of the set: its reference and its recorded pipelines, in the census's
     /// order, less any preflight refused. A game's module is one the census names the game
-    /// for, each of its pipelines is one the game's launch asks for, and every module of
-    /// the game's launch has a line: the game's rows then sum to its launch.
+    /// for, its pipelines are those the game's launch asks for, and every module of the
+    /// game's launch has a line: the game's rows then sum to its launch.
     pub fn modules(&self) -> Result<BTreeMap<Member, (String, Vec<String>)>, String> {
         let mut members = BTreeMap::<&str, Vec<&str>>::new();
         for line in self.sets.lines().filter(|l| l.starts_with("pipelines\t")) {
@@ -458,9 +492,10 @@ impl Recorded<'_> {
                         pair.split('~').next() == Some(id) && among(games, game)
                     })
                 };
-                if let Some(id) = pipelines.iter().find(|id| !asks(id)) {
+                pipelines.retain(|id| asks(id));
+                if pipelines.is_empty() {
                     return Err(format!(
-                        "{name}: {game}'s launch does not ask for pipeline {id}, which its module records; its rows would not sum to its launch"
+                        "{name}: {game}'s launch asks for no pipeline its module records; fix: refresh the shader ledgers"
                     ));
                 }
             }

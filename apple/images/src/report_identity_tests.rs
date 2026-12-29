@@ -203,7 +203,7 @@ fn a_self_moving_inset_reports_the_layout_refusal_after_rollback() {
         panic!("missing button");
     };
     assert!(session.post_pending(Event::Press { node }, Pending::Engine));
-    let error = session.run(&mut false).unwrap_err();
+    let error = session.run(&mut false, &mut false).unwrap_err();
     assert!(
         error.contains("layout.unstable-insets") && error.contains("padding"),
         "{error}"
@@ -248,8 +248,8 @@ fn a_refused_image_load_keeps_the_image_diagnostic() {
     });
     assert!(queued);
     assert_eq!(
-        session.run(&mut false).unwrap_err(),
-        "turn CommitRefused; inspect the image input and queue"
+        session.run(&mut false, &mut false).unwrap_err(),
+        r#"turn CommitRefused. NonFiniteValue { name: "size" }"#
     );
     assert!(!host.has_publication());
 }
@@ -290,7 +290,7 @@ fn inset_feedback_names_the_wrapping_reader_after_rollback() {
     for _ in 0..2 {
         let session = host.session();
         assert!(session.post_pending(Event::Press { node }, Pending::Engine));
-        let error = session.run(&mut false).unwrap_err();
+        let error = session.run(&mut false, &mut false).unwrap_err();
         assert!(error.contains("layout.unstable-insets"), "{error}");
         assert_eq!(error.matches("Reader ").count(), 1);
         assert!(!error.contains("settled-strip"));
@@ -306,7 +306,10 @@ fn inset_feedback_names_the_wrapping_reader_after_rollback() {
     host.acknowledge(1);
     let session = host.session();
     assert!(session.post_pending(Event::Press { node }, Pending::Engine));
-    assert_eq!(session.run(&mut false).unwrap(), Verdict::Accepted);
+    assert_eq!(
+        session.run(&mut false, &mut false).unwrap(),
+        Verdict::Accepted
+    );
     assert!(session
         .base
         .engine()
@@ -337,7 +340,7 @@ fn cache_only_changes_the_request_without_changing_the_image_url() {
             let node = find(&mut host, "open");
             let session = host.session();
             assert!(session.post_pending(Event::Press { node }, Pending::Engine));
-            session.run(&mut false).unwrap();
+            session.run(&mut false, &mut false).unwrap();
             host.acknowledge(1);
         }
         let shown = host.session().images.producer.snapshot();

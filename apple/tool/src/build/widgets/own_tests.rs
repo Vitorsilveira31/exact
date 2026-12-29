@@ -218,3 +218,24 @@ fn the_folder_is_packaged_as_the_apps_extension() -> Result<()> {
     assert_eq!(point, "com.apple.widgetkit-extension");
     Ok(())
 }
+
+#[test]
+fn mac_widgets_register_the_launch_scheme_and_require_sources() {
+    let (dir, _) = app(own(), &[]);
+    let plan = contract::compile("component App:\n  view:\n    text \"Shelf\"\n").unwrap();
+    let resolve = || native_views::local::macos(&plan, dir.path());
+    assert!(resolve().unwrap().url_schemes().is_empty());
+    fs::write(dir.path().join("app.json"), r#"{"app":{"name":"Shelf","id":"org.example.shelf"},"host":{"macos":{"widgetBundle":"Widgets"}}}"#).unwrap();
+    assert!(resolve().unwrap_err().contains("host.macos.widgetBundle"));
+    fs::create_dir(dir.path().join("Widgets")).unwrap();
+    fs::write(dir.path().join("Widgets/Shelf.swift"), "").unwrap();
+    let packages = resolve().unwrap();
+    assert_eq!(packages.url_schemes(), ["exact3"]);
+    assert!(packages.opens_window_routes());
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"name":"Shelf","id":"org.example.shelf"},"host":{"macos":{"widgetBundle":""}}}"#,
+    )
+    .unwrap();
+    assert!(resolve().unwrap_err().contains("/host/macos/widgetBundle"));
+}

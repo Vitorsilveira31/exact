@@ -8,7 +8,7 @@ from fontTools.ttLib import TTFont, newTable
 FAMILY = "Exchequer Mono"
 COPYRIGHT = "Copyright 2026 The Exchequer Mono Project Authors (https://github.com/expo/exact)"
 LICENCE = "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org"
-MODIFIED = 3881291528   # the date in the files, in seconds from 1904, so that every build gives the same bytes; change it with the drawings
+MODIFIED = 3881344606   # the date in the files, in seconds from 1904, so that every build gives the same bytes; change it with the drawings
 SPACES = [0xa0, 0x2002, 0x2003, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f]; HYPHENS = [0xad, 0x2010, 0x2011]
 def draw(style, out):
     subprocess.run([sys.executable, str(H / style / "build.py"), str(out)], check=True, stdout=subprocess.DEVNULL, env={**os.environ, "PYTHONPATH": os.pathsep.join([str(H), *sys.path[1:]]), "PYTHONDONTWRITEBYTECODE": "1"})

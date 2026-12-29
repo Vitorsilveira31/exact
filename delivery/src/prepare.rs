@@ -12,6 +12,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod macos;
+pub use macos::{mac_build, mac_manifest, publish_mac, MAC_TARGET};
+
 #[cfg(unix)]
 mod sets;
 #[cfg(unix)]
@@ -32,18 +35,25 @@ pub struct Comparison {
 /// evaluator accepts the verified candidate bytes.
 pub trait PlanCheck {
     fn record_sha256(&self) -> [u8; 32];
-    fn verify(&self, bootstrap_sha256: &str, plan: &[u8]) -> std::result::Result<(), String>;
+    fn verify(
+        &self,
+        bootstrap_sha256: &str,
+        prior: &[u8],
+        plan: &[u8],
+    ) -> std::result::Result<(), String>;
 }
 
-/// Checks that an iOS manifest brings and lists what its plan needs, given the plan files of the
-/// recovery release and its own. An installed app cannot tell that a publisher left either out.
-pub type PlanNeeds = fn(&BundleManifest, &[u8], &[u8]) -> std::result::Result<(), String>;
+/// Check the manifest against the recovery plan, the candidate plan and the candidate's
+/// optional app.ibc. Read each asset by its signed digest before passing it to the checker.
+pub type PlanNeeds =
+    fn(&BundleManifest, &[u8], &[u8], Option<&[u8]>) -> std::result::Result<(), String>;
 
 fn check_plan_needs(
     app: &DeliveryBootstrap,
     prior: (&Directory, &BundleManifest),
     next: (&Directory, &BundleManifest),
     needs: PlanNeeds,
+    build: Option<(&dyn PlanCheck, &str)>,
 ) -> Result<()> {
     if app.target != "ios-arm64" {
         return Ok(());
@@ -55,8 +65,24 @@ fn check_plan_needs(
         name.map(|name| asset(dir, manifest, name)).transpose()
     };
     let (prior, plan) = (plan(prior)?, plan(next)?);
-    let Some(plan) = plan else { return Ok(()) };
-    needs(next.1, &prior.unwrap_or_default(), &plan).map_err(invalid)
+    let ibc = next
+        .1
+        .assets
+        .contains_key("app.ibc")
+        .then(|| asset(next.0, next.1, "app.ibc"))
+        .transpose()?;
+    let prior = prior.unwrap_or_default();
+    if let Some((build, base)) = build {
+        let candidate = plan
+            .as_deref()
+            .filter(|_| next.1.assets.contains_key("hello.plan"))
+            .ok_or_else(|| Error::MissingAsset("hello.plan".into()))?;
+        build.verify(base, &prior, candidate).map_err(invalid)?;
+    }
+    if plan.is_none() && ibc.is_none() {
+        return Ok(());
+    }
+    needs(next.1, &prior, &plan.unwrap_or_default(), ibc.as_deref()).map_err(invalid)
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -244,7 +270,7 @@ pub fn compare(
     stage: Option<(&str, PathBuf)>,
 ) -> Result<Comparison> {
     let linux = "Use a publisher with Linux support.";
-    let needs: PlanNeeds = |_, _, _| Ok(());
+    let needs: PlanNeeds = |_, _, _, _| Ok(());
     compare_with(
         bootstrap,
         recovery,
@@ -274,7 +300,12 @@ pub fn compare_with(
     let raw = input(bootstrap)?;
     let (app, _) = DeliveryBootstrap::parse_for_launch(&raw)?;
     let linux = app.target.starts_with("linux-x86_64/");
-    if !linux && !matches!(app.target.as_str(), "ios-arm64" | "android-arm64") {
+    if !linux
+        && !matches!(
+            app.target.as_str(),
+            "ios-arm64" | "android-arm64" | MAC_TARGET
+        )
+    {
         return Err(Error::Envelope(format!(
             "unsupported update target {}",
             app.target
@@ -307,6 +338,11 @@ pub fn compare_with(
         (None, m)
     };
     let src = blobs(candidate)?;
+    let base = sha256_bytes(&raw);
+    let bootstrap_sha256 = encode_hex(base);
+    if ios.is_some() && app.target != "ios-arm64" {
+        return Err(invalid("select an iOS bootstrap for --ios-build"));
+    }
     if linux {
         if std::iter::once(id)
             .chain(release)
@@ -322,6 +358,15 @@ pub fn compare_with(
             (&new, &asset(&src, &new, "app.exact")?),
         )
         .map_err(Error::Envelope)?;
+    } else if app.target == MAC_TARGET {
+        for manifest in [&old, &new] {
+            macos::check_files(&app, manifest)?;
+            if manifest.schema.writes != app.schema_version
+                || !manifest.schema.reads(app.schema_version)
+            {
+                return Err(Error::Schema("keep the shipped Mac data schema"));
+            }
+        }
     } else {
         check_data(
             app.schema_version,
@@ -330,22 +375,21 @@ pub fn compare_with(
             &evolution(&source, &old)?,
             &evolution(&src, &new)?,
         )?;
-        check_plan_needs(&app, (&source, &old), (&src, &new), needs)?;
+        check_plan_needs(
+            &app,
+            (&source, &old),
+            (&src, &new),
+            needs,
+            ios.map(|build| (build, bootstrap_sha256.as_str())),
+        )?;
     }
 
-    let base = sha256_bytes(&raw);
     let digest = sha256_bytes(manifest_bytes);
     let mut comp = base.to_vec();
     comp.extend(id.sequence.to_be_bytes());
     comp.extend(id.manifest_sha256);
     comp.extend(digest);
     if let Some(build) = ios {
-        if app.target != "ios-arm64" {
-            return Err(invalid("select an iOS bootstrap for --ios-build"));
-        }
-        build
-            .verify(&encode_hex(base), &asset(&src, &new, "hello.plan")?)
-            .map_err(invalid)?;
         comp.extend(build.record_sha256());
     }
     let comparison = encode_hex(sha256_bytes(&comp));
@@ -394,7 +438,7 @@ pub fn compare_with(
         target: app.target,
         recovery: id,
         release,
-        bootstrap_sha256: encode_hex(base),
+        bootstrap_sha256,
         manifest_sha256: encode_hex(digest),
         manifest_bytes: manifest_bytes.len() as u64,
         comparison,

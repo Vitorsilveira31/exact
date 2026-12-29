@@ -125,7 +125,6 @@ pub(crate) fn sign(
     commit: &str,
     now: u64,
 ) -> Result<()> {
-    let (app, root) = parse_bootstrap(&fs::read(bootstrap)?, now)?;
     let mut manifest = String::new();
     let limit = exact_delivery::host::METADATA_JSON_LIMIT;
     fs::File::open(path)?
@@ -136,6 +135,19 @@ pub(crate) fn sign(
             "manifest exceeds the metadata bound or differs from the approved digest".into(),
         );
     }
+    let bytes = sign_manifest(dir, &fs::read(bootstrap)?, manifest, seq, commit, now)?;
+    save(&path.with_file_name("update.json"), &bytes)
+}
+
+pub(crate) fn sign_manifest(
+    dir: &Path,
+    bootstrap: &[u8],
+    manifest: String,
+    seq: u64,
+    commit: &str,
+    now: u64,
+) -> Result<Vec<u8>> {
+    let (app, root) = parse_bootstrap(bootstrap, now)?;
     check_host_plan(&app, &manifest)?;
     let lock = fs::File::open(dir.join("targets.pk8"))?;
     // Another release can be signing. A process that starts meanwhile can also hold a copy
@@ -202,7 +214,7 @@ pub(crate) fn sign(
         targets,
         manifest,
     })?;
-    if update.len() > limit {
+    if update.len() > exact_delivery::host::METADATA_JSON_LIMIT {
         return Err("signed metadata exceeds the host limit".into());
     }
     // Reserve the sequence before exposing its signature, even if publication fails.
@@ -210,7 +222,7 @@ pub(crate) fn sign(
     write!(next, "{seq}")?;
     next.as_file().sync_all()?;
     next.persist(sequence)?;
-    save(&path.with_file_name("update.json"), &update)
+    Ok(update)
 }
 
 /// A build's host features describe the plan it built (LLP 1172.014 E2).

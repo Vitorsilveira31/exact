@@ -42,6 +42,15 @@ mod popover_stack;
 #[path = "dialogs/context_menus.rs"]
 mod context_menus;
 
+#[cfg(all(
+    exact_native,
+    exact_dialogs,
+    exact_android_canvas,
+    exact_popover_anchor
+))]
+#[path = "dialogs/areas.rs"]
+mod areas;
+
 #[cfg(not(exact_dialogs))]
 #[path = "dialogs/unlinked.rs"]
 mod unlinked;
@@ -373,7 +382,7 @@ mod dialog_tests {
         button "Drop" press=drop testId="drop"
         button "Leave" press=drop popovertarget="late" popovertargetaction="hide" testId="leave"
       button "Plain" popovertarget="plain" testId="open-plain"
-      column id="plain" popover="auto" position-area="top" aria-label="Plain":
+      column id="plain" popover="auto" aria-label="Plain":
         button "Hide" popovertarget="plain" popovertargetaction="hide" testId="hide-plain"
 "#;
         let mut now = 0;

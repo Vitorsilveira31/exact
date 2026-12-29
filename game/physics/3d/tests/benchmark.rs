@@ -76,6 +76,20 @@ fn diagonal_pile() {
     pile.check(DIAGONAL_VISITS, false);
 }
 
+#[test]
+#[ignore = "native timing comparison"]
+fn diagonal_pile_on_several_threads() {
+    for workers in [1, 2, 4, 6, 8] {
+        let mut pile = Pile::new(true);
+        set_workers(&mut pile.sim, workers.try_into().unwrap());
+        println!("{workers} threads");
+        timing::measure(["active 20x10x10 diagonal offsets"], 120, |_, tick| {
+            pile.sample(tick, false)
+        });
+        pile.check(DIAGONAL_VISITS, false);
+    }
+}
+
 struct Pile {
     sim: Sim,
     floor: Entity,

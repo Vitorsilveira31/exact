@@ -189,7 +189,7 @@ impl Seen<'_> {
             Item::Image(image) => image
                 .key
                 .resample(&self.pictures[image.key.picture as usize]),
-            _ => vec![],
+            _ => vec![].into(),
         };
         let ramp = match item {
             Item::Gradient(gradient) => gradient.ramp.mask().coverage,

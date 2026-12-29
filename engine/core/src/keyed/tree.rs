@@ -805,6 +805,7 @@ pub fn reconcile_with<V: Clone>(
     text: fn(&V) -> &str,
     same: Same<V>,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
+    literals: Option<StyleOf<V>>,
     owned: impl FnMut(&str, SlotId) -> bool,
 ) -> Result<(), CoreFault> {
     descend(
@@ -817,13 +818,29 @@ pub fn reconcile_with<V: Clone>(
         same,
         publish,
         Some(owned),
-        None,
+        literals,
         siblings.map_or(&[], Siblings::refreshed),
     )
 }
 
 // Check the same seven fields as scalars without constructing owned strings.
 // A matching child still needs its bindings, ownership and descendants visited.
+fn replace_nodes<V>(
+    turn: &mut Turn<'_>,
+    parent: SlotId,
+    nodes: &mut [Node<V>],
+    selected: replace::Sites<'_>,
+    text: fn(&V) -> &str,
+) -> Result<bool, CoreFault> {
+    let compare = |held: &KeyedRow, node: &Node<V>, _| matches_row(held, node, text);
+    let take = |node: &mut Node<V>| take_fields(node, text);
+    if turn.update_matching(parent, nodes, selected, compare, take)? {
+        return Ok(true);
+    }
+    turn.replace_sites(parent, nodes.iter_mut().map(take).collect(), selected)?;
+    Ok(false)
+}
+
 fn matches_row<V>(held: &KeyedRow, node: &Node<V>, text: fn(&V) -> &str) -> Option<bool> {
     matches_values(
         held,
@@ -965,8 +982,6 @@ fn descend<V: Clone>(
         if !parts.is_empty() {
             ids = replaced.place(parts, turn, parent, &mut nodes, refreshed, previous, text)?;
         } else {
-            let compare = |held: &KeyedRow, node: &Node<V>, _| matches_row(held, node, text);
-            let take = |node: &mut Node<V>| take_fields(node, text);
             ids.clear();
             if fresh {
                 begin_children(turn, parent, &nodes, text)?;
@@ -1000,10 +1015,7 @@ fn descend<V: Clone>(
                     }
                 }
             } else {
-                if !turn.update_matching(parent, &mut nodes, compare, take)? {
-                    let rows = nodes.iter_mut().map(take).collect();
-                    turn.replace_order(parent, rows)?;
-                }
+                replace_nodes(turn, parent, &mut nodes, None, text)?;
                 ids.extend(
                     turn.collection(parent)
                         .ok_or(CoreFault::InvalidPlan)?

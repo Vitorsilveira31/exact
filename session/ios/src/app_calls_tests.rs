@@ -3,6 +3,9 @@ use exact_apple_tool::calls_wire::{AppCallCause, AppCallExchange, AppCallRequest
 use exact_engine_api::{Cause, Reply, Verdict};
 use serde_json::json;
 
+#[path = "live_calls_tests.rs"]
+mod live;
+
 fn calls(host: &mut Ios, delivery: Option<(&CapabilityInfo, Reply)>) -> AppCallExchange {
     let request = match delivery {
         Some((capability, reply)) => AppCallRequest::Deliver {
@@ -52,7 +55,15 @@ fn resident_app_calls() {
         ),
         (
             "live_timer_calls_arrive_without_input",
-            live_timer_calls_arrive_without_input,
+            live::live_timer_calls_arrive_without_input,
+        ),
+        (
+            "retry_a_failed_timer_notice",
+            live::retry_a_failed_timer_notice,
+        ),
+        (
+            "a_live_read_arms_a_timer_from_a_cached_reply",
+            live::a_live_read_arms_a_timer_from_a_cached_reply,
         ),
         (
             "relaunch_refuses_replies_to_reused_tickets",
@@ -411,77 +422,6 @@ fn idle_carrier_presents_without_input(device: &str) {
         before,
         "the rejected UIKit inspect hid an accepted carrier delivery"
     );
-}
-
-fn live_timer_calls_arrive_without_input(device: &str) {
-    use exact_session::api::{Code, Until};
-
-    const PERIOD: Duration = Duration::from_secs(6);
-    let fixture = staged_fixture("live-timer");
-    let source = fixture.0.join("app/app.contract");
-    let still = fs::read_to_string(&source).unwrap();
-    let timed = still.replace(
-        "  view:\n",
-        "  task timer mount:\n    every(6000, replace)\n  view:\n",
-    );
-    assert_ne!(still, timed);
-    fs::write(&source, timed).unwrap();
-    let scratch = caltrain::Scratch::new();
-    let (output, presented) = std::sync::mpsc::channel();
-    let probe = std::sync::Arc::new(carrier::IdleProbe {
-        presented: output,
-        wakes: Default::default(),
-        seed: Default::default(),
-    });
-    let session = CallsSession::start(
-        &scratch,
-        &fixture,
-        "live-timer",
-        device,
-        ("EXACT_TEST_GREET_DELAY_MS", "2000".into()),
-        move |carrier| carrier.idle = Some(probe.clone()),
-    );
-    let Ok(Said::Handle(handle)) = session.client.call(Op::StartLiveOpen {
-        host: "ios".into(),
-        url: "/".into(),
-    }) else {
-        panic!("expected the open handle")
-    };
-    // The first open on a machine also builds the fixture and its carrier.
-    session.opened(handle.handle, 1_800_000);
-    // The open and each timer turn release `greet`, whose answer releases `nearest`.
-    let mut answers = 0;
-    let started = Instant::now();
-    while answers < 6 {
-        presented
-            .recv_timeout((PERIOD * 3).saturating_sub(started.elapsed()))
-            .unwrap_or_else(|_| panic!("{answers} answers reached the app without an operation"));
-        answers += 1;
-    }
-
-    let shows = |id: &str, text: &str, within_ms| {
-        let started = Instant::now();
-        let held = session.client.call(Op::Wait {
-            until: Until::Shows {
-                test_id: id.into(),
-                text: text.into(),
-            },
-            within_ms,
-            host: Some("ios".into()),
-        });
-        (held, started.elapsed())
-    };
-    let (waiting, _) = shows("first", "Waiting", 7_000);
-    assert!(matches!(waiting, Ok(Said::Held(_))), "{waiting:?}");
-    let (early, elapsed) = shows("first", "Hello Replacement", 300);
-    assert!(
-        matches!(&early, Err(refused) if refused.code == Code::Missed),
-        "{early:?}"
-    );
-    assert!(elapsed < Duration::from_millis(900), "{elapsed:?}");
-    // The timer alternates two names, so this one arrives within the next period.
-    let (answered, _) = shows("first", "Hello Replacement", 9_000);
-    assert!(matches!(answered, Ok(Said::Held(_))), "{answered:?}");
 }
 
 fn checkpoint_reuses_answers(device: &str) {

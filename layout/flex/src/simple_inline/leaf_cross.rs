@@ -11,6 +11,21 @@ fn baseline_holds(baseline: Option<U>, cap: OptU, req: Option<U>) -> bool {
     cap.is_some() && cap == req || baseline.is_none_or(holds)
 }
 
+/// The baseline of a leaf item of a column, which its host gave before the leaf had its height.
+#[inline(always)]
+pub(super) fn column_baseline(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    style: &BoxStyle,
+    baseline: Option<U>,
+) -> Option<U> {
+    // Only a leaf with a basis takes a share of a column that its content does not count in.
+    if !style.flex_basis.is_auto() && is_unread(tree, node, style) {
+        return Some(Baselines::UNREAD);
+    }
+    baseline
+}
+
 /// Measures a leaf at the content size `known`. Out of line: most leaves keep the measurement
 /// that gave them their base size, or only wrap.
 #[cold]
@@ -99,7 +114,10 @@ pub(super) fn measure_leaf_cross(
                 it.nat_w = max_w;
                 it.nat_h = nat_h;
                 it.nat_block_cap = OptU::some(h_content);
-                (it.nat_w, bl)
+                (
+                    it.nat_w,
+                    column_baseline(tree, it.node, tree.style(it.node), bl),
+                )
             };
             it.cross_used = it.clamp(0, w_c + it.edges[0]);
             // A maximum narrower than the text wraps it.

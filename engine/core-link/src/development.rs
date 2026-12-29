@@ -1,4 +1,4 @@
-use crate::links::{loader_paint, paired, BOUND_ROWS, IMAGE_ROWS};
+use crate::links::{loader_paint, BOUND_ROWS, IMAGE_ROWS};
 use crate::{dynamic, dynamic_images, style, APPKIT_LITERAL_COLOURS, DYNAMIC_LITERAL_COLOURS};
 use exact_core_plan::{
     tabs, Declaration, Links, SourceLinks, StyleColumn, StyleUnit, DYNAMIC_SOURCES, FULL_THEME,
@@ -97,7 +97,15 @@ pub const fn apple_development(mac: bool, images: bool) -> Links {
         StyleUnit {
             metric: release(MAC).metric,
             parse: parse::<MAC>,
-            paint: Some(&const { paired(loader_paint::<ROWS, true>()) }),
+            paint: Some(
+                &const {
+                    loader_paint::<ROWS, true>().with_accent_roles(if MAC {
+                        style::appkit_pair
+                    } else {
+                        style::accent_pair
+                    })
+                },
+            ),
             ..*base.styles.unwrap()
         }
     }
@@ -110,6 +118,11 @@ pub const fn apple_development(mac: bool, images: bool) -> Links {
         (false, true) => (PICTURES, &const { read::<false, IMAGE_ROWS>(PICTURES) }),
     };
     Links {
+        native: Some(if mac {
+            &super::NativeTables::APPKIT_WINDOW
+        } else {
+            &super::NativeTables::UIKIT_WINDOW
+        }),
         styles: Some(styles),
         ..base.in_column(apple_column(mac))
     }

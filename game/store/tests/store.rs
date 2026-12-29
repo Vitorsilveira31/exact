@@ -90,11 +90,15 @@ fn store(rows: usize) -> Store {
     Store::new(rows, vec![(LIST, kinds)])
 }
 
+/// The two sizes of the laws that count work by the row, in pages of 64 rows.
+const COUNTED: [u32; 2] = [64, if cfg!(miri) { 128 } else { 512 }];
+
 #[test]
 fn a_query_joins_filters_and_takes_options_in_entity_order_at_both_page_sizes() {
+    let n = if cfg!(miri) { 200u32 } else { 1_300 };
     for rows in [64, 512] {
         let mut s = store(rows);
-        let entities: Vec<Entity> = (0..1_300u32).map(|i| s.spawn(Place(i))).collect();
+        let entities: Vec<Entity> = (0..n).map(|i| s.spawn(Place(i))).collect();
         for (i, entity) in entities.iter().enumerate() {
             if i % 3 == 0 {
                 s.insert(*entity, Speed(i as f32));
@@ -110,7 +114,7 @@ fn a_query_joins_filters_and_takes_options_in_entity_order_at_both_page_sizes() 
             .collect();
         assert_eq!(
             joined,
-            (0..1_300).filter(|i| i % 3 == 0).collect::<Vec<_>>(),
+            (0..n).filter(|i| i % 3 == 0).collect::<Vec<_>>(),
             "{rows}"
         );
         let with = s
@@ -119,10 +123,7 @@ fn a_query_joins_filters_and_takes_options_in_entity_order_at_both_page_sizes() 
             .without::<Speed>()
             .iter()
             .count();
-        assert_eq!(
-            with,
-            (0..1_300).filter(|i| i % 5 == 0 && i % 3 != 0).count()
-        );
+        assert_eq!(with, (0..n).filter(|i| i % 5 == 0 && i % 3 != 0).count());
         // The loops over pages visit the rows the iterator yields, in its order.
         let mut each = Vec::new();
         s.query::<(&Place, &Speed)>()
@@ -139,7 +140,7 @@ fn a_query_joins_filters_and_takes_options_in_entity_order_at_both_page_sizes() 
             .map(|(entity, (_, speed))| (entity, speed.is_some()))
             .collect();
         assert_eq!(filtered, by_iter, "{rows}");
-        assert_eq!(filtered.len(), 260);
+        assert_eq!(filtered.len(), n as usize / 5);
         let mut options = s.query::<(&Place, Option<&Speed>)>();
         assert_eq!(
             options
@@ -148,7 +149,7 @@ fn a_query_joins_filters_and_takes_options_in_entity_order_at_both_page_sizes() 
                 .count(),
             joined.len()
         );
-        assert_eq!(options.iter().count(), 1_300);
+        assert_eq!(options.iter().count(), n as usize);
         drop(options);
         for (_, (place, mut speed)) in s.query::<(&Place, &mut Speed)>().iter() {
             speed.0 += place.0 as f32;
@@ -156,7 +157,7 @@ fn a_query_joins_filters_and_takes_options_in_entity_order_at_both_page_sizes() 
         assert_eq!(*s.require::<Speed>(entities[9]), Speed(18.0));
         let lone = s.spawn((Place(7), Flag, Name("lone".into(), Rc::new(()))));
         assert_eq!(s.query::<(&Place, &Name)>().one().0, lone);
-        assert_eq!(s.len(), 1_301);
+        assert_eq!(s.len(), n as usize + 1);
     }
 }
 
@@ -267,13 +268,16 @@ fn a_page_a_write_replaces_stays_readable_while_a_borrow_can_see_it() {
 
 #[test]
 fn a_store_opened_over_a_capture_shares_pages_until_either_writes() {
-    let mut s = store(512);
-    let entities: Vec<Entity> = (0..2_000u32).map(|i| s.spawn(Place(i))).collect();
+    // Several pages, and a row past the first of them.
+    let (rows, n) = if cfg!(miri) { (64, 200) } else { (512, 2_000) };
+    let far = n / 2;
+    let mut s = store(rows);
+    let entities: Vec<Entity> = (0..n).map(|i| s.spawn(Place(i))).collect();
     let capture = s.capture();
     let mut child = Store::open(&capture);
     drop(capture);
     child.require_mut::<Place>(entities[0]).0 = 99;
-    s.require_mut::<Place>(entities[1_000]).0 = 77;
+    s.require_mut::<Place>(entities[far as usize]).0 = 77;
     assert_eq!(
         (
             *s.require::<Place>(entities[0]),
@@ -281,13 +285,13 @@ fn a_store_opened_over_a_capture_shares_pages_until_either_writes() {
         ),
         (Place(0), Place(99))
     );
-    assert_eq!(*child.require::<Place>(entities[1_000]), Place(1_000));
+    assert_eq!(*child.require::<Place>(entities[far as usize]), Place(far));
     let fresh = child.spawn(Place(5));
-    assert_eq!(fresh.index, 2_000);
+    assert_eq!(fresh.index, n);
     assert!(!s.alive(fresh));
     let since = child.revision();
     assert!(
-        child.changed::<Place>(Revision(0)).count() == 2_001,
+        child.changed::<Place>(Revision(0)).count() == n as usize + 1,
         "an opened store reads as changed"
     );
     assert_eq!(child.changed::<Place>(since).count(), 0);
@@ -540,7 +544,7 @@ fn a_column_set_from_anothers_marked_rows_a_page_at_a_time() {
 fn typed_guard_reads(fault: Option<Fault>) -> Result<(), String> {
     // A typed traversal reads no runtime row layouts, at either size. Its
     // mutable dereferences still mark each row and prepare each page once.
-    for n in [64u32, 512] {
+    for n in COUNTED {
         let mut s = store(64);
         let entities: Vec<_> = (0..n).map(|i| s.spawn(Place(i))).collect();
         let held = s.capture();
@@ -589,7 +593,7 @@ fn seeded_runtime_layout_reads_are_refused() {
 fn derived_presence(fault: Option<Fault>) -> Result<(), String> {
     // Existing rows need zero presence writes, independently of the changed
     // values. Marks and values retain their per-row meaning.
-    for n in [64u32, 512] {
+    for n in COUNTED {
         let mut s = store(64);
         for i in 0..n {
             let e = s.spawn(Place(i));
@@ -757,13 +761,16 @@ fn derive_marked_preserves_hashes_restores_and_last_word_presence() {
 #[cfg(debug_assertions)]
 #[test]
 fn seeded_derive_metadata_failures_are_refused() {
-    for (seed, why) in [
+    // Each seed runs the check above again; under Miri one of them does.
+    let seeds = if cfg!(miri) { 1 } else { 5 };
+    let all = [
         (DeriveSeed::Hash, "destination hash"),
         (DeriveSeed::FirstWord, "destination hash"),
         (DeriveSeed::RestoreBefore, "restore before"),
         (DeriveSeed::RestoreAfter, "restore after"),
         (DeriveSeed::Absent, "destination hash"),
-    ] {
+    ];
+    for (seed, why) in all.into_iter().take(seeds) {
         let found = derive_metadata(seed).expect_err("metadata seed passed");
         assert!(found.contains(why), "{found}");
         println!("{found}");
@@ -845,7 +852,8 @@ fn late_column(n: u32) -> (Store, Entity) {
 #[cfg(debug_assertions)]
 #[test]
 fn sparse_scans_probe_only_the_required_suffix() {
-    for n in [1024, 8192] {
+    let sizes: &[u32] = if cfg!(miri) { &[256] } else { &[1024, 8192] };
+    for &n in sizes {
         let (s, e) = late_column(n);
         for extra in [false, true] {
             if extra {

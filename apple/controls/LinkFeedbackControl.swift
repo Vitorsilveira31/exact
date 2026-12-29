@@ -1,14 +1,23 @@
 import UIKit
 
+@MainActor func trackLinkPress(_ control: UIControl, _ tracking: Bool) {
+  (control as? LinkFeedbackControl)?.tracksChildPress = tracking
+}
+
 class LinkFeedbackControl: UIControl {
   var dimsLink = false {
     didSet {
       if oldValue && !dimsLink { layer.removeAnimation(forKey: "exact.link") }
     }
   }
+  fileprivate var tracksChildPress = false {
+    didSet {
+      if tracksChildPress && !oldValue { layer.removeAnimation(forKey: "exact.link") }
+    }
+  }
   override var isHighlighted: Bool {
     didSet {
-      guard dimsLink else { return }
+      guard dimsLink && !tracksChildPress else { return }
       let now = layer.convertTime(CACurrentMediaTime(), from: nil)
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.isAdditive = true

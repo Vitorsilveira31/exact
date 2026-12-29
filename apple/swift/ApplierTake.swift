@@ -1,8 +1,15 @@
 import UIKit
 
+private func holdTap(_: some UIView, _: UIControl) -> ((Int) -> Void)? { nil }
+private func tapPosition(_: some UIView) -> Int { 0 }
+private func tapPosted(_: some UIView) {}
+private func tapRan(_: some UIView) -> Bool { false }
+private func tapFrame(_: some UIView, _: UnsafeMutableRawPointer) -> Int { 0 }
+private func tapApplied(_: some UIView, _: Int) {}
 private func finishSelectPicks(_: some UIView) {}
 @inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
 private func offerDefaultFocus(_: some UIView) {}
+@inline(__always) private func settleFocusLoss(_: some UIView) {}
 private func watchAccessFocus(_: some UIView) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
 private func refreshAccessDetails(_: some UIView, _: Revision) {}
@@ -44,9 +51,15 @@ extension SessionView {
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
     false
   }
+  @inline(__always) private func finishFieldCommands<T>(
+    _ session: T, _ ack: ExactSceneAcknowledgement, pending: ArraySlice<(UInt32, UInt32)>?,
+    blur: inout UInt32?
+  ) -> Bool { false }
+  @inline(__always) private func applyFocusCommand<T>(_ kind: UInt32, _ argument: T) {}
   private func applyAutofocus<T>(_ ids: T, owner: UnsafeMutableRawPointer) {}
   func fieldCompletionAcknowledged<T>(_ accepted: T) {}
   func fieldCompletionDidRun<T>(_ session: T, reported: Bool? = nil) {}
+  func fieldCompletionInputsDrained<T>(_ remaining: T) {}
 
   #if RESIDENT
     func takeOpening(_ attempt: OpenPresentation) {
@@ -102,6 +115,8 @@ extension SessionView {
       if !error.isEmpty { NSLog("Exact blocked take: %@", error) }
       return drainImmediateCommands()
     }
+    let tapped = tapFrame(self, session)
+    defer { tapApplied(self, tapped) }
     if taken != nil { publication.unapplied = true }
     #if RESIDENT
       // An empty take leaves the opening for any synchronous successor.
@@ -340,11 +355,15 @@ extension SessionView {
       // Placement precedes the turn's reveals, which supersede it (LLP 1172.002.001).
       if accepted && !fields.placed { applyListPlacementsHook(self) }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
-      if accepted, !(fields.finish(self, session) ?? self.applyFieldCommands(session, ack)) {
+      var blur: UInt32?
+      if accepted, !self.finishFieldCommands(session, ack, pending: fields.pending, blur: &blur),
+        !fields.placed
+      {
         self.applyAutofocus(autofocus, owner: session)
       }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       intersections.apply(self, accepted)
+      if blur != nil, self.session != session || self.acknowledgement !== observer { return }
       self.acknowledgement = nil
       setViewportAck(self, nil)
       settleSheetReturn(self, accepted)
@@ -362,8 +381,14 @@ extension SessionView {
       #if DIALOG_COMMANDS
         let held = self.heldDialogPresses
         self.heldDialogPresses = []
-        if accepted { held.forEach { $0() } }
+        held.forEach { $0(accepted) }
       #endif
+      // Finish this frame's commands first. Resigning can take the keyboard layout synchronously.
+      if let blur {
+        guard self.session == session, self.snapshot?.header.revision == h.revision else { return }
+        self.applyFocusCommand(3, blur)
+        guard self.session == session else { return }
+      }
       if accepted { self.notifyCanvasImageMountAcknowledged() }
       if accepted { offerDefaultFocus(self) }
       if accepted { watchAccessFocus(self) }
@@ -438,7 +463,11 @@ extension SessionView {
           let shown: CapturedPress? = nil
           let captured = target
         #endif
-        return heldDialogPresses.append { [weak self, weak control] in
+        let finish = holdTap(self, control)
+        return heldDialogPresses.append { [weak self, weak control] accepted in
+          let before = self.map { tapPosition($0) } ?? 0
+          defer { finish?(before) }
+          guard accepted else { return }
           guard let self, let control, control.window != nil else { return }
           if let front = self.dialogues.owner(), front !== self.dialogues.hostController() {
             guard let view = front.viewIfLoaded, control.isDescendant(of: view) else { return }
@@ -453,7 +482,10 @@ extension SessionView {
         }
       }
     #endif
+    let finish = holdTap(self, control)
+    let before = tapPosition(self)
     dispatchPress(n.node, generation: n.generation, snapshot: snapshot, value: value)
+    finish?(before)
   }
 
   private func pressTarget(_ node: UInt32, _ generation: UInt32, in snapshot: Snapshot)
@@ -471,6 +503,7 @@ extension SessionView {
     _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
     shown: CapturedPress? = nil, value: String
   ) {
+    settleFocusLoss(self)
     var value = value
     if let node {
       if scanText(node) || followHref(node) { return }
@@ -518,12 +551,11 @@ extension SessionView {
     shown: Bool = false, activation: Bool = false, immediately: Bool = false,
     completion: ((Bool) -> Void)? = nil
   ) {
-    #if FIELD
+    #if FIELD || (CAPTURED_SHOWN && CAPTURED_CLOCK)
       postedRuns += 1
     #endif
-    #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-      let observeClose = listPostsClose()
-    #endif
+    let observeClose = listPostsClose()
+    tapPosted(self)
     let refreshTurn = beginRefreshPostedTurnHook(self)
     let run = { @MainActor [weak self] in
       guard let self = self, let session = self.session else {
@@ -532,23 +564,39 @@ extension SessionView {
       }
       let ready =
         self.acknowledgement == nil && !self.publication.unapplied && !self.applyingRevision
-      // A recorded input turn requests a take even when it only changed focus.
+      // A timer can publish a revision that removes the target of the queued input.
       var publish = true
-      #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
+      #if CAPTURED_SHOWN && CAPTURED_CLOCK
+        var delivered = false
+        let accepted: Bool
+        // A wake or layout report can drain earlier inputs before their callbacks run.
+        if !exact_session_has_posted_run(session, self.postedRuns) {
+          accepted = true
+          publish = false
+        } else if shown {
+          accepted = exact_session_run_shown_with_delivery(session, &publish, &delivered)
+        } else {
+          accepted = exact_session_run(session)
+          delivered = accepted
+        }
+      #elseif CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
         let accepted =
           shown ? exact_session_run_shown(session, &publish) : exact_session_run(session)
+        let delivered = accepted && publish
       #else
         let accepted = exact_session_run(session)
+        let delivered = accepted
       #endif
+      let tapNeedsTake = tapRan(self)
       if !accepted { self.refuse(self.sessionError()) }
-      if accepted && publish && activation { activateNativeModules(self) }
+      if delivered && activation { activateNativeModules(self) }
       let ibexDelivered = pumpIbexCarrier(self)
       #if FIELD && DEVELOPMENT
         self.worked("input-turn", 0)
       #endif
       #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-        self.fieldCompletionDidRun(session, reported: accepted && publish)
-        var needsTake = publish || ibexDelivered
+        self.fieldCompletionDidRun(session, reported: delivered)
+        var needsTake = publish || ibexDelivered || tapNeedsTake
         #if FIELD
           // A layout report can drain an edit without taking its revision.
           if !self.dirtyFields.isEmpty { needsTake = true }
@@ -562,20 +610,18 @@ extension SessionView {
           self.drainImmediateCommands()
           if settled && sequence == self.publication.sequence { self.drainWorldCommands() }
         }
-        if accepted && publish && observeClose { self.recordListCloseWake() }
       #else
         self.take()
       #endif
+      if delivered && observeClose { self.recordListCloseWake() }
       self.drainWindowIntents()
       reconcileRefreshHost(self, refreshTurn)
       completion?(
-        ready && accepted && publish && self.session == session && !self.publication.unapplied
+        ready && delivered && self.session == session && !self.publication.unapplied
           && self.publication.failure == nil)
-      #if FIELD
+      #if FIELD || (CAPTURED_SHOWN && CAPTURED_CLOCK)
         self.postedRuns -= 1
-        #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-          self.fieldCompletionInputsDrained(self.postedRuns)
-        #endif
+        self.fieldCompletionInputsDrained(self.postedRuns)
       #endif
       #if DEVELOPMENT
         if self.presentationIsSettled { self.afterPresentation?() }
@@ -638,7 +684,7 @@ private struct NoModalFields {
     _: UInt32, _: SessionView, _: UnsafeMutableRawPointer, _: ExactSceneAcknowledgement,
     _: () -> Bool
   ) -> Bool { true }
-  @inline(__always) func finish(_: SessionView, _: UnsafeMutableRawPointer) -> Bool? { nil }
+  var pending: ArraySlice<(UInt32, UInt32)>? { nil }
 }
 
 @inline(__always) private func modalFields(_: some UIView) -> NoModalFields { .init() }

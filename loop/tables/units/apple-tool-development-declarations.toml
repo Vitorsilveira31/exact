@@ -1,0 +1,11 @@
+check = "cargo test -p exact-apple-tool --lib -- --exact build::prebuilt::tests::the_development_app_declares_each_name_once"
+measured_ms = 2452
+budget_ms = 5000
+readings_ms = [2452, 2305, 2306, 2350, 2333]
+
+gate = true
+platform = "macos"
+
+paths = ["apple", "modules/apple-runtime", "modules/packages/clipboard/src", "modules/packages/clipboard/swift", "scene"]
+
+reason = "Swift checks the declarations of the development app, which links the optional files of every feature. The hourly row cli-dev-ios checks the function bodies and the link."

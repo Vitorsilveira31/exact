@@ -165,8 +165,9 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         parent = item.superview
       }
       if parent == nil {
-        let pose = shown(old, layer)
-        depart(layer, old.exit, old.basis, pose, scale: host.textScale)
+        depart(
+          layer, old.exit, old.basis, shown(old, layer), scale: host.textScale,
+          finish: macExitResult(host, id))
       }
     }
   }
@@ -230,7 +231,15 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let channels = Channels(decoded.enter)
       if driven || wasDriven || old?.enter != decoded.enter || previous != basis {
         old?.clear()
-        if !driven { play(decoded.enter, layer, basis, now, clocks: clocks, channels: channels) }
+        if !driven {
+          play(decoded.enter, layer, basis, now, clocks: clocks, channels: channels) {
+            animation, key, i in
+            watchEntry(
+              host, id, animation, key,
+              !wasDriven && old?.enter.indices.contains(i) == true
+                && old?.enter[i] == decoded.enter[i])
+          }
+        }
       }
       states[id] = State(
         layer: layer, generation: node.generation, wire: wire, enter: decoded.enter,
@@ -241,7 +250,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 
   func play(
     _ specs: [MotionAnimSpec], _ layer: CALayer, _ b: Basis, _ now: Double, clocks: [Clock]? = nil,
-    channels: Channels? = nil
+    channels: Channels? = nil, observe: (CAAnimation, String, Int) -> Void = { _, _, _ in }
   ) {
     let writers = channels ?? Channels(specs)
     let prefix = clocks == nil ? "exact.exit" : "exact.keyframe"
@@ -252,7 +261,10 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let key = "\(prefix).\(i).\(track.path)"
       play(
         specs[i], layer, key, elapsed, paused != nil || specs[i].paused, b.reduced, clocks == nil,
-        now, track)
+        now, track
+      ) {
+        if !specs[i].infinite { observe($0, key, i) }
+      }
     }
     install(writers.opacity, ("opacity", { $0.opacity.map(Double.init) }))
     let axes =
@@ -281,7 +293,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 
   private func play(
     _ spec: MotionAnimSpec, _ layer: CALayer, _ key: String, _ elapsed: Double, _ paused: Bool,
-    _ reduced: Bool, _ exit: Bool, _ now: Double, _ track: Track
+    _ reduced: Bool, _ exit: Bool, _ now: Double, _ track: Track, observe: (CAAnimation) -> Void
   ) {
     let scaling = track.path == "transform.scale"
     let axis = macScalePairs ? scaleAxes[track.path] : nil
@@ -356,6 +368,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         (held.calculationMode, held.keyTimes) = (.discrete, [0, 1])
         held.values = [before, forward ? sample(final, before: spec.finalBefore) : resting]
         (held.duration, held.beginTime, held.isRemovedOnCompletion) = (delay, now, !forward)
+        observe(held)
       } else {
         guard forward && active.isFinite else { return }
         let value = sample(final, before: spec.finalBefore)
@@ -395,6 +408,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       fill.isRemovedOnCompletion = false
       add(fill, key: key + ".fill")
     }
+    observe(anim)
     add(anim, key: key)
   }
 
@@ -402,7 +416,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
   // events nor remains in AppKit's accessibility tree.
   private func depart(
     _ source: CALayer, _ specs: [MotionAnimSpec], _ b: Basis,
-    _ pose: Pose?, scale: CGFloat
+    _ pose: Pose?, scale: CGFloat, finish: @autoclosure () -> () -> Void
   ) {
     let visible = specs.contains {
       Double($0.durationMs) * Double($0.iterations) + Double($0.delayMs) > 0
@@ -440,9 +454,18 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     ghost.contents = image
     parent.insertSublayer(ghost, above: source)
     CATransaction.begin()
-    CATransaction.setCompletionBlock { [weak ghost] in ghost?.removeFromSuperlayer() }
+    let finish = finish()
+    CATransaction.setCompletionBlock { [weak ghost] in
+      ghost?.removeFromSuperlayer()
+      finish()
+    }
     let now = parent.convertTime(CACurrentMediaTime(), from: nil)
     play(specs, ghost, pose?.basis ?? b.shown(live.affineTransform()), now)
     CATransaction.commit()
   }
 }
+
+@inline(__always) private func macExitResult<T>(_: T, _: UInt32) -> () -> Void { {} }
+@inline(__always) private func watchEntry<T>(
+  _: T, _: UInt32, _: CAAnimation, _: String, _: @autoclosure () -> Bool
+) {}

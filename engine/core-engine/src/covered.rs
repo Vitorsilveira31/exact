@@ -29,12 +29,19 @@ fn number(id: SlotId) -> u64 {
     u64::from(id.generation) << 32 | u64::from(id.slot)
 }
 
+#[derive(Clone, Copy)]
+enum Preserved {
+    All,
+    Outside(u32),
+    None,
+}
+
 #[derive(Default)]
 pub(super) struct Covered {
     /// Change length and contents, then covered node numbers.
     held: core::cell::Cell<Vec<u64>>,
-    /// Whether the pending delta at this epoch preserves published input and coverage.
-    preserved: core::cell::Cell<Option<(u64, bool)>>,
+    /// Where the pending delta at this epoch preserves published input and coverage.
+    preserved: core::cell::Cell<Option<(u64, Preserved)>>,
     #[cfg(exact_native)]
     input: core::cell::Cell<Option<(u64, Box<Producer>)>>,
 }
@@ -106,12 +113,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         covered
     }
 
-    /// Whether the pending core delta since the published scene leaves every
-    /// input-eligibility and coverage fact of the published snapshot intact.
+    /// A single target reads its own eligibility and its ancestors' coverage.
+    /// A reader of the whole scene needs every input fact to stand.
     pub(super) fn pending_preserves_published_input(
         &self,
         session: &Session<DATA, SELECT>,
         head: u64,
+        target: Option<u32>,
     ) -> bool {
         #[cfg(test)]
         if self.tests.seed == Seed::FullProjection {
@@ -120,9 +128,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.view.status.routed() || self.view.status.recovering() {
             return false;
         }
+        let scene = &self.view.scene.snapshot();
+        let applies = |preserved| match preserved {
+            Preserved::All => true,
+            Preserved::None => false,
+            Preserved::Outside(root) => target.is_some_and(|node| {
+                !core::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| id == root)
+            }),
+        };
         if let Some((epoch, preserved)) = self.view.covered.preserved.get() {
             if epoch == head {
-                return preserved;
+                return applies(preserved);
             }
         }
         let Some(last) = self.view.last.as_ref() else {
@@ -133,24 +149,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         }
         let core = session.style_reader();
-        let guard = PendingInput {
+        let mut guard = PendingInput {
             view: &self.view,
             core: &core,
             last,
-            scene: &self.view.scene.snapshot(),
+            scene,
+            preserved: Preserved::All,
             dup_keys: core::cell::OnceCell::new(),
             #[cfg(exact_native)]
             bars: core::cell::OnceCell::new(),
         };
-        let preserved = core.visit_pending(|item| guard.preserves(item).is_some()) == Some(true);
+        let preserved = match core.visit_pending(|item| guard.preserves(item).is_some()) {
+            Some(true) => guard.preserved,
+            _ => Preserved::None,
+        };
         self.view.covered.preserved.set(Some((head, preserved)));
-        preserved
+        applies(preserved)
     }
 
     /// Scroll and target checks share one projection per reader epoch and router state.
     #[cfg(exact_native)]
     pub(super) fn with_input_scene<T>(
         &self,
+        read: impl FnOnce(&exact_scene::Snapshot) -> T,
+    ) -> Option<T> {
+        self.with_input_scene_for(None, read)
+    }
+
+    #[cfg(exact_native)]
+    fn with_input_scene_for<T>(
+        &self,
+        target: Option<u32>,
         read: impl FnOnce(&exact_scene::Snapshot) -> T,
     ) -> Option<T> {
         let view = &self.view;
@@ -160,7 +189,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             && !view.status.recovering()
             && view.last.is_some()
             && (base.head == base.frozen.unwrap_or(base.acknowledged)
-                || self.pending_preserves_published_input(session, base.head))
+                || self.pending_preserves_published_input(session, base.head, target))
         {
             return Some(read(view.scene.snapshot()));
         }
@@ -272,8 +301,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(exact_native)]
         if self.view.status.dirty() && (self.view.sites.dialogs || self.view.sites.navigation) {
+            // An unpublished node can borrow coverage from its nearest published parent.
+            let target = self
+                .view
+                .numbers
+                .held(id)
+                .filter(|&n| n == node && self.view.scene.snapshot().item(n).is_some());
             return self
-                .with_input_scene(|scene| {
+                .with_input_scene_for(target, |scene| {
                     self.scene_inert(scene, self.published_node(scene, id, node))
                 })
                 .unwrap_or(true);
@@ -491,6 +526,7 @@ struct PendingInput<'a, const SELECT: u32> {
     core: &'a exact_core_plan::paint::Reader<'a>,
     last: &'a publication::Projection,
     scene: &'a exact_scene::Snapshot,
+    preserved: Preserved,
     dup_keys: core::cell::OnceCell<bool>,
     #[cfg(exact_native)]
     bars: core::cell::OnceCell<super::tab_bar::BarReads<'a>>,
@@ -517,19 +553,23 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
     }
 
     // A missing site, parent or published row needs the same walk as a changed input fact.
-    fn preserves(&self, item: PendingItem<'_>) -> Option<()> {
+    fn preserves(&mut self, item: PendingItem<'_>) -> Option<()> {
         match item {
             PendingItem::Created(row) => self.row(row, true),
             PendingItem::Updated(row) => self.row(row, false),
             PendingItem::Parent(id) => {
-                self.independent(id)?;
+                self.independent(id, None)?;
+                #[cfg(all(exact_native, exact_invokers))]
+                if self.last.dialogs.repeated_ids() {
+                    return None;
+                }
                 let dup = self
                     .dup_keys
                     .get_or_init(|| self.last.keyed.by_key.values().any(|nodes| nodes.len() > 1));
                 (!*dup).then_some(())
             }
             PendingItem::Removed(id) => {
-                let node = self.independent(id)?;
+                let node = self.independent(id, None)?;
                 #[cfg(exact_native)]
                 if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                     let name = nav.nodes.get(&node)?.props.name.as_deref();
@@ -548,7 +588,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
         }
     }
 
-    fn independent(&self, id: SlotId) -> Option<u32> {
+    fn independent(&self, id: SlotId, _update: Option<&TextNode>) -> Option<u32> {
         let node = self.view.numbers.held(id)?;
         if self.scene.item(node)?.node.kind == Kind::Head as u32 {
             return None;
@@ -561,7 +601,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
                 self.bars.get_or_init(reads).touch(node)
             })
             || (self.view.sites.dialogs
-                && (self.last.dialogs.has_dialog_binding(node)
+                && (self.last.dialogs.touches_dialog_binding(node, _update)
                     || self.last.dialogs.in_dialog(self.scene, node)))
         {
             return None;
@@ -569,7 +609,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
         Some(node)
     }
 
-    fn row(&self, row: &TextNode, created: bool) -> Option<()> {
+    fn row(&mut self, row: &TextNode, created: bool) -> Option<()> {
         let sites = &self.view.sites;
         let (kind, site) = sites.site(self.core, row.id)?;
         let p = &row.properties;
@@ -577,7 +617,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             return None;
         }
         #[cfg(exact_native)]
-        if sites.dialogs && row_touches_dialogs(p) {
+        if sites.dialogs && (row_touches_dialogs(p) || created && p.string(Sp::Id).is_some()) {
             return None;
         }
         let carried = SELECT & exact_core_plan::CARRIED != 0;
@@ -598,7 +638,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             }
             return (!inert && parent.is_some()).then_some(());
         }
-        let node = self.independent(row.id)?;
+        let node = self.independent(row.id, Some(row))?;
         let published = &self.scene.item(node)?.node;
         let hidden = site.hidden;
         let disabled = carried
@@ -606,10 +646,17 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
                 || !cfg!(exact_android_canvas) && publication::helpers::read_only_picker(kind, p));
         if self.last.keyed.holds(node)
             || parent.map(|p| self.view.numbers.held(p)) != self.scene.parent(node).map(Some)
-            || (inert || hidden) != (published.flags & flag::AUTHOREDINERT != 0)
-            || disabled != (published.flags & flag::DISABLED != 0)
         {
             return None;
+        }
+        if (inert || hidden) != (published.flags & flag::AUTHOREDINERT != 0)
+            || disabled != (published.flags & flag::DISABLED != 0)
+        {
+            // One changed subtree fits in the epoch cache. More changes need the live scene.
+            if !matches!(self.preserved, Preserved::All) {
+                return None;
+            }
+            self.preserved = Preserved::Outside(node);
         }
         if site.node_type == NodeType::Control as u8 {
             let (current, _) =
@@ -639,9 +686,11 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
                 return None;
             }
             if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
-                let update =
+                let mut update =
                     crate::native::Navigation::extract(node, row, site, &sites.plan, None).ok()?;
-                if update.route.is_some() || nav.nodes.get(&node)?.props != update.props {
+                let held = &nav.nodes.get(&node)?.props;
+                update.props.keep_disabled(held);
+                if update.route.is_some() || update.props != *held {
                     return None;
                 }
             }
@@ -655,6 +704,5 @@ fn row_touches_dialogs(p: &exact_core::scene_delta::Properties) -> bool {
     p.string(Sp::SemanticTag).is_some_and(|s| s == "dialog")
         || p.string(Sp::RoleTokens)
             .is_some_and(|s| s.with_str(exact_core_plan::native_tables::is_alertdialog_role))
-        || p.string(Sp::Id).is_some()
         || crate::native::has_dialog_prop(p)
 }

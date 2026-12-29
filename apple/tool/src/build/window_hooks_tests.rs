@@ -1,4 +1,5 @@
 use super::*;
+use exact_core_plan::BindingKey;
 
 #[path = "sheet_hooks_tests.rs"]
 mod sheets;
@@ -357,7 +358,7 @@ fn fold_env_hooks_are_absent_by_default_and_emitted_when_selected_1245() {
 }
 
 #[test]
-fn delivery_checks_synchronous_sessions_in_single_and_shared_windows() {
+fn delivery_checks_the_plan_before_starting_each_standalone_session() {
     use super::super::{DeliveryHooks, SwiftHooks};
 
     let checks = |hooks: SwiftHooks| {
@@ -380,14 +381,17 @@ fn delivery_checks_synchronous_sessions_in_single_and_shared_windows() {
         delivery: DeliveryHooks::Origin,
         ..SwiftHooks::default()
     }));
-    assert!(!checks(SwiftHooks {
-        worker_engine: true,
-        ..view()
-    }));
-    assert!(!checks(SwiftHooks {
-        canvas: true,
-        ..view()
-    }));
+    for canvas in [false, true] {
+        let mut links = String::new();
+        SwiftHooks {
+            worker_engine: !canvas,
+            canvas,
+            ..view()
+        }
+        .emit(&mut links);
+        assert!(links.contains("func deliverySessionRefusal("));
+        assert!(links.contains("exact_apple_check_update("));
+    }
     assert!(!checks(SwiftHooks {
         resident: true,
         ..view()
@@ -461,14 +465,25 @@ fn split_routes_select_fold_geometry_and_link_only_the_selected_window_hosts() {
     )
     .unwrap();
     assert!(crate::selection::fold_env(&split_plan));
-    for (navigation, development) in [(false, true), (true, false), (true, true)] {
-        let mut hooks = super::super::SwiftHooks::default();
+    for (navigation, development, account_view) in [
+        (false, true, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let mut hooks = super::super::SwiftHooks {
+            account_view,
+            ..Default::default()
+        };
         hooks.configure_window_hosts(&split_plan, navigation, false, false, development, false);
         let mut sources = Vec::new();
         hooks.attach_window_sources(&mut sources);
         let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
         assert_eq!(linked("SplitHost.swift"), navigation);
-        assert_eq!(linked("WindowSplitChecks.swift"), navigation && development);
+        assert_eq!(
+            linked("WindowSplitChecks.swift"),
+            navigation && development && !account_view
+        );
         let mut swift = String::new();
         hooks.emit(&mut swift);
         assert_eq!(swift.contains("ensureSplitHost()"), navigation);
@@ -1032,6 +1047,7 @@ component Home:
             text "First""#;
     for (beside, below) in [
         ("outlet", false),
+        ("head title=\"Library\"\n      outlet", false),
         ("Banner()\n      outlet", true),
         ("if news:\n        Banner()\n      outlet", true),
         ("outlet\n      Banner()", true),

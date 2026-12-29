@@ -2,7 +2,11 @@ use super::*;
 use crate::failure_tests::grid_engine;
 use exact_scene::{NativeEvent, Target};
 
-const DECK: &str = r#"component App
+const DECK: &str = r#"keyframes fade
+  from opacity=1
+  to opacity=0
+
+component App
   state log = ""
   state graded = false
   state away = false
@@ -20,6 +24,11 @@ const DECK: &str = r#"component App
     log = `${log}tick, `
   action leave
     away = true
+  action restore
+    away = false
+  action dismiss
+    away = true
+    motion("card", then=advance(8))
   action nowhere
     motion("missing", then=advance(9))
   view
@@ -28,10 +37,12 @@ const DECK: &str = r#"component App
       button "Undo" testId="undo" press=undo
       button "Tick" testId="tick" press=tick
       button "Leave" testId="leave" press=leave
+      button "Restore" testId="restore" press=restore
+      button "Dismiss" testId="dismiss" press=dismiss
       button "Nowhere" testId="nowhere" press=nowhere
       text log
       if !away
-        box id="card" testId="card" height=40 opacity=(graded ? 0.5 : 1) margin-left=(graded ? 80 : 0) transition="opacity 200ms, translate 300ms"
+        box id="card" testId="card" -exact-exit-animation="fade 200ms" height=40 opacity=(graded ? 0.5 : 1) margin-left=(graded ? 80 : 0) transition="opacity 200ms, translate 300ms"
 "#;
 
 /// The host's side of the boundary: the revision on the screen, and the tracks that each ticket
@@ -44,7 +55,11 @@ struct Screen {
 
 impl Screen {
     fn open() -> Self {
-        let plan = contract::compile(DECK).unwrap();
+        Self::with(DECK)
+    }
+
+    fn with(source: &str) -> Self {
+        let plan = contract::compile(source).unwrap();
         let mut engine = grid_engine(&plan, 7, 400.);
         engine.open("/").unwrap();
         let mut screen = Self {
@@ -147,7 +162,7 @@ fn a_ticket_without_a_motion_is_answered_after_its_turn() {
     screen.show(&[]);
     // The second press changes nothing on the card, and the third names no element.
     screen.press("grade");
-    let [(again, _)] = screen.show(&[])[..] else {
+    let [(again, 0)] = screen.show(&[])[..] else {
         panic!("one ticket")
     };
     screen.press("nowhere");
@@ -246,4 +261,103 @@ fn a_motion_refuses_the_outcome_of_a_reveal_and_waits_for_its_own() {
     assert_eq!(screen.end(ticket, "opacity"), Some(Verdict::Accepted));
     assert_eq!(screen.log(), "1, ");
     assert!(screen.engine.window.motions.is_empty());
+}
+
+#[test]
+fn an_exit_belongs_only_to_the_revision_that_removed_the_card() {
+    let mut screen = Screen::open();
+    let card = screen.node("card");
+    screen.press("dismiss");
+    let (ticket, node) = screen.show(&["exit"])[0];
+    assert_eq!(node, card);
+    screen.press("dismiss");
+    assert_eq!(screen.show(&[])[0].1, 0);
+    assert_eq!(screen.end(ticket, "exit"), Some(Verdict::Accepted));
+    assert_eq!(screen.log(), "8, ");
+}
+
+#[test]
+fn restoring_the_card_during_its_exit_retires_the_answer() {
+    let mut screen = Screen::open();
+    screen.press("dismiss");
+    let (ticket, _) = screen.show(&["exit"])[0];
+    screen.press("restore");
+    screen.show(&[]);
+    assert_eq!(screen.end(ticket, "exit"), Some(Verdict::Dropped));
+    assert_eq!(screen.log(), "");
+}
+
+#[test]
+fn an_exit_is_found_by_the_id_that_the_card_had_last() {
+    // Neither change writes the card's animation again.
+    for (id, twin, change) in [
+        (
+            r#""card""#,
+            r#"      if !changed
+        box id="card" height=10
+"#,
+            "a duplicate leaves",
+        ),
+        (r#"(changed ? "card" : "old")"#, "", "the id changes"),
+    ] {
+        let source = DECK
+            .replace(r#"id="card" testId"#, &format!("id={id} testId"))
+            .replace(
+                "  state count = 0",
+                "  state changed = false\n  state count = 0",
+            )
+            .replace("    log = `${log}tick, `", "    changed = true")
+            + twin;
+        let mut screen = Screen::with(&source);
+        let card = screen.node("card");
+        screen.press("tick");
+        screen.show(&[]);
+        screen.press("dismiss");
+        assert_eq!(screen.show(&["exit"])[0].1, card, "{change}");
+    }
+}
+
+#[test]
+fn an_exit_that_leaves_with_its_parent_never_runs_its_action() {
+    let source = DECK.replace(
+        "      if !away\n        box",
+        "      if !graded\n        column\n          if !away\n            box",
+    );
+    let mut screen = Screen::with(&source);
+    screen.press("dismiss");
+    let (ticket, node) = screen.show(&["exit"])[0];
+    assert_ne!(node, 0);
+    screen.press("grade");
+    screen.show(&[]);
+    assert_eq!(screen.end(ticket, "exit"), Some(Verdict::Dropped));
+    assert_eq!(screen.log(), "");
+}
+
+#[test]
+fn playback_that_the_system_discards_still_runs_the_action() {
+    let mut screen = Screen::open();
+    screen.press("grade");
+    let ticket = screen.show(&["opacity"])[0].0;
+    screen.press("tick");
+    screen.show(&[]);
+    assert_eq!(screen.answer(ticket, "cancelled"), Verdict::Accepted);
+    assert_eq!(screen.log(), "tick, 1, ");
+}
+
+#[test]
+fn restart_session_discards_unfinished_motions() {
+    let mut screen = Screen::open();
+    screen.press("grade");
+    screen.show(&["opacity"]);
+    let engine = &mut screen.engine;
+    assert_eq!(engine.window.motions.len(), 1);
+    engine
+        .window
+        .pending_host_commands
+        .push(HostCommand::RestartSession("/".into()));
+    assert!(matches!(
+        engine.take_host_commands()[..],
+        [HostCommand::RestartSession(_)]
+    ));
+    assert!(engine.window.motions.is_empty());
 }

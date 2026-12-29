@@ -144,9 +144,18 @@ fn a_drawing_follows_the_appearance_and_the_contrast_of_its_view() {
     let drawing = DRAWING.replace("  view:", "  state on = true\n  view:")
         + "      rect width=20 height=20 fill=(on ? \"-exact-secondary-label\" : \"#abcdef\")\n";
     let plan = contract::compile(&drawing).unwrap();
-    let bytes = exact_vector::bake_uikit(&plan).unwrap();
+    let embedded = crate::build::native_session::Host::default()
+        .appearance()
+        .visual_effects()
+        .native_hints()
+        .accessibility()
+        .emit(&plan)
+        .unwrap();
+    let bytes = embedded.vectors.unwrap();
+    assert_eq!(bytes, exact_vector::bake_uikit(&plan).unwrap());
     fs::write(path.join("drawing"), &bytes[12..]).unwrap();
     let colours = swift(&vectors(&plan));
+    assert!(embedded.swift.contains(&colours));
     fs::write(path.join("colours.swift"), colours).unwrap();
     let sdk = Command::new("xcrun")
         .args(["--sdk", "macosx", "--show-sdk-path"])

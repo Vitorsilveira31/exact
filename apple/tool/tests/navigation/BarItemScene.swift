@@ -85,6 +85,11 @@ struct ExactSceneCovered {
   var whole: UInt32
 }
 
+enum SceneState {
+  static let horizontalGroup: UInt32 = 1
+  static let compactGroup: UInt32 = 2
+}
+
 enum SceneRole { case none, group }
 enum SceneKind: UInt32 { case button, field, box, image, text }
 
@@ -140,14 +145,18 @@ func exact_snapshot_side_text(
   return data.bytes.assumingMemoryBound(to: UInt8.self)
 }
 
+typealias NativeTarget = UInt32
+enum SceneNativeEvent { case controlchange }
+
 final class Snapshot {
   func name(_ id: UInt32) -> String {
-    id == 23 ? "Restore" : id == 22 ? "Edit" : id == 60 ? "Views" : ""
+    id == 40 ? "Text size" : id == 23 ? "Restore" : id == 22 ? "Edit" : id == 60 ? "Views" : ""
   }
   var subtitles: [UInt32: String] = [:]
   func text(_ id: UInt32) -> String { subtitles[id] ?? "" }
   let store = FakeSideStore()
   var raw: UnsafeMutableRawPointer? { Unmanaged.passUnretained(store).toOpaque() }
+  var compact = false
   var groups: Set<UInt32> = []
   func role(_ id: UInt32) -> SceneRole { groups.contains(id) ? .group : .none }
   var kids: [UInt32: [UInt32]] = [:]
@@ -169,6 +178,7 @@ final class Snapshot {
   var hidden: UInt32?
   func displayNone(_ id: UInt32) -> Bool { hidden == id }
   var labelled: Set<UInt32> = []
+  func nativeTarget(_ id: UInt32) -> NativeTarget? { id }
   var blockedTargets: Set<UInt32> = []
   var inertNodes: Set<UInt32> = []
   var authoredInertNodes: Set<UInt32> = []
@@ -200,7 +210,9 @@ final class Snapshot {
     case .menucommand: return menu[id] as? T
     case .label: return labelled.contains(id) ? ExactSceneLabel() as? T : nil
     case .colourscope: return schemes[id].map { ExactSceneColourScope(scheme: $0.rawValue) } as? T
-    case .shortcut, .authored: return nil
+    case .authored:
+      return groups.contains(id) ? ExactSceneAuthored(state: compact ? 3 : 1) as? T : nil
+    case .shortcut: return nil
     }
   }
   var menu = [UInt32: ExactSceneMenuCommand]()
@@ -215,6 +227,17 @@ func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
 @MainActor func shortcutEditor(_ host: SessionView) -> UITextInput? { host.editor }
 
 final class AppDelegate: UIResponder, UIApplicationDelegate {}
+
+private final class RecordingItem: UINavigationItem {
+  var writes = 0
+  override var leftBarButtonItems: [UIBarButtonItem]? { didSet { writes += 1 } }
+  override var rightBarButtonItems: [UIBarButtonItem]? { didSet { writes += 1 } }
+}
+
+private final class RecordingPage: UIViewController {
+  let bar = RecordingItem()
+  override var navigationItem: UINavigationItem { bar }
+}
 
 final class BarNavigation: UINavigationController {
   var swipe: BackTransition?
@@ -276,9 +299,14 @@ final class SessionView: UIView {
   let modals = FakeModals()
   var entriesByOutlet: [UInt32: [ExactSceneEntry]] = [:]
   var entryByNode: [UInt32: ExactSceneEntry] = [:]
+  var renamed: [(UInt32, String)] = []
+  func nativeInput(_ id: NativeTarget, _ kind: SceneNativeEvent, value: String) {
+    renamed.append((id, value))
+  }
   var pressed: [(UInt32, UInt32)] = []
   var glassItems = Set<UInt32>()
   var projectedSubtitles: [String?] = []
+  var moduleItem: UIBarButtonItem?
   var projectedButton: String?
   var projectedTint: UIColor?
   var projectedBadge = false
@@ -348,6 +376,8 @@ struct ChromeBarItemsMain {
     session.snapshot = snap
 
     #if BUTTON
+      if #available(iOS 27, *) { print("CHROME_PRIORITY") }
+      checkBadgeLists()
       checkBarItems(session, snap)
     #else
       checkConfirmation(session, snap)
@@ -415,6 +445,7 @@ struct ChromeBarItemsMain {
         fatalError("missing system button")
       }
       check([leave, save].map(\.accessibilityLabel) == words, "a system button lost its name")
+      check(overflowCommands([leave, save]).map(\.title) == words, "lost overflow role labels")
       let entry = leave.menuRepresentation as? UIAction
       check(
         entry?.title == (words[0] == "Close Draft" ? "Close Draft" : nil),
@@ -461,6 +492,286 @@ struct ChromeBarItemsMain {
     session.modal = nil
     session.modals.navigation[9] = nil
     session.controllers[3] = nil
+  }
+
+  static func checkPlacement() {
+    let session = SessionView(frame: .zero)
+    let snap = Snapshot()
+    session.snapshot = snap
+    let detailVC = UIViewController()
+    let nav = BarNavigation(rootViewController: detailVC)
+    session.navigation[1] = nav
+    session.controllers[2] = detailVC
+    snap.entries = [ExactSceneEntry(visit: 2, node: 20, outlet: 1, column: 0)]
+    session.entriesByOutlet[1] = snap.entries
+    session.views[21] = UIView()
+    snap.kids[21] = [22, 23, 24, 25]
+    snap.chromes[20] = ExactSceneChrome(
+      node: 20, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 21)
+    snap.covered[21] = ExactSceneCovered(node: 21, whole: 1)
+    for (offset, title) in ["Undo", "Done", "Archive", "Share"].enumerated() {
+      let id = UInt32(offset + 22)
+      snap.chromeItems[id] = ExactSceneChromeItem(
+        node: id, route: 20, header: 21, ordinal: UInt32(offset), flags: 1)
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | UInt64(id)] =
+        "\(title.utf8.count):\(title)0:0:"
+    }
+    let screen = ScreenController()
+    screen.soleSession = session
+    snap.store.texts[(UInt64(SceneTable.shortcut.rawValue) << 32) | 25] = "Meta+Shift+S"
+    let navigation = detailVC.navigationItem
+    snap.chromeItems[22]?.flags = 1 | 2 << 21
+    snap.chromeItems[23]?.flags = 1 | 1 << 23
+    snap.chromeItems[24]?.flags = 3 | 2 << 23
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    let search = UISearchController(searchResultsController: nil)
+    navigation.searchController = search
+    search.searchBar.text = "draft"
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 834, height: 900))
+    window.rootViewController = nav
+    window.isHidden = false
+    window.layoutIfNeeded()
+    UIView.performWithoutAnimation { search.isActive = true }
+    for (step, width) in [834, 375, 375, 834].enumerated() {
+      nav.view.frame = CGRect(x: 0, y: 0, width: width, height: 900)
+      if #available(iOS 17, *), step == 2 {
+        nav.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+      }
+      nav.view.layoutIfNeeded()
+      check(
+        navigation.pinnedTrailingGroup?.barButtonItems.first?.title == "Done"
+          && navigation.additionalOverflowItems != nil
+          && navigation.rightBarButtonItems?.compactMap(\.title) == ["Share", "Undo"]
+          && search.isActive && search.searchBar.text == "draft",
+        "lost reserved navigation commands")
+      let chords = screen.keyCommands?.filter { $0.input == "s" } ?? []
+      check(chords.count == 1, "missing or duplicate Share")
+      _ = screen.perform(chords[0].action, with: chords[0])
+      check(session.pressed.map { $0.0 } == [25], "Share must fire once")
+      session.pressed.removeAll()
+    }
+    let archive = session.projectedBarItems[24]!
+    check(
+      session.sharingBarItem(24, in: window)?.1 === archive,
+      "overflow command lost its menu owner")
+    check(barPopoverSource(archive) === nav.navigationBar, "overflow must anchor on the bar")
+    archive.isEnabled = true
+    archive.menu = UIMenu(children: [UIAction(title: "Move") { _ in }])
+    let submenu = overflowCommands([archive]).first as? UIMenu
+    check(submenu?.children.last?.title == "Move", "lost overflow submenu")
+    archive.menu = nil
+    archive.isEnabled = false
+    UIView.performWithoutAnimation { search.isActive = false }
+    window.isHidden = true
+    window.rootViewController = nil
+    navigation.searchController = nil
+    if #available(iOS 17, *) {
+      nav.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+    }
+    func overflow() -> UIAction {
+      overflowCommands([session.projectedBarItems[24]!]).first as! UIAction
+    }
+    check(
+      overflow().title == "Archive" && overflow().attributes.contains(.disabled),
+      "disabled overflow command lost its name or state")
+    snap.chromeItems[24]?.flags = 1 | 2 << 23
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    let stale = overflow()
+    snap.generations[24] = 8
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    stale.performWithSender(nil, target: nil)
+    overflow().performWithSender(nil, target: nil)
+    check(
+      session.pressed.map { $0.0 } == [24] && session.pressed.first?.1 == 8,
+      "overflow dispatched a stale generation")
+    session.pressed.removeAll()
+    snap.chromeItems[23]?.flags = 1
+    snap.chromeItems[24]?.flags = 1
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(
+      navigation.pinnedTrailingGroup == nil && navigation.additionalOverflowItems == nil,
+      "retired commands still occupy the navigation bar")
+    let module = UIDeferredMenuElement.uncached { $0([]) }
+    navigation.additionalOverflowItems = module
+    snap.chromeItems[22]?.flags = 1
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(navigation.additionalOverflowItems === module, "lost module overflow commands")
+    snap.kids[21] = [40]
+    snap.groups = [40]
+    snap.labelled.insert(40)
+    snap.kids[40] = [22, 23, 24]
+    snap.chromeItems[22]?.flags = 3
+    for (offset, title) in ["Smaller", "Reset", "Larger"].enumerated() {
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | UInt64(offset + 22)] =
+        "\(title.utf8.count):\(title)0:0:"
+    }
+    window.rootViewController = nav
+    window.isHidden = false
+    window.layoutIfNeeded()
+    for compact in [false, true] {
+      snap.compact = compact
+      session.applyNavigationChrome(changed: true, coverage: [21])
+      let group = navigation.trailingItemGroups.first
+      let buttons = group?.barButtonItems ?? []
+      let representative = compact ? buttons.first : group?.representativeItem
+      check(buttons.count == (compact ? 1 : 3), "wrong text size presentation")
+      if !compact { check(buttons.first?.isEnabled == false, "Smaller enabled") }
+      guard representative?.title == "Text size",
+        let commands = representative?.menu?.children as? [UIAction],
+        commands.map(\.title) == ["Smaller", "Reset", "Larger"]
+      else {
+        check(false, "missing text size commands")
+        return
+      }
+      check(
+        session.showsActionItem(23, in: window) && !session.showsActionItem(22, in: window),
+        "wrong grouped accessibility actions")
+      let reset = session.projectedBarItems[23]!
+      check(session.sharingBarItem(23, in: window)?.1 === reset, "missing grouped share action")
+      if compact {
+        check(barPopoverSource(reset) === representative, "wrong compact anchor")
+      }
+      check(commands[0].attributes.contains(.disabled), "Smaller enabled in menu")
+      commands[1].performWithSender(navigation, target: nil)
+      check(session.pressed.map { $0.0 } == [23], "Reset must run once")
+      session.pressed.removeAll()
+    }
+    window.isHidden = true
+    window.rootViewController = nil
+    let extra = UIBarButtonItem(title: "Module")
+    session.moduleItem = extra
+    session.notifyNavigationObservers(detailVC)
+    session.moduleItem = nil
+    check(
+      navigation.trailingItemGroups.flatMap(\.barButtonItems).map(\.title) == [
+        "Text size", "Module",
+      ], "module replaced group")
+    snap.kids[23] = [50]
+    snap.kinds[50] = .box
+    snap.paints[50] = ExactScenePaint()
+    for label in ["Reset", "Default"] {
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 23] =
+        "0:0:\(label.utf8.count):\(label)"
+      session.applyNavigationChrome(changed: true, coverage: [21])
+      let menu = navigation.trailingItemGroups.first?.barButtonItems.first?.menu
+      check(menu?.children[1].title == label, "compact badge kept a stale label")
+    }
+    let inner = UIBarButtonItem(title: "Inner")
+    let options = UIBarButtonItem(title: "Options")
+    let restore = preserveBarGroups(navigation)
+    navigation.leftBarButtonItems = [options]
+    navigation.rightBarButtonItems = [extra, inner]
+    restore?()
+    check(
+      navigation.leadingButtons == [options]
+        && navigation.trailingButtons?.prefix(2).elementsEqual([extra, inner]) == true,
+      "lost module items on an empty side or beside a group")
+    navigation.leadingItemGroups = []
+    let inside = navigation.trailingItemGroups.remove(at: 1)
+    navigation.trailingItemGroups.insert(inside, at: 0)
+    snap.compact = false
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(
+      navigation.trailingItemGroups.map { $0.barButtonItems.count } == [1, 3, 1],
+      "module split expanded group")
+    navigation.trailingItemGroups.removeAll { $0.barButtonItems.contains(inner) }
+    snap.compact = true
+    let readout = ProjectedBarButton()
+    readout.owner = detailVC
+    readout.customView = UILabel()
+    navigation.leadingItemGroups = [
+      UIBarButtonItemGroup(barButtonItems: [readout], representativeItem: nil)
+    ]
+    navigation.leftItemsSupplementBackButton = true
+    readout.detachReadout()
+    check(
+      navigation.leadingItemGroups.isEmpty && !navigation.leftItemsSupplementBackButton,
+      "detached readout left an empty group or supplemented Back")
+    readout.customView = UILabel()
+    navigation.trailingItemGroups.append(
+      UIBarButtonItemGroup(barButtonItems: [readout], representativeItem: nil))
+    readout.detachReadout()
+    check(
+      navigation.trailingItemGroups.map { $0.barButtonItems.count } == [3, 1],
+      "trailing readout changed its neighbours")
+    snap.kids[21] = [40, 60]
+    snap.groups.insert(60)
+    snap.labelled.insert(60)
+    snap.kids[40] = [22, 23]
+    snap.kids[60] = [24, 25]
+    func updateGroups() {
+      session.applyNavigationChrome(changed: true, coverage: [21])
+    }
+    snap.chromeItems[23]?.flags = 3
+    updateGroups()
+    let trailing = navigation.trailingItemGroups.flatMap(\.barButtonItems)
+    check(trailing.map(\.title) == ["Text size", "Views", "Module"], "trailing group order")
+    check(!trailing[0].isEnabled, "empty compact menu enabled")
+    snap.chromeItems[23]?.flags = 1
+    updateGroups()
+    check(
+      navigation.trailingItemGroups.first?.barButtonItems.first?.isEnabled == true,
+      "menu stayed disabled")
+    snap.labelled = []
+    updateGroups()
+    check(
+      navigation.trailingItemGroups.isEmpty && navigation.rightBarButtonItems?.first === extra
+        && navigation.rightBarButtonItems?.contains(session.projectedBarItems[23]!) == true,
+      "lost ordinary or module button")
+    snap.labelled = [40]
+    for flags: UInt32 in [1 << 6, 1 | (1 << 23), 1 | (2 << 23)] {
+      snap.chromeItems[22]?.flags = flags
+      snap.chromeItems[23]?.flags = flags
+      updateGroups()
+      check(navigation.trailingItemGroups.isEmpty, "placed actions grouped the navigation bar")
+    }
+    snap.labelled = [40, 60]
+    snap.chromeItems[22]?.flags = 2
+    snap.chromeItems[23]?.flags = 0
+    updateGroups()
+    check(
+      navigation.leadingItemGroups.first?.barButtonItems.first?.title == "Text size",
+      "lost leading group")
+    check(navigation.trailingItemGroups.last?.barButtonItems.last === extra, "lost module")
+    snap.kids[21] = []
+    updateGroups()
+    check(
+      navigation.leadingItemGroups.isEmpty && navigation.trailingItemGroups.isEmpty
+        && navigation.rightBarButtonItems == [extra], "stale hidden group")
+  }
+
+  static func checkBadgeLists() {
+    let session = SessionView()
+    let snap = Snapshot()
+    session.snapshot = snap
+    let page = RecordingPage()
+    let chrome = ExactSceneChrome(node: 20, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 21)
+    snap.kids = [21: [22], 22: [25]]
+    snap.kinds[25] = .box
+    snap.paints[25] = ExactScenePaint()
+    snap.chromeItems[22] = ExactSceneChromeItem(
+      node: 22, route: 20, header: 21, ordinal: 0, flags: 0)
+    func project(_ label: String) -> UIBarButtonItem {
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 22] =
+        "0:0:\(label.utf8.count):\(label)"
+      session.applyChromeBarItems(page, routeNode: 20, chrome: chrome, in: snap)
+      return page.bar.leftBarButtonItem!
+    }
+    let first = project("Draft")
+    let writes = page.bar.writes
+    check(project("Menu") === first && page.bar.writes == writes, "relabel rewrote the bar lists")
+    snap.chromeItems[22]?.flags = 1 << 13
+    for label in ["Close Draft", "Close Menu", "", "Close File"] {
+      let close = project(label)
+      let word = label.isEmpty ? "Close" : label
+      check(close.accessibilityLabel == word, "role badge lost its name")
+      check(
+        (close.menuRepresentation as? UIAction)?.title == (label.isEmpty ? nil : word),
+        "stale overflow role label")
+    }
+    snap.paints[25] = nil
+    refreshChromeBadges(session, [22], [])
+    check(page.bar.leftBarButtonItem?.title == nil, "system role acquired a title")
   }
 
   static func checkBarItems(_ session: SessionView, _ snap: Snapshot) {
@@ -573,6 +884,21 @@ struct ChromeBarItemsMain {
 
     checkConfirmation(session, snap)
 
+    if #available(iOS 27, *) {
+      snap.chromeItems[23]?.flags = 1 | 2 << 21
+      session.applyNavigationChrome(changed: true, coverage: [21])
+      check(session.projectedBarItems[23]?.visibilityPriority == .high, "stale bar priority")
+      snap.chromeItems[24]?.flags = 3 | 1 << 21
+      session.applyNavigationChrome(changed: true, coverage: [21])
+      let right = detailVC.navigationItem.rightBarButtonItems ?? []
+      check(
+        right.count == 2 && right[0].visibilityPriority == .low && !right[0].isEnabled
+          && right[1].visibilityPriority == .high && right[1].isEnabled
+          && leftItems[0].visibilityPriority == .standard, "incorrect toolbar priorities")
+      snap.chromeItems[23]?.flags = 1
+      snap.chromeItems[24]?.flags = 1
+      session.applyNavigationChrome(changed: true, coverage: [21])
+    }
     // Trailing items preserve left-to-right visual order via UIKit rightBarButtonItems reversal:
     // index 0 is rightmost (Settings gear), index 1 is to its left (Restore).
     let rightItems = detailVC.navigationItem.rightBarButtonItems ?? []
@@ -721,6 +1047,8 @@ struct ChromeBarItemsMain {
     check(
       profile.accessibilityLabel == "Profile" && placeholder?.renderingMode == .alwaysOriginal,
       "the projected badge lost its label or colours")
+    let badge = overflowCommands([profile]).first
+    check(badge?.title == "Profile" && badge?.image != nil, "lost overflow badge")
     let sibling = detailVC.navigationItem.rightBarButtonItem
     let source = UIGraphicsImageRenderer(size: CGSize(width: 72, height: 36)).image { ctx in
       UIColor.red.setFill()
@@ -810,15 +1138,30 @@ struct ChromeBarItemsMain {
     initial.text = "B"
     refreshChromeBadges(session, [26], [22, 25])
     check(first != nil && first != profile.image?.pngData(), "updated badge initial did not draw")
+    let avatar = profile.image
+    let pending = profile.primaryAction
+    for label in ["Close", "Open"] {
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 22] =
+        "0:0:\(label.utf8.count):\(label)"
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+      check(
+        detailVC.navigationItem.leftBarButtonItem === profile && profile.image === avatar
+          && profile.primaryAction === pending
+          && detailVC.navigationItem.rightBarButtonItem === sibling,
+        "a spoken label change replaced the highlighted badge or its neighbour")
+      check(
+        profile.accessibilityLabel == label && (profile.title ?? "").isEmpty,
+        "the badge lost its spoken label")
+    }
     snap.paints.removeValue(forKey: 25)
     snap.subtitles[31] = "No badge"
     session.projectedSubtitles.removeAll()
     session.applyNavigationChrome(changed: false, coverage: [], touched: [25, 31], ancestors: [22])
     check(
-      profile.image == nil && profile.title == "Profile", "removed badge retained a stale image")
+      profile.image == nil && profile.title == "Open", "removed badge retained a stale image")
     if #available(iOS 26, *) {
       check(
-        session.projectedSubtitles == ["No badge"] && session.projectedButton == "Profile"
+        session.projectedSubtitles == ["No badge"] && session.projectedButton == "Open"
           && !session.projectedBadge, "module saw a stale badge")
     }
     if #available(iOS 26, *) {
@@ -889,7 +1232,7 @@ struct ChromeBarItemsMain {
       refresh()
       let separated = bar.leftBarButtonItems ?? []
       check(
-        separated.count == 3 && separated[0].title == "Profile" && separated[2].title == "Done",
+        separated.count == 3 && separated[0].title == "Open" && separated[2].title == "Done",
         "leading group lost its boundary")
       bar.leftBarButtonItems = separated + [tools]
       snap.groups = []
@@ -1035,6 +1378,11 @@ struct ChromeBarItemsMain {
         return detailVC.toolbarItems?.last
       }
     }
+    if #available(iOS 27, *) {
+      snap.chromeItems[42]?.flags = 1 << 6 | 2 << 21
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(detailVC.toolbarItems?.last?.visibilityPriority == .high, "lost bottom priority")
+    }
     let bottomItems = detailVC.toolbarItems ?? []
     check(
       !nav.isToolbarHidden && bottomItems.count == 2 && bottomItems.last?.title == "Press"
@@ -1124,6 +1472,7 @@ struct ChromeBarItemsMain {
         scroll.subviews == original, "navigation raised the document above native scroll chrome")
     }
 
+    checkPlacement()
     print("CHROME_BAR_ITEMS_PASSED")
     exit(0)
   }

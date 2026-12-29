@@ -218,8 +218,8 @@ extension FrameObserver {
     #endif
     if let name = step["focus"] {
       guard
-        let field = h.views.values.compactMap({ $0 as? UITextField }).first(where: {
-          $0.accessibilityLabel == name
+        let field = h.views.values.first(where: {
+          $0 is UITextInput && $0.accessibilityLabel == name
         }),
         field.becomeFirstResponder()
       else { throw NSError(domain: "walk cannot focus \(name)", code: 1) }

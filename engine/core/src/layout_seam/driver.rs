@@ -525,6 +525,14 @@ pub trait LayoutDriver: core::any::Any {
         before: Option<SlotId>,
     ) -> Result<(), CoreFault>;
 
+    #[cfg(target_os = "macos")]
+    fn scroll_gutters(&self, _id: SlotId) -> [u8; 2] {
+        [0; 2]
+    }
+    #[cfg(target_os = "macos")]
+    fn set_scroll_gutters(&mut self, _id: SlotId, _gutters: [u8; 2]) -> Result<(), CoreFault> {
+        Err(CoreFault::InvalidPlan)
+    }
     fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault>;
     /// Apply the same update as `set_style` and optionally lend the retained
     /// value to the session. Never allocate a copy just to return it here.

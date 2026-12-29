@@ -99,30 +99,32 @@ fn known_gesture(p: &Plan, node: &NodesRow) -> Option<exact_motion::gesture::Ges
     exact_motion::gesture::parse_gesture_dsl(&spec?).ok()
 }
 
-/// Whether a gesture contains swipe and standalone pan clauses, respectively.
-pub fn drag_clauses(spec: &str) -> (bool, bool) {
+/// The clauses AppKit tracks with the primary button, in order of swipe, pan and long press.
+pub fn appkit_clauses(spec: &str) -> (bool, bool, bool) {
     exact_motion::gesture::parse_gesture_dsl(spec)
-        .map(classify_drag)
+        .map(classify_pointer)
         .unwrap_or_default()
 }
 
 /// AppKit moves a box only for a swipe. A standalone pan reports its travel.
 #[cfg(not(exact_core_product))]
 pub fn may_swipe(plan: &Plan, node: &NodesRow) -> bool {
-    may_have_gesture(plan, node) && known_gesture(plan, node).is_none_or(|dsl| classify_drag(dsl).0)
+    may_have_gesture(plan, node)
+        && known_gesture(plan, node).is_none_or(|dsl| classify_pointer(dsl).0)
 }
 
 /// A computed gesture may gain a pan after launch.
 #[cfg(not(exact_core_product))]
 pub fn may_recognize_pan(plan: &Plan, node: &NodesRow) -> bool {
     super::has_gesture(plan, node)
-        && known_gesture(plan, node).is_none_or(|dsl| classify_drag(dsl).1)
+        && known_gesture(plan, node).is_none_or(|dsl| classify_pointer(dsl).1)
 }
 
-fn classify_drag(dsl: exact_motion::gesture::GestureDsl) -> (bool, bool) {
+fn classify_pointer(dsl: exact_motion::gesture::GestureDsl) -> (bool, bool, bool) {
     use exact_motion::gesture::{GestureClause, GestureProgram, GestureSpec, ReleaseRule};
     let mut swipe = false;
     let mut pan = false;
+    let mut hold = false;
     for clause in dsl.clauses {
         match clause {
             GestureClause::Program(GestureProgram::Single(p)) => {
@@ -132,10 +134,14 @@ fn classify_drag(dsl: exact_motion::gesture::GestureDsl) -> (bool, bool) {
                 spec: GestureSpec::Pan { .. },
                 ..
             } => pan = true,
+            GestureClause::Recognizer {
+                spec: GestureSpec::LongPress { .. },
+                ..
+            } => hold = true,
             _ => {}
         }
     }
-    (swipe, pan)
+    (swipe, pan, hold)
 }
 
 /// A computed gesture may acquire a cue after launch.

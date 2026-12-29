@@ -1,0 +1,29 @@
+routes nav:
+  tab library "/"
+  tab new "/new"
+  tab history "/history"
+  tab stats "/stats"
+  tab search "/search"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` height="100%":
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text top(nav).name
+      row role="tablist" id="workspace" toolbarPlacement="sidebar-adaptable customizable":
+        button role="tab" id="library" toolbarPlacement="fixed" testId="v2-library" aria-selected=(nav.tab == "library") press=pick("library"):
+          image "symbol:star"
+          text "Bibliothèque"
+        button role="tab" id="new" testId="v2-new" aria-selected=(nav.tab == "new") press=pick("new"):
+          image "symbol:star"
+          text "Nouveau"
+        button role="tab" id="history" testId="v2-history" aria-selected=(nav.tab == "history") press=pick("history"):
+          image "symbol:star"
+          text "Historique"
+        button role="tab" id="stats" toolbarPlacement="optional" testId="v2-stats" aria-selected=(nav.tab == "stats") press=pick("stats"):
+          image "symbol:star"
+          text "Données"
+        button role="tab" id="search" rel="search" testId="v2-search" aria-selected=(nav.tab == "search") press=pick("search"):
+          image "symbol:star"
+          text "Chercher"

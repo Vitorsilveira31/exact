@@ -1,7 +1,7 @@
 //! Native action callbacks that carry no touch must not look like keyboard presses.
 use exact_core_plan::{ancestor_nodes, closed_string_words, node_bindings, BindingKey};
 use exact_kernel_style::{NodeType, PropId, StyleId};
-use exact_plan::{ActionsId, EventKind, NodesRow, Plan, Value};
+use exact_plan::{ActionsId, EventKind, NodesRow, Plan};
 use std::collections::BTreeSet;
 
 pub(super) fn unsupported(
@@ -33,19 +33,6 @@ pub(super) fn unsupported(
             && can_be(&node, PropId::AccessibilityRole, "switch")
         {
             return Some((id.0 as usize, "switch"));
-        }
-        if target == "ios"
-            && (can_be(&node, PropId::BackgroundMaterial, "glass")
-                || can_be(&node, PropId::BackgroundMaterial, "glass-clear"))
-            && !node_bindings(plan, &node).any(|b| {
-                b.is_prop(PropId::GlassInteractive)
-                    && matches!(
-                        exact_core_plan::literal_value(plan, &b),
-                        Some(Value::Bool(false))
-                    )
-            })
-        {
-            return Some((id.0 as usize, "interactive glass button"));
         }
         for parent in ancestor_nodes(plan, node.parent, node.arm) {
             let root = plan.node(parent);

@@ -264,6 +264,7 @@ impl ViewIndex {
 
 #[derive(Default)]
 pub(crate) struct ViewIndex {
+    pub(crate) asset_sources: OnceLock<crate::assets::SourceIndex>,
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,
@@ -288,6 +289,8 @@ pub(crate) struct ViewIndex {
     pub(crate) row_labels:
         OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
 }
+
+pub(crate) type NumberChecks = OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>;
 
 #[derive(Default)]
 pub(crate) struct Facts {
@@ -426,7 +429,7 @@ pub(crate) struct Facts {
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
     pub(crate) guarded: OnceCell<bool>,
-    pub(crate) finite_writes: OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>,
+    pub(crate) finite_writes: NumberChecks,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
     pub(crate) commands: OnceCell<crate::commands::Selection>,
@@ -493,6 +496,9 @@ pub(crate) struct Facts {
     /// Build-time content-hashed URLs for collected local `assets/*` files (`LLP 1240.006` D1).
     pub(crate) asset_urls: Arc<BTreeMap<String, String>>,
     pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
+    pub(crate) image_sources:
+        RefCell<HashMap<(Option<ArmsId>, Code), crate::projection::props::artwork::Sources>>,
+    pub(crate) live_images: RefCell<HashMap<(Option<ArmsId>, Code), bool>>,
     /// Whether the app's data names a symbol.
     pub(crate) data_symbols: bool,
 }
@@ -1071,35 +1077,48 @@ impl<'p> Plan<'p> {
         !self.component_uses.is_empty() && !self.focus_paths().is_empty()
     }
 
-    // An action prop has an empty body. Its callers supply the actions that run,
-    // possibly through another component's prop at the same use site. A component's
-    // own action can call an action prop too.
-    pub(crate) fn action_targets(&self, mut pending: Vec<ActionsId>) -> Vec<ActionsId> {
-        let mut seen = BTreeSet::new();
+    pub(crate) fn action_targets(&self, pending: Vec<ActionsId>) -> Vec<ActionsId> {
         let mut targets = Vec::new();
+        self.visit_actions(pending, |id, _| targets.extend(id));
+        targets
+    }
+
+    /// Visit each action body once, and each argument a caller binds to an action prop.
+    /// The id belongs to the action. Bound arguments have none.
+    pub(crate) fn visit_actions(
+        &self,
+        mut pending: Vec<ActionsId>,
+        mut emit: impl FnMut(Option<ActionsId>, Code),
+    ) {
+        let mut seen = BTreeSet::new();
         while let Some(action) = pending.pop() {
             if !seen.insert(action.0) {
                 continue;
             }
             if let Some((def, slot)) = self.component_action_prop(action) {
-                pending.extend(
-                    self.component_use_frames
-                        .iter()
-                        .filter(|f| self.component_use(f.use_id).def == def)
-                        .filter_map(|f| f.action_args.iter().nth(slot as usize))
-                        .map(|id| self.component_use_action(id).target),
-                );
+                let frames = self
+                    .component_use_frames
+                    .iter()
+                    .filter(|f| self.component_use(f.use_id).def == def);
+                for id in frames.filter_map(|f| f.action_args.iter().nth(slot as usize)) {
+                    let passed = self.component_use_action(id);
+                    for arg in passed.curried.iter() {
+                        emit(None, self.arg(arg).expr);
+                    }
+                    pending.push(passed.target);
+                }
             } else {
-                targets.push(action);
-                pending.extend(
-                    crate::active::walk(self, vec![self.action(action).body])
-                        .into_iter()
-                        .filter(|op| op.op == Opcode::CallActionProp)
-                        .map(|op| ActionsId(op.args[0] as u32)),
-                );
+                let body = self.action(action).body;
+                emit(Some(action), body);
+                if self.component_use_actions.is_empty() {
+                    continue;
+                }
+                crate::active::visit(self, vec![body], |ops, _| {
+                    let calls = ops.iter().filter(|i| i.op == Opcode::CallActionProp);
+                    pending.extend(calls.map(|i| ActionsId(i.args[0] as u32)));
+                });
             }
         }
-        targets
     }
 
     /// Whether the page's markup can hold a popover that hears `toggle`, which a reader can open

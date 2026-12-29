@@ -166,7 +166,11 @@ fn placing_rows_reuses_the_reserved_slots() {
 #[test]
 fn replacing_moving_rows_retires_their_positions() {
     use exact_scene::{flag, Item, Node, Producer, Tables};
-    let source = r#"component App:
+    let source = r#"type Settings = {
+  shift: number,
+}
+component App:
+  resource config = read() as shape Settings
   state t = 0
   state count = 3
   action move:
@@ -177,13 +181,14 @@ fn replacing_moving_rows_retires_their_positions() {
   view:
     column:
       for i in range(count) key=i:
-        box width=8 height=8 background-color="red" translate=`${t * (i + 1)}px`
+        box width=8 height=8 background-color="red" translate=`${t * (i + 1) + config.shift}px`
 "#;
     let plan = contract::compile(source).unwrap();
     for design in [true, false] {
         let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
         let rows = installed_rows(&s).0;
         let slot = rows.kept[0].slots[0];
+        let reads = rows.kept[0].reads.clone();
         let mut tables = Tables::default();
         for row in &rows.kept {
             let node = row.slots[0].slot + 1;
@@ -203,8 +208,7 @@ fn replacing_moving_rows_retires_their_positions() {
         s.action(ActionsId(0), &[]).unwrap();
         assert_eq!(s.core.position(slot), Some([1., 0.]));
         if design {
-            let edited =
-                contract::compile(&source.replace("${t * (i + 1)}px", "${t + 5}px")).unwrap();
+            let edited = contract::compile(&source.replace("t * (i + 1)", "t + 5")).unwrap();
             let roots = &[SlotId::initial(0)];
             assert!(s
                 .replace_design_plan(crate::PlanRef::new(edited), crate::DYNAMIC, roots)
@@ -212,6 +216,7 @@ fn replacing_moving_rows_retires_their_positions() {
             assert_eq!(s.core.position(slot), Some([1., 0.]));
             s.replace_design_plan(crate::PlanRef::new(plan.clone()), crate::DYNAMIC, roots)
                 .unwrap();
+            assert_eq!(installed_rows(&s).0.kept[0].reads, reads);
         } else {
             s.state.as_mut().unwrap().force_whole = true;
             s.action(ActionsId(1), &[]).unwrap();

@@ -6,7 +6,7 @@ use exact_plan::{Opcode, Plan, Stdlib, StrId};
 use exact_schema::{NodeType, PropId, StyleId};
 
 /// The styles that this host draws and the bitmap painter does not.
-const DRAWN: [StyleId; 25] = {
+const DRAWN: [StyleId; 26] = {
     use StyleId::*;
     [
         Translate,
@@ -31,7 +31,8 @@ const DRAWN: [StyleId; 25] = {
         TextDecorationColor,
         TextWrapStyle,
         Appearance,
-        // A frame has no pointer to show, and its text cannot be selected.
+        // A frame has no pointer, selection or browser menu.
+        TouchCallout,
         Cursor,
         UserSelect,
         PointerEvents,
@@ -184,6 +185,8 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
                 "showModal" => true,
                 _ => false,
             };
+            let moves = name.starts_with(exact_plan::MOTION_THEN);
+            let name = if moves { "motion" } else { name };
             (!shown).then_some(name)
         }
         Opcode::Call => match Stdlib::from_wire(ins.args[0] as u8)? {
@@ -199,4 +202,13 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
     refused.map_or(Ok(()), |name| {
         Err(format!("remove {name}(). Frames cannot answer it"))
     })
+}
+
+#[test]
+fn frames_ignore_touch_callout() {
+    let plan = contract::compile(
+        "component App:\n  view:\n    text \"Hold\" -webkit-touch-callout=\"none\"\n",
+    )
+    .unwrap();
+    admit(&plan).unwrap();
 }

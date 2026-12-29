@@ -1311,3 +1311,45 @@ fn a_restored_destination_selects_and_reaches_the_external_launcher() {
         );
     }
 }
+
+#[cfg(feature = "ibex-carrier")]
+#[test]
+fn an_update_must_load_its_module_before_the_first_frame() {
+    let plan = contract::compile(
+        "component App\n  resource greeting = loadHello() as shape string else empty()\n  view\n    text greeting\n",
+    ).unwrap().encode();
+    let mut app = super::AndroidApp::from_bytes(&plan).unwrap();
+    app.release_sequence = 1;
+    let open = |source| {
+        let exact_js_ibex_compile::AppEntry::Standalone(ibc) =
+            exact_js_ibex_compile::compile_app_entry(source).unwrap()
+        else {
+            panic!("fixture has no imports");
+        };
+        Session::new_in_app_with_kept_and_ibc(
+            &app,
+            1,
+            true,
+            false,
+            "/",
+            None,
+            None,
+            Some(ibc),
+            exact_engine_api::DEFAULT_VIEWPORT,
+            Default::default(),
+            crate::FixedMeasure,
+            || {},
+        )
+    };
+    let error = open(
+        r#"
+        export const grants = 'clock'
+        if (Date.now() > 0) throw new Error('failed at load')
+        export function loadHello() { return 'ok' }
+    "#,
+    )
+    .err()
+    .expect("a load failure must refuse the window");
+    assert!(error.contains("failed at load"), "{error}");
+    open("export function loadHello() { throw new Error('failed call') }").unwrap();
+}

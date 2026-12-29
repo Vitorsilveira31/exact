@@ -331,6 +331,18 @@ func widgetFolder() -> URL? { folder }
     precondition(intent.choices[1].1 == nil)
     try Data("[]".utf8).write(to: file)
     precondition(intent.choices[1].1 == "a")
+    let names = #"[{"id":"\u00e9","title":"Rennes","description":"Bretagne","within":"fr"},{"id":"e\u0301","title":"Lyon","description":"Rhône","within":"fr"}]"#
+    try Data(names.utf8).write(to: file)
+    let request = ["e\u{301}", "missing", "é", "e\u{301}"]
+    precondition(Row_city.chosen([]).isEmpty)
+    precondition(Row_city.chosen([request[0]]).map(\.title) == ["Lyon"])
+    precondition(Row_city.chosen(["missing"]).map(\.title) == ["City"])
+    precondition(Row_city.offered("lyon", within: "fr").map(\.title) == ["Lyon"])
+    let chosen = try await Rows_city().entities(for: request)
+    precondition(chosen.map { Data($0.id.utf8) } == request.map { Data($0.utf8) })
+    precondition(chosen.map(\.title) == ["Lyon", "City", "Rennes", "Lyon"])
+    precondition(Row_city.offered("RHONE", within: "fr").map(\.title) == ["Lyon"])
+    precondition(Row_city.offered("RHONE", within: "it").isEmpty)
     print("passed")
   }
 }
@@ -736,4 +748,86 @@ component App:
     let selected = crate::build::activities::for_plan(&manifest, &plan, true);
     assert!(!crate::build::images::declared(&selected));
     assert!(digests(app.path(), &selected, &plan).unwrap().is_empty());
+}
+
+#[test]
+fn drawer_widget_cannot_read_placements() {
+    let (app, _) = card();
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    fs::create_dir(app.path().join("data")).unwrap();
+    fs::write(app.path().join("data/Cargo.toml"), "").unwrap();
+    let plan = contract::compile(
+        r##"type Placement = { family: string }
+type Placed = { readAt: number?, placements: Placement[] }
+component App:
+  resource placed = placedWidgets(kind="card") as shape Placed
+  view:
+    column:
+      text "${placed.placements.length}"
+      canvas surface=rectangle(32, "#d02020") width=32 height=32
+"##,
+    )
+    .unwrap();
+    let action = BuildAction::LinkSimulatorApp;
+    let mut selected = core_product::Selected::of(&action);
+    selected.select_companions(&action, &manifest).unwrap();
+    let error = selected
+        .link_companions(
+            app.path(),
+            &manifest,
+            &plan,
+            &mut String::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+    assert!(
+        error.to_string().contains(contract::PLACED_ON_IOS),
+        "{error}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links both simulator products"]
+fn local_widget_writers() -> Result<()> {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let source = app.join("app.contract");
+    let manifest = json!({"app":{"name":"Shelf","id":"org.example.shelf"},
+        "host":{"ios":{"minimumOS":"17.0"}},
+        "widgets":[{"kind":"reading","families":["systemSmall"],"component":"Reading",
+        "props":"Props","refresh":"values","preview":{"title":"empty"}}]});
+    fs::write(app.join("app.json"), manifest.to_string())?;
+    for (name, declarations, view, writer) in [
+        ("local-widget", "type Note = { id: string, title: string, updatedAt: number }\ncollection notes: Note key id origin:\n  order (updatedAt desc)",
+        "list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          text n.title", "_exact_origin_view_widget_values"),
+        ("drawer-widget", "", r##"canvas surface=rectangle(32, "#d02020") width=32 height=32"##, "_exact_session_widget_values"),
+    ] {
+        if declarations.is_empty() {
+            crate::tests::link_directory(crate::root().join("apple/tool/tests/canvas/resident/data"), app.join("data")).map_err(|e| e.to_string())?;
+        }
+        fs::write(&source, format!(r#"type Props = {{ title: string }}
+type Entry = {{ date: number, props: Props }}
+{declarations}
+component App:
+  state label = "First"
+  derive values = [Entry(date=1, props=Props(title=label))]
+  view:
+    column:
+      text label
+      {view}
+component Reading:
+  props:
+    title: string
+  view:
+    text title
+"#))?;
+        let product = build_path(Options::development(true), name, &source, true)?;
+        let map = ledger::product_link_map(&product)?;
+        assert!(
+            ledger::live_symbols(&map)?.contains(&writer.as_bytes()),
+            "{name} lacks {writer}"
+        );
+    }
+    Ok(())
 }

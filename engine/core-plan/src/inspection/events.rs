@@ -4,6 +4,7 @@ use super::*;
 pub(super) fn inspect<const SELECT: u32>(
     p: &Plan,
     links: Links,
+    host: AdmissionHost,
     record: &mut impl FnMut(&str, usize),
 ) {
     if SELECT & TIMERS == 0 || links.property_mask & TIMERS == 0 {
@@ -17,7 +18,16 @@ pub(super) fn inspect<const SELECT: u32>(
         };
         record(key, 1);
     }
-    record("completion.module_events", p.module_events.len());
+    for event in &p.module_events {
+        if !matches!(
+            host,
+            AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
+        ) || p.str(event.raised) != "activation"
+            || p.action(event.action).params.len > 1
+        {
+            record("completion.module_events", 1);
+        }
+    }
     if !theme::contextual(links) {
         let ended = p.sequences.iter().filter(|r| r.ended.is_some()).count();
         record("completion.sequences.ended", ended);

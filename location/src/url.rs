@@ -42,9 +42,7 @@ pub fn encode_fragment(fragment: &str) -> String {
 pub fn location_of(href: &str) -> String {
     let input = clean(href, true);
     let location = match scheme(&input) {
-        Some((name, after))
-            if !name.eq_ignore_ascii_case("http") && !name.eq_ignore_ascii_case("https") =>
-        {
+        Some((name, after)) if !is_web(name) => {
             let rest = after.strip_prefix("//").unwrap_or(after);
             path_query(rest.strip_prefix('/').unwrap_or(rest))
         }
@@ -55,6 +53,23 @@ pub fn location_of(href: &str) -> String {
         fragment if fragment.is_empty() => location,
         fragment => format!("{location}#{fragment}"),
     }
+}
+
+/// Products without routes need only the HTTP or HTTPS prefix to open their one page.
+#[inline]
+pub fn is_web_url(href: &str) -> bool {
+    let mut bytes = href.as_bytes();
+    while let [0..=b' ', rest @ ..] = bytes {
+        bytes = rest;
+    }
+    let Some((prefix, rest)) = bytes.split_at_checked(4) else {
+        return false;
+    };
+    prefix.eq_ignore_ascii_case(b"http")
+        && matches!(
+            rest,
+            [b':', b'/', b'/', ..] | [b's' | b'S', b':', b'/', b'/', ..]
+        )
 }
 
 /// A declared Web App Manifest protocol handler's in-app location. The
@@ -204,7 +219,8 @@ fn clean(input: &str, trim_start: bool) -> Cow<'_, str> {
     }
 }
 
-fn scheme(input: &str) -> Option<(&str, &str)> {
+/// Split a URL at its first colon if the prefix is a scheme (RFC 3986 section 3.1).
+pub fn scheme(input: &str) -> Option<(&str, &str)> {
     let (name, rest) = input.split_once(':')?;
     let mut bytes = name.bytes();
     if !bytes.next()?.is_ascii_alphabetic()
@@ -213,6 +229,10 @@ fn scheme(input: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((name, rest))
+}
+
+fn is_web(scheme: &str) -> bool {
+    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
 }
 
 fn without_authority(input: &str) -> &str {
@@ -362,5 +382,19 @@ mod tests {
         assert_eq!(location_of("myapp://posts/42"), "/posts/42");
         assert_eq!(location_of("file:///tmp/x"), "/tmp/x");
         assert_eq!(location_of("myapp:/posts/42?a=1#h"), "/posts/42?a=1#h");
+    }
+
+    #[test]
+    fn a_web_address_is_in_http_or_https() {
+        for (href, web) in [
+            ("https://shop.example", true),
+            (" HTTP://shop.example:80/posts/42", true),
+            ("shop:/posts/42", false),
+            ("https-shop://posts/42", false),
+            ("/posts?next=https://shop.example", false),
+            ("shop.example/posts", false),
+        ] {
+            assert_eq!(is_web_url(href), web, "{href}");
+        }
     }
 }

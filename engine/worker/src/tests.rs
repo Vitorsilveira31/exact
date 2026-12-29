@@ -1303,6 +1303,7 @@ fn owner_backpressure_wakes_for_the_final_clear_without_a_revision() {
                     ..Default::default()
                 },
                 frame: SegmentRect::new(1., -4.5, 100., 200.),
+                gutters: [0; 2],
                 phase: 0,
                 content: SegmentRect::new(0., 0., 100., 432.25),
             }),

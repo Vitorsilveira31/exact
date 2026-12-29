@@ -4,10 +4,10 @@ An app can sign a person in to its own service and send that person's access tok
 
 The sign-in flow depends on the host.
 
-- **iOS** signs in with OAuth 2.0 and PKCE, in an app that keeps its records per account (see [Keep records per account](#keep-records-per-account)). The host stores the tokens in the Keychain.
+- **iOS** signs in through a browser with PKCE or with a [password](#sign-in-with-a-password) in an app that keeps its records per account (see [Keep records per account](#keep-records-per-account)). The host stores the tokens in the Keychain.
 - **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
-- **Linux** signs in to an app with an account-partitioned collection. Use an HTTPS origin as the issuer, or `http://127.0.0.1:<port>` for a local test provider, endpoints at that issuer and `<app.id>:/oauth` as the callback. The only API request allowed is a `GET` of one address at the issuer with `Authorization: Bearer {secret:<auth.secret>}`. It answers `{"subject": …}` for the signed-in person. The app can also open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream). Linux can also [sign in with a user name and password](#sign-in-with-a-password-on-linux).
-- **macOS** can build an [account app](#try-sign-in-on-macos), whose [windows share the sign-in](windows.md#share-an-account-between-windows). The AppKit flow is **unverified for distribution**.
+- **Linux** signs in to an app with an account-partitioned collection. Use an HTTPS origin as the issuer, or `http://127.0.0.1:<port>` for a local test provider, endpoints at that issuer and `<app.id>:/oauth` as the callback. The only API request allowed is a `GET` of one address at the issuer with `Authorization: Bearer {secret:<auth.secret>}`. It answers `{"subject": …}` for the signed-in person. The app can also open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream). Linux can also [sign in with a user name and password](#sign-in-with-a-password).
+- **macOS** can build an [account app](#try-sign-in-on-macos) with browser or [password](#sign-in-with-a-password) sign-in. Its [windows share the sign-in](windows.md#share-an-account-between-windows). The AppKit flow is **unverified for distribution**.
 - **Android** can [sign in and read an account](#sign-in-on-android) for the current activity using a browser Auth Tab.
 
 ## Show screens only to signed-in people
@@ -66,6 +66,15 @@ component Note(id: string):
 - A guard can read states and resources of the root, also through a `derive`. A resource that it reads takes no arguments, `when`, `for` or `pages` (`route-guard-resource-shape`). A row that belongs to the signed-in person usually has the first two. [Guard on an answer that needs a token](#guard-on-an-answer-that-needs-a-token) shows what to do then.
 - The query `next` of the login route receives the address that the guard refused. A person who opens a link to `/note/groceries` while signed out signs in and arrives at that note. Without `?next`, the address is lost.
 - A link can carry any `next`. An action that calls `reset` with an address outside the app is refused and its changes are undone, so such a link opens no other site and signs nobody in.
+- When a login expires, pass the current address on, so that the person returns to it after signing in. A sign-out by the person needs no `next`.
+
+  ```text
+  action expired:
+    let at = top(nav).url
+    me = ""
+    nav = reset(nav, path("login", next=at))
+  ```
+- A link or a [tap on a push](../../@main/modules/PACKAGES.md#register-for-push) that arrives while nobody is signed in also reaches `next`. A `go` works before any `outlet` is drawn. A sign-in that ends in `reset(nav, "/")` loses the address.
 - A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens. In an app without `partition account`, `reset` also deletes every answer that `keep` stored, and public content is stored again when it next loads. On iOS, macOS and Android it does so from any window, also without a connection.
 - Give every resource of the root that is asked with the person's token or ID a `when` that is false while nobody is signed in, as in `resource orders = getOrders(token) when token != ""`. Signing out then removes its answer at once. Without the `when`, the next person sees the last one's answer until a new one arrives. `exact check` names such resources (`lower-signed-out-answer`).
 - An action that switches from one person to another, with no moment signed out between them, shows the first one's answer until the new one arrives. If the request has the token or ID as an argument, `current(orders)` is false meanwhile.
@@ -147,7 +156,7 @@ The `auth` block requires all the keys shown above and refuses unknown keys.
 
 | Key | Value |
 | --- | --- |
-| `kind` | `"oauth2-pkce"`. On Linux, `"password"` [asks for a user name and password](#sign-in-with-a-password-on-linux) and takes fewer keys. |
+| `kind` | `"oauth2-pkce"`. On iOS, macOS and Linux, `"password"` [asks for a user name and password](#sign-in-with-a-password) and takes fewer keys. |
 | `issuer` | The provider's HTTPS issuer URL (or loopback HTTP URL for `localhost` or `127.0.0.1`), with no user name, password or fragment. A provider-supplied issuer must match it exactly (see [What the token endpoint returns](#what-the-token-endpoint-returns)). |
 | `authorizationEndpoint`, `tokenEndpoint` | HTTPS URLs with no user name, password or fragment, and no reserved OAuth parameters in their query (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method` on the authorization URL; `grant_type`, `code`, `client_id`, `redirect_uri`, `code_verifier`, `refresh_token` on the token URL). HTTP is accepted for `localhost` and `127.0.0.1` (manifest checks also accept `[::1]`, which native OAuth rejects). |
 | `clientId` | The app's client ID at the provider. |
@@ -171,9 +180,9 @@ Public clients on iOS, macOS, Android and the web can set these fields in `auth`
 
 An optional `web` entry adds sign-in on the web (see [Sign in on the web](#sign-in-on-the-web)). Using the account without an `auth` block is refused with `app-auth-required`.
 
-### Sign in with a password on Linux
+### Sign in with a password
 
-Use this for a service that already exchanges a user name and password for tokens. For a new service, use the browser flow above: [OAuth's current security guidance](https://www.rfc-editor.org/rfc/rfc9700#section-2.4) rules out the password grant.
+On iOS, macOS and Linux, use this for a service that already exchanges a user name and password for tokens. For a new service, use the browser flow above: [OAuth's current security guidance](https://www.rfc-editor.org/rfc/rfc9700#section-2.4) rules out the password grant.
 
 ```json app.json
 {
@@ -195,8 +204,8 @@ Contract stays the same as with a browser. `exactSignIn()` opens a dialog that a
 - A refused password answers with the code `invalid_credentials`. Each `exactSignIn()` asks again.
 - The host sends the [standard form request](https://www.rfc-editor.org/rfc/rfc6749#section-4.3.2) with `grant_type=password`, `client_id`, `username`, `password` and any `scope`. The service must accept `grant_type=refresh_token` at the same endpoint, and its answers must name the [issuer and subject](#what-the-token-endpoint-returns). If the service expects another format, set [`tokenRequest`](#match-the-services-token-request).
 - To refuse a password or a refresh token, the service answers 400 or 401 with `{"error": "invalid_grant"}`. After any other refusal, `exactSignIn()` answers with the code `token_http`, and a refused refresh leaves the account signed in.
-- The other limits of Linux account apps apply: the token endpoint is at the issuer, and the only API request is a `GET` of one address there, such as `<issuer>/api/me`, that answers `{"subject": …}`.
-- `exact check` refuses `"password"` for iOS, macOS, Android and Windows. A web build works if `auth.web` names a [cookie session](#use-an-account-server).
+- On Linux, the token endpoint is at the issuer, and the only API request is a `GET` of one address there, such as `<issuer>/api/me`, that answers `{"subject": …}`.
+- `exact check` refuses `"password"` for Android and Windows. A web build works if `auth.web` names a [cookie session](#use-an-account-server).
 
 #### Match the service's token request
 
@@ -272,7 +281,7 @@ derive signInWhy = match signInAttempt { case some(r) => r.ok ? "" : r.message, 
 
 ### Cover the screens until someone signs in
 
-Use a cover for a lock that opens again on the same screen. For a sign-in, [a guard](#show-screens-only-to-signed-in-people) is shorter. A cover drawn over the `outlet` hides the screens from the eye only. Tab and a screen reader still reach the buttons behind it. An `if` or an element with `inert` cannot hold the `outlet`, so provide the value and write `inert` on the outermost element of every screen:
+Use a cover for a lock that opens again on the same screen. For a sign-in, [a guard](#show-screens-only-to-signed-in-people) is shorter. A cover drawn over the `outlet` hides the screens from the eye only. Tab and a screen reader still reach the buttons behind it. An `if` around the `outlet` takes the screens away, and each starts with new state when they return. An element with `inert` cannot hold the `outlet`. So provide the value and write `inert` on the outermost element of every screen:
 
 ```contract
 routes nav:

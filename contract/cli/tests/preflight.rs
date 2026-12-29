@@ -1082,6 +1082,8 @@ fn module_schema_platform_settings_are_checked_at_their_paths() {
 mod device;
 #[path = "preflight/imports.rs"]
 mod imports;
+#[path = "preflight/links.rs"]
+mod links;
 #[path = "preflight/local.rs"]
 mod local;
 #[path = "preflight/platform.rs"]

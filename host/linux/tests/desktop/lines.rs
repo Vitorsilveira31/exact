@@ -1,7 +1,7 @@
 //! The lines between grouped rows, which each row draws at its foot.
 use super::*;
 
-fn plan(source: &str) -> exact_plan::Plan {
+pub(super) fn plan(source: &str) -> exact_plan::Plan {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("app.contract");
     std::fs::write(&path, source).unwrap();

@@ -4,13 +4,13 @@
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
 use exact_core_plan::{
-    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey,
+    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey, Mounts,
     StyleColumn,
 };
 use exact_kernel_style::{style::theme::typeface, StyleValue};
 use exact_plan::{
-    launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FamiliesId,
-    FetchesRow, NodesId, NodesRow, Plan, StackMemberKind, Value,
+    BindingKind, BindingsRow, EventKind, FamiliesId, NodesId, NodesRow, Plan, StackMemberKind,
+    Value,
 };
 use exact_schema::{NodeType, PositionArea, PropId, StyleId};
 use sha2::{Digest, Sha256};
@@ -78,6 +78,7 @@ const ANY: &[StyleId] = {
     use StyleId::*;
     &[
         Mode,
+        TouchCallout,
         Width,
         Height,
         MinWidth,
@@ -130,6 +131,9 @@ const ANY: &[StyleId] = {
         ScrollSnapAlign,
         BackgroundColor,
         Opacity,
+        Scale,
+        // Each change shows at once, which `none` asks for.
+        Transition,
         BorderWidthTop,
         BorderWidthRight,
         BorderWidthBottom,
@@ -228,6 +232,7 @@ const VALUES: &[(StyleId, &[&str])] = {
         (OverflowWrap, &["break-word", "anywhere"]),
         // A grouped list asks for the platform's corners, which are round here.
         (CornerShape, &["round", "squircle"]),
+        (Transition, &["none"]),
     ]
 };
 
@@ -375,6 +380,7 @@ const EVENTS: &[EventKind] = {
         Press,
         Key,
         Navigate,
+        Reachstart,
         Reachend,
         Hover,
         Pointerdown,
@@ -409,6 +415,7 @@ const COMMANDS: &[(&str, u64)] = &[
     ("setSelectionRange", 3),
     ("setSelectionRange", 4),
     ("preventDefault", 0),
+    ("stopPropagation", 0),
     ("scrollIntoView", 4),
     ("showModal", 1),
     ("close", 0),
@@ -462,6 +469,10 @@ const STANDARD: &[&str] = &[
     "links to the browser",
     "search tabs",
     "a client header to loopback",
+    "a page that asks with POST",
+    "pictures that a source answers",
+    "what a scaled box holds",
+    "inputmode on a surface",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -480,6 +491,8 @@ struct Report<'a> {
     /// The page has a control that the plain program does not draw.
     controls: bool,
     head: bool,
+    /// Some box has a `scale`.
+    scales: bool,
     /// The menus that buttons in the notification area open.
     menus: BTreeSet<&'a str>,
     /// The ids that `interestfor` names, and the elements that have them.
@@ -575,6 +588,38 @@ impl Report<'_> {
         around.iter().any(presses).then_some(INNER_FOCUS)
     }
 
+    /// Whether an element that Windows cannot scale has a `scale` or stands in a box with one.
+    fn misplaced(&self, id: NodesId, kind: NodeType, node: &NodesRow) -> bool {
+        let dialog =
+            |node: &NodesRow| literal(self.plan, node, PropId::SemanticTag) == Some("dialog");
+        let leaves = |b: BindingsRow| {
+            let flows = |v: &Value| matches!(v.as_str(), Some("static" | "relative" | "absolute"));
+            let values = exact_core_plan::literal_values(self.plan, &b);
+            b.is_style(StyleId::PositionType) && !values.is_some_and(|all| all.iter().all(flows))
+        };
+        let unscaled = match kind {
+            // Windows places an editor, a web view or a surface over the frame.
+            NodeType::TextInput | NodeType::WebView | NodeType::Canvas => true,
+            NodeType::ScrollView | NodeType::List => true,
+            NodeType::Control => literal(self.plan, node, PropId::Type) == Some("range"),
+            _ => dialog(node) || exact_core_plan::node_bindings(self.plan, node).any(leaves),
+        };
+        if !unscaled {
+            return false;
+        }
+        // A dialog cuts off its own path. Other calls can still be in a scaled box.
+        let mut cache = Default::default();
+        let mounts: Mounts = Mounts::new(self.plan, &mut cache);
+        let stop = |id, _, _| dialog(&self.plan.node(id));
+        mounts
+            .ancestors_until(Some(id), None, None, stop)
+            .into_iter()
+            .any(|id| {
+                exact_core_plan::node_bindings(self.plan, &self.plan.node(id))
+                    .any(|b| b.is_style(StyleId::Scale))
+            })
+    }
+
     /// Whether a key can come to an element: it, or one inside it, can have the focus.
     fn hears_keys(&self, kind: NodeType, node: &NodesRow) -> bool {
         let mut bindings = node.bindings.iter().map(|id| self.plan.binding(id));
@@ -666,10 +711,28 @@ impl Report<'_> {
                 self.refuse(HINT.into(), Some(site));
             }
         }
+        if self.scales && self.misplaced(id, kind, node) {
+            self.refuse(SCALED.into(), Some(site));
+        }
         let tip = self.tips.contains(&id);
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
+            if canvas && binding.is_prop(PropId::InputMode) {
+                // This hint opens a software keyboard on Android. The Windows drawer
+                // keeps receiving physical keys in either mode.
+                let modes = exact_core_plan::literal_values(self.plan, &binding);
+                let supported = |value: &Value| {
+                    value.as_str().is_some_and(|s| {
+                        s.eq_ignore_ascii_case("text") || s.eq_ignore_ascii_case("none")
+                    })
+                };
+                if !modes.is_some_and(|all| all.iter().all(supported)) {
+                    let why = "Use `text` or `none` for `inputmode` on a canvas.";
+                    self.refuse(why.into(), Some(site));
+                }
+                continue;
+            }
             if canvas && binding.is_style(StyleId::TouchAction) {
                 let value = exact_core_plan::literal_value(self.plan, &binding);
                 if !matches!(
@@ -960,6 +1023,9 @@ const FONT: &str =
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. To shrink the title of a `button`, put that `text` in a `button appearance=\"none\"`. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
 
+const SCALED: &str =
+    "Windows does not scale a text field, a slider, a `scroll`, a list, an `iframe`, a `canvas` or a sticky or fixed box. Move `scale` to a box without these elements. A `dialog` cannot have `scale` and ignores it on an outer box.";
+
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
 
@@ -1025,6 +1091,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         refusals: Vec::new(),
         controls: false,
         head: false,
+        scales: plan.bindings.iter().any(|b| b.is_style(StyleId::Scale)),
         menus: plan
             .nodes
             .iter()
@@ -1194,15 +1261,20 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             report.refuse(format!("{message} {}.", repair.unwrap_or_default()), None);
         }
         if exact_plan::host_owned_source(name)
+            && !(plan.type_(resource.ty).fields.len == 1
+                && exact_core_plan::visible_rows(plan, &resource).is_some())
             && !(cfg!(feature = "surfaces") && name == "exactSurface" && !plan.surfaces.is_empty())
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
+            if exact_core_plan::geometry_tab_presentation(plan, &resource) {
+                message.push_str(" Only UIKit and AppKit report `tabBarPlacement` and `isTabBarShowingSections`. Omit these fields and always show the page shortcuts.");
+            }
+            if exact_core_plan::geometry_tab_accessory(plan, &resource) {
+                message.push_str(" Only UIKit reports `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.");
+            }
             if exact_core_plan::geometry_size_classes(plan, &resource) {
                 message.push_str(" Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Remove the geometry resource here or use the width and height of `exactViewport()` for window breakpoints.");
-            }
-            if exact_core_plan::visible_rows(plan, &resource).is_some() {
-                message.push_str(" Nothing there reports which rows of a list show (`visibleKeys`). To load more rows near the end, use `reachend` on the list.");
             }
             if let Some(repair) = exact_core_plan::lists::repair_for(&format!("resource.{name}")) {
                 message.push_str(&format!(" {repair}."));
@@ -1260,21 +1332,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             .fetches
             .iter()
             .filter(|r| plan.sources[r.source.0 as usize].name == resource.source);
-        // The one other request the carrier sends for a page is a GraphQL document
-        // that only reads. The build has to see each document that can be sent.
-        let reads = |r: &FetchesRow| {
-            let mut names = plan.fetch_parts(r.params).map(|(name, _)| name);
-            let at = names.position(|name| name == "query");
-            let argument = at.and_then(|at| resource.args.iter().nth(at));
-            let documents = argument.and_then(|a| result_literals(plan, plan.arg(a).expr));
-            let read = |v: &Value| v.as_str().is_some_and(is_readonly_graphql_document);
-            (plan.str(r.method), plan.str(r.body)) == ("POST", "json")
-                && documents.is_some_and(|all| all.iter().all(read))
-        };
-        if named.any(|r| plan.str(r.method) != "GET" && !reads(r)) {
+        if named.any(|r| !matches!(plan.str(r.method), "GET" | "POST")) {
             let name = plan.str(resource.source);
             report.refuse(
-                format!("Windows loads a page's data with GET, or with POST and a literal GraphQL query. Change `{name}`, or send it from an action."),
+                format!("Windows loads a page's data with GET, or with a POST that only reads. Change `{name}`, or send it from an action."),
                 None,
             );
         }
@@ -1286,7 +1347,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
         let headers = exact_linux_api::request_headers(plan, &request);
         let sent = match (method, plan.str(request.body)) {
-            ("GET", "") => headers || exact_linux_api::sends_headers(&app.streams, plan, &request),
+            ("GET", "") => {
+                headers
+                    || exact_linux_api::picture_headers(plan, &request)
+                    || exact_linux_api::sends_headers(&app.streams, plan, &request)
+            }
             ("POST" | "PATCH", "" | "json") => headers,
             _ => false,
         };
@@ -1326,7 +1391,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let bare = exact_core_plan::Links {
         data: None,
         fetches: None,
-        ..links
+        ..links.with_windows_events()
     };
     let supported = |admission: Result<_, String>| {
         admission.and_then(|a| exact_core_plan::require_supported::<{ u32::MAX }>(&a))
@@ -1345,7 +1410,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || art
         || controls
         || frames
-        || fonts;
+        || fonts
+        || report.scales;
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
@@ -1353,10 +1419,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
-    let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral)
-        .with_windows_fields(true)
-        .with_clipboard_writer(true)
-        .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
+    const DESKTOP: exact_core_plan::Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+    let links = exact_core_plan::Links {
+        native: Some(&const { DESKTOP.native.unwrap().with_windows_display(true) }),
+        ..DESKTOP
+    }
+    .with_windows_events()
+    .with_clipboard_writer(true)
+    .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
     match supported(links.admit_selected::<true>(plan)) {
         Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),

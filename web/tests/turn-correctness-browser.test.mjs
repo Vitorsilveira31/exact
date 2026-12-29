@@ -16,7 +16,7 @@ function once(s,a,b){if(s.split(a).length!==2)throw Error('seed needs one anchor
 beforeAll(async()=>{
  temp=published??mkdtempSync(resolve(tmpdir(),'exact-turn-cases-'));
  if(!published){
-  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','turn-correctness'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_TURN_CASES:temp},stdout:'inherit',stderr:'inherit'});
+  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','turn_correctness::'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_TURN_CASES:temp},stdout:'inherit',stderr:'inherit'});
   expect(await child.exited).toBe(0);
  }
 },120000);

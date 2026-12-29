@@ -165,6 +165,33 @@ struct PickerValue: Equatable {
     return DateInterval(start: first, end: after.addingTimeInterval(-1))
   }
 
+  func selectedDay(_ date: Date) -> String? {
+    selectedDay(calendar.dateComponents([.year, .month, .day], from: date))
+  }
+
+  /// Suggest the preceding step in a field that cannot display an empty selection.
+  var suggestedDay: Date {
+    let date = chosen
+    guard dayStep > 1, let text = Self.display(date, .day, zone: calendar.timeZone),
+      let day = Self.scene.date(from: text)
+    else { return date }
+    let index = Int(day.timeIntervalSince1970 / 86_400)
+    let remainder = ((index - dayBase) % dayStep + dayStep) % dayStep
+    if remainder == 0 { return date }
+    for offset in [-remainder, dayStep - remainder] {
+      let candidate = Date(timeIntervalSince1970: Double(index + offset) * 86_400)
+      guard Self.utc.component(.era, from: candidate) == 1 else { continue }
+      let stamp = Self.scene.string(from: candidate)
+      guard stamp.utf8.count == 10, let native = Self.day.date(from: stamp),
+        let local = calendar.date(
+          from: Self.utc.dateComponents([.year, .month, .day], from: native)),
+        selectedDay(local) == stamp
+      else { continue }
+      return local
+    }
+    return date
+  }
+
   func selectedDay(_ day: DateComponents) -> String? {
     guard let date = calendar.date(from: day), availableDays?.contains(date) == true,
       calendar.component(.day, from: date) == day.day

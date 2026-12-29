@@ -37,7 +37,7 @@ fn whole_check(
             );
         }
     }
-    p.sampling(pipeline, view)?;
+    p.sampling(&pipeline.layout, view, |slot| view.group(slot))?;
     let bound = |slot: usize| p.pass.vertices.get(slot as u32);
     for (slot, vertex) in pipeline.vertices.iter().enumerate() {
         for a in &vertex.attributes {

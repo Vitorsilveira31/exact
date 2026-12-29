@@ -116,3 +116,13 @@ fn seeded_a_page_behind_a_dialog_hears_nothing() {
     send(&mut display, Typed('b', NONE, false));
     assert_eq!(log(&display), "page:a dialog:b");
 }
+
+#[test]
+fn stopping_a_key_keeps_the_default_button_press() {
+    let mut display = open(&PAGE.replace("preventDefault()", "stopPropagation()"));
+    let kept = display.host.find("kept").unwrap();
+    display.host.set_focus(Some(kept));
+    show(&mut display);
+    send(&mut display, Stroke("Enter", NONE, false));
+    assert_eq!(log(&display), "kept press");
+}

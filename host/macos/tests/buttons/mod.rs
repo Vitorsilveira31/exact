@@ -1161,3 +1161,14 @@ fn a_rounded_clip_shapes_where_a_button_is_pressed() {
         false,
     );
 }
+
+#[test]
+#[ignore = "measures AppKit button captions in both writing directions"]
+fn wide_symbol_captions() {
+    mail::exercise_list_fixture(
+        false,
+        "Captions",
+        include_str!("Captions.contract"),
+        include_str!("Captions.swift"),
+    );
+}

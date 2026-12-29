@@ -13,13 +13,13 @@ final class ProgressiveBlur {
   private static let token = NSObject()
   private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
-  /// Blurs behind `view` and draws into its content view, which clips and sizes the result.
+  /// Blurs behind `view` and draws under its content view.
   static func set(_ view: UIVisualEffectView, _ radius: Float?) {
     let current = objc_getAssociatedObject(view, key) as? ProgressiveBlur
     guard let radius, radius > 0 else {
-      guard current != nil else { return }
+      guard let current else { return }
       objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-      view.contentView.layer.contents = nil
+      current.picture.removeFromSuperlayer()
       return
     }
     let blur = current ?? ProgressiveBlur(view)
@@ -48,7 +48,14 @@ final class ProgressiveBlur {
   private let scrolls = NSMapTable<UIScrollView, NSKeyValueObservation>.weakToStrongObjects()
   private var opaque = false
 
-  private init(_ view: UIVisualEffectView) { self.view = view }
+  // UIKit lays out the content view at the final size while the effect itself is still resizing.
+  private let picture = CALayer()
+
+  private init(_ view: UIVisualEffectView) {
+    self.view = view
+    // A child can take index zero in contentView. Snapshots follow layer order, even at a lower z.
+    view.layer.insertSublayer(picture, at: 0)
+  }
 
   private func observe() {
     // Core Animation commits at 2,000,000 in the same activity.
@@ -99,7 +106,7 @@ final class ProgressiveBlur {
   }
 
   private func refresh() {
-    guard let view, view.bounds.width >= 1, view.bounds.height >= 1 else { return }
+    guard let view else { return }
     // `render(in:)` first lays out what needs it, which can include this box.
     guard !drawing else {
       missed = true
@@ -113,7 +120,13 @@ final class ProgressiveBlur {
         view.setNeedsLayout()
       }
     }
-    let size = view.bounds.size
+    let animated = view.layer.animationKeys() != nil
+    let size =
+      animated ? view.layer.presentation()?.bounds.size ?? view.bounds.size : view.bounds.size
+    guard size.width >= 1, size.height >= 1 else {
+      if animated { lookAgain() }
+      return
+    }
     let (width, height) = (size.width.rounded(.up), size.height.rounded(.up))
     kernel.resize(Int(width), Int(height), sigma: radius)
     // `render(in:)` outside a transaction opens one, which wakes the run loop again forever.
@@ -123,10 +136,11 @@ final class ProgressiveBlur {
     if opaque != UIAccessibility.isReduceTransparencyEnabled {
       opaque.toggle()
       view.contentView.backgroundColor = opaque ? .systemBackground : nil
-      view.contentView.layer.contents = nil
+      picture.contents = nil
       kernel.fresh = true
     }
     guard !opaque else { return observe([]) }
+    if picture.bounds.size != size { picture.frame = CGRect(origin: .zero, size: size) }
     kernel.capture { context in
       context.scaleBy(x: width / size.width, y: height / size.height)
       var backdrop = Backdrop(of: view.layer, in: context)
@@ -134,7 +148,7 @@ final class ProgressiveBlur {
       observe(backdrop.scrolls)
       if backdrop.moving { lookAgain() }
     }
-    if let image = kernel.blurIfChanged() { view.contentView.layer.contents = image }
+    if let image = kernel.blurIfChanged() { picture.contents = image }
   }
 }
 
@@ -148,17 +162,22 @@ private struct Backdrop {
   let target: CALayer
   let context: CGContext
   private var path: [CALayer] = []
+  private var place = CGAffineTransform.identity
   private(set) var scrolls: Set<UIScrollView> = []
   private(set) var moving = false
 
   init(of target: CALayer, in context: CGContext) {
     (self.target, self.context) = (target, context)
     path.append(target)
+    var face = shown(target)
+    let bounds = face.bounds
     while let parent = path.last?.superlayer {
+      place = place.concatenating(face.place)
       path.append(parent)
-      let area = parent.convert(target.bounds, from: target).insetBy(dx: 0.01, dy: 0.01)
-      if parent.isPlain, parent.cornerRadius == 0, parent.bounds.contains(area),
-        (parent.backgroundColor?.alpha ?? 0) >= 1
+      face = shown(parent)
+      let area = bounds.applying(place).insetBy(dx: 0.01, dy: 0.01)
+      if face.isPlain, face.cornerRadius == 0, face.bounds.contains(area),
+        (face.backgroundColor?.alpha ?? 0) >= 1
       {
         break
       }
@@ -167,52 +186,81 @@ private struct Backdrop {
 
   mutating func draw() {
     guard path.count > 1, let root = path.last else { return }
-    var place = CGAffineTransform.identity
-    for layer in path.dropLast() { place = place.concatenating(shown(layer).place) }
     context.concatenate(place.inverted())
-    _ = draw(root, above: path.count - 1)
+    _ = draw(root, shown(root), above: path.count - 1)
   }
 
-  /// How `layer` appears in its parent. An animation runs in the render server, so the presentation
-  /// copy says where the layer is now.
-  private mutating func shown(_ layer: CALayer) -> (opacity: Float, place: CGAffineTransform) {
+  private mutating func shown(_ layer: CALayer) -> CALayer {
     let animated = layer.animationKeys() != nil
     moving = moving || animated
-    let now = animated ? layer.presentation() ?? layer : layer
-    let place = CGAffineTransform(
-      translationX: -layer.bounds.minX - layer.anchorPoint.x * layer.bounds.width,
-      y: -layer.bounds.minY - layer.anchorPoint.y * layer.bounds.height
-    ).concatenating(now.affineTransform())
-    return (
-      now.opacity,
-      place.concatenating(CGAffineTransform(translationX: now.position.x, y: now.position.y))
-    )
+    return animated ? layer.presentation() ?? layer : layer
+  }
+
+  /// A border or shadow needs the whole subtree rendered together. Its descendants can still
+  /// move between commits, and a scroll must invalidate the picture in the same commit.
+  private func canRenderTogether(
+    _ layer: CALayer, in visible: CGRect, animated: inout Bool, scrolls: inout [UIScrollView]
+  ) -> Bool {
+    for child in layer.sublayers ?? [] {
+      if child.isHidden { continue }
+      let changes = child.animationKeys() != nil
+      let face = changes ? child.presentation() ?? child : child
+      if child.opacity <= 0, face.opacity <= 0 { continue }
+      if child.delegate is UIVisualEffectView { return false }
+      let scroll = child.delegate as? UIScrollView
+      if !changes, scroll == nil, child.sublayers == nil { continue }
+      let clip = face.clipped(visible.applying(face.place.inverted()))
+      let intersects = face.bounds.intersects(clip)
+      if intersects, let scroll { scrolls.append(scroll) }
+      // A box moving into the picture can still be outside it on the first frame.
+      if changes, intersects || child.frame.intersects(visible) { animated = true }
+      if !clip.isEmpty, !canRenderTogether(child, in: clip, animated: &animated, scrolls: &scrolls)
+      {
+        return false
+      }
+    }
+    return true
   }
 
   /// Draws `layer` in its own coordinates. `above` is its index in `path`, or nil off the path.
   /// True once the walk reached the target, after which nothing else is behind it.
-  private mutating func draw(_ layer: CALayer, above: Int?) -> Bool {
-    if layer.masksToBounds, let scroll = layer.delegate as? UIScrollView { scrolls.insert(scroll) }
+  private mutating func draw(_ model: CALayer, _ layer: CALayer, above: Int?) -> Bool {
+    if let scroll = model.delegate as? UIScrollView,
+      layer.bounds.intersects(layer.clipped(context.boundingBoxOfClipPath))
+    {
+      scrolls.insert(scroll)
+    }
     if above == nil {
       let visible = context.boundingBoxOfClipPath
-      let effect = layer.delegate as? UIVisualEffectView
-      if effect == nil, layer.sublayers?.isEmpty ?? true || !layer.isPlain && !layer.hasEffect {
+      let effect = model.delegate as? UIVisualEffectView
+      if effect == nil, model.sublayers?.isEmpty ?? true || !layer.isPlain {
         let spread = layer.shadowOpacity > 0 ? 3 * layer.shadowRadius + 32 : 0
-        if layer.bounds.insetBy(dx: -spread, dy: -spread).intersects(visible) {
-          layer.render(in: context)
+        guard layer.bounds.insetBy(dx: -spread, dy: -spread).intersects(visible) else {
+          return false
         }
-        return false
+        // If we meet glass, the separate drawing passes below collect their own observations.
+        var nested: [UIScrollView] = []
+        var animated = false
+        let clip = layer.clipped(visible)
+        if canRenderTogether(model, in: clip, animated: &animated, scrolls: &nested) {
+          scrolls.formUnion(nested)
+          moving = moving || animated
+          let picture = animated ? model.presentation() ?? layer : layer
+          picture.render(in: context)
+          return false
+        }
       }
       if layer.masksToBounds, !layer.bounds.intersects(visible) { return false }
-      if let effect {
+      if let effect, effect.effect != nil {
         context.setFillColor(effect.standIn.resolvedColor(with: effect.traitCollection).cgColor)
-        context.addPath(effect.outline)
+        context.addPath(effect.outline(layer))
         context.fillPath()
-        return draw(effect.contentView.layer, above: nil)
+        let content = effect.contentView.layer
+        return draw(content, shown(content), above: nil)
       }
     }
     if layer.masksToBounds {
-      context.addPath((layer.delegate as? UIVisualEffectView)?.outline ?? layer.outline)
+      context.addPath((model.delegate as? UIVisualEffectView)?.outline(layer) ?? layer.outline)
       context.clip()
     }
     if let mask = layer.mask as? CAShapeLayer, let shape = mask.path {
@@ -228,7 +276,7 @@ private struct Backdrop {
       context.addPath(layer.outline)
       context.fillPath()
     }
-    var children = layer.sublayers ?? []
+    var children = model.sublayers ?? []
     if children.contains(where: { $0.zPosition != 0 }) {
       children = children.enumerated().sorted {
         ($0.element.zPosition, $0.offset) < ($1.element.zPosition, $1.offset)
@@ -238,18 +286,19 @@ private struct Backdrop {
       if child === target { return true }
       let next = above.flatMap { path[$0 - 1] === child ? $0 - 1 : nil }
       if next == nil, child.isHidden { continue }
-      let (opacity, place) = shown(child)
+      let face = shown(child)
+      let opacity = face.opacity
       if next == nil, opacity <= 0 { continue }
       context.saveGState()
       defer { context.restoreGState() }
-      context.concatenate(place)
+      context.concatenate(face.place)
       let faded = next == nil && opacity < 1
       if faded {
         context.setAlpha(CGFloat(opacity))
         context.beginTransparencyLayer(auxiliaryInfo: nil)
       }
       defer { if faded { context.endTransparencyLayer() } }
-      if draw(child, above: next) { return true }
+      if draw(child, face, above: next) { return true }
     }
     return false
   }
@@ -263,8 +312,9 @@ extension UIVisualEffectView {
   }
 
   /// Glass has its corners in its configuration, not in its layer.
-  fileprivate var outline: CGPath {
+  fileprivate func outline(_ layer: CALayer) -> CGPath {
     guard #available(iOS 26, *), effect is UIGlassEffect else { return layer.outline }
+    let bounds = layer.bounds
     let corners: [UIRectCorner] = [.topLeft, .topRight, .bottomRight, .bottomLeft]
     let radii = corners.map { effectiveRadius(corner: $0) }
     return roundedBoxPath(
@@ -279,8 +329,18 @@ extension CALayer {
       && (mask == nil || (mask as? CAShapeLayer)?.path != nil)
   }
 
-  fileprivate var hasEffect: Bool {
-    sublayers?.contains { $0.delegate is UIVisualEffectView || $0.hasEffect } ?? false
+  fileprivate var place: CGAffineTransform {
+    CGAffineTransform(
+      translationX: -bounds.minX - anchorPoint.x * bounds.width,
+      y: -bounds.minY - anchorPoint.y * bounds.height
+    ).concatenating(affineTransform())
+      .concatenating(CGAffineTransform(translationX: position.x, y: position.y))
+  }
+
+  fileprivate func clipped(_ rect: CGRect) -> CGRect {
+    let area = masksToBounds ? rect.intersection(bounds) : rect
+    guard let mask = mask as? CAShapeLayer, let path = mask.path else { return area }
+    return area.intersection(path.boundingBoxOfPath.applying(mask.place))
   }
 
   fileprivate var outline: CGPath {

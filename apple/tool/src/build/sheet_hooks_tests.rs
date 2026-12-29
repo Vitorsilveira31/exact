@@ -2,6 +2,44 @@
 use super::*;
 
 #[test]
+fn only_fitted_sheets_with_scroll_ports_link_the_axis_reader() {
+    let mut hooks = super::super::super::SwiftHooks {
+        window_host: true,
+        modal_sheets: true,
+        viewport: true,
+        scroll: true,
+        route_detents: vec![(2, vec!["large".into()])],
+        ..Default::default()
+    };
+    let mut output = String::new();
+    hooks.emit(&mut output);
+    assert!(!output.contains("func fittedAxis("));
+    hooks.route_detents.push((3, vec!["fit-content".into()]));
+    output.clear();
+    hooks.emit(&mut output);
+    let (_, axis) = output.split_once("func fittedAxis(").unwrap();
+    let (body, _) = axis.split_once("\n}").unwrap();
+    for term in [
+        "[3] as [UInt32]",
+        "entry.modal_group != 0",
+        "entry.presentation == ScenePresentation.sheet",
+        "chrome.scroll == id",
+        "extent?.report_axis",
+    ] {
+        assert!(body.contains(term), "{body}");
+    }
+    assert!(!body.contains("zoomLimit"));
+    hooks.scroll_zoom = true;
+    output.clear();
+    hooks.emit(&mut output);
+    assert!(output.contains("zoomLimit(scene, id) == 0"));
+    hooks.scroll = false;
+    output.clear();
+    hooks.emit(&mut output);
+    assert!(!output.contains("func fittedAxis("));
+}
+
+#[test]
 fn reusable_sheet_hosts_read_the_loaded_routes_in_declaration_and_height_order() {
     let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
     for (resident, dynamic, navigation, canvas) in [

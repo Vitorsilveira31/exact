@@ -10,7 +10,7 @@ For an app that signs in to its own service, use the
 [built-in account operations](../../../../docs/site/pages/sign-in.md)
 (LLP 1172.009 E5).
 
-- **iOS and macOS** use OAuth with PKCE in the account collection build. The
+- **iOS and macOS** support browser and password sign-in with an account collection. The
   host keeps the token in the Keychain and fills the declared
   `Authorization` header when sending the request. For a standard bearer
   response, set `auth.userInfoEndpoint` to the URL that returns `sub`.
@@ -31,7 +31,7 @@ For an app that signs in to its own service, use the
   request is a `GET` of one address at the issuer, such as `/api/me`, with
   the declared bearer token. It answers the signed-in `subject`.
   It can also [sign in with a
-  password](../../../../docs/site/pages/sign-in.md#sign-in-with-a-password-on-linux).
+  password](../../../../docs/site/pages/sign-in.md#sign-in-with-a-password).
 - **Android** can [read the account](../../../../docs/site/pages/sign-in.md#sign-in-on-android)
   for the current activity. Use a browser with Auth Tab support and set
   `auth.userInfoEndpoint`. The activity keeps only the subject.

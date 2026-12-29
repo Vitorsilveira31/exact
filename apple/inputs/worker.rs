@@ -165,6 +165,8 @@ enum WorkerSignal {
     ImageSizes(Vec<exact_apple_session::ImageSize>),
     #[cfg(exact_mac_reader)]
     ReaderSize(mac::ReaderSize),
+    #[cfg(all(exact_mac_calls, exact_live_queries))]
+    Reread,
 }
 
 fn admit_signal<T>(
@@ -229,6 +231,9 @@ impl WorkerCore {
         }
         #[cfg(exact_mac_calls)]
         if let Some(ticket) = &capability.app_call {
+            #[cfg(exact_live_queries)]
+            (self.meta.0.lock().unwrap().appkit.asked)
+                .retain(|cap| cap.ticket() != capability.ticket);
             return self.loaded.engine.deliver(ticket, reply);
         }
         let_or_return!(Some(exchange) = self.live_exchanges.remove(&capability.ticket) => Verdict::Dropped);
@@ -366,6 +371,13 @@ impl WorkerCore {
                 Some(WorkerSignal::ImageSizes(sizes)) => self.loaded.engine.image_sizes(&sizes),
                 #[cfg(exact_mac_reader)]
                 Some(WorkerSignal::ReaderSize(size)) => size.apply(&mut self.loaded.engine),
+                #[cfg(all(exact_mac_calls, exact_live_queries))]
+                Some(WorkerSignal::Reread) => {
+                    if self.loaded.engine.refresh_app_sources() {
+                        self.settle_and_forget();
+                    }
+                    Verdict::Accepted
+                }
                 None => Verdict::Dropped,
             },
             Event::Shown {
@@ -474,11 +486,11 @@ impl Engine for WorkerCore {
     fn run(&mut self) -> Verdict {
         self.apply_pending_fixtures();
         self.advance_loader_clock();
-        let v = self.loaded.run();
+        let (v, _input) = crate::captured::run_posted(&mut self.loaded.engine, Engine::run);
         #[cfg(exact_mac_modules)]
-        self.modules.committed(v);
+        self.modules.committed(_input);
         #[cfg(all(exact_host_appkit, exact_native))]
-        self.finish_window_input(v);
+        self.finish_window_input(_input);
         self.settle_and_forget();
         v
     }
@@ -572,6 +584,8 @@ impl Engine for WorkerCore {
         self.advance_loader_clock();
         #[cfg(all(exact_mac_calls, not(exact_mac_modules)))]
         self.publish_calls();
+        #[cfg(all(exact_mac_calls, exact_live_queries))]
+        self.retire_queries();
         let pending = self.loaded.take_work();
         // Every handover takes work, including batches behind an unread frame.
         self.refresh_meta();
@@ -1198,6 +1212,18 @@ pub unsafe extern "C" fn exact_worker_run_shown(_raw: *mut c_void, ran: *mut boo
     true
 }
 
+/// # Safety
+/// Both outputs are disjoint and writable. Delivery happens on the worker.
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_run_shown_with_delivery(
+    raw: *mut c_void,
+    ran: *mut bool,
+    delivered: *mut bool,
+) -> bool {
+    *delivered = false;
+    exact_worker_run_shown(raw, ran)
+}
+
 impl WorkerSession {
     fn shown(&self) -> Option<ShownIdentity> {
         let m = self.meta.0.lock().unwrap();
@@ -1452,6 +1478,9 @@ pub use native::exact_worker_native;
 mod carrier_ffi;
 pub use carrier_ffi::*;
 
+#[cfg(all(test, exact_mac_calls, exact_live_queries))]
+#[path = "worker_queries_tests.rs"]
+mod queries_tests;
 #[cfg(all(test, not(feature = "shown-archive"), not(exact_core_product)))]
 #[path = "worker_tests.rs"]
 mod worker_tests;

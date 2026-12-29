@@ -153,6 +153,7 @@ pub const fn ios_target() -> Links {
         ..product_styles::<IMAGE_ROWS>(*BASE.styles.unwrap())
     };
     Links {
+        native: Some(&NativeTables::UIKIT_WINDOW),
         styles: Some(&STYLES),
         ..BASE
     }
@@ -174,7 +175,9 @@ pub(crate) const APPKIT_LITERAL_COLOURS: Links = Links {
     styles: Some(&StyleUnit {
         metric: Some(style::appkit_metric),
         parse: style::appkit_literal,
-        paint: Some(&const { paired(loader_paint::<BOUND_ROWS, true>()) }),
+        paint: Some(
+            &const { loader_paint::<BOUND_ROWS, true>().with_accent_roles(style::appkit_pair) },
+        ),
         ..DYNAMIC_STYLES
     }),
     ..DYNAMIC_LITERAL_COLOURS

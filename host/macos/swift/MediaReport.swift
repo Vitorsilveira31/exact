@@ -6,7 +6,9 @@
   else { return }
   let target = ExactSceneTarget(
     revision: scene.header.revision, node: id, generation: node.generation)
-  if postAppNativeEventWithRequest(session, target, event.rawValue, request, value, scene) {
+  if postAppNativeEventWithRequest(session, target, event.rawValue, request, value, scene)
+    || !macCoreOffMain
+  {
     host.take()
   }
 }

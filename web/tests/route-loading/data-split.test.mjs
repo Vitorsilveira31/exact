@@ -47,7 +47,7 @@ let work, publisher;
 // Publishes `app` into the work directory: split (`deferred` null) or whole (false).
 function publish(name, app, deferred = null) {
   const out = join(work, name);
-  const run = Bun.spawnSync([publisher, 'route_loading_publication', '--ignored', '--exact', '--nocapture'], {
+  const run = Bun.spawnSync([publisher, 'cold_entries::route_loading_publication', '--ignored', '--exact', '--nocapture'], {
     cwd: root, env: {...process.env, EXACT_ROUTE_LOADING_ENVELOPE: '1',
       EXACT_ROUTE_LOADING_BUILD: JSON.stringify([join(root, app), out, false, deferred])},
   });
@@ -59,12 +59,12 @@ function publish(name, app, deferred = null) {
 }
 
 beforeAll(async () => {
-  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'cold-entries', '--no-run', '--message-format=json'], {
+  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'all', '--no-run', '--message-format=json'], {
     cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0'}, stdout: 'pipe', stderr: 'inherit',
   });
   const messages = (await new Response(build.stdout).text()).trim().split('\n').map(line => JSON.parse(line));
   assert.equal(await build.exited, 0);
-  publisher = messages.find(m => m.target?.name === 'cold-entries' && m.executable)?.executable;
+  publisher = messages.find(m => m.target?.name === 'all' && m.executable)?.executable;
   work = realpathSync(mkdtempSync(join(root, 'target/data-split-')));
   for (const [name, app] of [['notes', 'apps/notes'], ['routes', 'apps/web-fixture/routes'],
     ['search', 'web/tests/route-loading/search'], ['read', 'web/tests/route-loading/read-routes'], ['stack', 'web/tests/route-loading/stack-routes'],

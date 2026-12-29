@@ -3,9 +3,11 @@ name = "exact-static-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 description = "Static Contract routes as documents and scoped fragments"
 
 [features]
+worker-counts = []
 packed-toolchain = ["dep:exact-toolchain"]
 
 [dependencies]
@@ -63,26 +65,15 @@ exact-delivery = { path = "../delivery" }
 tempfile = "3"
 wasmparser = { version = "=0.228.0", default-features = false, features = ["std", "validate"] }
 
-# These suites also run in the library tests with their shared record reader.
+# One program, so one link and one copy of the engine on disk. `events` stays apart
+# because it compiles product files whose `crate::` paths name their own root.
 [[test]]
-name = "routed_items"
-path = "tests/support/routed_items-test.rs"
+name = "all"
+path = "tests/all.rs"
 
 [[test]]
-name = "sources-requests"
-path = "tests/support/sources-requests-test.rs"
-
-[[test]]
-name = "source_state"
-path = "tests/support/source_state-test.rs"
-
-[[test]]
-name = "state_inputs"
-path = "tests/support/state_inputs-test.rs"
-
-[[test]]
-name = "wprops"
-path = "tests/support/wprops-test.rs"
+name = "events"
+path = "tests/events.rs"
 
 [dev-dependencies]
 brotli = "9"

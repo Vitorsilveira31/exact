@@ -311,6 +311,66 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
+    /// A platform activation has no outstanding call. Only a bound root can receive it.
+    pub fn module_activation(
+        &mut self,
+        package: &str,
+        name: &str,
+        decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<exact_plan::Value>,
+    ) -> Verdict {
+        let plan = &self.plan;
+        let Some(event) = plan.module_events.iter().find(|e| {
+            plan.str(e.package) == package
+                && plan.str(e.declared) == name
+                && plan.str(e.raised) == "activation"
+        }) else {
+            return Verdict::Dropped;
+        };
+        let action = event.action;
+        let params = plan.action(action).params;
+        let arg = match params.len {
+            0 => None,
+            1 => {
+                let ty = plan.param(params.iter().next().unwrap()).ty;
+                let Some(value) = decode(plan, ty) else {
+                    return Verdict::AppRefused;
+                };
+                Some(value)
+            }
+            _ => return Verdict::AppRefused,
+        };
+        if self.session.is_none() {
+            return Verdict::Dropped;
+        }
+        let now = self.prepare_input(None);
+        #[cfg(exact_engine_development)]
+        let before = self.dev_snapshot_slots();
+        let mut windows = WindowCommit::default();
+        let (verdict, writes) = self.fire_action(Some(action), &mut windows, |s| {
+            s.root_activation(action, arg.as_slice(), now)
+        });
+        self.collect_host_commands(None);
+        self.apply_changes(windows);
+        let verdict = self.record(
+            Cause::Event(Event::Clock { by_ms: Some(0.) }),
+            verdict,
+            writes,
+        );
+        #[cfg(exact_engine_development)]
+        if let Some(old) = before {
+            let handler = Some(self.plan.str(self.plan.action(action).name).to_owned());
+            self.describe_last_turn(
+                Detail {
+                    handler,
+                    ..Detail::default()
+                },
+                old,
+                false,
+            );
+        }
+        verdict
+    }
+
     fn stream_change(&mut self) -> Option<Verdict> {
         let session = self.session.as_ref()?;
         let index = session.immediate_change()?;
@@ -318,7 +378,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_engine_development)]
         let before = self.dev_snapshot_slots();
         let mut windows = WindowCommit::default();
-        let (verdict, writes) = self.fire_action(due, &mut windows, |s| s.run_stream_change(index));
+        let (verdict, writes) = self.fire_action(self.due_action(due), &mut windows, |s| {
+            s.run_stream_change(index)
+        });
         let cause = Cause::Event(Event::Clock { by_ms: Some(0.) });
         let verdict = self.record_turn(cause, verdict, writes, None);
         #[cfg(exact_engine_development)]

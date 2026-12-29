@@ -154,6 +154,7 @@ record!(ConstraintSpace {
     ignore_own_bounds,
     layout_root,
     new_formatting_context,
+    late_block,
     leading_margin_only,
     margin_origin,
     adjoining_floats,

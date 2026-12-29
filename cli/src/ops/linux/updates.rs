@@ -43,7 +43,7 @@ impl Setting {
         map: &contract::SourceMap,
         plan: &exact_plan::Plan,
         release: Option<api::delivery::Release<'_>>,
-    ) -> Result<(api::App, Package), String> {
+    ) -> Result<(api::App, Package), api::Refusals> {
         let root = map.compiled_app_root();
         let mut data = Vec::new();
         fs::File::open(root.join("delivery.json"))

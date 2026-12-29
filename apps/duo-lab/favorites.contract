@@ -1,3 +1,4 @@
+type Bars = { tabBarPlacement: string?, isTabBarShowingSections: bool? }
 type Deck = { id: string, name: string }
 
 routes nav:
@@ -7,11 +8,20 @@ routes nav:
   tab review "/review"
 
 component App:
+  resource bars = exactGeometry("library") as shape Bars
   state extra = false
   state renamed = false
+  state accounts = 0
+  state editing = false
   state actions = 0
   derive birds = Deck(id="42", name=(renamed ? "Bird calls" : "Birds"))
   derive decks = extra ? [Deck(id="21", name="Trees"), birds] : [birds]
+  action begin:
+    editing = true
+  action endEdit:
+    editing = false
+  action account:
+    accounts = accounts + 1
   action insert:
     extra = true
   action rename:
@@ -34,6 +44,15 @@ component App:
             for e in t.stack key=e.id:
               column navigationKey=`${e.id}` position="absolute" inset=0:
                 text e.url
+                text `Opened ${accounts}`
+                text (editing ? "Editing" : "Idle")
+                button "Refresh" press=rename
+                button "Details" command="show-modal" commandfor="details"
+                if e.name == "library":
+                  text (bars.tabBarPlacement ?? "none") id="library" testId="placement"
+                  if !(bars.isTabBarShowingSections ?? false):
+                    for deck in decks key=deck.id:
+                      link deck.name href=path("deck", deck.id) testId=`shortcut-${deck.id}`
                 if e.name == "create":
                   text `New Deck ${actions}` testId="count"
                   button "Cancel" press=cancel testId="cancel"
@@ -41,10 +60,23 @@ component App:
                   button "Insert" press=insert testId="insert"
                   button "Rename" press=rename testId="rename"
       column toolbarPlacement="sidebar":
+        header testId="profile":
+          text "Profile"
+          dialog id="details" aria-label="Details" width="100%" height="fit-content":
+            button "Done" aria-keyshortcuts="Mod+K" command="close" commandfor="details"
+          input aria-label="Name" placeholder="Name" focus=begin blur=endEdit height=44
         section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
           for d in decks key=d.id:
             link d.name href=path("deck", d.id) testId=`deck-${d.id}`
           button "New Deck" press=newDeck testId="new"
+        section id="decks" aria-label="Decks":
+          for i in range(40) key=i:
+            link `Deck ${i}` href=path("deck", `${i}`)
+        footer testId="sync":
+          column background-color="-exact-secondary-background":
+            text (renamed ? "Synced" : "Last sync today")
+        row role="toolbar" toolbarPlacement="bottom" testId="pinned" padding-bottom=(accounts == 1 ? 40 : 0):
+          button "Account" aria-keyshortcuts="Mod+J" press=account
       row role="tablist" toolbarPlacement="sidebar-adaptable":
         button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
           image "symbol:book"

@@ -171,6 +171,10 @@ fn every_packed_field_unpacks() {
             ..base
         },
         ConstraintSpace {
+            late_block: true,
+            ..base
+        },
+        ConstraintSpace {
             new_formatting_context: true,
             ..base
         },

@@ -1196,9 +1196,11 @@ fn path_parts<'a>(
     }
     let mut values = positional.into_iter();
     let mut parts = Vec::new();
+    // The runner only needs to join literals where a value interrupts them.
+    let mut text = String::new();
     for (i, segment) in pattern.split('/').enumerate() {
         if i > 0 {
-            parts.push(PathPart::Text("/".into()));
+            text.push('/');
         }
         if let Some(param_name) = segment.strip_prefix(':') {
             if inherited > 0 {
@@ -1219,9 +1221,10 @@ fn path_parts<'a>(
                 };
                 return err("type-argument", message, arg.span());
             }
+            parts.push(PathPart::Text(std::mem::take(&mut text)));
             parts.push(PathPart::Segment(arg));
-        } else if !segment.is_empty() {
-            parts.push(PathPart::Text(segment.into()));
+        } else {
+            text.push_str(segment);
         }
     }
     if !named.is_empty() {
@@ -1274,10 +1277,15 @@ fn path_parts<'a>(
                     );
                 }
             }
-            let sep = if idx == 0 { "?" } else { "&" };
-            parts.push(PathPart::Text(format!("{sep}{qname}=")));
+            text.push(if idx == 0 { '?' } else { '&' });
+            text.push_str(qname);
+            text.push('=');
+            parts.push(PathPart::Text(std::mem::take(&mut text)));
             parts.push(PathPart::Query(qval));
         }
+    }
+    if !text.is_empty() {
+        parts.push(PathPart::Text(text));
     }
     Ok(parts)
 }
@@ -1405,6 +1413,31 @@ pub fn component_expressions<'a>(
 #[cfg(test)]
 mod query_tests {
     use super::*;
+    #[test]
+    fn path_keeps_only_the_dynamic_values_separate() {
+        use PathPart::*;
+        let file = contract_syntax::parse(
+            r#"routes nav:
+  home "/"
+  item "/shop/books/:author/titles/:id/info" ?q: string
+component App:
+  view:
+    text path("item", "a", "b", q="c")
+"#,
+        )
+        .unwrap();
+        let checked = crate::check(&file, |_| false).unwrap();
+        let Expr::Call(_, args, span) = calls(&file, "path")[0] else {
+            unreachable!()
+        };
+        let parts =
+            expand_absolute_path(args, *span, &Scope::default(), &checked.types.shapes).unwrap();
+        assert!(matches!(parts.as_slice(),
+            [Text(a), Segment(_), Text(b), Segment(_), Text(c), Query(_)]
+                if a == "/shop/books/" && b == "/titles/" && c == "/info?q="
+        ));
+    }
+
     #[test]
     fn app_corpus_and_reference_query_names_are_literals() {
         fn collect(path: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {

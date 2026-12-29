@@ -1230,6 +1230,7 @@ MainActor.assumeIsolated {
 }
 
 private final class HeldScroller: NSScroller {
+  override class var isCompatibleWithOverlayScrollers: Bool { true }
   override var hitPart: NSScroller.Part { .knob }
 }
 

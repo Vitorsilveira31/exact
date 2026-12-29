@@ -122,6 +122,9 @@ pub(super) fn above_tabs(level: &[Node], styles: &[StyleDecl], out: &mut Vec<Low
         let styled = styled.as_deref().unwrap_or(attrs);
         // A box that floats over the pages takes no space of its own, nor does a popover.
         let floats = has(attrs, "popover")
+            || tag == "column"
+                && literal(attrs, "toolbarPlacement") == Some("sidebar")
+                && !has(attrs, "position")
             || computed(styled, "position")
             || matches!(literal(styled, "position"), Some("absolute" | "fixed"));
         if empty || floats || super::metadata(node) || has(attrs, "navigationTabAccessory") {

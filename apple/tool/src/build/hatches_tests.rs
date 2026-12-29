@@ -517,7 +517,10 @@ fn scroll_edge_bar_uses_a_hatch_without_an_app_module() {
     let entry = app.join("app.contract");
     std::fs::write(
         &entry,
-        r#"routes nav:
+        r#"keyframes away:
+  from opacity=1
+  to opacity=0
+routes nav:
   home "/"
 component App:
   action goBack:
@@ -525,7 +528,7 @@ component App:
   view:
     main navigationKey=`${top(nav).id}` navigationBack="goBack":
       for entry in stack(nav) key=entry.id:
-        column navigationKey=`${entry.id}` navigationScroll="items":
+        column navigationKey=`${entry.id}` navigationScroll="items" -exact-exit-animation="away 1s linear":
           header:
             text "Bars" role="heading" aria-level=2
           scroll id="items" height=200:
@@ -539,6 +542,11 @@ component App:
     let mut own = Selected::of(&BuildAction::Link);
     own.select_plan_providers(&plan, &serde_json::Value::Null, app, (false, false, false))
         .unwrap();
+    let mut sources = Vec::new();
+    swift_link::select_opt_in_hosts(&plan, app, false, false, false, &mut sources, &own).unwrap();
+    assert!(sources
+        .iter()
+        .any(|s| s.ends_with("motion/ShadowExit.swift")));
     assert!(!own.packages.has_hatches());
     assert!(own.is_core());
     assert!(

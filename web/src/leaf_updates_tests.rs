@@ -124,7 +124,7 @@ fn only_the_row_of_a_component_depends_on_its_arguments() {
         assert!(enabled(&plan), "{label}");
         let rows = plan.nodes_at(Some(NodesId(0)), None).map(|(id, _)| {
             let scope = Default::default();
-            let row = crate::bindings::row_plan(&plan, id, &scope, false).unwrap();
+            let row = crate::bindings::row_plan(&plan, id, &scope).unwrap();
             let reads = row.deps.contains(&"s0".into());
             // A pane that can be covered has a cache of its own.
             let mut census = crate::census::Census::default();

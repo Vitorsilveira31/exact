@@ -266,7 +266,7 @@ pub(crate) fn attach(
     document_files: &BTreeSet<String>,
     files: &mut BTreeMap<String, Vec<u8>>,
     custom: bool,
-    local_workers: bool,
+    workers: crate::chunk_api::Workers,
 ) -> Result<(), String> {
     let mut modules = BTreeMap::new();
     let mut module_meta = serde_json::Map::new();
@@ -297,7 +297,7 @@ pub(crate) fn attach(
     files.insert("sdui/exact-stream.mjs".into(), stream.into_bytes());
 
     let mut policies = serde_json::Map::new();
-    let owned_worker = local_workers || crate::offline::links_worker(files);
+    let owned_worker = workers.own || crate::offline::links_worker(files);
     for doc_file in document_files {
         let Some(raw) = files.get_mut(doc_file) else {
             continue;
@@ -326,6 +326,10 @@ pub(crate) fn attach(
             inline_script_digests: &script_refs,
             inline_style_digests: &style_refs,
             allow_self_scripts: true,
+            caps: crate::chunk_api::ChunkCapabilities {
+                links_wasm: workers.verified,
+                links_verified_workers: workers.verified,
+            },
             ..Default::default()
         };
         let csp = sdui_policy(&policy, owned_worker)

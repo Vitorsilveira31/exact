@@ -106,25 +106,11 @@ pub fn potentials(children: &[Child]) -> Potentials {
 /// a sibling that is positioned, stacks, is isolated or leaks; (b) a static,
 /// non-stacking child after a sibling that leaks.
 pub fn decide(children: &[(Own, Potentials)]) -> Vec<bool> {
-    let mut out = Vec::with_capacity(children.len());
-    // Whether an earlier sibling is positioned, stacks, is isolated or leaks;
-    // and whether one leaks.
-    let (mut layered, mut leaked) = (false, false);
-    for &(own, pot) in children {
-        if own.outside {
-            out.push(false);
-            continue;
-        }
-        let free = !own.stacks;
-        let stat = !own.positioned;
-        let isolated =
-            free && (pot.z || (stat && pot.level0 && (layered || leaked)) || (stat && leaked));
-        let leaks = stat && free && !isolated && pot.level0;
-        layered |= own.positioned || own.stacks || isolated || leaks;
-        leaked |= leaks;
-        out.push(isolated);
-    }
-    out
+    children
+        .iter()
+        .map(placement())
+        .map(|p| p.isolated)
+        .collect()
 }
 
 /// A child's place among its siblings (§2.4), as an integer twice the rank:
@@ -153,15 +139,27 @@ pub struct Placed {
 
 /// Each child's answer when none has an `order`.
 pub fn place(children: &[(Own, Potentials)]) -> Vec<Placed> {
-    decide(children)
-        .into_iter()
-        .zip(children)
-        .map(|(isolated, (own, _))| Placed {
+    children.iter().map(placement()).collect()
+}
+
+fn placement() -> impl FnMut(&(Own, Potentials)) -> Placed {
+    // Whether an earlier sibling is positioned, stacks, is isolated or leaks;
+    // and whether one leaks.
+    let (mut layered, mut leaked) = (false, false);
+    move |(own, pot)| {
+        let free = !own.stacks && !own.outside;
+        let stat = !own.positioned;
+        let isolated =
+            free && (pot.z || (stat && pot.level0 && (layered || leaked)) || (stat && leaked));
+        let leaks = stat && free && !isolated && pot.level0;
+        layered |= !own.outside && (own.positioned || own.stacks || isolated || leaks);
+        leaked |= leaks;
+        Placed {
             isolated,
             rank: rank(own, isolated),
             policy: own.policy,
-        })
-        .collect()
+        }
+    }
 }
 
 /// Each child's answer when `order` places some of them. Within a stacking level, siblings
@@ -172,24 +170,21 @@ pub fn place(children: &[(Own, Potentials)]) -> Vec<Placed> {
 pub fn place_by_order(children: &[(Own, Potentials)]) -> Vec<Placed> {
     let mut sorted: Vec<usize> = (0..children.len()).collect();
     sorted.sort_by_key(|&i| children[i].0.order);
-    let list: Vec<_> = sorted.iter().map(|&i| children[i]).collect();
     let mut out = alloc::vec![Placed::default(); children.len()];
-    for (&i, placed) in sorted.iter().zip(place(&list)) {
-        out[i] = placed;
-    }
-    let pairs: Vec<_> = out
-        .iter()
-        .zip(children)
-        .map(|(placed, (own, _))| (placed.rank, own.order))
-        .collect();
-    let mut levels = pairs.clone();
+    let mut place = placement();
+    let mut levels = Vec::with_capacity(children.len() + 1);
     levels.push((0, 0));
+    for i in sorted {
+        out[i] = place(&children[i]);
+        levels.push((out[i].rank, children[i].0.order));
+    }
     levels.sort_unstable();
     levels.dedup();
     let at = |pair| levels.partition_point(|&level| level < pair) as i64;
-    for (placed, pair) in out.iter_mut().zip(pairs) {
+    let zero = at((0, 0));
+    for (placed, (own, _)) in out.iter_mut().zip(children) {
         let from_z = placed.rank & 1 == 0 && placed.rank != 0;
-        placed.rank = match at(pair) - at((0, 0)) {
+        placed.rank = match at((placed.rank, own.order)) - zero {
             0 => 0,
             place => 2 * place + i64::from(!from_z),
         };
@@ -211,4 +206,50 @@ macro_rules! outside_paint_order {
             || $tag.is_some_and(|s| s == "dialog")
             || $popover
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A box outside the painting neither isolates nor counts as an earlier sibling.
+    #[test]
+    fn siblings_ignore_a_box_outside_the_painting() {
+        let own = |order| Own {
+            order,
+            ..Own::default()
+        };
+        let level0 = Potentials {
+            level0: true,
+            ..Potentials::default()
+        };
+        let rows = |orders: [i32; 3]| {
+            let outside = Own {
+                outside: true,
+                positioned: true,
+                ..own(orders[0])
+            };
+            let escapes = Potentials { z: true, ..level0 };
+            [
+                (outside, escapes),
+                (own(orders[1]), level0),
+                (own(orders[2]), Potentials::default()),
+            ]
+        };
+        let answers = |placed: Vec<Placed>| -> Vec<_> {
+            placed.iter().map(|p| (p.isolated, p.rank)).collect()
+        };
+        let written = rows([0; 3]);
+        assert_eq!(decide(&written), [false, false, true]);
+        assert_eq!(
+            answers(place(&written)),
+            [(false, 0), (false, 0), (true, 1)]
+        );
+        let mut reversed = rows([-2, -1, 0]);
+        reversed.reverse();
+        assert_eq!(
+            answers(place_by_order(&reversed)),
+            [(true, 3), (false, -1), (false, -3)]
+        );
+    }
 }

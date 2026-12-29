@@ -26,20 +26,6 @@ let exact_session_take_renewed = exact_account_view_take_renewed
 /// The manifest's sign-in record: issuer, endpoints, client, callback, secret, scopes, grants.
 func accountOriginRecord() -> String { "com.example.app:/record" }
 
-func accountOriginAuthorize(
-  _ view: SessionView, _ url: String, _ callback: String,
-  _ done: @escaping AccountOriginHost.SheetDone
-) {
-  guard let request = URL(string: url) else { return done(2, nil) }
-  startAuthSignIn(view, requestUrl: request, callbackUri: callback) {
-    switch $0 {
-    case .callback(let returned): done(0, returned)
-    case .cancelled: done(1, nil)
-    case .refused, .failed: done(2, nil)
-    }
-  }
-}
-
 extension AccountOriginEntries {
   /// The linked origin's entries, with the build's sign-in record.
   static func linked(

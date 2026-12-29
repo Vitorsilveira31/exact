@@ -1,0 +1,13 @@
+routes nav:
+  home "/" split List width=290 minWidth=700 empty=Detail:
+    item "/item" Detail
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+component List:
+  view:
+    link "Open" href="/item"
+component Detail:
+  view:
+    text "Detail"

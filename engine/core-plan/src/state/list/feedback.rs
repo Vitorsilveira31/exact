@@ -1287,6 +1287,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         );
         let changes = BTreeMap::new();
         let mut image = Image::<DATA>::new(state, &changes);
+        image.project_fields = state.project_fields;
         let baked = self.styles.as_ref().and_then(|s| s.values());
         let windows = region.windows();
         let handles_start = report && handles_start;

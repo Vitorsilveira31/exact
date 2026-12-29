@@ -9,7 +9,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "scene", "apps/product-tabs"]
+paths = ["apple", "scene", "apps/apple-list/disclosure.contract", "apps/product-tabs"]
 
 requires = ["xcrun --find simctl"]
 

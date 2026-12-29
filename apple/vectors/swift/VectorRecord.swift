@@ -4,7 +4,13 @@ import CoreGraphics
 import Foundation
 
 #if VECTOR_SYSTEM_COLOURS
-  import UIKit
+  #if os(macOS)
+    import AppKit
+    public typealias VectorSystemColour = NSColor
+  #else
+    import UIKit
+    public typealias VectorSystemColour = UIColor
+  #endif
 #endif
 
 public enum VectorPaint {
@@ -16,7 +22,7 @@ public enum VectorPaint {
   /// A value the engine sets: an index into the record's rows.
   case row(Int)
   #if VECTOR_SYSTEM_COLOURS
-    case system(UIColor)
+    case system(VectorSystemColour)
   #endif
 }
 

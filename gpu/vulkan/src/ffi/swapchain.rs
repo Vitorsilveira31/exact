@@ -2,6 +2,8 @@
 use super::*;
 mod chain;
 mod surface;
+#[cfg(target_os = "windows")]
+pub use surface::OwnedWindow;
 #[cfg(all(test, feature = "surface-tests"))]
 #[path = "surface_tests.rs"]
 mod surface_tests;

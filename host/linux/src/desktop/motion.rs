@@ -11,6 +11,9 @@ use gtk4::graphene::Point;
 use std::fmt::Write;
 use std::rc::Weak;
 
+mod ends;
+use ends::{tracks, Ends};
+
 /// The values a box is styled with, and how it comes to them.
 #[derive(Clone, PartialEq)]
 pub(super) struct Motion {
@@ -183,8 +186,11 @@ pub(super) trait Play {
     /// Play it. `root` is the box, or what a list has around it. It takes no input and stays over
     /// its siblings, with all `parts` in it.
     fn leave(&self, target: Target, root: Widget, parts: Vec<Native>);
-    /// Every box of the frame is placed.
-    fn commit(&self);
+    /// Every box of the frame is placed. It shows this revision.
+    fn commit(&self, revision: u64);
+    /// Tell the app when what the last frame started on each element has ended. Each ticket comes
+    /// with its element.
+    fn follow(&self, motions: Vec<(u32, u32)>);
     /// What a gesture calls with the translation it gives its element, also when it ends.
     fn dragged(&self) -> Dragged;
 }
@@ -428,6 +434,8 @@ struct State {
     /// The dragged elements that an animation follows.
     sources: std::collections::HashSet<u64>,
     still: bool,
+    /// Only for an app with an action that awaits a motion.
+    ends: Option<Box<Ends>>,
 }
 
 impl State {
@@ -486,6 +494,28 @@ impl State {
         moved.turn(&self.engine, key);
     }
 
+    /// What the box plays, if an action can await it.
+    fn tracks(&self, key: u64) -> Vec<ends::Track> {
+        match self.ends {
+            Some(_) => tracks(&self.engine, key, self.boxes.get(&key)),
+            None => Vec::new(),
+        }
+    }
+
+    /// Note what a change of the box started or took over.
+    fn changed(&mut self, key: u64, before: Vec<ends::Track>) {
+        let after = self.tracks(key);
+        if let Some(ends) = &mut self.ends {
+            ends.change(key, before, after);
+        }
+    }
+
+    fn report(&mut self) {
+        if let Some(ends) = &mut self.ends {
+            ends.report(&self.engine, &self.boxes);
+        }
+    }
+
     /// When the list of a box can change next.
     fn next_turn(&self) -> Option<f64> {
         let boxes = self.boxes.iter();
@@ -533,11 +563,14 @@ pub(super) struct Player {
     settings: Cell<Option<(gtk4::Settings, glib::SignalHandlerId)>>,
 }
 
-pub(super) fn install(window: &Window) -> Box<dyn Play> {
-    Box::new(player(window))
+/// With a sender, the player tells the app when a motion that an action awaits has ended.
+pub(super) type Install = fn(&Window, Option<Sender<Action>>) -> Box<dyn Play>;
+
+pub(super) fn install(window: &Window, ends: Option<Sender<Action>>) -> Box<dyn Play> {
+    Box::new(player(window, ends))
 }
 
-pub(super) fn player(window: &Window) -> Rc<Player> {
+pub(super) fn player(window: &Window, ends: Option<Sender<Action>>) -> Rc<Player> {
     let settings = window.settings();
     let mut engine = Engine::new();
     engine
@@ -552,6 +585,7 @@ pub(super) fn player(window: &Window) -> Rc<Player> {
             boxes: HashMap::new(),
             sources: Default::default(),
             still,
+            ends: ends.map(|input| Box::new(Ends::new(input))),
         }),
         tick: Cell::default(),
         wake: Cell::default(),
@@ -612,13 +646,15 @@ impl Player {
         }
         let end = |engine: &Engine, key, m: &Moved| engine.exit_end(key, m.exit.0.len());
         let gone = state.release(|engine, key, m| end(engine, key, m).is_some_and(|at| at <= now));
+        state.report();
         let leaving = state.boxes.iter().filter(|(_, m)| m.leaving.is_some());
         let ends = leaving.filter_map(|(key, m)| end(&state.engine, *key, m));
         let changes = state
             .engine
             .next_change()
             .into_iter()
-            .chain(state.next_turn());
+            .chain(state.next_turn())
+            .chain(state.ends.as_ref().and_then(|e| e.next(&state.engine)));
         let next = ends.chain(changes).reduce(f64::min);
         drop(borrowed);
         discard(gone);
@@ -682,6 +718,7 @@ impl Player {
             !state.engine.quiescent()
                 || state.boxes.values().any(|m| m.leaving.is_some())
                 || state.next_turn().is_some()
+                || state.ends.as_ref().is_some_and(|e| e.waits())
         };
         let Some(window) = window.filter(|_| busy) else {
             return;
@@ -741,6 +778,7 @@ impl Player {
             state.animate(key);
             state.show(key);
         }
+        state.report();
         drop(state);
         discard(gone);
         self.commit_poses();
@@ -763,6 +801,7 @@ impl Player {
         let key = key(target);
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
+        let played = state.tracks(key);
         let mut before = state.boxes.remove(&key).filter(|m| m.widget == *widget);
         let track = before.as_mut().and_then(|m| m.list.take());
         state.boxes.insert(
@@ -836,6 +875,7 @@ impl Player {
             state.drag(source, rest);
         }
         state.animate(key);
+        state.changed(key, played);
         state.show(key);
     }
 }
@@ -876,12 +916,16 @@ impl Play for Rc<Player> {
 
     fn lose(&self, gone: &[Element]) {
         let mut state = self.state.borrow_mut();
+        let state = &mut *state;
         let inside = |m: &Moved| m.around.is_some_and(|around| gone.contains(&around));
+        if let Some(ends) = &mut state.ends {
+            let lost = state.boxes.iter().filter(|(_, m)| inside(m));
+            lost.for_each(|(key, _)| ends.cut(*key));
+        }
         for moved in state.boxes.values_mut().filter(|m| inside(m)) {
             moved.exit = Animations::NONE;
         }
         let over = state.release(|_, _, m| inside(m));
-        drop(state);
         discard(over);
     }
 
@@ -893,14 +937,16 @@ impl Play for Rc<Player> {
 
     fn leave(&self, target: Target, root: Widget, parts: Vec<Native>) {
         let mut state = self.state.borrow_mut();
+        let target = key(target);
+        let played = state.tracks(target);
         let State { engine, boxes, .. } = &mut *state;
-        let Some(moved) = boxes.get_mut(&key(target)) else {
+        let Some(moved) = boxes.get_mut(&target) else {
             return;
         };
         let Some(parent) = root.parent().and_downcast::<Fixed>() else {
             return;
         };
-        let _ = engine.play_exit(key(target), &moved.exit);
+        let _ = engine.play_exit(target, &moved.exit);
         // GTK measures a container up to the far corner of each child, so it counts for nothing
         // out there. `restack` puts the siblings that stay before it, so it is drawn over them.
         let place = parent.child_transform(&root).unwrap_or_default();
@@ -909,14 +955,24 @@ impl Play for Rc<Player> {
         root.set_can_focus(false);
         root.update_state(&[gtk4::accessible::State::Hidden(true)]);
         moved.leaving = Some(Leaving { parts, root, place });
+        state.changed(target, played);
     }
 
-    fn commit(&self) {
+    fn follow(&self, motions: Vec<(u32, u32)>) {
+        let mut state = self.state.borrow_mut();
+        if let Some(ends) = &mut state.ends {
+            ends.follow(motions);
+        }
+        state.report();
+    }
+
+    fn commit(&self, revision: u64) {
         let mut state = self.state.borrow_mut();
         let State {
             engine,
             boxes,
             sources,
+            ends,
             ..
         } = &mut *state;
         let leaving = boxes.values().filter_map(|m| m.leaving.as_ref());
@@ -927,6 +983,9 @@ impl Play for Rc<Player> {
                 || moved.widget.root().is_some() && moved.within(&leaving);
             if !kept {
                 engine.remove(*key);
+                if let Some(ends) = ends {
+                    ends.cut(*key);
+                }
                 moved.cover.cover(&moved.widget, String::new());
                 moved.widget.set_child_visible(true);
                 if let Some(parent) = moved.widget.parent().filter(|_| moved.posed.get()) {
@@ -947,6 +1006,10 @@ impl Play for Rc<Player> {
         });
         // `place` has drawn these values.
         engine.frame();
+        if let Some(ends) = ends {
+            ends.commit(revision);
+        }
+        state.report();
         drop(state);
         drop(gone);
         self.commit_poses();

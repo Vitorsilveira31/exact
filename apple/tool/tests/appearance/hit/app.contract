@@ -17,7 +17,7 @@ component App:
           text "[Trail](https://example.org)" markup="markdown" data-markdown-links="true" user-select="text"
           button "Open" hover=hover opacity=(entered ? 1 : 0.5)
           text "Map" href="https://example.org"
-          input value="Draft" aria-label="Title"
+          input backgroundMaterial="regular" value="Draft" aria-label="Title"
           link href="/detail":
             text "Details"
           dialog id="sheet" aria-label="Sheet":

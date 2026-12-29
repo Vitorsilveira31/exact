@@ -2,6 +2,7 @@
 
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::{scope::STATUS_CALLS, Attr, Component, Expr, File, Node, Span, TypeExpr};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 pub(crate) fn authored_action_hints<E: Into<CompileError>>(
@@ -9,9 +10,10 @@ pub(crate) fn authored_action_hints<E: Into<CompileError>>(
     all: Vec<E>,
 ) -> Vec<CompileError> {
     let mut supplied = BTreeMap::new();
+    let expanded = OnceCell::new();
     let mut errors = all
         .into_iter()
-        .map(|error| action_hint(file, error.into(), &mut supplied))
+        .map(|error| action_hint(file, error.into(), &mut supplied, &expanded))
         .collect::<Vec<_>>();
     // Only the handler establishes that a supplied value needs an action.
     // Its binding can precede the handler in the diagnostic list.
@@ -46,6 +48,7 @@ fn action_hint(
     file: &File,
     mut error: CompileError,
     supplied_hints: &mut BTreeMap<Span, Option<String>>,
+    expanded: &OnceCell<Option<contract_syntax::Expanded>>,
 ) -> CompileError {
     if file.components.is_empty() {
         return error;
@@ -369,7 +372,7 @@ fn action_hint(
         }
     }
     if error.id != "analyze-unknown-action" {
-        if let Ok(expanded) = contract_syntax::expand_mapped(file) {
+        if let Some(expanded) = expanded.get_or_init(|| contract_syntax::expand_mapped(file).ok()) {
             let mut sites = Vec::new();
             Node::walk(&expanded.root.view).for_each(|node| {
                 if let Node::Element {

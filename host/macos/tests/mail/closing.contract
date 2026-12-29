@@ -29,6 +29,7 @@ component App:
               for n in range(3) key=n:
                 row height=40:
                   button `Done ${n}` press=done testId=`done-${n}`
+            link "Inbox" href="/" target="main" testId="inbox"
             button "Another" press=another testId="another"
             button "Next" press=next testId="next"
             button `Last ${turns}` press=last testId="last"

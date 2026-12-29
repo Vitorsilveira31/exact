@@ -220,6 +220,7 @@ impl<G: Game> Start<G> {
         display: &dyn crate::Display,
     ) -> Result<Session, String> {
         let mut session = sized(seed);
+        session.set_capabilities(display.capabilities());
         let format = display.target_format();
         // A start given a shader bundle may run where the device compiles no source.
         if self.shaders.is_some() {

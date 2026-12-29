@@ -29,6 +29,7 @@ pub(super) fn resource_window(
     calls: impl crate::Calls + Send + 'static,
 ) -> Result<(), String> {
     let settings = settings::open(&plan, || data_dir(&app));
+    let before_unload = Rc::new(Cell::new(api::before_unload(&plan)));
     let installed = api::delivery::installed(&app).map(|v| v.facts());
     #[cfg(feature = "surfaces")]
     let surfaces = surface::App::new(&app);
@@ -40,6 +41,7 @@ pub(super) fn resource_window(
         installed,
         Options {
             settings,
+            before_unload,
             entry,
             dev,
             #[cfg(feature = "surfaces")]

@@ -130,6 +130,7 @@ enum CallResponse {
 fn app_call_name(request: &AppCallRequest) -> &'static str {
     match request {
         AppCallRequest::Take => "take",
+        AppCallRequest::Reread => "reread",
         AppCallRequest::Deliver { .. } => "deliver",
         AppCallRequest::Inspect => "inspect",
     }
@@ -467,6 +468,10 @@ impl Ios {
             )
         {
             carrier.accept(self.call_exchange(AppCallRequest::Take)?);
+            // The journal has no record for a wake, so a replayable host drops it.
+            if carrier.channel.take_woken() && self.live {
+                carrier.accept(self.call_exchange(AppCallRequest::Reread)?);
+            }
         }
         while !reached(carrier) {
             if carrier.replies.is_empty()

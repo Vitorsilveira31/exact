@@ -40,6 +40,23 @@ impl<'a, Fragment> SelectionPayload<'a, Fragment> {
         secure: bool,
         fragment: impl Fn([f64; 4]) -> Fragment,
     ) -> Option<Self> {
+        Self::read(raw, replacing, field, secure, false, fragment)
+    }
+
+    /// A document counts DOM text nodes, including whitespace that Copy collapses.
+    pub fn document(raw: &'a str, fragment: impl Fn([f64; 4]) -> Fragment) -> Option<Self> {
+        Self::read(raw, false, false, false, true, fragment)
+            .filter(|s| !s.text.is_empty() && s.offsets[0] < s.offsets[1])
+    }
+
+    fn read(
+        raw: &'a str,
+        replacing: bool,
+        field: bool,
+        secure: bool,
+        document: bool,
+        fragment: impl Fn([f64; 4]) -> Fragment,
+    ) -> Option<Self> {
         // Only the header is delimited. Both strings can contain newlines.
         let mut held = None;
         let (mut replacement, raw) = if replacing {
@@ -84,7 +101,7 @@ impl<'a, Fragment> SelectionPayload<'a, Fragment> {
                 let end = text.len() - chars.as_str().len();
                 replacement = Some(text.get(end.checked_sub(size)?..end)?);
             }
-        } else if text.encode_utf16().count() != length as usize {
+        } else if !document && text.encode_utf16().count() != length as usize {
             return None;
         }
         let mut fragments = Vec::new();
@@ -109,6 +126,19 @@ impl<'a, Fragment> SelectionPayload<'a, Fragment> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_document_can_copy_fewer_units_than_its_source_range() {
+        let raw = "5 10 none change 1 2 80 18\n漢字";
+        let sample = SelectionPayload::document(raw, |r| r).unwrap();
+        assert_eq!(sample.text, "漢字");
+        assert_eq!(sample.offsets, [5, 10]);
+        assert_eq!(sample.fragments, [[1., 2., 80., 18.]]);
+        assert!(SelectionPayload::decode(raw, false, false, false, |r| r).is_none());
+        for bad in ["5 5 none change\nx", "5 6 none change\n", "6 5 none change\nx"] {
+            assert!(SelectionPayload::document(bad, |r| r).is_none());
+        }
+    }
 
     #[test]
     fn field_selection_requires_ordered_utf16_boundaries() {

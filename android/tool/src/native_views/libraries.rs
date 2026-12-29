@@ -506,6 +506,7 @@ impl Libraries {
     pub(super) fn for_app(
         app: &Path,
         routes: &BTreeMap<String, String>,
+        web: &[super::protocol::Filter],
         car_service: bool,
     ) -> Result<Self> {
         let mut libs = Self {
@@ -515,6 +516,8 @@ impl Libraries {
         };
         if let Some(xml) = local::android_manifest(app)? {
             libs.approvals.protocols.extend(routes.keys().cloned());
+            let hosts = super::protocol::hosts(web);
+            libs.approvals.hosts.extend(hosts.cloned());
             let mut requests = Requests::new();
             manifest(
                 (APP.into(), xml, None),

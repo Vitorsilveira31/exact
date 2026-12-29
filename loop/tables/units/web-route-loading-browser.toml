@@ -1,0 +1,20 @@
+prepare = """
+bun install --frozen-lockfile &&
+CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact &&
+CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test all --no-run
+"""
+check = "CARGO_INCREMENTAL=0 CHROME_NO_SANDBOX=1 bun test --timeout 60000 web/tests/route-loading.test.mjs web/tests/route-loading/admission.test.mjs web/tests/route-loading/literal-differential.test.mjs web/tests/route-loading/literal-door.test.mjs web/tests/route-loading/literal-reports.test.mjs --test-name-pattern '^(?!webkit )'"
+
+builds = "Build both publishers before the browser tests start their timers."
+exclusive = ["build-directory", "browser", "bun-install"]
+
+gate = false
+daily = true
+platform = "linux"
+hourly_seconds = 240.0
+
+package = "exact-static-web"
+paths = ["web", "cli", "tools/browser", "package.json", "bun.lock"]
+requires = ["command -v bun"]
+
+reason = "Chromium and Firefox follow links on pages whose routes load when first needed: one request per file, presses that join it, a failed file that leaves the page as it was, Back and Forward, and generated sites that behave as their unsplit publications do. WebKit requires Linux runtime libraries absent on the hourly host."

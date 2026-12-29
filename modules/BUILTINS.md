@@ -1912,8 +1912,8 @@ game](../web/AUTHORING.md#mount-a-built-game).
   Android](../docs/site/pages/sign-in.md#sign-in-on-android).
 - On iOS, macOS and Linux, the app needs an `auth` block with
   `"kind": "oauth2-pkce"` and an account-partitioned origin collection.
-  Linux also takes [`"kind":
-  "password"`](../docs/site/pages/sign-in.md#sign-in-with-a-password-on-linux).
+  All three also take [`"kind":
+  "password"`](../docs/site/pages/sign-in.md#sign-in-with-a-password).
   On macOS, sign-in is [unverified for
   distribution](../docs/site/pages/sign-in.md#try-sign-in-on-macos). See
   the [Notes example](../docs/site/pages/notes.md).
@@ -1921,8 +1921,9 @@ game](../web/AUTHORING.md#mount-a-built-game).
 ## Not available
 
 `exact check` refuses `exactMIDI()` and `exactTransport()` on every
-target. On standalone iOS, Android and web, install
+target. On standalone iOS, macOS, Android and the web, install
 [the audio module](AUTHORING.md#schedule-short-sounds) for short timed
-sequences and [the MIDI module](AUTHORING.md#read-notes-from-a-midi-keyboard)
-for the notes of a keyboard. On Android and the web,
-[the microphone module](AUTHORING.md#hear-the-microphone) gives live samples.
+sequences and [the microphone module](AUTHORING.md#hear-the-microphone)
+for live samples. On standalone iOS, Android and the web,
+[the MIDI module](AUTHORING.md#read-notes-from-a-midi-keyboard) reads
+the notes of a keyboard.

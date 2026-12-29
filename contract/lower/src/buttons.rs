@@ -290,7 +290,7 @@ impl Lowerer<'_> {
         // UIKit and AppKit draw the buttons of a bar.
         let in_bar = match self.cx.shortcut_platform {
             Some("ios") => self.in_header || self.in_bottom_toolbar,
-            Some("macos") => self.in_header,
+            Some("macos") => self.in_header || self.in_window_toolbar,
             _ => false,
         };
         let spinner = if in_bar || takes_spinner(&attrs) {

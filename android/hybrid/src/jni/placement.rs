@@ -28,6 +28,7 @@ pub unsafe extern "C" fn Java_exact_android_PlacementNative_answer(
     applied: JFloat,
     offset: JFloat,
     cancelled: JBoolean,
+    now_ms: JLong,
 ) {
     if let Some(session) = (handle as *mut Session).as_mut() {
         session.placement_answer(
@@ -40,6 +41,7 @@ pub unsafe extern "C" fn Java_exact_android_PlacementNative_answer(
                 offset: f64::from(offset),
                 cancelled: cancelled != 0,
             },
+            now_ms.max(0) as u64,
         );
     }
 }

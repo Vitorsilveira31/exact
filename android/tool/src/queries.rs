@@ -30,6 +30,11 @@ pub fn select(
             "Remove dataActor for rust.module.package `{package}` or export {sources} from app.ts."
         ));
     }
+    if let Some(line) = contract::data_grants(app)?.lines().next() {
+        return Err(format!(
+            "Android cannot serve `{line}` to a Rust data source. Answer {sources} from app.ts."
+        ));
+    }
     live::resource_queries(app, package, plan, origin)
         .map(Some)
         .map_err(|why| format!("Android cannot answer {sources}. {why}"))
@@ -109,8 +114,8 @@ crate-type = ["cdylib"]
     let link = format!(
         r#"#![allow(dead_code, non_upper_case_globals, unused_imports)]
 exact_android::register_rust_sources!({names:?}, |wake| {{
-    exact_android::query_worker(wake, || {{
-        let mut source = exact_engine_carrier::Adapter({make});
+    exact_android::query_worker(wake, |wake| {{
+        let mut source = exact_engine_carrier::Waking::new({make}, move || wake());
         move |name, args| source.answer(name, args)
     }})
 }});
@@ -151,4 +156,30 @@ fn both_arm_targets_can_stage_the_same_data_crate() {
         let dir = query_stage(stage.path()).unwrap();
         fs::write(dir.join("link.rs"), abi).unwrap();
     }
+}
+
+#[test]
+fn a_grant_that_android_cannot_serve_is_refused_by_name() {
+    let app = tempfile::tempdir().unwrap();
+    let file = |name: &str, text: &str| {
+        let path = app.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    file(
+        "app.contract",
+        "component App:\n  resource token = token() as shape string\n  view:\n    text token\n",
+    );
+    file(
+        "app.json",
+        r#"{"app":{"id":"com.example.keeps","name":"Keeps"},"rust":{"module":{"package":"keeps-logic"}}}"#,
+    );
+    file(
+        "data/src/lib.rs",
+        "fn grants(&self) -> &str {\n    \"secret.keep token\"\n}\n",
+    );
+    let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let refusal = select(app.path(), &manifest, &plan, true, false).unwrap_err();
+    assert!(refusal.contains("`secret.keep token`"), "{refusal}");
 }

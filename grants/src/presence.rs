@@ -97,6 +97,21 @@ impl Presence {
     }
 }
 
+/// The first word of `presence` that the Apple Keychain store of `exact:secrets` cannot apply
+/// (LLP 1172.009.000 D5): `optional`, which needs a person's choice the store does not ask
+/// for, and the words that would let a watch or a companion device approve. `android.strongBox`
+/// names Android's store and changes nothing on Apple.
+pub fn apple_unapplied(presence: &Presence) -> Option<&str> {
+    if presence.optional {
+        return Some("optional");
+    }
+    presence
+        .words
+        .iter()
+        .map(String::as_str)
+        .find(|word| matches!(*word, "apple.orWatch" | "apple.orCompanion"))
+}
+
 /// Read the words after a `secret.keep` name: none is a plain secret, else
 /// one policy, then `optional`, then platform words. A refusal starts with
 /// its code, `grant-policy-unknown`.
@@ -229,6 +244,32 @@ mod tests {
                 error.contains("grant-policy-unknown") && error.contains(says),
                 "{line}: {error}"
             );
+        }
+    }
+
+    #[test]
+    fn apple_applies_a_policy_and_its_accessibility_but_not_a_choice_or_another_device() {
+        let unapplied = |words: &str| {
+            let words: Vec<&str> = words.split_whitespace().collect();
+            let presence = presence_words(&words).unwrap().unwrap();
+            apple_unapplied(&presence).map(str::to_owned)
+        };
+        for applied in [
+            "user-presence",
+            "biometry-any",
+            "biometry-current-set",
+            "device-credential",
+            "biometry-current-set apple.accessible=whenPasscodeSetThisDeviceOnly",
+            "user-presence android.strongBox",
+        ] {
+            assert_eq!(unapplied(applied), None, "{applied}");
+        }
+        for (words, word) in [
+            ("user-presence optional", "optional"),
+            ("user-presence apple.orWatch", "apple.orWatch"),
+            ("biometry-any apple.orCompanion", "apple.orCompanion"),
+        ] {
+            assert_eq!(unapplied(words).as_deref(), Some(word), "{words}");
         }
     }
 

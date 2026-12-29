@@ -28,9 +28,11 @@ impl Game for Walk {
     }
 }
 
-fn walked(read: &Read<'_>) -> ConditionValue {
-    let at = read.resource::<Walked>().0;
-    ConditionValue::new(at == [150, -75], format!("{at:?}"))
+fn walked(to: [i32; 2]) -> Condition {
+    Condition::new(format!("walked to {to:?}"), move |read| {
+        let at = read.resource::<Walked>().0;
+        ConditionValue::new(at == to, format!("{at:?}"))
+    })
 }
 
 fn scenario(value: [f32; 2]) -> Scenario {
@@ -39,10 +41,7 @@ fn scenario(value: [f32; 2]) -> Scenario {
         .step(Step::advance(2))
         .step(Step::axis(Player(0), "move", [0.0, 0.0]))
         .step(Step::advance(2))
-        .expect(Expect::world(Condition::new(
-            String::from("walked"),
-            walked,
-        )))
+        .expect(Expect::world(walked([150, -75])))
         .expect(Expect::pin(Pin::default()))
 }
 

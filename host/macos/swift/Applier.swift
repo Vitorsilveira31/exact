@@ -100,6 +100,7 @@ extension SessionView {
   }
 
   private func applyRevisionBody(_ revision: Revision) throws {
+    beginMotionResults(self)
     let endMotionUpdate = beginMotionUpdate(self, revision)
     defer { endMotionUpdate() }
     let whole = revision.header.whole != 0
@@ -460,7 +461,8 @@ extension SessionView {
       let tier: SceneTier =
         projected || macDrawsTextAlone(self, snapshot, node)
         ? .nothing
-        : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 ? .view : snapshot.tier(node)
+        : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
+          ? .view : snapshot.tier(node)
       // A layout-only box needs a view while hidden to contain its mounted descendants.
       if tier == .nothing,
         !(node.kind == SceneKind.box.rawValue && snapshot.firstChild(id) != nil
@@ -566,6 +568,7 @@ extension SessionView {
         CGPoint(x: CGFloat(node.x) + abs.x, y: CGFloat(node.y) + abs.y), grid
       )
     }
+    rememberPhotoZoom(self, placementIds)
     var placedCount = 0
     for id in placementIds {
       guard let view = views[id], let node = snapshot.node(id) else { continue }
@@ -659,6 +662,7 @@ extension SessionView {
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
     landLabels?()
+    applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
     press.refresh(self)
     let reordered = !reorderedParents.isEmpty
@@ -757,6 +761,7 @@ extension SessionView {
     retireMacNativeView(view)
     retireMacAudio(view)
     retireMacVideo(view)
+    retirePhotoZoom(view)
     if detach {
       detachView(view, recycle: recycle)
       return nil
@@ -1138,6 +1143,7 @@ extension SessionView {
     if let textView = linkText?.textView ?? (view as? SceneTextView) {
       if linkText == nil {
         textView.backgroundTransition.configure(snapshot, node, still: skipsTransitions(self))
+        bindMotionFill(self, node.node, textView.backgroundTransition)
       }
       let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
       let clampInfo = snapshotTextStyleExtra(ts ?? .init())
@@ -1187,6 +1193,7 @@ extension SessionView {
       let previous = hadReusable ? box.paint : nil
       NativeGradient.configure(box, snapshot, id)
       box.backgroundTransition.configure(snapshot, node, still: skipsTransitions(self))
+      bindMotionFill(self, node.node, box.backgroundTransition)
       let paint: ExactScenePaint? = snapshot.row(id, .paint)
       box.headerFace = MacHeaderFace()
       configureBoxCommon(box, paint: paint)
@@ -1355,8 +1362,7 @@ struct MacUpdateFonts {
   ) -> NSFont {
     let heading: ExactSceneHeading? = snapshot.row(id, .heading)
     let size = CGFloat(heading?.size ?? snapshot.font(id) ?? Float(NSFont.systemFontSize))
-    let authoredHeading = macosHasHeading && row?.own_weight == 1 ? heading?.weight : nil
-    let weight = authoredHeading ?? row?.weight ?? heading?.weight ?? 0
+    let weight = heading?.weight ?? row?.weight ?? 0
     let (family, slant, numeric) = (style?.family ?? 0, style?.slant ?? 0, style?.numeric ?? 0)
     return resolveMacCustomFont(host, family, size, weight, slant, numeric)
       ?? resolve(size: size, weight: weight, slant: slant, numeric: numeric, family: family)
@@ -1404,3 +1410,11 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
   {}
 }
 @inline(__always) func skipsTransitions(_: some NSView) -> Bool { false }
+
+@inline(__always) private func beginMotionResults(_: some NSView) {}
+@inline(__always) private func bindMotionFill<T>(_: some NSView, _: UInt32, _: T) {}
+private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
+private func retirePhotoZoom(_: some NSView) {}
+private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}
+private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32])
+{}

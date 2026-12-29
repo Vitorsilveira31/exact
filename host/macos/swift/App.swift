@@ -2,6 +2,8 @@ import AppKit
 import CoreText
 import Foundation
 
+@MainActor private func receiveMacClicks(_: some NSObject) {}
+
 // NSData keeps a stable address for the lifetime of the bundle. A Data
 // buffer borrowed through withUnsafeBytes alone ends with the closure.
 private let bundledPlan: NSData? = {
@@ -65,7 +67,7 @@ private func refuseMacFlags() {
     "probe", "probe-wait-ms", "snapshot-png", "script", "exit-after-probe", "settings-dir",
   ].map { "--exact-" + $0 }
   let known =
-    reporting
+    reporting + macScrollerFlags
     + ["background", "appearance", "control-socket", "fixtures", "origin-dir"]
     .map { "--exact-" + $0 }
   let args = CommandLine.arguments
@@ -193,11 +195,17 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   /// Wait for AppKit to deliver any opening document, link or Spotlight selection.
   func applicationWillFinishLaunching(_ notification: Notification) {
+    receiveMacClicks(self)
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
-    if !waitsForSpotlight(self), waits.allSatisfy({ info[$0] == nil }) { startIfNeeded() }
+    if !waitsForLoginItem(self), !waitsForSpotlight(self), waits.allSatisfy({ info[$0] == nil }) {
+      startIfNeeded()
+    }
   }
-  func applicationDidFinishLaunching(_ notification: Notification) { startIfNeeded() }
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    captureLoginItemLaunch(self)
+    startIfNeeded()
+  }
 
   @MainActor func startIfNeeded(at incoming: String? = nil) {
     guard !started else { return }
@@ -237,10 +245,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
     let view = earlyView ?? makeView()
-    view.autoresizingMask = [.width, .height]
-    if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
-    placeMacPage(win, view)
-    (win.sessionView, win.initialFirstResponder) = (view, view)
+    mountMacSession(view, in: win)
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
     installMacWorkspace(win, view)
@@ -314,6 +319,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       appHandle = nil
     }
     launchParts.stop()
+    finishMacStreams()
   }
 
   /// Intercept `SIGTERM` cleanly via `DispatchSource` so teardown finishes instead of leaving
@@ -393,6 +399,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
 }
 
+@inline(__always) private func waitsForLoginItem(_: some NSObject) -> Bool { false }
+@inline(__always) private func captureLoginItemLaunch(_: some NSObject) {}
+
 @inline(__always) private func waitsForSpotlight(_: some NSObject) -> Bool { false }
 
 @inline(__always) private func macLaunchLocation<T: NSObject>(_ app: T, _ raw: String) -> String {
@@ -401,4 +410,11 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
 extension ExactMacAppDelegate {
   func replacePrimarySession(_ view: SessionView) { sessionView = view }
+}
+
+@MainActor func mountMacSession(_ view: SessionView, in win: ExactWindow) {
+  view.autoresizingMask = [.width, .height]
+  if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
+  placeMacPage(win, view)
+  (win.sessionView, win.initialFirstResponder) = (view, view)
 }

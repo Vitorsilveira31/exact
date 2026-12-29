@@ -284,12 +284,12 @@ pub fn schema() -> ModuleSchema {
                         ),
                         Target::Ios | Target::Macos => (
                             Some(vec![CORE, LINK, KINDS, ITEMS, DETECT]),
-                            Some("writeImage works on Android, Linux and the web. Here, copyImage copies a mounted element."),
+                            Some("writeImage works on Android, Linux, Windows and the web. Here, copyImage copies a mounted element."),
                         ),
                         Target::Android => (Some(vec![CORE, IMAGE]), Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.")),
                         _ => (
-                            Some(vec![CORE]),
-                            Some("writeImage works on Android, Linux and the web, writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
+                            Some(vec![CORE, IMAGE]),
+                            Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
                         ),
                     };
                     TargetSupport {

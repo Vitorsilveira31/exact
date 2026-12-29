@@ -57,8 +57,29 @@ pub fn catalog<'a>(
     manifest: &'a Value,
     archive: bool,
 ) -> Result<Vec<(&'a str, Vec<u8>)>, String> {
+    read_catalog(app, manifest, archive, true)
+}
+
+/// Use the same primary selection rules as the phone without opening any alternate PNGs.
+pub fn watch_catalog<'a>(
+    app: &Path,
+    manifest: &'a Value,
+) -> Result<Vec<(&'a str, Vec<u8>)>, String> {
+    read_catalog(app, manifest, false, false)
+}
+
+fn read_catalog<'a>(
+    app: &Path,
+    manifest: &'a Value,
+    archive: bool,
+    include_alternates: bool,
+) -> Result<Vec<(&'a str, Vec<u8>)>, String> {
     let alternate = has_alternates(manifest);
-    let sets = manifest["alternate_icons"].as_array().into_iter().flatten();
+    let sets = manifest["alternate_icons"]
+        .as_array()
+        .filter(|_| include_alternates)
+        .into_iter()
+        .flatten();
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
     'sets: for (name, set) in std::iter::once(("AppIcon", manifest))

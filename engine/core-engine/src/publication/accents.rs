@@ -81,37 +81,46 @@ impl<const SELECT: u32> Sites<SELECT> {
     ) -> Option<Accented> {
         let accents = self.accents.as_ref()?;
         let nearest = core::cell::OnceCell::new();
-        let pair = |role: u8| {
+        let pair = |role: u8, native: bool| {
             let (own, how) = (accents.pairs)(&self.plan, role)?;
             let nearest = nearest.get_or_init(|| {
                 accents.show(row.id);
                 self.nearest_accent(accents, core, row.id)
             });
+            if native && how == AccentUse::SystemAccent && nearest.is_none() {
+                return None;
+            }
             Some((follow(own, how, *nearest), how))
         };
         if let Some(paint) = paint {
             let [background, sides @ ..] = &mut paint.roles;
-            if let Some((pair, _)) = pair(*background) {
+            if let Some((pair, _)) = pair(*background, true) {
                 (paint.background, *background) = (pair, 0);
             }
             for (role, colour) in sides.iter_mut().zip(&mut paint.borders) {
-                if let Some((pair, _)) = pair(*role) {
+                if let Some((pair, _)) = pair(*role, false) {
                     (*colour, *role) = (Some(pair), 0);
                 }
             }
             if let Some(Tint::Role(role)) = paint.tint {
-                paint.tint = pair(role).map(|(pair, _)| Tint::Pair(pair)).or(paint.tint);
+                paint.tint = pair(role, false)
+                    .map(|(pair, _)| Tint::Pair(pair))
+                    .or(paint.tint);
             }
             for colour in [&mut paint.fill, &mut paint.stroke] {
                 if let Some(VectorColor::Role(role)) = *colour {
-                    *colour = pair(role)
+                    *colour = pair(role, true)
                         .map(|(pair, _)| VectorColor::Pair(pair))
                         .or(*colour);
                 }
             }
         }
         let layout = row.layout.filter(|l| l.text.role_ink())?;
-        let (ink, how) = pair(layout.color as u8)?;
+        let drawing = cfg!(exact_host_appkit)
+            && self
+                .site(core, row.id)
+                .is_some_and(|(kind, _)| matches!(kind, Kind::Svg | Kind::SvgPart));
+        let (ink, how) = pair(layout.color as u8, drawing)?;
         let mut row = row.clone();
         // UIKit draws a symbol without a tint in the view's own, which follows the accent too.
         let native = self.uikit
@@ -142,7 +151,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         let pair = accents.and_then(|accents| {
             let (own, how) = (accents.pairs)(&self.plan, role)?;
             accents.show(part);
-            Some(follow(own, how, self.nearest_accent(accents, core, part)))
+            let nearest = self.nearest_accent(accents, core, part);
+            (how != AccentUse::SystemAccent || nearest.is_some()).then(|| follow(own, how, nearest))
         });
         pair.map_or(colour, VectorColor::Pair)
     }
@@ -265,7 +275,7 @@ fn follow(own: [u32; 2], how: AccentUse, accent: Option<[u32; 2]>) -> [u32; 2] {
         return own;
     };
     match how {
-        AccentUse::Accent => accent,
+        AccentUse::Accent | AccentUse::SystemAccent => accent,
         AccentUse::Share(share) => {
             accent.map(|c| c & !255 | ((c & 255) * u32::from(share) + 127) / 255)
         }

@@ -353,9 +353,10 @@ fn select_is_admitted_and_unpresented_form_controls_are_refused_at_build_time() 
 fn only_a_plan_with_a_switch_links_the_native_switch() {
     use crate::selection::{kind_refusals, native, switch_control};
     let plan = contract::compile(
-        "component App:\n  state on = false\n  action toggle(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" switch checked=on change=toggle aria-label=\"Wi-Fi\"\n",
+        "component App:\n  state on = false\n  action toggle(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" switch appearance=\"auto\" checked=on change=toggle aria-label=\"Wi-Fi\"\n",
     )
     .unwrap();
+    exact_core_link::admit_ios(&plan, false).unwrap();
     assert!(native(&plan, "Switch") && !native(&plan, "Checkbox"));
     assert!(kind_refusals(&plan, false).is_empty());
     assert!(switch_control(&plan, false, false));

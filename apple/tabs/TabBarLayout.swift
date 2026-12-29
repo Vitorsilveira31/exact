@@ -69,55 +69,55 @@ final class PageTabController: UITabBarController {
     if let column, column.frame.height != bottom { column.frame.size.height = bottom }
   }
 
-  /// UIKit draws the vertical capsule beside UITabBar. Follow a tab up to its full-size
-  /// host. Leave the layout alone if that would resize the bar itself or the page.
+  /// UIKit draws the vertical capsule in a full-size view beside the bar, which is there before
+  /// any tab has a place in it. Leave the layout alone unless exactly one view can be that host.
   @available(iOS 27.0, *)
   func columnHost() -> UIView? {
     guard let page = selectedViewController?.viewIfLoaded else { return nil }
-    // Tabs under More have no frame in the capsule.
-    for tab in tabs.reversed() {
-      guard let rect = tab.frame(in: view), !rect.isEmpty,
-        let hit = view.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil)
-      else { continue }
-      if let host = columnHost(from: hit, beside: page) { return host }
-    }
-    return nil
-  }
-
-  private func columnHost(from button: UIView, beside page: UIView) -> UIView? {
-    var hit = button
-    while let parent = hit.superview, !tabBar.isDescendant(of: parent),
-      !page.isDescendant(of: parent)
-    {
-      if let outer = parent.superview, tabBar.isDescendant(of: outer),
-        !page.isDescendant(of: outer), hit.frame == parent.bounds,
-        parent.bounds.size == view.bounds.size
+    var hosts: [UIView] = []
+    var at: UIView = tabBar
+    while at !== view, let outer = at.superview, !page.isDescendant(of: outer) {
+      for parent in outer.subviews
+      where parent !== at && !parent.isHidden && !page.isDescendant(of: parent)
+        && parent.bounds.size == view.bounds.size
       {
-        return hit
+        hosts += parent.subviews.filter { !$0.isHidden && $0.frame == parent.bounds }
       }
-      hit = parent
+      at = outer
     }
-    return nil
+    return hosts.count == 1 ? hosts[0] : nil
   }
 }
 
-/// A tab controller placed beside the route or the list must still cover the outlet.
-@MainActor func canPlaceTabs(in parent: UIView, over target: UIView) -> Bool {
-  var at = parent
-  while at !== target {
-    guard !(at is UIScrollView), !cuts(at, target), let next = at.superview else { return false }
-    at = next
+/// Fit the outlet through the clips shared by the list and its pages. A scroll view moves its
+/// children itself, so measure its viewport at rest even after a scroll or a new revision.
+@MainActor func tabFrame(
+  _ rect: CGRect, from target: UIView, in holder: UIView, keyboard: CGFloat = 0
+)
+  -> (frame: CGRect, covered: CGFloat)
+{
+  guard holder !== target, let parent = holder.superview else { return (rect, keyboard) }
+  let outer = tabFrame(rect, from: target, in: parent, keyboard: keyboard)
+  var frame = holder.convert(outer.frame, from: parent)
+  let keyboardTop = frame.maxY - outer.covered
+  if holder.clipsToBounds || holder is UIScrollView {
+    frame = frame.intersection(holder.bounds)
   }
-  return true
-}
-
-/// Whether `view` clips a part of what fills `target`.
-@MainActor private func cuts(_ view: UIView, _ target: UIView) -> Bool {
-  let whole = view.convert(target.bounds, from: target)
-  if view.clipsToBounds, !view.bounds.contains(whole) { return true }
-  guard let mask = view.layer.mask else { return false }
-  let shape = (mask as? CAShapeLayer)?.path?.boundingBoxOfPath ?? mask.bounds
-  return !shape.contains(mask.convert(whole, from: view.layer))
+  if let mask = holder.layer.mask {
+    let shape = (mask as? CAShapeLayer)?.path?.boundingBoxOfPath ?? mask.bounds
+    frame = frame.intersection(holder.layer.convert(shape, from: mask))
+  }
+  guard !frame.isNull else { return (.zero, 0) }
+  // A clip that follows the keyboard has already shortened the page. Keep the bar behind it.
+  // A fixed clip can leave only part of the controller under the keyboard.
+  if outer.covered > 0, abs(frame.maxY - keyboardTop) < 1 {
+    frame.size.height += outer.covered
+  }
+  let covered = min(frame.height, max(0, frame.maxY - keyboardTop))
+  if let scroll = holder as? UIScrollView {
+    frame = frame.offsetBy(dx: -scroll.contentOffset.x, dy: -scroll.contentOffset.y)
+  }
+  return (frame, covered)
 }
 
 extension SessionView {

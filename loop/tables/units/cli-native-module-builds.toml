@@ -1,4 +1,4 @@
-check = "cargo test -p exact-cli --test module --test table --no-fail-fast -- --ignored --exact --test-threads=1 compiler::ios compiler::macos compiler::rust_provider macos_build::macos_icloud_signing_input_matches_the_plan_with_a_bundle_id_override macos_build::macos_exports_report_the_same_swift_workspace"
+check = "cargo test -p exact-cli --test module --test table --no-fail-fast -- --ignored --exact --test-threads=1 compiler::ios compiler::macos compiler::rust_provider macos_build::macos_icloud_signing_input_matches_the_plan_with_a_bundle_id_override macos_build::macos_exports_report_the_same_swift_workspace mac_push::mac_push"
 
 builds = "Compile native providers through the CLI for macOS and the iOS simulator."
 exclusive = ["simulator", "build-directory"]
@@ -10,4 +10,4 @@ package = "exact-cli"
 paths = ["apple", "host/macos", "modules", "diag/fixtures/build.module-error"]
 requires = ["xcrun --find simctl", "xcrun --find swiftc"]
 
-reason = "Check the source location of a rejected module call and the signing inputs of a Mac app with an overridden bundle identifier."
+reason = "Check module diagnostics, signing inputs for a Mac app with an overridden bundle identifier and offline launches after a Mac update."

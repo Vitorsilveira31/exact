@@ -9,6 +9,14 @@ fn corner(i: u32) -> vec4f {
     return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.5, 1.0);
 }
 @vertex fn tri(@builtin(vertex_index) i: u32) -> V { return V(corner(i), vec4f(0.25, 0.5, 0.75, 0.5)); }
+@vertex fn depth_pair(@builtin(vertex_index) i: u32) -> V {
+    var p = corner(i % 3u);
+    if i >= 3u {
+        p.z = 0.25;
+        return V(p, vec4f(1., 0., 0., 1.));
+    }
+    return V(p, vec4f(0.25, 0.5, 0.75, 0.5));
+}
 @vertex fn fetch(@builtin(vertex_index) i: u32, @location(0) a: vec4f) -> V { return V(corner(i), a); }
 @fragment fn paint(v: V) -> @location(0) vec4f { return v.c; }
 @fragment fn reads_one(@location(1) @interpolate(flat) c: vec4f) -> @location(0) vec4f { return c; }
@@ -47,6 +55,25 @@ pub const SAMPLE_DEPTH: &str = "
 }
 ";
 
+pub const COMPUTE_DEPTH: &str = "
+@group(0) @binding(0) var t: texture_depth_2d;
+@group(0) @binding(1) var s: sampler;
+@group(0) @binding(2) var<storage,read_write> dst: array<u32>;
+@group(0) @binding(3) var color: texture_2d<f32>;
+@group(0) @binding(4) var linear: sampler;
+@compute @workgroup_size(4,4) fn filter_depth(@builtin(global_invocation_id) p: vec3u) {
+    let uv = (vec2f(p.xy)+0.5)/4.;
+    let value = textureSampleLevel(t, s, uv, 0) + textureSampleLevel(color, linear, uv, 0.).x;
+    dst[p.y*4u+p.x] = pack4x8unorm(vec4f(value));
+}
+@compute @workgroup_size(4,4) fn load_depth(@builtin(global_invocation_id) p: vec3u) {
+    let uv = (vec2f(p.xy)+0.5)/4.;
+    let value = textureLoad(t, p.xy, 0) + textureSampleLevel(color, linear, uv, 0.).x;
+    dst[p.y*4u+p.x] = pack4x8unorm(vec4f(value));
+}
+";
+
+pub const SHADOW_D16: &str = "compare Depth16Unorm Linear";
 pub const SHADOW_FRAME: &str = "compare Depth32Float Linear";
 pub const COMPARE_DEPTH: &str = "
 @group(0) @binding(0) var t: texture_depth_2d;
@@ -380,15 +407,22 @@ pub fn frames() -> Vec<Generated> {
                 bias_constant: 0,
                 bias_slope: Scalar::new(0.),
             };
+            // The second triangle turns the result red if depth tests or writes are disabled.
+            let pair = format == Format::Depth16Unorm;
             b.pipeline(
-                "tri",
+                if pair { "depth_pair" } else { "tri" },
                 "paint",
                 vec![target(Format::Rgba8Unorm)],
                 Some(depth),
                 vec![],
                 samples,
             );
-            b.pass(1, multi.then_some(3), Some(2), vec![draw(3)]);
+            b.pass(
+                1,
+                multi.then_some(3),
+                Some(2),
+                vec![draw(if pair { 6 } else { 3 })],
+            );
             b.read(if multi { 3 } else { 1 });
         });
     }
@@ -440,6 +474,17 @@ pub fn frames() -> Vec<Generated> {
     add(SHADOW_FRAME.into(), false, &|b| {
         sample(b, Format::Depth32Float, Filter::Linear, Some(Compare::Less))
     });
+    add(SHADOW_D16.into(), false, &|b| {
+        sample(b, Format::Depth16Unorm, Filter::Linear, Some(Compare::Less))
+    });
+    for (name, filter, indirect) in [
+        ("dispatch D16 nearest", Some(Filter::Nearest), false),
+        ("dispatch D16 load", None, false),
+        ("dispatch D16 linear", Some(Filter::Linear), false),
+        ("indirect dispatch D16 linear", Some(Filter::Linear), true),
+    ] {
+        add(name.into(), false, &|b| compute_depth(b, filter, indirect));
+    }
     add("mip levels".into(), false, &|b| {
         let desc = TextureDesc {
             size: Size {
@@ -748,49 +793,7 @@ fn sample(b: &mut B, format: Format, filter: Filter, compare: Option<Compare>) {
     let depth = format.is_depth();
     b.texture(1, Format::Rgba8Unorm, SampleCount::One, ATTACHMENT, SIZE, 0);
     if depth {
-        let copy = format == Format::Depth16Unorm;
-        let source = if copy { 3 } else { 2 };
-        let usage = TextureUsage::RENDER_ATTACHMENT
-            | if copy {
-                TextureUsage::COPY_SRC
-            } else {
-                TextureUsage::TEXTURE_BINDING
-            };
-        b.texture(source, format, SampleCount::One, usage, SIZE, 0);
-        b.c(Command::BeginRenderPass(PassDesc {
-            colors: vec![],
-            depth: Some(DepthAttachment {
-                view: b.h(source),
-                load: DepthLoad::Clear(Scalar::new(0.75)),
-                store: Store::Store,
-            }),
-            reads: vec![],
-            pass: 0,
-        }));
-        b.c(Command::EndRenderPass);
-        if copy {
-            b.read(source);
-            b.texture(
-                2,
-                format,
-                SampleCount::One,
-                TextureUsage::COPY_DST | TextureUsage::TEXTURE_BINDING,
-                SIZE,
-                0,
-            );
-            b.c(Command::CopyTexture {
-                source: b.h(source),
-                region: Rect {
-                    x: 0,
-                    y: 0,
-                    width: SIZE.0,
-                    height: SIZE.1,
-                },
-                target: b.h(2),
-                x: 0,
-                y: 0,
-            });
-        }
+        sampled_depth(b, format);
     } else {
         let usage = TextureUsage(TextureUsage::TEXTURE_BINDING.0 | TextureUsage::COPY_DST.0);
         b.texture(2, format, SampleCount::One, usage, SIZE, 0);
@@ -881,4 +884,177 @@ fn sample(b: &mut B, format: Format, filter: Filter, compare: Option<Compare>) {
         vec![Command::SetBindGroup(0, b.h(0)), draw(3)],
     );
     b.read(1);
+}
+
+fn sampled_depth(b: &mut B, format: Format) {
+    let copy = format == Format::Depth16Unorm;
+    let source = if copy { 3 } else { 2 };
+    let usage = TextureUsage::RENDER_ATTACHMENT
+        | if copy {
+            TextureUsage::COPY_SRC
+        } else {
+            TextureUsage::TEXTURE_BINDING
+        };
+    b.texture(source, format, SampleCount::One, usage, SIZE, 0);
+    b.c(Command::BeginRenderPass(PassDesc {
+        colors: vec![],
+        depth: Some(DepthAttachment {
+            view: b.h(source),
+            load: DepthLoad::Clear(Scalar::new(0.75)),
+            store: Store::Store,
+        }),
+        reads: vec![],
+        pass: 0,
+    }));
+    b.c(Command::EndRenderPass);
+    if copy {
+        b.read(source);
+        b.texture(
+            2,
+            format,
+            SampleCount::One,
+            TextureUsage::COPY_DST | TextureUsage::TEXTURE_BINDING,
+            SIZE,
+            0,
+        );
+        b.c(Command::CopyTexture {
+            source: b.h(source),
+            region: Rect {
+                x: 0,
+                y: 0,
+                width: SIZE.0,
+                height: SIZE.1,
+            },
+            target: b.h(2),
+            x: 0,
+            y: 0,
+        });
+    }
+}
+
+fn compute_depth(b: &mut B, filter: Option<Filter>, indirect: bool) {
+    sampled_depth(b, Format::Depth16Unorm);
+    // Keep color filtering linear even when depth is loaded or sampled with nearest.
+    b.texture(
+        4,
+        Format::Rgba8Unorm,
+        SampleCount::One,
+        TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+        SIZE,
+        0,
+    );
+    let bytes = b.put(&[0; 64]);
+    b.c(Command::WriteTexture(
+        b.h(4),
+        Rect {
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 4,
+        },
+        bytes,
+        16,
+        0,
+    ));
+    // The minimum profiles expose no storage image formats.
+    b.c(Command::CreateBuffer(
+        b.h(1),
+        BufferDesc {
+            size: 64,
+            usage: BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+        },
+    ));
+    for (id, f) in [(0, filter.unwrap_or(Filter::Linear)), (1, Filter::Linear)] {
+        b.c(Command::CreateSampler(
+            b.h(id),
+            SamplerDesc {
+                address: AddressMode::ClampToEdge,
+                min: f,
+                mag: f,
+                mipmap: Filter::Nearest,
+                compare: None,
+            },
+        ));
+    }
+    let slots = [
+        (BindingKind::DepthTexture, BindingResource::Texture(b.h(2))),
+        (BindingKind::Sampler, BindingResource::Sampler(b.h(0))),
+        (
+            BindingKind::StorageReadWrite,
+            BindingResource::Buffer(b.h(1), 0, 64),
+        ),
+        (BindingKind::Texture, BindingResource::Texture(b.h(4))),
+        (BindingKind::Sampler, BindingResource::Sampler(b.h(1))),
+    ];
+    b.layout(
+        slots
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, _))| BindingLayout {
+                binding: i as u32,
+                kind: *kind,
+                visibility: Stages::Compute,
+            })
+            .collect(),
+    );
+    b.c(Command::CreateBindGroup(
+        b.h(0),
+        b.h(0),
+        slots
+            .into_iter()
+            .enumerate()
+            .map(|(i, (_, resource))| Binding {
+                binding: i as u32,
+                resource,
+            })
+            .collect(),
+    ));
+    b.shader(COMPUTE_DEPTH);
+    let entry = b.put(if filter.is_some() {
+        b"filter_depth"
+    } else {
+        b"load_depth"
+    });
+    b.c(Command::CreateComputePipeline(
+        b.h(0),
+        ComputePipelineDesc {
+            layout: b.h(0),
+            shader: b.h(0),
+            entry,
+        },
+    ));
+    if indirect {
+        b.c(Command::CreateBuffer(
+            b.h(0),
+            BufferDesc {
+                size: 12,
+                usage: BufferUsage::INDIRECT | BufferUsage::COPY_DST,
+            },
+        ));
+        let bytes = b.put(&1u32.to_le_bytes().repeat(3));
+        b.c(Command::WriteBuffer {
+            buffer: b.h(0),
+            offset: 0,
+            bytes,
+        });
+    }
+    b.c(Command::BeginComputePass(ComputePassDesc {
+        reads: vec![b.h(2), b.h(4)],
+        writes: vec![],
+        pass: 0,
+    }));
+    b.c(Command::SetComputePipeline(b.h(0)));
+    b.c(Command::SetComputeBindGroup(0, b.h(0)));
+    b.c(if indirect {
+        Command::DispatchWorkgroupsIndirect(b.h(0), 0)
+    } else {
+        Command::DispatchWorkgroups(1, 1, 1)
+    });
+    b.c(Command::EndComputePass);
+    b.c(Command::ReadBuffer {
+        buffer: b.h(1),
+        offset: 0,
+        size: 64,
+        into: u64::from(b.base + 1),
+    });
 }

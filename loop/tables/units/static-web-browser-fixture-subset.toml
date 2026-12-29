@@ -1,5 +1,5 @@
 prepare = "bun install --frozen-lockfile"
-check = "cargo test -p exact-static-web --test browser_fixture -- --skip seeded_active_browser_steps"
+check = "cargo test -p exact-static-web --test all browser_fixture:: -- --skip seeded_active_browser_steps"
 budget_ms = 4600
 
 builds = "The browser fixture hooks invoke Cargo to build generated comparison inputs."

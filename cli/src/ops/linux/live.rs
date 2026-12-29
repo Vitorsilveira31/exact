@@ -19,11 +19,25 @@ fn lock(input: &Selection) -> Result<Option<String>, String> {
     Ok(Some(exact_delivery::encode_hex(digest)))
 }
 
-/// Name the app's lock in the receipt of its worker.
+/// Refuse what the data crate of the app at `root` asks of its host, for an app whose presenter
+/// serves nothing.
+pub(super) fn refuse_grants(root: &Path) -> Result<(), String> {
+    match contract::data_grants(root)?.lines().next() {
+        Some(line) => Err(format!("A Linux app with live activities or a Rust drawing cannot serve `{line}` to its Rust data source. Remove the grant, or the activities and the drawing.")),
+        None => Ok(()),
+    }
+}
+
+/// Name the app's lock and grants in the receipt of its worker.
 pub(super) fn pin(root: &Path, app: &mut api::App) -> Result<(), String> {
     if let Some(receipt) = api::live::receipt(app) {
         let lock = lock(&selection(root, &receipt.package)?)?;
-        api::live::pin(app, lock);
+        let plain = matches!(&app.payload, Some(api::Payload::Queries(_)))
+            && api::live::drawing(app).is_none();
+        if !plain {
+            refuse_grants(root)?;
+        }
+        api::live::pin(app, lock, contract::data_grants(root)?);
     }
     Ok(())
 }

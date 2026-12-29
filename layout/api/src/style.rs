@@ -15,6 +15,7 @@ mod resolve;
 mod slots;
 mod state;
 mod tree;
+pub(crate) use tree::PageWalk;
 mod undo;
 pub use overflow::SAFE_ALIGNMENT;
 pub use resolve::*;
@@ -792,9 +793,14 @@ impl BoxStyle {
         }
     }
 
-    pub(crate) fn visit_all_lengths(&self, read: &mut dyn FnMut(LengthValue)) {
-        self.visit_lengths(|_, l| read(l));
-        read(self.column_style().gap);
+    pub(crate) fn visit_calculations(&self, read: &mut dyn FnMut(CalcId)) {
+        let mut visit = |length| {
+            if let LengthValue::Calc(id) = length {
+                read(id);
+            }
+        };
+        self.visit_lengths(|_, l| visit(l));
+        visit(self.column_style().gap);
     }
 }
 #[inline]
@@ -877,12 +883,14 @@ pub struct TextStyle {
     pub widows: LineCount,
 }
 impl TextStyle {
-    pub(crate) fn visit_lengths(&self, read: &mut dyn FnMut(LengthValue)) {
-        if let VerticalAlign::Length(length) = self.vertical_align {
-            read(length);
+    pub(crate) fn visit_calculations(&self, read: &mut dyn FnMut(CalcId)) {
+        if let VerticalAlign::Length(LengthValue::Calc(id)) = self.vertical_align {
+            read(id);
         }
         if let Some(options) = &self.properties {
-            read(options.indent.amount);
+            if let LengthValue::Calc(id) = options.indent.amount {
+                read(id);
+            }
         }
     }
 

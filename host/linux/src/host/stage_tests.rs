@@ -496,3 +496,113 @@ component App
         assert_eq!(moves(behind), [0., 0.], "{behind}");
     }
 }
+
+#[test]
+fn covered_ancestors_hide_fixed_and_dialog_controls() {
+    let source = r#"component App:
+  action show:
+    showModal("card")
+  view:
+    column:
+      column testId="group":
+        button "Open" testId="open" press=show
+        button "Fixed" testId="pinned" position="fixed" right=0 bottom=0
+        dialog id="card" width=220:
+          button "Confirm" testId="confirm"
+"#;
+    let mut host = actions_host(contract::compile(source).unwrap());
+    let group = host.find("group").unwrap();
+    for target in ["pinned", "confirm"] {
+        let node = host.find(target).unwrap();
+        assert!(host.stage().controls.iter().any(|c| c.node == node));
+        host.navigation.hidden.insert(group);
+        assert!(host.stage().controls.is_empty(), "{target}");
+        host.navigation.hidden.remove(&group);
+        if target == "pinned" {
+            host.press(host.find("open").unwrap()).unwrap();
+            host.frame().unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_native_key_cancels_only_its_own_default() {
+    let source = include_str!("../../tests/desktop/keys.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut host = actions_host(plan);
+    let field = host.find("draft").unwrap();
+    for (key, repeat, prevented, log) in [
+        ("j", false, true, "Keys j"),
+        ("PageDown", true, false, "Keys jrepeat P"),
+        ("x", false, false, "Keys jrepeat P"),
+    ] {
+        let held = Held {
+            control: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            host.dispatch_key(Some(field), key, held, repeat, 0),
+            Ok(prevented),
+            "{key}"
+        );
+        assert_eq!(host.text("log").as_deref(), Some(log));
+        host.frame().unwrap();
+    }
+}
+
+/// What changes while a frame waits for its paint is taken as soon as that frame shows. The
+/// window must hear first of the motion that the shown frame starts.
+#[cfg(feature = "desktop")]
+#[test]
+fn a_change_before_the_paint_does_not_hold_back_an_awaited_motion() {
+    let source = r#"component App
+  state away = false
+  state marks = 0
+  state ended = 0
+  action go
+    away = true
+    motion("card", then=count)
+  action undo
+    away = false
+  action mark
+    marks = marks + 1
+  action count
+    ended = ended + 1
+  view
+    column
+      button "Go" testId="go" press=go
+      button "Undo" testId="undo" press=undo
+      button "Mark" testId="mark" press=mark
+      text `${marks}`
+      text `${ended}` testId="ended"
+      column id="card" width=9 height=9 opacity=(away ? 0 : 1) transition="opacity 1s linear"
+"#;
+    for (between, ended) in [("mark", "1"), ("undo", "0")] {
+        let plan = contract::compile(source).unwrap();
+        let links = exact_linux_api::desktop_links();
+        let mut host: Host = Host::boot_product(plan, "/", (), (), (250, 200), links).unwrap();
+        host.frame().unwrap();
+        host.press(host.find("go").unwrap()).unwrap();
+        let frame = host.stage();
+        host.hold_presentation();
+        let shown = host.snapshot().header.revision;
+        host.press(host.find(between).unwrap()).unwrap();
+        assert!(host.engine.take_awaited_motions().is_empty());
+        host.present(frame).unwrap();
+        assert!(host.stale(), "the change is the next frame");
+        let motions = host.engine.take_awaited_motions();
+        let [(ticket, 1..)] = motions[..] else {
+            panic!("{between}: {motions:?}");
+        };
+        host.frame().unwrap();
+        assert!(host.engine.take_awaited_motions().is_empty());
+        host.engine.post(Event::MotionEnd {
+            revision: shown,
+            ticket,
+            finished: true,
+        });
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.text("ended").as_deref(), Some(ended), "{between}");
+    }
+}

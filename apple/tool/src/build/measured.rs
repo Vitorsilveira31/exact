@@ -20,7 +20,7 @@ pub(super) enum Measured {
 use Measured::*;
 
 /// The entries by kind, name, result and arguments.
-pub(super) const ENTRIES: [(Measured, &str, &str, &str); 24] = [
+pub(super) const ENTRIES: [(Measured, &str, &str, &str); 25] = [
     (Page, "update_owner", "int32_t", "void *, ExactContentOwnerId, const ExactOwnerSample *"),
     (PageKeyboard, "update_owner_with_keyboard", "int32_t", "void *, ExactContentOwnerId, const ExactOwnerSample *, float"),
     (Page, "update_controller", "int32_t", "void *, ExactContentOwnerId, const ExactOwnerSample *, ExactControllerMargins, const float *"),
@@ -29,6 +29,7 @@ pub(super) const ENTRIES: [(Measured, &str, &str, &str); 24] = [
     (PageBars, "update_controller_regions", "int32_t", "void *, ExactContentOwnerId, const ExactOwnerSample *, ExactControllerMargins, const float *, const ExactLayoutRegions *"),
     (Window, "resize_with_insets", "int32_t", "void *, float, float, float, ExactSafeAreaInsets"),
     (Window, "resize_with_sample", "int32_t", "void *, const ExactViewportSample *"),
+    (Window, "display_corner", "int32_t", "void *, float"),
     (Window, "keyboard_settled", "int32_t", "void *, float"),
     (Window, "resize_placed", "int32_t", "void *, const ExactViewportSample *, float"),
     (Window, "resize_native", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t, const ExactReservedRegions *"),
@@ -59,6 +60,14 @@ pub(super) fn bind<'a>(
             *swift += &format!("let exact_session_{name} = {prefix}{name}\n");
         }
     }
+}
+
+pub fn bind_view_geometry(prefix: &str, header: &mut String, swift: &mut String) {
+    bind(header, swift, |_, name| {
+        ["next_view_geometry", "update_view_geometry"]
+            .contains(&name)
+            .then_some(prefix)
+    });
 }
 
 /// Bind those of the view of an AppKit app with a collection, which reports its scroll views.

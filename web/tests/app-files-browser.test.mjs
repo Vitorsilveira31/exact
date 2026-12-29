@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { withDelayedWebModule, withWebModule } from './support/browser.mjs';
 
-test.each(['input', 'change', 'input change'])('a hidden file picker reports %s when the same file is chosen twice', async events => {
+test.each(['input', 'change', 'input change'])('a delayed file picker reports %s in choice order, including a repeat', async events => {
   const kinds = events.split(' ');
   await withDelayedWebModule('Files', `export const implementation = () => ({
     pickFiles: files => Array.from(files, f => ({ path: 'picked', name: f.name, type: f.type, size: f.size })),
@@ -47,6 +47,7 @@ test.each(['input', 'change', 'input change'])('a hidden file picker reports %s 
       expect(files.isMultiple()).toBe(true);
       expect(await files.element().isVisible()).toBe(false);
       await files.setFiles(join(app, name));
+      expect(await files.element().inputValue()).toBe('');
     }
     expect(html.includes('dataTransfer')).toBe(false);
     await pick('app.json');
@@ -54,19 +55,17 @@ test.each(['input', 'change', 'input change'])('a hidden file picker reports %s 
     await toggle.click();
     await page.locator('input[type=file]').waitFor({ state: 'detached' });
     await toggle.click();
-    // Neither choice can depend on a timer running between them.
     await page.clock.install({ time: new Date(0) });
     await page.clock.pauseAt(new Date(10000));
-    await pick('memo.txt');
-    expect(await page.locator('#files').inputValue()).toBe('');
-    await pick('memo.txt');
+    const names = ['app.contract', 'memo.txt', 'memo.txt'];
+    for (const name of names) await pick(name);
     await page.clock.resume();
     await page.waitForFunction(() => typeof window.loadProvider === 'function');
     await page.evaluate(() => window.loadProvider());
     await page.getByText('memo.txt text/plain').waitFor();
-    const choice = kinds.map(kind => ['picked', `${kind} memo.txt`]);
-    await page.waitForFunction(n => window.saved?.length === n, 2 * choice.length);
-    expect(await page.evaluate(() => window.saved)).toEqual([...choice, ...choice]);
+    const saves = names.flatMap(name => kinds.map(kind => ['picked', `${kind} ${name}`]));
+    await page.waitForFunction(n => window.saved?.length === n, saves.length);
+    expect(await page.evaluate(() => window.saved)).toEqual(saves);
   });
 }, 30000);
 

@@ -310,6 +310,12 @@ fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<Str
                 .into(),
         );
     }
+    if exact_core_plan::geometry_tab_presentation(plan, row) {
+        return Err("Only UIKit and AppKit report `tabBarPlacement` and `isTabBarShowingSections`. Omit these fields and always show the page shortcuts.".into());
+    }
+    if exact_core_plan::geometry_tab_accessory(plan, row) {
+        return Err("Only UIKit reports tabAccessoryEnvironment. Omit this field and use an accessory layout that fits both placements.".into());
+    }
     if exact_core_plan::geometry_size_classes(plan, row) {
         return Err("Only iOS reports horizontalSizeClass and verticalSizeClass. Omit these fields on the web or use a CSS container query for a size breakpoint.".into());
     }

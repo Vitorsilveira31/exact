@@ -653,6 +653,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
+    #[cfg(feature = "clipboard-image")]
+    if hwnd == (*sender).hwnd
+        && (matches!(message, WM_KILLFOCUS | WM_CLOSE | WM_ENDSESSION)
+            || message == WM_ACTIVATE && wparam as u32 & 0xffff == WA_INACTIVE)
+    {
+        crate::clipboard::lost_focus(windows::Win32::Foundation::HWND(hwnd));
+    }
     #[cfg(feature = "hints")]
     if hwnd == (*sender).hwnd {
         hints::handle(&*sender, message);

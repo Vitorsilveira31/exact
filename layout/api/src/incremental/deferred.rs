@@ -70,6 +70,10 @@ pub(crate) struct Resize {
     pub(crate) below: Vec<ColdObs>,
     /// Of the last pass.
     pub(crate) records: Vec<ColdObs>,
+    /// The layouts that the last pass reused of those the pass before it can have made or reused,
+    /// each with the place of its record. What `below` holds is below these. A `Vec` would make
+    /// `Resize` larger than 128 bytes, and each move of it a call.
+    reused: Box<[(FragmentId, usize)]>,
     /// The last pass counted its runs on from the start to the end.
     pub(crate) runs: Range<u64>,
     /// Its layouts that measured a box, if it handed one over. Otherwise an edit goes on past only
@@ -342,7 +346,7 @@ impl JobState {
     /// Puts `newer`, the root's next pass, in the place of `older`. A layout that `newer`
     /// reused keeps the run that made it and the records below it. Returns the room of
     /// `older`'s records.
-    fn replace_records(&self, older: Resize, newer: &mut Resize) -> Vec<ColdObs> {
+    fn replace_records(&self, mut older: Resize, newer: &mut Resize) -> Vec<ColdObs> {
         let made = older.records().filter(|rec| rec.child_run.is_some());
         let first = made.map(|rec| rec.fragment).min();
         let mut runs = HashSet::new();
@@ -363,6 +367,28 @@ impl JobState {
         if reused.is_empty() {
             older.release(&self.arena);
             return older.records;
+        }
+        // The two passes kept the same layouts, so the records below them are the same.
+        if *reused == *older.reused && newer.below.is_empty() {
+            for &(fragment, i) in &reused {
+                debug_assert_eq!(older.records[i].fragment, fragment);
+                // One that an edit has written names no run.
+                newer.records[i].child_run = older.records[i].child_run;
+            }
+            for rec in older.records.iter().filter(|rec| rec.held) {
+                self.arena.release(rec.fragment);
+            }
+            self.arena.release(older.layout);
+            if older.edited {
+                older.below.retain(|rec| !rec.is_written());
+            }
+            newer.below = older.below;
+            newer.reused = older.reused;
+            return older.records;
+        }
+        // With records from another pass below it, no single pass before it kept all of them.
+        if newer.below.is_empty() {
+            newer.reused = reused.as_slice().into();
         }
         reused.small_sort();
         // Both lists are nearly in the order the layouts were made in, so the next one asked
@@ -509,6 +535,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             layout,
             below: Vec::new(),
             records,
+            reused: Box::default(),
             runs: base..state.pass_serial,
             measured,
             of_turn: true,

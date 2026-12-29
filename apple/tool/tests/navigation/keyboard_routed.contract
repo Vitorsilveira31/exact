@@ -3,6 +3,10 @@ routes nav:
 
 component App:
   state rows: number[] = range(80)
+  state count = 0
+  action done:
+    count = count + 1
+    blur()
   view:
     main interactive-widget="resizes-content" navigationKey=`${top(nav).id}` navigationBack="back" position="absolute" inset=0:
       for entry in stack(nav) key=entry.id:
@@ -12,3 +16,5 @@ component App:
               text `Message number ${r}` padding="14px 16px"
           row padding=12:
             textarea rows=1 flex=1 placeholder="Message" aria-label="Message"
+            button "Done" press=done width=76 height=44
+            text `${count}` width=24

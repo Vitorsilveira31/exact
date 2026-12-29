@@ -99,6 +99,7 @@ final class GuardedPresenterVC: UIViewController {
     case invocation = 3
     case paintorder = 4
     case paint = 5
+    case nativeviewdata, authored, cliprect
   }
   enum SceneKind: UInt32 {
     case box = 1
@@ -111,6 +112,8 @@ final class GuardedPresenterVC: UIViewController {
     case activate = 1
     case close = 2
     case requestclose = 3
+    case controlchange, hoverenter, hoverleave, focus, blur, key, submit, load, message,
+      intrinsicsize
   }
 
   struct ExactSceneHeader {

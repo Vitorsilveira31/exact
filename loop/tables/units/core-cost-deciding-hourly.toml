@@ -1,6 +1,6 @@
-check = "cargo test --release --config toolchain/device/release.toml -p exact-core-cost --test deciding -- --ignored --exact rows_within_their_bounds cost_rows_turns notes_within_their_bounds consecutive_turns_within_their_bounds notes_consecutive_turns_within_their_bounds --test-threads=1 --nocapture"
+check = "cargo test -p exact-apple-tool --lib build::swift_link::release_flags_tests::the_shipping_engine_keeps_its_deciding_bounds -- --ignored --exact --nocapture"
 
-builds = "Compiles the engine by the recipe that ships (`toolchain/device/release.toml`), which no development build does."
+builds = "Compiles the engine by the recipe that ships (`toolchain/device/release.toml`), through the wrapper snapshot that the Apple tool publishes."
 
 requires = ["test $(uname -s) = Darwin"]
 
@@ -9,7 +9,7 @@ exclusive = ["build-directory"]
 gate = false
 platform = "macos"
 
-package = "exact-core-cost"
+package = "exact-apple-tool"
 
 paths = ["engine/core-cost", "engine/cost", "engine/core", "engine/core-data", "engine/core-engine", "engine/core-eval", "engine/core-fetch", "engine/core-http", "engine/core-layout", "engine/core-link", "engine/core-plan", "engine/list-index", "engine/core-regions", "engine/core-route", "engine/api", "apps/hello", "apps/notes", "contract", "plan", "kernel", "scene", "layout/api", "layout/block", "layout/flex", "layout/unit", "text/engine", "text/tables", "toolchain/device"]
 

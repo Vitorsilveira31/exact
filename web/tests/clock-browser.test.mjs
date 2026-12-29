@@ -7,7 +7,7 @@ import {fixtureReady,publishedPage,webPublisher} from './support/browser.mjs';
 const root=resolve(import.meta.dir,'../..');
 // Compile before the tests, so that their limits time the browser alone.
 const exact=webPublisher(process.env.EXACT_BIN);
-const traces=['cargo','test','-q','-p','exact-static-web','--test','clock'];
+const traces=['cargo','test','-q','-p','exact-static-web','--test','all'];
 if(Bun.spawnSync([...traces,'--no-run'],{cwd:root,stdout:'inherit',stderr:'inherit'}).exitCode)throw Error('the clock traces did not build');
 
 async function command(args){const p=Bun.spawn(args,{cwd:root,stdout:'pipe',stderr:'inherit'}),out=await new Response(p.stdout).text();expect(await p.exited,out).toBe(0);return out;}
@@ -43,7 +43,7 @@ for(const tabs of [false,true])test(`clock ${tabs?'tabs visit':'single root'} br
     }
     const actual=await compare();
     await compare(s=>s,'page');await compare(s=>s,'mount');
-    const trace=await command([...traces,tabs?'clock_tabs_runner_trace':'clock_runner_trace','--','--nocapture']);
+    const trace=await command([...traces,tabs?'clock::clock_tabs_runner_trace':'clock::clock_runner_trace','--','--nocapture']);
     expect(actual).toEqual(JSON.parse(/CLOCK_TRACE=(.*)/.exec(trace)[1]));
     const seeds=[
       ['fires every keystroke',s=>s.replace('n+t.d','n')],

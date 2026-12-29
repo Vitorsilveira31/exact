@@ -20,12 +20,14 @@ function claim(event) {
   if (event.key == null || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.getModifierState('AltGraph')) return;
   const target = event.target;
   if (!(target instanceof Element) || !root.contains(target) && target !== document.body && target !== document.documentElement) return;
-  const plain = !(event.ctrlKey || event.altKey || event.metaKey || event.shiftKey);
-  if (plain && event.key === 'Escape' && 'popover' in root &&
-      [...document.querySelectorAll(':popover-open')].some(panel => panel.popover !== 'manual')) return;
   // A field keeps the keys that type or edit. Another chord with Control or Command is the app's.
   const field = (target.isContentEditable || target.closest('input,textarea,select')) &&
     (!(event.ctrlKey || event.metaKey) || /^([acvxyz]|arrow.*|home|end|page.*|backspace|delete|insert)$/i.test(event.key));
+  const match = chord => matches(chord, event);
+  if (field && !policy.in_editors.some(match)) return;
+  const plain = !(event.ctrlKey || event.altKey || event.metaKey || event.shiftKey);
+  if (plain && event.key === 'Escape' && 'popover' in root &&
+      [...document.querySelectorAll(':popover-open')].some(panel => panel.popover !== 'manual')) return;
   const native = target.closest('button,summary,a[href],[role=button]')/*press-keys{*/ ??
     (target.matches('[data-exact-press]') ? target : null)/*}else{*//*}press-keys*/;
   if (plain && native && native !== pointerFocus &&
@@ -40,7 +42,7 @@ function claim(event) {
     if (!event.repeat || policy.repeat.includes(chord)) button.click();
   }
   for (const button of (modal ?? root).querySelectorAll('button[aria-keyshortcuts]/*links{*/,a[href][aria-keyshortcuts]/*}else{*//*}links*/')) {
-    const chord = button.getAttribute('aria-keyshortcuts').split(/\s+/).find(chord => matches(chord, event));
+    const chord = button.getAttribute('aria-keyshortcuts').split(/\s+/).find(match);
     if (!chord || field && !policy.in_editors.includes(chord) || !root.contains(button) ||
         button.matches(':disabled,[aria-disabled=true]') || button.closest('[inert]')) continue;
     if (button.getClientRects().length && getComputedStyle(button).visibility === 'visible') {

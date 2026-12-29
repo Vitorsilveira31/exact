@@ -127,6 +127,21 @@ extension ExactMacAppDelegate {
     alert()?.buttons[0].performClick(nil)
     until("close alert") { dialogs.openAlerts.isEmpty }
     need(filled, "alert icon differs from star.fill")
+
+    need(host.performAccessiblePress(find("ask")!), "open prompt")
+    func prompt() -> NSAlert? { dialogs.openAlerts[find("prompt")!]?.alert }
+    until("prompt") { prompt()?.window.sheetParent === window }
+    let close = prompt()!.buttons[0]
+    need(!close.isEnabled, "Close initially enabled")
+    for mode in ["on", "off", "on"] {
+      need(host.deliverFieldText(nodeId: find("confirm")!, value: mode), mode)
+      need(close.isEnabled == (mode == "on"), "Close did not follow " + mode)
+    }
+    close.performClick(nil)
+    until("close prompt") {
+      dialogs.openAlerts.isEmpty && host.snapshot?.text(find("mode")!) == "closed"
+    }
+    set("off")
     need(readerTightens() == true, "the selectable line should tighten")
     need(readerTightens("tracked") == false, "auto tightened a run with letter spacing")
     let word = ink("word")

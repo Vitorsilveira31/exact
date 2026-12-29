@@ -7,7 +7,7 @@ use crate::font;
 mod drawn;
 #[cfg(feature = "drawn-tiles")]
 pub use drawn::Drawn;
-#[cfg(feature = "frames")]
+#[cfg(feature = "poses")]
 mod layer;
 mod rim;
 
@@ -91,7 +91,7 @@ impl Rect {
 pub struct Grid {
     layout: (u32, u32),
     pixels: (u32, u32),
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "poses")]
     origin: (i32, i32),
 }
 
@@ -99,7 +99,7 @@ impl Grid {
     pub const ONE: Self = Self {
         layout: (1, 1),
         pixels: (1, 1),
-        #[cfg(feature = "frames")]
+        #[cfg(feature = "poses")]
         origin: (0, 0),
     };
 
@@ -108,7 +108,7 @@ impl Grid {
         Self {
             layout,
             pixels,
-            #[cfg(feature = "frames")]
+            #[cfg(feature = "poses")]
             origin: (0, 0),
         }
     }
@@ -147,7 +147,7 @@ impl Grid {
             let (x, y) = (self.x(r.x), self.y(r.y));
             rect = Rect::new(x, y, self.x(r.x + r.w) - x, self.y(r.y + r.h) - y);
         }
-        #[cfg(feature = "frames")]
+        #[cfg(feature = "poses")]
         {
             rect.x -= self.origin.0;
             rect.y -= self.origin.1;
@@ -640,7 +640,7 @@ impl Frame {
     }
 
     /// Blend premultiplied words, in rows as wide as `rect`, over what `clip` shows.
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "poses")]
     pub(crate) fn over(&mut self, rect: Rect, words: &[u32], clip: Clip) {
         self.rows(&[], clip.within(rect), |x, y, row| {
             let start = (y - rect.y) * rect.w + x - rect.x;

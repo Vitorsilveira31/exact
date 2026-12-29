@@ -302,3 +302,56 @@ fn quiet_push_requires_routes_and_push_registration() {
     package.link_notifications(true, &plan, false, &mut registry, &mut sources);
     assert!(sources.is_empty() && registry.is_empty());
 }
+
+#[test]
+fn reminder_click_links_the_delegate_without_a_route() {
+    let app = root().join("modules/packages/notifications/tests/clicks");
+    let entry = app.join("app.contract");
+    for host in ["ios", "macos"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, host).unwrap()
+        else {
+            panic!()
+        };
+        let packages = if host == "ios" {
+            ios(&plan, &app)
+        } else {
+            macos(&plan, &app)
+        }
+        .unwrap();
+        assert!(packages.reminder_paths && !packages.can_register());
+        let mut sources = vec![];
+        packages.link_notifications(true, &plan, false, &mut String::new(), &mut sources);
+        assert!(sources
+            .iter()
+            .any(|s| s.ends_with("NotificationClicks.swift")));
+    }
+    let errors = contract::compile_path_ported_for_target(&entry, "web")
+        .err()
+        .unwrap();
+    assert!(format!("{errors:?}").contains("notificationclick"));
+}
+
+/// An app that registers for push without `notification_actions` compiles nothing of the buttons.
+#[test]
+fn only_declared_push_buttons_link_their_sender() {
+    let fixture = root().join("modules/packages/notifications/tests");
+    for (app, declared) in [("push-route", false), ("push-answer", true)] {
+        let manifest = contract::Manifest::read(&fixture.join(app)).unwrap();
+        let (mut registry, mut sources) = (String::new(), Vec::new());
+        crate::build::push_answers::link(&manifest, "org.example", &mut registry, &mut sources)
+            .unwrap();
+        let names: Vec<_> = sources
+            .iter()
+            .filter_map(|s| s.file_name()?.to_str())
+            .collect();
+        if declared {
+            assert_eq!(names, ["PushAnswer.swift", "Send.swift"]);
+            let sender = "SealedRequest(origins: [\"http://127.0.0.1:8787\"], \
+                          secrets: [\"session\"], service: \"org.example/exact.secrets\")";
+            assert!(registry.contains(sender), "{registry}");
+        } else {
+            assert!(names.is_empty() && registry.is_empty());
+        }
+    }
+}

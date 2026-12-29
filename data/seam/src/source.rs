@@ -76,6 +76,12 @@ pub struct NativeSlots {
     sync: std::sync::Mutex<Option<SyncAnswers>>,
 }
 
+impl std::task::Wake for NativeSlots {
+    fn wake(self: std::sync::Arc<Self>) {
+        Native(self).changed("");
+    }
+}
+
 /// Each module's synchronous form, by `extension.name`: the runner's answer
 /// now, or `None` where the host's own implementation answers (LLP 1133.002
 /// D14).
@@ -188,6 +194,13 @@ impl Native {
     /// Where the host takes announced topics; `None` stops taking them.
     pub fn on_changed(&self, announce: Option<Announce>) {
         *self.0.announce.lock().unwrap_or_else(|e| e.into_inner()) = announce;
+    }
+
+    /// A handle that another thread may keep. Waking it asks the session that
+    /// owns this source to read its live queries again. It does nothing where
+    /// no host listens, or once the source has closed.
+    pub fn waker(&self) -> std::task::Waker {
+        self.0.clone().into()
     }
 
     /// The module says `topic` changed; the host asks the resources that

@@ -80,13 +80,13 @@ impl Load {
                 Err(error) => Loaded::Failed(error),
             },
             Some(bytes) => {
-                #[cfg(feature = "providers")]
-                let still = match api::own_file(self.source.trim_start_matches(raster::ICON)) {
+                let source = self.source.trim_start_matches(raster::ICON);
+                let own = cfg!(feature = "providers") && api::own_file(source)
+                    || cfg!(feature = "reads") && source.starts_with(api::SOURCE_PICTURE);
+                let still = match own {
                     true => api::own_still(&bytes, self.cover),
                     false => api::still(&bytes, self.cover),
                 };
-                #[cfg(not(feature = "providers"))]
-                let still = api::still(&bytes, self.cover);
                 match still {
                     Ok(still) => {
                         let again = still.more.then_some(bytes);
@@ -106,6 +106,12 @@ impl Load {
             .events
             .send(Action::Image(self.source, self.serial, image));
     }
+}
+
+/// The upright size of a photo that the installed loaders decode.
+#[cfg(feature = "reads")]
+pub(crate) fn decoded_size(bytes: &[u8]) -> Result<(u32, u32), String> {
+    installed(bytes, 1).map(|(_, natural)| natural)
 }
 
 fn installed(bytes: &[u8], edge: u16) -> Result<(api::Raster, (u32, u32)), String> {

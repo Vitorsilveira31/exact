@@ -7,7 +7,7 @@ platform = "macos"
 
 package = "exact-apple-account-origin"
 
-paths = ["apple/account-origin", "apple/auth/swift", "apple/image-pipeline/ImagePixels.swift", "apple/image-pipeline/SourcePictures.swift", "apple/page/AccountPage.swift"]
+paths = ["apple/account-origin", "apple/auth/swift", "apple/image-pipeline/ImagePixels.swift", "apple/image-pipeline/SourcePictures.swift", "apple/page/AccountPage.swift", "apple/transport/ReplyProtocol.swift"]
 
 requires = ["xcrun --find swiftc"]
 

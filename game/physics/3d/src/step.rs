@@ -165,6 +165,7 @@ pub(super) fn with_ground(
     let mut state = std::mem::take(&mut w.capability_mut::<Physics3D>().state);
     state.0.rolling = w.capability::<Physics3D>().rolling;
     state.2.rolling = state.0.rolling;
+    state.2.workers = w.capability::<Physics3D>().workers;
     let prior = state.0.since.or(state.1.retry_since);
     #[cfg(test)]
     {
@@ -644,7 +645,9 @@ fn attempt(
     #[cfg(test)]
     let (part_visits, repeat_patch) =
         (&mut b.part_visits, b.seed == crate::work_laws::Seed::Narrow);
-    for &pair in b.tested.iter() {
+    let mut patches = early_patches(d, &*ground, w, &b.tested, c.slop, scratch.workers);
+    for (at, &pair) in b.tested.iter().enumerate() {
+        let mut early = patches.get_mut(at).and_then(Option::take);
         let active = marked(&b.awake, pair.low.index) || marked(&b.awake, pair.high.index);
         let mut touch = false;
         let cold_only = b.cold_only.binary_search(&pair).is_ok();
@@ -747,7 +750,7 @@ fn attempt(
                 }
             }
             profile_start!(narrow);
-            let mut p = test();
+            let mut p = early.take().unwrap_or_else(&mut test);
             scratch.geometry.capsule_travel = None;
             ground.name(k, &mut p);
             if !ground.merge(d, k, approach, V::ZERO, &mut p) {
@@ -1061,3 +1064,71 @@ fn attempt(
 #[path = "part_walk.rs"]
 mod part_walk;
 pub(super) use part_walk::{all_parts, Walk};
+
+/// Pairs below which one thread finds their patches sooner than several.
+const TEAM_PAIRS: usize = 256;
+/// Pairs a worker takes at a time.
+const PAIRS: usize = 64;
+
+/// The patches of the pairs of single convex parts, found by `workers` threads: a
+/// patch is a function of its pair alone. The step's own loop reads them in pair
+/// order, and finds any that is not here.
+fn early_patches(
+    d: &Derived,
+    ground: &impl ground::Ground,
+    w: &World,
+    tested: &[Pair],
+    slop: f32,
+    workers: usize,
+) -> Vec<Option<Patch>> {
+    if cfg!(target_family = "wasm") || workers < 2 || !ground.plain() || tested.len() < TEAM_PAIRS {
+        return vec![];
+    }
+    let metas = w.resource::<ManifoldMetas3D>();
+    let mut meta_at = metas.0.sorted_reader();
+    let jobs: Vec<_> = tested
+        .iter()
+        .map(|&pair| {
+            let (a, b) = d.body(pair.low).zip(d.body(pair.high))?;
+            let one = a.placed.len() == 1 && b.placed.len() == 1;
+            let parts = || [a.placed.part(0), b.placed.part(0)];
+            if !one || parts().iter().any(|p| p.is_mesh()) || !a.bound.intersects(&b.bound) {
+                return None;
+            }
+            let edited =
+                |p: &Proxy| !p.body.dynamic() && d.reread.binary_search(&p.id.index).is_ok();
+            let approach = meta_at(&boundary::key(pair, 0, 0))
+                .filter(|_| !d.shape_changed && !edited(a) && !edited(b))
+                .map_or(V::ZERO, |(m, _)| {
+                    ccd::Drift::approach(a, 0, b, 0, vec3(m.normal))
+                });
+            Some((&a.placed, &b.placed, approach))
+        })
+        .collect();
+    let mut out: Vec<Option<Patch>> = jobs.iter().map(|_| None).collect();
+    let pieces = jobs.chunks(PAIRS).zip(out.chunks_mut(PAIRS));
+    let pieces = std::sync::Mutex::new(pieces);
+    let find = || {
+        let mut scratch = geometry::GeoScratch::default();
+        loop {
+            // The lock is held while a piece is taken, not while it is done.
+            let piece = pieces.lock().unwrap().next();
+            let Some((jobs, out)) = piece else { return };
+            for (job, out) in jobs.iter().zip(out) {
+                *out = job.map(|(a, b, last)| {
+                    geometry::contact(&a.part(0), &b.part(0), last, slop, &mut scratch)
+                });
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        (1..workers).for_each(|_| drop(s.spawn(find)));
+        find();
+    });
+    #[cfg(test)]
+    if solver::team::FAULT.get() == Some(solver::team::Fault::LostPatch) {
+        let last = out.iter_mut().flatten().next_back();
+        last.into_iter().for_each(|p| *p = Patch::default());
+    }
+    out
+}

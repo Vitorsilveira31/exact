@@ -34,6 +34,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
         self.engine.read_engine().navigation_epoch()
     }
 
+    fn now_ms(&self) -> f64 {
+        self.engine.read_engine().now_ms()
+    }
+
     fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply> {
         let Some(faults) = faults else {
             self.asking = Some(Asking {
@@ -285,8 +289,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     /// Leave the `calls` that `app.ts` has not answered pending, and forget all but the
-    /// `requests` it waits for, with their held replies.
-    pub fn wait_for_scripts(&mut self, calls: BTreeSet<Ticket>, requests: BTreeSet<u64>) {
+    /// `requests` it waits for, with their held replies. Its next timer is due at `timer`.
+    pub fn wait_for_scripts(
+        &mut self,
+        calls: BTreeSet<Ticket>,
+        requests: BTreeSet<u64>,
+        timer: Option<f64>,
+    ) {
+        self.script_timer = timer;
         let waits = |id| requests.contains(&id);
         let outstanding = &self.books.outstanding;
         (self.actor_calls).retain(|ticket, _| outstanding.contains(ticket));
@@ -430,6 +440,20 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     && !self.sends.holds(&self.books.held[t].1)
                     && !self.held_replies.holds(t)
             })
+    }
+
+    /// Whether the session still waits for a call. The carrier does not finish one that it no
+    /// longer waits for, so a reopen of a checkpoint that waits for it asks it again.
+    pub fn awaits(&mut self, epoch: u64, ticket: Ticket) -> bool {
+        let held = self.books.held.get(&ticket);
+        if held.is_none_or(|(_, seen)| seen.capability.generation != epoch) {
+            return false;
+        }
+        let live = self.books.outstanding.contains(&ticket);
+        if !live {
+            self.dispatched_calls.remove(&ticket);
+        }
+        live
     }
 
     /// Deliver only to the verified release the carrier was asked for.

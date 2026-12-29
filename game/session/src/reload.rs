@@ -213,6 +213,7 @@ impl<V: ViewStorage> Session<V> {
             origin.accepts = sim.identity_acceptance();
             s.clock = crate::Clock::rated(sim.world().hz());
             s.clock.seed = s.seed;
+            s.arriving = renderer.uploading_images();
             s.staged = true;
             s.probe_fork = None;
             (s.sim, s.renderer, s.origin) = (Some(sim), Some(renderer), Some(origin));

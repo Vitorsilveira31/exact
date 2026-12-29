@@ -4,6 +4,7 @@ component App:
   state secret = "abc"
   state box = ""
   state more = ""
+  state amount = "24"
   action look(id: string, start: number, end: number):
     let r = rangeFrame(id, start, end)
     box = (r.unavailable ? "unavailable" : `${r.x} ${r.y} ${r.width} ${r.height}`)
@@ -33,3 +34,9 @@ component App:
         button "Clear" press=clear testId="clear"
       text box testId="box"
       text more testId="more"
+      input type="number" testId="balance" aria-label="Balance"
+      input type="number" min=0 testId="price" aria-label="Price"
+      input type="number" min=-1 submit=clear testId="change" aria-label="Change"
+      input type="number" inputmode="numeric" testId="count" aria-label="Count"
+      input type="number" readonly=true testId="readonly" aria-label="Readonly"
+      input type="number" value=amount testId="computed" aria-label="Computed"

@@ -19,7 +19,7 @@
 | `1123/header` | D12 moves fixed rows without measuring text when only top clearance changes. | `cargo test -p exact-core-engine --test all layout_env_1245::scroll_resize::safe_area_padding_translates_fixed_rows_without_measuring_text` | holds |
 | `1123/panes` | D16 holds the hinge fixed when the keyboard covers either segment. | `cargo test -p exact-core-engine --test all layout_env_1245::local_regions::duo_panes_keep_the_hinge_fixed_as_the_keyboard_covers_each_segment` | holds |
 | `1123/mac-scroll` | D14 preserves native scroll range and indicator clearance on AppKit. | `cargo test -p exact-macos --test navigation_insets appkit_navigation_scroll_keeps_native_range_and_indicator_clearance` | holds |
-| `1123/web-edges` | D17 emits inherited local values, explicit zeroes and independent sibling overrides in both web products. | `cargo test -p exact-static-web --test dimensions local_inset_owners_publish_inherited_edges_and_keep_siblings_independent` | holds |
+| `1123/web-edges` | D17 emits inherited local values, explicit zeroes and independent sibling overrides in both web products. | `cargo test -p exact-static-web --test all dimensions::local_inset_owners_publish_inherited_edges_and_keep_siblings_independent` | holds |
 
 ## Which rectangle to use
 
@@ -343,6 +343,7 @@ it. A `let` or `with style` adds no box. Even a closed dialog counts as a
 child, so put dialogs above the toolbar. A row with `display="none"` or
 `appearance="none"` needs no warning.
 
+A measurement box with `visibility="hidden"` contributes no item.
 A plain empty view between or beside actions denotes flexible space. Use
 `view flex=1` to keep that spacing in the authored layout. Preserve
 the row when any visible child cannot project or there is neither an

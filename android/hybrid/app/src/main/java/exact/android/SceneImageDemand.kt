@@ -23,7 +23,7 @@ internal fun SceneState.takeReadyImages(images: ImageStore, urls: ArrayList<Stri
     for (i in 0 until urls.size) {
         val ids = imageNodesByUrl[urls[i]] ?: continue
         for (id in ids) {
-            nodes[id]?.let { n ->
+            nodeById(id)?.let { n ->
                 n.cachedShader = null
                 n.cachedShaderBmp = null
                 if (IMAGE_FADES && n.imageUrl == urls[i]) pictureArrived(n)
@@ -62,7 +62,7 @@ internal fun syncSceneImageDemands(
     for ((url, ids) in scene.imageNodesByUrl) {
         if (url.isEmpty() || (!IMAGE_EVENTS && url.startsWith("exact-vec:"))) continue
         for (id in ids) {
-            val n = scene.nodes[id] ?: continue
+            val n = scene.nodeById(id) ?: continue
             if (n.isCovered) continue
             if (n.isDialogRoot && !isDialogOpen(id)) {
                 all = false
@@ -80,7 +80,7 @@ internal fun syncSceneImageDemands(
             var pid = if (n.isDialogRoot) 0 else n.parentId
             var depth = 0
             while (pid != 0 && depth < MAX_SCENE_DEPTH) {
-                val p = scene.nodes[pid]
+                val p = scene.nodeById(pid)
                 // A load handler can reveal a parent whose opacity starts at zero.
                 if (p == null || p.isCovered) {
                     hidden = true
@@ -113,7 +113,7 @@ internal fun syncSceneImageDemands(
             val boundW: Float
             val boundH: Float
             if (openDialogId != 0) {
-                val dlg = scene.nodes[openDialogId]
+                val dlg = scene.nodeById(openDialogId)
                 boundW = if (dlg != null && dlg.width > 0f) minOf(dlg.width, vpW) else vpW
                 boundH = if (dlg != null && dlg.height > 0f) minOf(dlg.height, vpH) else vpH
             } else {
@@ -122,17 +122,18 @@ internal fun syncSceneImageDemands(
             }
             val visible = absX + n.width >= -40f && absX <= boundW + 40f &&
                 absY + n.height >= -40f && absY <= boundH + 40f
-            specs.add(
-                ImageDemandSpec(
-                    url = url,
-                    widthPx = if (INLINE_ATOMS && icon > 0) icon else ceil((scene.keyboardMotion.imageWidth(n) ?: n.width) * density).toInt(),
-                    heightPx = if (INLINE_ATOMS && icon > 0) icon else ceil((scene.keyboardMotion.imageHeight(n) ?: n.height) * density).toInt(),
-                    fit = if (INLINE_ATOMS && icon > 0) FIT_CONTAIN else if (IMAGE_BLUR) scene.imageFit(n, density) else n.objectFit,
-                    priority = if (visible) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL,
-                ),
+            val spec = ImageDemandSpec(
+                url = url,
+                widthPx = if (INLINE_ATOMS && icon > 0) icon else ceil((scene.keyboardMotion.imageWidth(n) ?: n.width) * density).toInt(),
+                heightPx = if (INLINE_ATOMS && icon > 0) icon else ceil((scene.keyboardMotion.imageHeight(n) ?: n.height) * density).toInt(),
+                fit = if (INLINE_ATOMS && icon > 0) FIT_CONTAIN else if (IMAGE_BLUR) scene.imageFit(n, density) else n.objectFit,
+                priority = if (visible) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL,
             )
-            if (IMAGE_EVENTS && icon == 0 && !standIn) specs.last().captureImageNode(id)
-            if (IMAGE_SIZES && measure) specs.last().measureId = id
+            // Uses of one URL are adjacent. Only measurements and events need each node.
+            if (!IMAGE_EVENTS && !IMAGE_SIZES && ids.size > 1 && spec == specs.lastOrNull()) continue
+            specs.add(spec)
+            if (IMAGE_EVENTS && icon == 0 && !standIn) spec.captureImageNode(id)
+            if (IMAGE_SIZES && measure) spec.measureId = id
         }
     }
     images.syncSceneNodes(specs, if (all) scene.revision else -1L)

@@ -16,15 +16,27 @@ enum Caption {
 
 /// Finishes one of the button's own styles. Other styles and boxes keep their text.
 pub(crate) fn place(plan: &Plan, site: usize, id: StyleId, css: String) -> String {
-    use StyleId::{Appearance, BoxSizing, Display, TextAlign};
+    use StyleId::{Appearance, BoxSizing, Display, FlexDirection, TextAlign};
     let node = plan.node(NodesId(site as u32));
-    if !matches!(id, Display | TextAlign | BoxSizing | Appearance)
-        || node.node_type != NodeType::Control as u8
+    if !matches!(
+        id,
+        Display | TextAlign | BoxSizing | Appearance | FlexDirection
+    ) || node.node_type != NodeType::Control as u8
     {
         return css;
     }
     let Some(caption) = caption(plan, site, &node) else {
         return css;
+    };
+    let across = |side: &str, text: &str| match text {
+        "left" if side == "align-items" => Some("start"),
+        "right" if side == "align-items" => Some("end"),
+        "start" => Some("start"),
+        "end" => Some("end"),
+        "left" => Some("left"),
+        "right" => Some("right"),
+        "center" => Some("center"),
+        _ => None,
     };
     // The property that moves the content to a side.
     let side = match caption {
@@ -47,33 +59,49 @@ pub(crate) fn place(plan: &Plan, site: usize, id: StyleId, css: String) -> Strin
         }
         Caption::Row => "justify-content",
         Caption::Column => "align-items",
-        Caption::Turning => "",
-    };
-    let across = |text: &str| match text {
-        "left" if side == "align-items" => Some("start"),
-        "right" if side == "align-items" => Some("end"),
-        "start" => Some("start"),
-        "end" => Some("end"),
-        "left" => Some("left"),
-        "right" => Some("right"),
-        "center" => Some("center"),
-        _ => None,
+        Caption::Turning => {
+            // Direction and alignment can change independently. Only direction owns the axes.
+            return match id {
+                FlexDirection => {
+                    let (side, other, axis) = if css.starts_with("flex-direction:column") {
+                        ("align-items", "justify-content", "column")
+                    } else {
+                        ("justify-content", "align-items", "row")
+                    };
+                    let value = match mode::style(plan, &node, TextAlign) {
+                        None => "center".into(),
+                        Some(style) => match mode::literal(plan, style.expr) {
+                            Some(text) => across(side, &text).unwrap_or("center").to_owned(),
+                            None => format!("var(--exact-caption-{axis},center)"),
+                        },
+                    };
+                    format!("{css}{side}:{value};{other}:center;")
+                }
+                TextAlign if keyword(plan, &node, TextAlign).is_none() => {
+                    let value = css.trim_start_matches("text-align:").trim_end_matches(';');
+                    let row = across("justify-content", value).unwrap_or("center");
+                    let column = across("align-items", value).unwrap_or("center");
+                    format!("{css}--exact-caption-row:{row};--exact-caption-column:{column};")
+                }
+                _ => css,
+            };
+        }
     };
     match id {
         // A literal `text-align` names the side alone, for a `display` that changes would come
         // after it. A `text-align` that changes always comes after the display.
         Display => {
             let written =
-                keyword(plan, &node, TextAlign).is_some_and(|text| across(&text).is_some());
+                keyword(plan, &node, TextAlign).is_some_and(|text| across(side, &text).is_some());
             ["justify-content", "align-items"]
                 .into_iter()
                 .filter(|name| !written || *name != side)
                 .fold(css, |css, name| css + name + ":center;")
         }
-        TextAlign if !side.is_empty() => {
+        TextAlign => {
             let value = css
                 .strip_prefix("text-align:")
-                .and_then(|text| across(text.trim_end_matches(';')));
+                .and_then(|text| across(side, text.trim_end_matches(';')));
             value.map_or(css.clone(), |value| format!("{css}{side}:{value};"))
         }
         _ => css,

@@ -44,8 +44,32 @@ fn local_slot<V>(locals: &Locals<V>, id: u32) -> Option<&Local<V>> {
         .map(|i| &*entries[i].1)
 }
 
+fn merged_locals<V: Clone>(locals: &Locals<V>, changes: &BTreeMap<u32, V>) -> Locals<V> {
+    let old = locals.as_deref().unwrap_or(&[]);
+    let mut merged = Vec::with_capacity(old.len() + changes.len());
+    let (mut oi, mut ci) = (0, changes.iter().peekable());
+    while oi < old.len() {
+        let (ok, ov) = &old[oi];
+        match ci.peek() {
+            Some(&(&ck, cv)) if ck <= *ok => {
+                merged.push((ck, Local::new(cv.clone())));
+                ci.next();
+                oi += usize::from(ck == *ok);
+            }
+            _ => {
+                merged.push((*ok, ov.clone()));
+                oi += 1;
+            }
+        }
+    }
+    merged.extend(ci.map(|(&ck, cv)| (ck, Local::new(cv.clone()))));
+    Some(merged.into())
+}
+
 #[derive(Clone)]
 struct Frame<V> {
+    #[cfg(test)]
+    pending_visits: Cell<usize>,
     region: Option<u32>,
     outer: Context<V>,
     address: Option<Rc<str>>,
@@ -61,6 +85,8 @@ struct Frame<V> {
 impl<V> Default for Frame<V> {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            pending_visits: Cell::default(),
             region: None,
             outer: Context::default(),
             address: None,
@@ -259,35 +285,15 @@ impl<V> Instances<V> {
 impl<V: Clone> Instances<V> {
     fn locals<E>(
         &self,
-        address: String,
+        address: &str,
         writes: &LocalWrites<V>,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<(Option<Rc<str>>, Locals<V>), E> {
-        let previous = self.frames.get_key_value(address.as_str());
-        let changes = writes.get(&address).filter(|c| !c.is_empty());
+        let previous = self.frames.get_key_value(address);
+        let changes = writes.get(address).filter(|c| !c.is_empty());
         let locals = match (previous, changes) {
             (Some((_, frame)), None) => frame.locals.clone(),
-            (Some((_, frame)), Some(changes)) => {
-                let old = frame.locals.as_deref().unwrap_or(&[]);
-                let mut merged = Vec::with_capacity(old.len() + changes.len());
-                let (mut oi, mut ci) = (0, changes.iter().peekable());
-                while oi < old.len() {
-                    let (ok, ov) = &old[oi];
-                    match ci.peek() {
-                        Some(&(&ck, cv)) if ck <= *ok => {
-                            merged.push((ck, Local::new(cv.clone())));
-                            ci.next();
-                            oi += usize::from(ck == *ok);
-                        }
-                        _ => {
-                            merged.push((*ok, ov.clone()));
-                            oi += 1;
-                        }
-                    }
-                }
-                merged.extend(ci.map(|(&ck, cv)| (ck, Local::new(cv.clone()))));
-                Some(merged.into())
-            }
+            (Some((_, frame)), Some(changes)) => merged_locals(&frame.locals, changes),
             (None, changes) => {
                 let mut initial = init()?;
                 if let Some(changes) = changes {
@@ -362,7 +368,7 @@ impl<V: Clone> Instances<V> {
         previous: &Self,
         writes: &LocalWrites<V>,
         outer: &Context<V>,
-        address: String,
+        address: &str,
         item: Option<V>,
         index: usize,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
@@ -375,7 +381,7 @@ impl<V: Clone> Instances<V> {
         previous: &Self,
         writes: &LocalWrites<V>,
         outer: &Context<V>,
-        address: String,
+        address: &str,
         value: Option<V>,
         index: impl Into<Option<usize>>,
         region: Option<u32>,
@@ -401,7 +407,7 @@ impl<V: Clone> Instances<V> {
         previous: &Self,
         writes: &LocalWrites<V>,
         outer: &Context<V>,
-        address: String,
+        address: &str,
         region: u32,
         use_id: u32,
         props_start: u32,
@@ -418,26 +424,70 @@ impl<V: Clone> Instances<V> {
             ..Frame::default()
         }))
     }
-    /// Each mounted component use with a frame of its own, by address: its use id and the
-    /// context its def's code runs in, reading its own locals as `writes` leave them
-    /// (`LLP 1243.002` D1).
-    pub fn component_uses<'a>(
+    // Enclosing addresses end at path separators. A key can contain a
+    // separator too, so a match only permits a walk, never supplies a value.
+    fn enclosing_write(address: &str, writes: &LocalWrites<V>) -> bool {
+        if writes.len() == 1 {
+            let owner = writes.keys().next().unwrap();
+            return address
+                .strip_prefix(owner.as_str())
+                .is_some_and(|tail| tail.starts_with(['/', ':']));
+        }
+        address
+            .match_indices(['/', ':'])
+            .any(|(end, _)| writes.contains_key(&address[..end]))
+    }
+
+    /// A timer can read a visit outside its own frame. Copy only the path
+    /// to a pending write, leaving committed cells untouched until acceptance.
+    fn pending_frame(
+        frame: &Frame<V>,
+        writes: &LocalWrites<V>,
+        enclosing: bool,
+    ) -> Option<Rc<Frame<V>>> {
+        #[cfg(test)]
+        frame.pending_visits.set(frame.pending_visits.get() + 1);
+        let outer = frame
+            .outer
+            .0
+            .as_deref()
+            .filter(|_| enclosing)
+            .and_then(|f| Self::pending_frame(f, writes, true));
+        let changes = frame
+            .address
+            .as_deref()
+            .and_then(|a| writes.get(a))
+            .filter(|c| !c.is_empty());
+        if outer.is_none() && changes.is_none() {
+            return None;
+        }
+        let mut next = frame.clone();
+        if let Some(outer) = outer {
+            next.outer = Context(Some(outer));
+        }
+        if let Some(changes) = changes {
+            next.locals = merged_locals(&frame.locals, changes);
+        }
+        Some(Rc::new(next))
+    }
+
+    /// Select mounted uses before walking their lexical scopes. The selector
+    /// returns the use's data and whether it reads pending writes this turn.
+    pub fn component_uses<'a, T: 'a>(
         &'a self,
         writes: &'a LocalWrites<V>,
-    ) -> impl Iterator<Item = (&'a Rc<str>, u32, Context<V>)> + 'a {
+        select: impl Fn(u32) -> Option<(T, bool)> + 'a,
+    ) -> impl Iterator<Item = (&'a Rc<str>, T, Context<V>)> + 'a {
         self.frames.iter().filter_map(move |(address, frame)| {
             let (id, _, _) = frame.component_use.as_ref()?;
-            let frame = if writes.get(&**address).is_some_and(|w| !w.is_empty()) {
-                let init = || Ok::<_, ()>(BTreeMap::new());
-                let (_, locals) = self.locals(String::from(&**address), writes, init).ok()?;
-                Rc::new(Frame {
-                    locals,
-                    ..(**frame).clone()
-                })
-            } else {
+            let (selected, reads) = select(*id)?;
+            let frame = if !reads || writes.is_empty() {
                 frame.clone()
+            } else {
+                Self::pending_frame(frame, writes, Self::enclosing_write(address, writes))
+                    .unwrap_or_else(|| frame.clone())
             };
-            Some((address, *id, Context(Some(frame))))
+            Some((address, selected, Context(Some(frame))))
         })
     }
     /// The value that the mounted frame at `address` holds in one of its own slots.
@@ -453,7 +503,7 @@ impl<V: Clone> Instances<V> {
         })
     }
 
-    pub fn bind(&mut self, key: String, site: u32, context: &Context<V>) {
+    pub fn bind(&mut self, key: &str, site: u32, context: &Context<V>) {
         self.sites.insert(Rc::from(key), (site, context.clone()));
     }
     /// A surviving frame keeps its address allocation across renders.
@@ -573,7 +623,7 @@ fn drop_under<T: Clone>(
 impl<V: Clone> Instances<V> {
     /// A tab panel whose contents were made at `address`, its node's site. It is held as a
     /// frame without locals, so it lasts while a render keeps the panel and goes with it.
-    pub fn make(&mut self, address: String) {
+    pub fn make(&mut self, address: &str) {
         self.frames
             .insert(Rc::from(address), Rc::new(Frame::default()));
     }

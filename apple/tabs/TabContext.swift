@@ -3,7 +3,7 @@ import UIKit
 extension TabBarHost {
   @available(iOS 17.0, *)
   func barItemFrames(in tabs: UITabBarController, window: UIWindow) -> [CGRect?] {
-    authoredItems(in: tabs)?.map { $0.frame(in: window) } ?? []
+    authoredItems(in: tabs)?.map { $0?.frame(in: window) } ?? []
   }
 
   /// The tab that UIKit draws at a point of the window, with its frame there. UIKit gives a tab no

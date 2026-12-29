@@ -114,3 +114,33 @@ fn a_page_of_text_follows_the_languages_in_order() {
     let mut display = placed_plan(plan, || SYSTEM.with_borrow(|p| Ok(p.clone().unwrap())));
     assert_eq!(said(&read(&mut display)), "Hallo, Exact");
 }
+
+#[test]
+fn visible_keys_follow_the_wheel_in_the_standard_window() {
+    let source = include_str!("../../../../apps/apple-list/visible.contract")
+        .replace(" listStyle=\"none\"", "");
+    let mut window = open(&source);
+    show(&mut window);
+    let keys = |window: &Display<Standard>| window.host.text("keys").unwrap();
+    assert_eq!(keys(&window), "w0 w1 w2");
+    let [x, y, ..] = bounds(&window, "words");
+    for (delta, expected) in [(20., "w0 w1 w2"), (1., "w1 w2"), (-1., "w0 w1 w2")] {
+        send(&mut window, Input::Wheel(x + 8, y + 8, delta));
+        assert_eq!(keys(&window), expected);
+    }
+}
+
+#[test]
+fn visible_keys_follow_a_horizontal_ancestor() {
+    let source = include_str!("../../../../apps/apple-list/visible.contract")
+        .replace(" listStyle=\"none\"", "");
+    let mut window = open(&source);
+    show(&mut window);
+    let [x, y, ..] = bounds(&window, "words");
+    assert_eq!(window.host.text("keys").as_deref(), Some("w0 w1 w2"));
+    // The scene omits the text row for an empty string.
+    for (delta, expected) in [(120., Some("w0 w1")), (1., None), (-1., Some("w0 w1"))] {
+        send(&mut window, Input::Pan(x + 8, y + 8, delta));
+        assert_eq!(window.host.text("keys").as_deref(), expected);
+    }
+}

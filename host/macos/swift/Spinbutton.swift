@@ -52,9 +52,9 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     let value = "\(key)\n\(key)\nfalse\nfalse"
-    guard postAppNativeEvent(session, target, SceneNativeEvent.key.rawValue, value, snapshot)
-    else { return false }
-    take()
-    return true
+    let delivered = postAppNativeEvent(
+      session, target, SceneNativeEvent.key.rawValue, value, snapshot)
+    if delivered || !macCoreOffMain { take() }
+    return delivered
   }
 }

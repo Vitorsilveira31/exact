@@ -474,6 +474,11 @@ pub(crate) fn check_auto_min_col(
 /// automatic minimum is 0 (CSS Grid 2 §6.6, §12.5).
 fn room_for_minimum(spanned: &[crate::tracks::Track], gap: LayoutUnit) -> Option<[i64; 2]> {
     use crate::tracks::Breadth;
+    if let [track] = spanned {
+        let width = i64::from(track.base.raw());
+        let grows = track.min == Breadth::Auto && matches!(track.max, Breadth::Flex(_));
+        return grows.then_some([width, width - 1]);
+    }
     let (mut flexible, mut least, mut room) = (0, i64::MAX, 0);
     let (mut weight, mut alike) = (0, true);
     for track in spanned {
@@ -674,19 +679,23 @@ pub(super) fn record_grid_child_obs(
     let (_, max_content_only) = widths.unwrap_or_default();
     let mut obs = ColdObs {
         ineligible,
-        measure_unconstrained_block: measured && !ineligible,
+        content_height: match measured && !ineligible {
+            true => ContentHeight::Asked,
+            false => ContentHeight::Unread,
+        },
         intrinsic_sizes: widths.and_then(|(sizes, _)| sizes).filter(|_| !ineligible),
         max_content_only,
         ..obs
     };
     let has_kids = !info.children.is_empty();
-    if obs.measure_unconstrained_block && has_kids {
+    if obs.content_height == ContentHeight::Asked && has_kids {
         cold.note_content_height();
     }
     if !kept || !cold.observed(&obs) {
-        if obs.measure_unconstrained_block && !has_kids {
+        if obs.content_height == ContentHeight::Asked && !has_kids {
             match keep_content_layout(ctx, cold, (ch, &info), &obs) {
-                Some(kept) => obs.content_kept = kept,
+                Some(true) => obs.content_height = ContentHeight::Kept,
+                Some(false) => {}
                 None => obs.ineligible = true,
             }
         }
@@ -920,9 +929,13 @@ pub(super) fn is_square_tile(style: &BoxStyle) -> bool {
 
 /// Whether a grid has columns of one flexible size, and rows as high as their items.
 pub(super) fn has_equal_columns(grid: &BoxStyle) -> bool {
+    matches!(grid.grid.columns.first(), Some(GridTrackSize::Fr(_))) && repeats_one_column(grid)
+}
+
+/// Whether the columns of a grid have one size, and its rows are as high as their items.
+fn repeats_one_column(grid: &BoxStyle) -> bool {
     let columns = &grid.grid.columns;
-    matches!(columns.first(), Some(GridTrackSize::Fr(_)))
-        && columns.iter().all(|column| *column == columns[0])
+    columns.iter().all(|column| *column == columns[0])
         && grid.grid.rows.is_empty()
         && grid.grid_container.auto_tracks[1].is_empty()
 }
@@ -944,37 +957,78 @@ pub(super) fn tiles_fill_rows(
     items.len() % columns == 0 && items.iter().enumerate().all(is_next_tile)
 }
 
-/// Whether a grid holds only empty square tiles and no box gives it a height, which its rows would
-/// share and the tiles would take their width from. A column asks for the width at such a height,
-/// unless it lays the grid out at one width.
-pub(super) fn holds_empty_tiles(
-    tree: &dyn LayoutTree,
-    node: NodeKey,
+/// The children of a grid as it places them (CSS Grid 2 §6.3).
+#[cold]
+#[inline(never)]
+pub(super) fn by_order(tree: &dyn LayoutTree, kids: &[NodeKey]) -> Vec<NodeKey> {
+    let mut kids = kids.to_vec();
+    kids.sort_by_key(|&kid| tree.style(kid).order);
+    kids
+}
+
+/// The width that equal columns take from square tiles, while a grid that holds nothing else is asked
+/// for its own. Empty tiles take none. With texts in them, a column that starts at a length is as
+/// wide as the widest text, or as the highest where that is more, since every tile takes its width
+/// from its row (CSS Grid 2 §12.1, step 3). Where a tile stands, and so its `order`, changes nothing.
+///
+/// `None` for other grids, and where a box gives the grid a height, which its rows would share and
+/// the tiles would take their width from. A column asks for the width at such a height, unless it
+/// lays the grid out at one width.
+#[cold]
+#[inline(never)]
+pub(super) fn tiles_width(
+    ctx: &StepContext<'_>,
     grid: &BoxStyle,
     kids: &[NodeKey],
     input: &IntrinsicInput,
-) -> bool {
-    let is_empty_tile = |&child: &NodeKey| {
+    column: &crate::tracks::Track,
+    cold: &mut ColdContext<'_>,
+) -> Option<LayoutUnit> {
+    use crate::tracks::Breadth;
+    let tree = ctx.tree;
+    let gets_height = [grid.size[1], grid.min_size[1]] != [LengthValue::Auto; 2]
+        || input.definite_block.is_some()
+        || (tree.parent(ctx.node))
+            .is_some_and(|parent| grid.may_get_height_from(tree.style(parent)));
+    if gets_height || !matches!(column.max, Breadth::Flex(_)) || !repeats_one_column(grid) {
+        return None;
+    }
+    let mut widest = LayoutUnit::ZERO;
+    for &child in kids {
         let info = tree.node_info(child);
-        is_square_tile(info.style)
-            && super::plain_item(&info)
-            && info.style.grid_item == GridItemStyle::default()
-            && info.children.is_empty()
-            && !info.has_leaf
-    };
-    has_equal_columns(grid)
-        && [grid.size[1], grid.min_size[1]] == [LengthValue::Auto; 2]
-        && [
-            input.percent_basis[1],
-            input.definite_block,
-            input.stretch_fit[1],
-        ] == [None; 3]
-        && !(tree.parent(node)).is_some_and(|parent| grid.may_get_height_from(tree.style(parent)))
-        && kids.iter().all(is_empty_tile)
+        let style = info.style;
+        if style.display == Display::None {
+            continue;
+        }
+        if !is_square_tile(style)
+            || !super::plain_item(&info)
+            || style.grid_item.placement != GridItemStyle::default().placement
+            || !info.children.is_empty()
+        {
+            return None;
+        }
+        if !info.has_leaf {
+            continue;
+        }
+        let source = tree.leaf_source(child).flatten()?.as_ref();
+        if !matches!(column.min, Breadth::Fixed(_))
+            || !cold.has_builtin_leaf()
+            || !is_simple_leaf(style, source)
+            || tree.text_style(child).properties.is_some()
+            || item_alignment(grid, style, 1).0 != AlignSelf::Normal
+        {
+            return None;
+        }
+        let text = measure_leaf_natural(tree, child, source, input.env, cold.leaf_memos);
+        let (_, width, height, _) = text.ok()??;
+        let height = Some(height).filter(|_| style.automatic_content_minimum(1));
+        widest = widest.max(width).max(height.unwrap_or_default());
+    }
+    Some(widest)
 }
 
 /// Whether an item laid out to measure its row, in the column it is placed in, already has
-/// its final size.
+/// its final size and layout.
 #[inline]
 pub(super) fn can_reuse_prebuilt(
     (tree, arena): (&dyn LayoutTree, &FragmentArena),
@@ -982,13 +1036,21 @@ pub(super) fn can_reuse_prebuilt(
     info: &NodeInfo<'_>,
     probe_fixed_x: Option<(LayoutUnit, Definite)>,
     final_sp: &ConstraintSpace,
-    nat_h: LayoutUnit,
+    (nat_h, proof): (LayoutUnit, HeightProof),
 ) -> bool {
-    row_basis_independent(info.deps)
-        && probe_fixed_x == final_sp.fixed[0]
-        && (final_sp.fixed[1].is_none()
-            || (final_sp.fixed[1].is_some_and(|(th, d)| d.0 && th == nat_h)
-                && natural_grid_item(tree, arena, node, info.style)))
+    let independent = row_basis_independent(info.deps);
+    probe_fixed_x == final_sp.fixed[0]
+        && match final_sp.fixed[1] {
+            None => independent,
+            Some((height, definite)) => {
+                definite.0
+                    && height == nat_h
+                    && (info.hints.unproven_natural_height != 0
+                        && proof != HeightProof::Unproved
+                        && settled_in_row(tree, arena, node)
+                        || independent && natural_grid_item(tree, arena, node, info.style))
+            }
+        }
 }
 
 pub(crate) fn try_answer_empty_grid(

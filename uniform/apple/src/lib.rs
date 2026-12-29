@@ -3,6 +3,7 @@
 #![cfg(target_vendor = "apple")]
 #![allow(clippy::missing_safety_doc)] // `include/Uniform.h` says what a caller keeps to.
 
+pub mod display;
 mod encoded;
 mod fonts;
 pub mod layers;
@@ -15,10 +16,10 @@ use exact_uniform::Scheme;
 use fonts::{Fonts, Lend};
 use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
-use objc2_core_graphics::CGImage;
+use objc2_core_graphics::{CGColorSpace, CGImage};
 use objc2_quartz_core::CALayer;
 use std::{ffi::c_void, slice};
-use view::View;
+use view::{Again, View};
 
 /// Gives an array of a revision, and writes its count.
 type Rows = unsafe extern "C" fn(*const c_void, u32, *mut usize) -> *const c_void;
@@ -122,8 +123,13 @@ pub unsafe extern "C" fn exact_uniform_picture(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn exact_uniform_scroll(view: *mut c_void, node: u32, x: f32, y: f32) {
-    unsafe { held(view) }.scroll(node, [x, y]);
+pub unsafe extern "C" fn exact_uniform_scroll(
+    view: *mut c_void,
+    node: u32,
+    x: f32,
+    y: f32,
+) -> bool {
+    unsafe { held(view) }.scroll(node, [x, y])
 }
 
 #[unsafe(no_mangle)]
@@ -166,6 +172,16 @@ pub unsafe extern "C" fn exact_uniform_place(view: *mut c_void, top: u32, x: f32
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_tidy(view: *mut c_void) -> bool {
+    unsafe { held(view) }.tidy()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_hide(view: *mut c_void) {
+    unsafe { held(view) }.hide()
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_refresh(
     view: *mut c_void,
     part: u32,
@@ -174,12 +190,22 @@ pub unsafe extern "C" fn exact_uniform_refresh(
     scale: f32,
     dark: bool,
     ground: u32,
-) -> bool {
+    display: *const CGColorSpace,
+) -> u32 {
     if width == 0 || height == 0 {
-        return false;
+        return 0;
     }
     let scheme = if dark { Scheme::Dark } else { Scheme::Light };
     let [red, green, blue, alpha] = ground.to_be_bytes();
     let ground = (alpha == 255).then_some([red, green, blue]);
-    unsafe { held(view) }.refresh(part, Size { width, height }, scale, scheme, ground)
+    // SAFETY: The host keeps the space during the call, or gives none.
+    let display = unsafe { display.as_ref() };
+    let srgb = display::srgb();
+    let display = display.unwrap_or(&srgb);
+    let size = Size { width, height };
+    match unsafe { held(view) }.refresh(part, size, scale, scheme, ground, display) {
+        Again::No => 0,
+        Again::Next => 1,
+        Again::Later => 2,
+    }
 }

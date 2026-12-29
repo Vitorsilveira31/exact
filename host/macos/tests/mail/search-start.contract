@@ -4,6 +4,11 @@ routes nav:
 component App:
   state word = "one two"
   state log = "Log:"
+  state events = ""
+  action lost(e: FocusEvent):
+    events = events + ">" + (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  action gained(e: FocusEvent):
+    events = events + "<" + (e.relatedTarget ?? "none") + (e.within ? "+" : "")
   state locked = false
   action begin(value: string, e: CompositionEvent):
     log = `${log}start ${value}|${e.data};`
@@ -23,9 +28,13 @@ component App:
         column navigationKey=`${e.id}` position="absolute" inset=0:
           header:
             h2 "Mail"
-            input type="search" value=word input=edit compositionstart=begin compositionend=finish disabled=locked aria-label="Find" testId="find"
+            input type="search" id="find" focus=gained value=word input=edit compositionstart=begin compositionend=finish disabled=locked aria-label="Find" testId="find"
+          input id="body" aria-label="Body" testId="body" blur=lost
+          input id="plain" aria-label="Plain" testId="plain"
+          text events testId="events"
           text log testId="log"
-          button "Unlock" press=unlock testId="unlock"
+          button "Unlock" id="unlock" press=unlock testId="unlock"
+          button "Back" id="back" press=unlock testId="back" blur=lost
           list virtualized=true width=180 height=32 estimated-item-height=32:
             for row in [1] key=row:
               text "Row" height=32

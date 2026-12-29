@@ -8,7 +8,7 @@ fn check(root: &Path, more: &str, view: &str) -> Result<App, String> {
     let manifest = format!(r#"{{"app":{{"id":"org.example.meter","name":"Meter"}}{more}}}"#);
     fs::write(root.join("app.json"), manifest).unwrap();
     let source = format!("component App:\n  view:\n    column:\n      {view}\n");
-    describe(root, &contract::compile(&source).unwrap(), false)
+    Ok(describe(root, &contract::compile(&source).unwrap(), false)?)
 }
 
 #[cfg(not(feature = "surfaces"))]

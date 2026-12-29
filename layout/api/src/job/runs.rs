@@ -119,7 +119,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             let observed = || self.state.caches.observation(&rec.child);
             // Of a box without children, no record below it holds what was asked.
             let below_it = || !self.tree.children(rec.child).is_empty();
-            let content = (rec.measure_unconstrained_block && below_it())
+            let content = (rec.content_height != ContentHeight::Unread && below_it())
                 .then(|| self.content_layout(rec))
                 .flatten()
                 .map(|id| (id, noted.get(&id).copied()));

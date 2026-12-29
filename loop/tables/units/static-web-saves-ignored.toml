@@ -1,4 +1,4 @@
-check = "cargo test -p exact-static-web --test saves saves_hourly_ -- --ignored --nocapture"
+check = "cargo test -p exact-static-web --test all saves::saves_hourly_ -- --ignored --nocapture"
 
 gate = false
 daily = true

@@ -3,6 +3,7 @@ use crate::item::Item;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use core::hint::cold_path;
 use exact_layout::*;
 
 #[derive(Default)]
@@ -68,9 +69,13 @@ pub(crate) enum Packing {
 }
 
 impl Packing {
+    #[inline]
     fn with_safety(self, safe: bool, reverse: bool) -> Self {
+        if !safe {
+            return self;
+        }
+        cold_path();
         match self {
-            _ if !safe => self,
             Self::Start => Self::SafeStart(reverse),
             Self::End => Self::SafeEnd(reverse),
             _ => Self::SafeCenter(reverse),

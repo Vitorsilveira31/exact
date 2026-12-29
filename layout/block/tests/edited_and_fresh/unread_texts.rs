@@ -44,7 +44,14 @@ fn asked(root: &Node, edits: &[Edit]) -> [u32; 2] {
 /// only for the layout that reads it.
 #[track_caller]
 fn begins_to_read(root: Node, edit: Edit, back: Edit) {
-    assert_eq!(asked(&root, &[]), [0; 2], "read before the edit");
+    assert_eq!(asked(&root, &[])[1], 0, "read before the edit");
+    fast_path_begins_to_read(root, edit, back);
+}
+
+/// For a text of whose height the general solver asks once in any case.
+#[track_caller]
+fn fast_path_begins_to_read(root: Node, edit: Edit, back: Edit) {
+    assert_eq!(asked(&root, &[])[0], 0, "read before the edit");
     let read = asked(&root, core::slice::from_ref(&edit));
     assert!(read.iter().all(|&n| n > 0), "not read after the edit");
     let undone = Edit::Undone(vec![edit.clone()]);
@@ -177,6 +184,98 @@ fn a_clip_between_an_absolute_box_and_its_container_hides_nothing() {
     let inner = root.2[0].2[0].0.clone();
     let [edit, back] = both_ways(INNER, inner, |s| s.position = Position::Absolute);
     begins_to_read(root, edit, back);
+}
+
+/// The page with the text in a column that gives it all of its height.
+fn page_of_shares(share: impl FnOnce(&mut BoxStyle)) -> (Node, [BoxStyle; 2]) {
+    let mut root = page();
+    let inner = &mut root.2[0].2[0];
+    inner.0 = flex(FlexDirection::Column);
+    inner.0.size[1] = px(60.);
+    let text = &mut inner.2[0].0;
+    text.size[1] = LengthValue::Auto;
+    text.flex_basis = LengthValue::Percent(0.);
+    text.flex_grow = 1.;
+    text.min_size[1] = px(0.);
+    share(text);
+    let styles = [inner.0.clone(), text.clone()];
+    (root, styles)
+}
+
+#[test]
+fn a_text_no_longer_takes_a_share_of_a_column() {
+    let edits: [(usize, &dyn Fn(&mut BoxStyle)); 5] = [
+        (TEXT, &|s| s.flex_basis = LengthValue::Auto),
+        (TEXT, &|s| s.min_size[1] = LengthValue::Auto),
+        (INNER, &|s| s.flex_direction = FlexDirection::Row),
+        (INNER, &|s| s.display = Display::Block),
+        (INNER, &|s| s.overflow = [Overflow::Auto; 2]),
+    ];
+    for basis in [LengthValue::Percent(0.), px(0.), px(12.)] {
+        for (at, edit) in edits {
+            let (root, [column, text]) = page_of_shares(|s| s.flex_basis = basis);
+            let old = if at == TEXT { text } else { column };
+            let [edit, back] = both_ways(at, old, edit);
+            fast_path_begins_to_read(root, edit, back);
+        }
+    }
+    // A scroll container has no least height of its own.
+    let scrolls = |s: &mut BoxStyle| {
+        s.min_size[1] = LengthValue::Auto;
+        s.overflow = [Overflow::Auto; 2];
+    };
+    let (root, [_, text]) = page_of_shares(scrolls);
+    let [edit, back] = both_ways(TEXT, text, |s| s.overflow = [Overflow::Visible; 2]);
+    fast_path_begins_to_read(root, edit, back);
+}
+
+/// Its height depends on its lines, so its host tells its baseline at the same time.
+#[test]
+fn a_text_that_does_not_take_a_share_of_its_column_has_a_known_baseline() {
+    let own_heights: [&dyn Fn(&mut BoxStyle); 2] = [&|s| s.min_size[1] = LengthValue::Auto, &|s| {
+        s.position = Position::Absolute
+    }];
+    for own_height in own_heights {
+        let (root, _) = page_of_shares(own_height);
+        for flex in FLEX_SOLVERS {
+            let (mut job, all) = job(&root, flex);
+            let (boxes, _) = lay(&mut job, all[0], |_| ()).unwrap();
+            let is_text = |found: &&(NodeKey, Seen)| found.0 == all[TEXT];
+            let (_, (.., [first, _])) = boxes.iter().find(is_text).unwrap();
+            assert_eq!(*first, Some(units(12)));
+        }
+    }
+}
+
+/// Neither a box that contains absolute boxes nor one that clips the boxes in it contains a fixed one.
+#[test]
+fn a_fixed_text_is_read_by_no_box_that_does_not_contain_it() {
+    let around: [&dyn Fn(&mut BoxStyle); 2] = [&|s| s.position = Position::Relative, &|s| {
+        s.overflow = [Overflow::Clip; 2]
+    }];
+    for around in around {
+        let mut root = page();
+        root.2[0].2[0].2[0].0.position = Position::Fixed;
+        around(&mut root.2[0].0);
+        assert_eq!(asked(&root, &[]), [0; 2]);
+    }
+}
+
+/// The way up from the text is longer than what is kept without an allocation.
+#[test]
+fn a_box_far_around_a_text_begins_to_read_it() {
+    for depth in [14, 15, 16, 17, 40] {
+        let mut root = page();
+        for _ in 0..depth {
+            root = node(style(Display::Block), vec![root]);
+        }
+        let [edit, back] = both_ways(0, root.0.clone(), |s| s.overflow = [Overflow::Auto; 2]);
+        begins_to_read(root.clone(), edit, back);
+        // The box in it hides the lines from it.
+        root.2[0].0.overflow = [Overflow::Clip; 2];
+        root.0.overflow = [Overflow::Auto; 2];
+        assert_eq!(asked(&root, &[]), [0; 2]);
+    }
 }
 
 #[test]
@@ -559,6 +658,10 @@ fn kinds(display: Display) -> Vec<BoxStyle> {
             s.size[1] = height;
         });
     }
+    add(&|s| {
+        s.flex_basis = px(0.);
+        s.min_size[1] = px(0.);
+    });
     kinds
 }
 
@@ -623,4 +726,42 @@ fn no_keyword_makes_a_box_read_a_text_that_was_not_asked() {
         pages > 1_000 && left_out > pages / 10,
         "{left_out} of {pages}"
     );
+}
+
+/// A text far down a page is as far from the top as one that a reversed list has far above it.
+#[test]
+fn a_baseline_in_a_page_of_sixteen_million_points_is_known_or_not() {
+    let far = |n: i32| changed(style(Display::Block), |s| s.min_size[1] = px(n as f32));
+    for flex_solver in FLEX_SOLVERS {
+        for height in [1_000_000, 9_000_000, 16_000_000] {
+            let mut list = flex(FlexDirection::ColumnReverse);
+            list.size[1] = px(100.);
+            list.overflow = [Overflow::Auto; 2];
+            let known = changed(style(Display::Block), |s| s.flex_shrink = 0.);
+            let rest = changed(far(height), |s| s.flex_shrink = 0.);
+            let reversed = node(list, vec![node(rest, vec![]), text(known, -1)]);
+            let down = node(
+                style(Display::Block),
+                vec![node(far(height), vec![]), low_text(|_| {})],
+            );
+            let aligned = changed(flex(FlexDirection::Row), |s| {
+                s.align_items = AlignItems::Baseline
+            });
+            let row = node(aligned, vec![reversed, text(sized(px(30.), px(20.)), -1)]);
+            let root = node(style(Display::Block), vec![row, down]);
+            let (mut job, all) = job(&root, flex_solver);
+            let (boxes, _) = lay(&mut job, all[0], |_| ()).unwrap();
+            let of = |at: usize| boxes.iter().find(|found| found.0 == all[at]).unwrap().1;
+            // The box of a scroll container holds its baselines (CSS Align 3 §9.1), so the list has
+            // its top edge on the baseline of the text beside it.
+            let (at, _, _, baselines) = of(2);
+            assert_eq!(
+                (baselines[0], at.y),
+                (Some(units(0)), units(12)),
+                "{height}"
+            );
+            let not_asked = of(6).3[0];
+            assert_eq!(not_asked.map(Baselines::is_unread), Some(true), "{height}");
+        }
+    }
 }

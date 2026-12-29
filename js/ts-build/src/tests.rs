@@ -219,6 +219,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         grants: Default::default(),
         fetch: None,
         secrets: None,
+        sockets: None,
         bundle_mjs,
         manifest,
         manifest_json: "{}".into(),

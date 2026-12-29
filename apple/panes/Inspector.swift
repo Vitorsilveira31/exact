@@ -55,8 +55,15 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
     let retained = sidebar === primary
     defer { settlePane(self, frames, placed: retained) }
     let resize = view.frame != frame
-    let width = primaryWidth(primary, width: frames[0].width, placing: resize || !retained)
-    tilePane(self)
+    // The first two columns can occupy only part of the outlet, even before the third opens.
+    // During a drag their combined width changes with every measurement UIKit sends back.
+    let middle = frame.width < host.bounds.width && frames[0].intersects(host.bounds)
+    let width = primaryWidth(
+      primary, width: frames[0].width, placing: !retained || (resize && !middle))
+    tilePane(self, frames)
+    if preferredSplitBehavior == .tile {
+      minimumSecondaryColumnWidth = middle ? min(240, frames[1].width) : 240
+    }
     if retained, !resize, preferredPrimaryColumnWidth == width { return true }
     func apply() {
       if resize { view.frame = frame }
@@ -336,7 +343,7 @@ private func adjacentSplitColumns(_ frames: [CGRect]) -> Bool {
 private func splitFrame(_: some UIViewController, _ frames: [CGRect]) -> CGRect {
   frames[0].union(frames[1])
 }
-private func tilePane(_: some UIViewController) {}
+private func tilePane(_: some UIViewController, _: [CGRect]) {}
 private func settlePane(_: some UIViewController, _ frames: [CGRect], placed: Bool) {}
 private func preserveSidebarEdit<T: UIViewController>(_ primary: T) {}
 private func joinLayout(_: some UIView, _ change: () -> Void) { change() }

@@ -78,6 +78,13 @@ pub trait StyledPlatform {
         false
     }
 
+    /// Whether the platform draws a Markdown text in the sizes and weights of its parts, and so
+    /// measures it in them.
+    #[cfg(target_os = "linux")]
+    fn styles_markdown(&self) -> bool {
+        false
+    }
+
     /// The height of the platform's slider, or 0 for the height that layout gives one.
     #[cfg(not(exact_core_product))]
     fn slider_height(&self) -> f32 {

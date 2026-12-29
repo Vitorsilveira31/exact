@@ -27,7 +27,11 @@ impl Display {
         self.cancelled.load(Ordering::Acquire)
     }
 
-    pub(in crate::desktop) fn present(&self, frame: worker::Frame, state: &mut WindowState) {
+    pub(in crate::desktop) fn present(
+        &self,
+        frame: worker::Frame,
+        state: &mut WindowState,
+    ) -> bool {
         let id = frame.receipt.id;
         if let Some(task) = self.watch.take() {
             task.abort()
@@ -47,7 +51,9 @@ impl Display {
             eprintln!("GTK presentation failed. {error}");
             state.ground.imp().pending.take();
             let _ = state.input.send(Action::Live(Event::Failed(id)));
+            return false;
         }
+        true
     }
 
     // Start only when GTK has painted the input barrier. An occluded window

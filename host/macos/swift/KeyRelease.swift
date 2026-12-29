@@ -84,7 +84,7 @@ import AppKit
       revision: snapshot.header.revision, node: owner.node, generation: owner.generation)
     let value = macKeyboardPayload(
       focus, owner.node, event, composing: false, up: true, held: modifiers)
-    if postAppNativeEvent(session, target, 6, value, snapshot) { host.take() }
+    if postAppNativeEvent(session, target, 6, value, snapshot) || !macCoreOffMain { host.take() }
   }
 
   deinit { observers.forEach(NotificationCenter.default.removeObserver) }

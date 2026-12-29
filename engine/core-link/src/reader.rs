@@ -11,6 +11,54 @@ pub fn selected(plan: &Plan) -> bool {
         .any(|n| n.node_type == NodeType::WebView as u8)
 }
 
+/// An image operation and the argument the reader supplies. The key of the
+/// native props record is the statically selected source name.
+pub fn illustration(plan: &Plan, node: &exact_plan::NodesRow) -> Option<(String, String)> {
+    use exact_core_plan::{node_bindings, BindingKey};
+    if node.node_type != NodeType::WebView as u8 {
+        return None;
+    }
+    let b = node_bindings(plan, node).find(|b| b.is_prop(PropId::NativeViewProps))?;
+    let key = exact_plan::bytecode::instructions_of(plan.code_at(b.expr))
+        .next()?
+        .ok()?;
+    if key.op != Opcode::Str {
+        return None;
+    }
+    let m = plan.module_named(plan.str(StrId(key.args[0] as u32)))?;
+    if !m.send || !plan.str(m.package).starts_with("local/") {
+        return None;
+    }
+    let meta: serde_json::Value = serde_json::from_str(plan.str(m.substitute)).ok()?;
+    let path = meta["readerArguments"].as_array()?.last()?.as_str()?;
+    Some((
+        format!("{}.{}", plan.str(m.package), plan.str(m.declared)),
+        path.into(),
+    ))
+}
+
+/// The first action follows its reader in the same branch, even with no box.
+pub fn selection(plan: &Plan) -> bool {
+    plan.nodes
+        .iter()
+        .filter(|n| n.node_type == NodeType::WebView as u8)
+        .any(|reader| {
+            plan.nodes.iter().any(|n| {
+                n.parent == reader.parent
+                    && n.arm == reader.arm
+                    && n.surface == reader.surface
+                    && reader.order.checked_add(1) == Some(n.order)
+                    && exact_core_plan::node_bindings(plan, &n).any(|binding| {
+                        exact_core_plan::native_tables::binding_uses_menu_placement(
+                            plan,
+                            &binding,
+                            "selection",
+                        )
+                    })
+            })
+        })
+}
+
 /// Whether an `iframe` of the app shows web pages.
 pub fn web_pages(plan: &Plan) -> bool {
     let mut nodes = plan.nodes.iter();
@@ -174,6 +222,16 @@ pub fn documents(
             false,
             &refuse,
         )?;
+        if setting(plan, &node, PropId::NativeViewProps).is_some() {
+            if host != "macOS" {
+                return Err(refuse(FETCH));
+            }
+            if illustration(plan, &node).is_none() || sandbox != Some("") || messages || closes {
+                return Err(refuse(
+                    r#"requires a local image operation and sandbox="" without message= or close= for `fetch=`"#,
+                ));
+            }
+        }
         if let Some(web) = page {
             if navigates && vetoes(plan, node) {
                 return Err(refuse(FOLLOWS));
@@ -402,6 +460,9 @@ fn html_data(src: &str) -> bool {
 pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), String> {
     use exact_core_plan::{binding_closed_values, node_bindings, BindingKey};
     let refuse = |reason: &str| format!("Android iframe {reason}.");
+    if setting(plan, &node, PropId::NativeViewProps).is_some() {
+        return Err(refuse(FETCH));
+    }
     refuse_cover(plan, &node, &refuse)?;
     let partition = setting(plan, &node, PropId::Partition);
     let origins = setting(plan, &node, PropId::MessageOrigins);
@@ -505,6 +566,9 @@ fn trusted(origin: &str) -> bool {
         && exact_core_fetch::normalized_request_url(origin)
             .is_some_and(|url| url.strip_suffix('/') == Some(origin))
 }
+
+const FETCH: &str =
+    "cannot use `fetch=`. Put the pictures into the page as data: addresses on this host";
 
 const FITS: &str = r#"takes its height only from a document of the app. Give a web page a `height` and remove `frame-sizing="content-height"`"#;
 

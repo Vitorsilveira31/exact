@@ -9,7 +9,7 @@ function once(s,from,to){if(s.split(from).length!==2)throw Error('viewport seed 
 beforeAll(async()=>{
  temp=mkdtempSync(resolve(tmpdir(),'exact-viewport-'));
  server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async req=>{if(new URL(req.url).pathname.startsWith('/enable/')){if(holdEnable)await holdEnable;return Response.json('ready');}const body=html;if(streaming){const at=body.lastIndexOf('<script>'),encoder=new TextEncoder();let timer,finish;return new Response(new ReadableStream({start(controller){controller.enqueue(encoder.encode(body.slice(0,at)));finish=()=>{if(releaseActivation===finish)releaseActivation=null;controller.enqueue(encoder.encode(body.slice(at)));controller.close();};if(holdActivation)releaseActivation=finish;else timer=setTimeout(finish,200);},cancel(){clearTimeout(timer);if(releaseActivation===finish)releaseActivation=null;}}),{headers:{'content-type':'text/html','cache-control':'no-store'}});}return new Response(body,{headers:{'content-type':'text/html','cache-control':'no-store'}});}});
- const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','viewport','viewport_publication'],{env:{...process.env,EXACT_VIEWPORT_OUTPUT:temp,EXACT_VIEWPORT_ORIGIN:server.url.origin},stdout:'inherit',stderr:'inherit'});
+ const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','viewport::viewport_publication'],{env:{...process.env,EXACT_VIEWPORT_OUTPUT:temp,EXACT_VIEWPORT_ORIGIN:server.url.origin},stdout:'inherit',stderr:'inherit'});
  expect(await child.exited).toBe(0);
 
  browser=await cdpBrowser();

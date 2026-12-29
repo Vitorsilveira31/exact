@@ -1447,7 +1447,6 @@ fn a_childs_task_cannot_run_outside_its_owner() {
         "component App\n  view\n    for row in [1, 2] key=row\n      Clock()",
         "component App\n  view\n    match some(1)\n      case some(n)\n        Clock()\n      case none\n        text \"none\"",
         "component App\n  view\n    main navigationKey=\"tabs\"\n      column role=\"tabpanel\"\n        if true\n          Clock()",
-        "routes nav\n  home \"/\" Clock\ncomponent App\n  view\n    main\n      outlet",
     ] {
         let src = format!("{site}\ncomponent Clock\n  state n = 0\n  action tick\n    n = n + 1\n  task refresh mount\n    every(1000, tick)\n  view\n    text n.toString()\n");
         let err = contract::compile(&src).unwrap_err();

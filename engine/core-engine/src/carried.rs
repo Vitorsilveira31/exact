@@ -62,6 +62,19 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
     }
 }
 
+/// The arguments are part of the document identity. JSON occupies one line,
+/// even when an argument or the source contains a newline.
+#[cfg(exact_reader_fetch)]
+pub(super) fn reader_source(set: &dyn Set, src: &Text) -> Result<String, exact_core::CoreFault> {
+    let Some(args) = column_text(set, PropId::NativeViewProps) else {
+        return src.try_string();
+    };
+    let mut text = args.try_string()?;
+    text.push('\n');
+    text += &src.try_string()?;
+    Ok(text)
+}
+
 /// The finite number that a property holds.
 #[cfg(any(
     test,
@@ -876,6 +889,28 @@ pub(super) fn markdown_pieces(text: &str, transform: u8) -> Vec<exact_markdown::
     pieces
 }
 
+/// The size, weight, family and slant of a piece in a text that has these.
+#[cfg(all(
+    any(exact_markdown_runs, feature = "markdown-pieces", target_os = "linux"),
+    not(any(exact_core_no_std, exact_no_markdown))
+))]
+pub(super) fn piece_face(
+    piece: &exact_markdown::Piece,
+    (size, weight, family, slant): (f32, u16, u16, u8),
+) -> (f32, u16, u16, u8) {
+    (
+        // Match the minimum point size in resolveMacFont.
+        (size * piece.scale).max(1.0),
+        if piece.weight == 0 {
+            weight
+        } else {
+            piece.weight
+        },
+        if piece.mono { 6 } else { family },
+        if piece.italic { 1 } else { slant },
+    )
+}
+
 /// Applies `text-transform` to the words that a reader shows. The source keeps its references,
 /// its syntax and its addresses.
 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
@@ -941,8 +976,11 @@ pub(super) fn publish_markdown_links(
     }
 }
 
-#[cfg(all(exact_native, not(any(exact_core_no_std, exact_no_markdown))))]
-fn web_link(href: &str) -> bool {
+#[cfg(all(
+    any(exact_native, feature = "markdown-pieces"),
+    not(any(exact_core_no_std, exact_no_markdown))
+))]
+pub(super) fn web_link(href: &str) -> bool {
     let Some((scheme, rest)) = href.split_once("://") else {
         return false;
     };

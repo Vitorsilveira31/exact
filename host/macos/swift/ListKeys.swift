@@ -129,6 +129,8 @@ extension FlippedDocumentView {
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: node.node, generation: node.generation)
     let kind = SceneNativeEvent.controlchange.rawValue
-    if postAppNativeEvent(session, target, kind, String(key), scene) { host.take() }
+    if postAppNativeEvent(session, target, kind, String(key), scene) || !macCoreOffMain {
+      host.take()
+    }
   }
 }

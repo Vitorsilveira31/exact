@@ -207,7 +207,7 @@ fn direct_apk_link_uses_manifest_and_ci_versions_but_play_ignores_overrides() {
     let probe = format!(
         r#"set -eu
 host_tool() {{ shift; "$tool" "$@"; }}
-pkg= app_name= app_dir=. stage=. nv_stage=. build_tools=. android_jar=android.jar
+all_features=0 installed=0 export_kit= pkg= app_name= app_dir=. stage=. nv_stage=. build_tools=. android_jar=android.jar
 {settings}
 printf '%s:%s\n' "$pkg" "$app_name"
 {link}"#
@@ -216,6 +216,7 @@ printf '%s:%s\n' "$pkg" "$app_name"
     command
         .current_dir(app)
         .args(["-c", &probe])
+        .env("root", concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .env("tool", env!("CARGO_BIN_EXE_exact-android-tool"))
         .env("play_input", "")
         .env_remove("EXACT_VERSION")

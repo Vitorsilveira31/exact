@@ -107,11 +107,9 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
         return no.into();
     }
-    // A short-circuit branch keeps its left operand on the stack. Printing
-    // that operand twice doubles the script at each link in a chain.
-    // Keep the established spelling for a single test. Fold a conjunction
-    // when its operand already contains a branch.
-    if condition == no && (no.contains('?') || no.contains("||") || no.contains("&&")) {
+    // A short-circuit branch keeps its left operand on the stack.
+    // Read it once even when the first test decides the result.
+    if condition == no {
         return format!("({no}&&{yes})");
     }
     if negated == Some(no) {
@@ -148,23 +146,24 @@ pub(crate) fn primitive(op: Opcode, args: &[impl AsRef<str>], scalar: bool) -> S
 pub(super) fn merge_entries(
     no: &mut [Entry],
     yes: Vec<Entry>,
+    start: usize,
     test: &Condition,
     mut arms: Option<(&mut String, &mut String, String)>,
     scope: &super::Scope,
 ) -> Checked<()> {
-    if no.len() != yes.len() {
+    if no.len() != start + yes.len() {
         return Err("resource conditional arms need equal stack and local shapes".into());
     }
     fn source(value: &Entry) -> &str {
         value.binding.as_ref().map_or(&value.js, |(js, _)| js)
     }
-    for (index, (no, yes)) in no.iter_mut().zip(yes).enumerate() {
+    for (index, (no, yes)) in no[start..].iter_mut().zip(yes).enumerate() {
         no.needs_resource_projection |= yes.needs_resource_projection;
         let (yes_js, no_js) = (source(&yes), source(no));
         if yes_js != no_js {
             scope.spend(test.printed_len() + yes_js.len() + no_js.len())?;
             let js = if let Some((yes, no, prefix)) = arms.as_mut() {
-                let name = format!("{prefix}{index}");
+                let name = format!("{prefix}{}", index + start);
                 yes.push_str(&format!("var {name}={yes_js};"));
                 no.push_str(&format!("var {name}={no_js};"));
                 name
@@ -271,45 +270,53 @@ pub(crate) fn event_arguments(
     } else {
         (handler.args, body)
     };
-    let authored = args.len as usize;
-    if authored == 0 {
+    if args.len == 0 {
         return body;
     }
     let mut scope = scope.clone();
     scope.ordered = true;
-    let mut parameters = Vec::with_capacity(authored);
-    let mut values = Vec::with_capacity(authored);
+    let (bindings, checks, end) = action_arguments(plan, handler.action, args, |_, code| {
+        census.expression(plan, code, &scope, site)
+    });
+    bindings + &checks + &body + &end
+}
+
+// Return the bindings, checks and closing code separately. A callback can
+// stop propagation between evaluating all its arguments and checking them.
+pub(crate) fn action_arguments(
+    plan: &Plan,
+    action: exact_plan::ActionsId,
+    args: exact_plan::ArgsRange,
+    mut expression: impl FnMut(usize, Code) -> String,
+) -> (String, String, String) {
+    use std::fmt::Write;
+    let params = plan.action(action).params;
+    let mut bindings = String::new();
     let mut checks = String::new();
-    for (index, (arg, param)) in args.iter().zip(action.params.iter()).enumerate() {
+    for (index, (arg, param)) in args.iter().zip(params.iter()).enumerate() {
         let code = plan.arg(arg).expr;
-        let mut value = census.expression(plan, code, &scope, site);
-        let local = format!("p{index}");
+        let mut value = expression(index, code);
         let place = finite_writes::Site::Argument(code);
-        if let Some(check) = finite_writes::argument_check(plan, handler.action, param, place) {
+        if let Some(check) = finite_writes::argument_check(plan, action, param, place) {
             let name = quote(plan.str(plan.param(param).name));
-            if authored == 1 {
+            if args.len == 1 {
                 value = format!("{check}({value},{name})");
             } else {
-                checks.push_str(&format!("{check}({local},{name});"));
+                checks.push_str(&format!("{check}(p{index},{name});"));
             }
         }
-        parameters.push(local);
-        values.push(value);
+        // Keep the compact single call. The extra declaration costs more
+        // after compression on pages with a pair of navigation buttons.
+        if args.len == 1 {
+            return ("((p0)=>{".into(), checks, format!("}})({value});"));
+        }
+        bindings.push_str(if index == 0 { "const " } else { "," });
+        write!(bindings, "p{index}={value}").unwrap();
     }
-    if checks.is_empty() {
-        return parameters
-            .into_iter()
-            .zip(values)
-            .rev()
-            .fold(body, |body, (local, value)| {
-                format!("(({local})=>{{{body}}})({value});")
-            });
+    if !bindings.is_empty() {
+        bindings.push(';');
     }
-    format!(
-        "(({})=>{{{checks}{body}}})({});",
-        parameters.join(","),
-        values.join(",")
-    )
+    (bindings, checks, String::new())
 }
 
 pub(super) fn load_slot(
@@ -353,6 +360,23 @@ pub(super) fn load_slot(
     })
 }
 
+// Only skip later rows for comparisons that cannot refuse or run another callback.
+pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> bool {
+    use Opcode::*;
+    for op in ops {
+        if op.pc >= end {
+            return op.pc == end && op.op == Call && op.args[0] == Stdlib::First as u64;
+        }
+        match op.op {
+            LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
+            | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not => (),
+            LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
+            _ => return false,
+        }
+    }
+    false
+}
+
 pub(super) fn selection_slot(
     plan: &Plan,
     code: Code,
@@ -393,8 +417,20 @@ pub(super) fn membership_count(visible: &str, selected: &str, budget: Option<boo
     }
 }
 
-pub(super) fn joins_strings(instruction: &Instruction) -> bool {
-    instruction.op == Opcode::Call && instruction.args[0] == Stdlib::Join as u64
+// A flat list has one root and one node per item. Only text consumes bytes.
+pub(super) fn bounded_list(values: &[Entry]) -> bool {
+    MAX_VALUE_DEPTH > 0
+        && values.len() < MAX_VALUE_NODES as usize
+        && values
+            .iter()
+            .try_fold(MAX_VALUE_BYTES, |left, item| {
+                let bytes = match item.value.as_ref()? {
+                    Value::Bool(_) | Value::Number(_) => 0,
+                    s => s.as_str()?.len(),
+                };
+                left.checked_sub(bytes as u64)
+            })
+            .is_some()
 }
 
 pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
@@ -500,24 +536,39 @@ pub(super) fn joins_lists(i: &Instruction) -> bool {
     i.op == Opcode::Call && i.args[0] == Stdlib::Concat as u64
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListWork {
+    None,
+    Steps,
+    Callbacks,
+}
+
+pub(super) fn list_work(ops: &[Instruction]) -> ListWork {
+    let mut work = ListWork::None;
+    for i in ops {
+        if matches!(i.op, Opcode::Map | Opcode::Filter) {
+            return ListWork::Callbacks;
+        }
+        if i.op == Opcode::Call
+            && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
+        {
+            work = ListWork::Steps;
+        }
+    }
+    work
+}
+
 // Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
 // a resource has a limit on the size of a value.
 pub(super) fn list_budget(ops: &[Instruction], page: bool, each: bool) -> String {
     let mut out = String::new();
-    let callbacks = ops
-        .iter()
-        .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
-    if callbacks
-        || ops.iter().any(|i| {
-            i.op == Opcode::Call
-                && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
-        })
-    {
+    let work = list_work(ops);
+    if work != ListWork::None {
         out.push_str(
             "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
         );
     }
-    if callbacks && each {
+    if work == ListWork::Callbacks && each {
         out.push_str(concat!(
             "const $each=(items,filter,fn)=>{let size;const kept=[];",
             "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
@@ -535,6 +586,7 @@ pub(super) fn list_budget(ops: &[Instruction], page: bool, each: bool) -> String
 
 fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {
     use Stdlib::*;
+    let split;
     let body = match f {
         Range => {
             Helper::Range.require(plan);
@@ -550,7 +602,15 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
         Sum => "$step(a.length);return a.reduce((s,x)=>s+x,0)",
         Concat => "$step(a.length+b.length);return a.concat(b)",
         Flat => "$step(a.length);for(const list of a)$step(list.length);return a.flat()",
-        Split => "const parts=a.split(b,$left+1);$step(parts.length);return parts.map(p=>p.toWellFormed())",
+        Split => {
+            // One part over the whole limit is refused, whatever the turn has left. A shared
+            // function receives `$step` and cannot read what is left.
+            split = format!(
+                "const parts=a.split(b,{});$step(parts.length);return parts.map(p=>p.toWellFormed())",
+                MAX_LIST_STEPS + 1
+            );
+            &split
+        }
         Graphemes => {
             Helper::Graphemes.require(plan);
             "const parts=$segments(a);$step(parts.length);return parts"
@@ -586,13 +646,12 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
 pub(super) fn call(
     plan: &Plan,
     stack: &mut Vec<Entry>,
-    id: u32,
+    f: Stdlib,
     traps: &mut bool,
     ordered: bool,
     budget: Option<bool>,
     analysed: Option<&Entry>,
 ) -> Checked<Entry> {
-    let f = Stdlib::from_wire(id as u8).ok_or("resource standard function")?;
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
     if let Some(page) = budget.filter(|_| stdlib_list_stepped(f)) {
         *traps = true;
@@ -735,8 +794,7 @@ pub(super) fn call(
                 e.scalar = true;
                 Ok(e)
             } else {
-                let mut args = args.into_iter().map(|a| a.js).collect();
-                Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+                Ok(entry(crate::routes::call(plan, f, &args)?, false))
             }
         }
         _ => Err(format!("resource standard function:{f:?}")),

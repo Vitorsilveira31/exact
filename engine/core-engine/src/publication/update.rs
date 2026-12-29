@@ -65,16 +65,17 @@ impl<const SELECT: u32> Sites<SELECT> {
                 exact_scene::Table::Node as u32,
             ));
             let host = HostRow::update(node, row, children).map_err(fault)?;
+            let site = self.row_site(core, &host)?;
             if let Some(nav) = crate::native::with_bar::<SELECT, _>(next.nav.as_mut()) {
-                let site = self.site(core, host.row.id).ok_or("missing mounted site")?;
                 let update =
                     crate::native::Navigation::extract(node, &host.row, site.1, &self.plan, None)?;
                 nav.apply(node, update);
             }
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                next.dialogs.apply(node, self.dialog_entry(core, &host)?);
+                next.dialogs
+                    .apply(node, self.dialog_entry(core, &host, site.1)?);
             }
-            tables.items[at] = self.row(core, host, &mut tables.sides)?;
+            tables.items[at] = self.row_with_site(core, host, site, &mut tables.sides)?;
             self.keep_paint_order(node, &last.tables.sides, &mut tables.sides);
             core.table_work().count(|c| c.sites_projected += 1);
         }
@@ -102,9 +103,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         self.add_parents(core, numbers, last, updates);
         #[cfg(exact_native)]
-        if !self.keeps_bars(core, numbers, last, updates, pushed, scene) {
+        let Some(nav_updates) = self.stage_bars(core, numbers, last, updates, pushed, scene) else {
             return Ok(None);
-        }
+        };
         let Some(stacking_updates) =
             self.check_stacking_updates(core, Some(numbers), last, updates)
         else {
@@ -112,6 +113,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let reader = core.reader();
         let mut staged = Staged {
+            #[cfg(exact_native)]
+            nav_updates,
             stacking_updates,
             ..Staged::default()
         };
@@ -130,7 +133,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 return Ok(None);
             }
         }
-        // `keeps_bars` has refused every visit and every node around one.
+        // `stage_bars` has refused every visit and every node around one.
         #[cfg(exact_native)]
         let visits_refused = crate::native::with_bar::<SELECT, _>(last.nav.as_ref()).is_some();
         #[cfg(not(exact_native))]
@@ -173,12 +176,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 stand_in.extend(held.children.first().copied());
                 let host = HostRow::update(node, row.clone(), core::mem::take(&mut stand_in))
                     .map_err(fault)?;
+                let site = self.row_site(core, &host)?;
                 #[cfg(exact_native)]
                 let dialog = self
                     .dialogs
-                    .then(|| self.dialog_entry(core, &host))
+                    .then(|| self.dialog_entry(core, &host, site.1))
                     .transpose()?;
-                let built = self.row(core, host, &mut fresh)?;
+                let built = self.row_with_site(core, host, site, &mut fresh)?;
                 stand_in = built.children;
                 let record = built.node;
                 #[cfg(exact_native)]

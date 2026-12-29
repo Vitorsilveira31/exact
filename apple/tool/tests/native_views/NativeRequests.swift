@@ -145,6 +145,26 @@ func exact_app_modules_issuer(
   let first = await present(1) { second = await present(2) { fatalError("a second call waited") } }
   precondition(second == .busy(resource: "presentation"), "the first call did not wait")
   precondition(first == .presentationRefused, "the wait lost its call")
+
+  let host = AppModuleHost.owned(by: view)
+  host.services = sdk
+  let edit = Task { @MainActor in
+    precondition(Task.isCancelled, "an edit started after sign-out")
+  }
+  host.requests[4] = edit
+  host.commands.append((5, { fatalError("a retired view received a command") }))
+  var accepted: Bool?
+  host.awaitingViews.append { accepted = $0 }
+  let retired = await present(3) {
+    AppModuleHost.detach(from: view)
+  }
+  await edit.value
+  precondition(retired == .cancelled(requestId: 3))
+  precondition(host.commands.isEmpty && accepted == false && host.requests.isEmpty)
+  precondition(!sdk.ownsPresentation(3))
+  let next = AppModuleHost.owned(by: view)
+  precondition(next !== host && next.services == nil)
+  AppModuleHost.detach(from: view)
 }
 
 @MainActor func verifyCommandReplies() throws {

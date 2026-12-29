@@ -279,6 +279,29 @@ impl Snapshot {
         self.inert_reading(node, None, self.authored_inert != 0)
     }
 
+    /// As `inert`, with the parent's answer from this same snapshot and modal state.
+    #[inline]
+    pub fn inert_with_parent(&self, node: u32, parent: impl FnOnce(u32) -> bool) -> bool {
+        if self.has_coverage() {
+            // A layer can escape a bar, and a modal stops authored inheritance but
+            // not entry coverage. The parent's one bit cannot distinguish the two.
+            #[cfg(exact_native)]
+            if self.is_layer(node) {
+                return self.inert(node);
+            }
+            if self.modal_root(node) {
+                return self.inert(node);
+            }
+            if self.covered_at(node, node, None, None) {
+                return true;
+            }
+        } else if !self.has_authored_inert() {
+            return false;
+        }
+        self.item(node)
+            .is_some_and(|item| self.authored_in_walk(item, self.parent(node).is_some_and(parent)))
+    }
+
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn counted_inert(&self, node: u32, work: &core::cell::Cell<[usize; 3]>) -> bool {
@@ -1267,6 +1290,8 @@ mod authored_inert_tests {
         let order = scene.reading_order();
         for id in 1..=7 {
             assert_eq!(order.contains(&id), !scene.inert(id), "node {id} in {order:?}");
+            let inherited = scene.inert_with_parent(id, |parent| scene.inert(parent));
+            assert_eq!(order.contains(&id), !inherited, "node {id} in {order:?}");
         }
         let takes = |&(id, y): &(u32, f32)| {
             let takes = scene.accepts_target(&Target::new(1, id, 1));

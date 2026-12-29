@@ -19,6 +19,8 @@ use exact_uniform::{
 };
 use exact_uniform_text::BundledShaper;
 use exact_vector::{Catalogue, lower::lower_catalogue, shapes::Drawing};
+#[cfg(target_os = "macos")]
+use objc2_core_graphics::{CGColorSpace, kCGColorSpaceDisplayP3};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -461,6 +463,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     groups,
                     fades,
                     apart: vec![],
+                    lacks: vec![],
                 },
                 &pictures(),
                 &scrolled,
@@ -757,6 +760,34 @@ fn layers_of_tiles_show_the_page() {
                 &wrong[..wrong.len().min(4)]
             );
         }
+    }
+}
+
+/// Tiles in the colours of a display look on it as sRGB ones do, which Core Animation converts.
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a GPU and its shader compiler"]
+fn tiles_in_the_colours_of_a_display_look_the_same_on_it() {
+    // SAFETY: Core Graphics' name lives as long as the process.
+    let p3 = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceDisplayP3 })).unwrap();
+    for own in &OWN {
+        let page = page(&list(own.name), 2);
+        let size = own.size.map(|side| side * 2);
+        let [ours, theirs] = [true, false].map(|converted| {
+            let mut layers = layers::Layers::on(&p3, converted, size, 2);
+            layers.show(&page);
+            layers.look(&pictures(), scrolled(own.name, &page, 2))
+        });
+        let wrong = differing(&ours, &theirs, size[0], 1);
+        let exact = differing(&ours, &theirs, size[0], 0).len();
+        eprintln!("{} in P3: {exact} pixels a step off", own.name);
+        let some = &wrong[..wrong.len().min(4)];
+        assert!(
+            some.is_empty(),
+            "{}: {} pixels, {some:?}",
+            own.name,
+            wrong.len()
+        );
     }
 }
 

@@ -20,8 +20,8 @@ mod build_advice;
 pub mod build_command;
 mod collection;
 pub use build_advice::{
-    compile_path_advised, compile_path_for_build, resource_clock_warnings, surface_findings,
-    Advised,
+    compile_path_advised, compile_path_for_build, compile_path_for_rust_advised,
+    resource_clock_warnings, surface_findings, Advised,
 };
 pub use collection::{
     check_android_collection, compile_path_collection_mapped, compile_path_ported,
@@ -48,13 +48,14 @@ pub use formatting::format_source_at;
 pub mod testing;
 pub use excerpt::cap_diagnostics;
 mod declaration;
+mod design_faults;
 mod dials;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
 pub mod faces;
 pub mod functions;
 pub mod gallery;
 mod grants;
-pub use grants::kept_names as kept_secret_names;
+pub use grants::{data_grants, kept_names as kept_secret_names};
 mod test_secrets;
 pub use test_secrets::{check_test_secrets, SecretNames};
 /// The Lean backend: a program as a term of `semantics/` (LLP-free; see
@@ -454,6 +455,9 @@ fn prepared(
     params(&mut file)?;
     warned.extend(vars(&mut file)?);
     sources::check_text_inputs(&file)?;
+    for component in &mut file.components {
+        lowered::host_checks::reader_actions(&mut component.view, None)?;
+    }
     Ok(file)
 }
 /// Compile one source text to a validated plan. A text has no path, so a

@@ -75,11 +75,6 @@ final class AuthHost: NSObject, ASWebAuthenticationPresentationContextProviding 
   /// not the app's callback, a host with no window and a host with a sheet already open are
   /// refused at once, and the open sheet is left as it is. A detached host opens nothing more.
   func authorize(_ url: String, done: @escaping (AuthSheetOutcome) -> Void) {
-    if detached { return done(.refused("the session closed; sign in from the one now shown")) }
-    if open != nil { return done(.refused("a sign-in sheet is open; wait for it to end")) }
-    guard anchor() != nil else {
-      return done(.refused("the session has no window; sign in once it is shown"))
-    }
     guard let scheme = AuthHost.scheme(callback: callback, url: url), let target = URL(string: url)
     else {
       return done(
@@ -87,13 +82,28 @@ final class AuthHost: NSObject, ASWebAuthenticationPresentationContextProviding 
           "the sign-in URL does not return to \(callback); rebuild the app from its manifest")
       )
     }
+    present(done: done) { finish in
+      let complete: (URL?, Error?) -> Void = { returned, error in
+        finish(AuthHost.outcome(returned, error))
+      }
+      return self.sheets?(target, scheme, complete) ?? self.system(target, scheme, complete)
+    }
+  }
+
+  func present(
+    done: @escaping (AuthSheetOutcome) -> Void,
+    make: (@escaping (AuthSheetOutcome) -> Void) -> AuthSheet
+  ) {
+    if detached { return done(.refused("the session closed; sign in from the one now shown")) }
+    if open != nil { return done(.refused("a sign-in sheet is open; wait for it to end")) }
+    guard anchor() != nil else {
+      return done(.refused("the session has no window; sign in once it is shown"))
+    }
     attempts += 1
     let attempt = attempts
-    let complete: (URL?, Error?) -> Void = { [weak self] returned, error in
-      let outcome = AuthHost.outcome(returned, error)
+    let sheet = make { [weak self] outcome in
       self?.hop { [weak self] in self?.finish(attempt, outcome) }
     }
-    let sheet = sheets?(target, scheme, complete) ?? system(target, scheme, complete)
     open = (sheet, attempt, done)
     if !sheet.start() {
       finish(attempt, .refused("the system sign-in sheet did not start; try again"))

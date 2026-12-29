@@ -161,7 +161,7 @@ impl<
             let Some(mut binding) = self.menu_binding(node) else {
                 return Ok(());
             };
-            if meta.is_some_and(|m| m.has_press) {
+            if meta.is_some_and(|m| m.has_press) || self.engine.bubbles_presses() {
                 self.prevented = false;
                 self.post_press(event)?;
                 // The action can rename the button. It can also replace the button or the menu.
@@ -182,25 +182,19 @@ impl<
     /// What a press on `node` does, apart from opening a menu.
     pub(super) fn run(&mut self, node: u32, event: Event) -> Result<(), String> {
         let meta = self.companion.nodes.get(&node);
-        if let Some(path) = meta
-            .filter(|m| !m.has_press)
-            .and_then(|m| m.href.as_deref())
-            .filter(|path| path.starts_with('/') && !path.starts_with("//"))
-        {
-            let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
-            if self.engine.open(path).is_ok() {
-                self.finish_link(fragment)?;
+        if meta.is_some_and(|m| !m.has_press && m.href.is_some()) {
+            if self.engine.bubbles_presses() {
+                self.prevented = false;
+                self.post_press(event)?;
+                if self.prevented || !self.enabled(node) || self.inert(node) {
+                    return Ok(());
+                }
             }
-            return Ok(());
-        }
-        #[cfg(feature = "web-links")]
-        if let Some(address) = meta.filter(|m| !m.has_press).and_then(|m| m.href.clone()) {
-            self.browse(&address);
-            return Ok(());
+            return self.follow_link(node);
         }
         let command = meta.and_then(|m| m.dialog_command.clone());
         self.prevented = false;
-        if command.is_none() || meta.is_some_and(|m| m.has_press) {
+        if command.is_none() || meta.is_some_and(|m| m.has_press) || self.engine.bubbles_presses() {
             self.post_press(event)?;
         }
         if let Some((action, id)) = command.filter(|_| !self.prevented && self.enabled(node)) {
@@ -221,6 +215,22 @@ impl<
                 "close" | "request-close" => self.close_dialog(&id, action == "request-close")?,
                 _ => {}
             }
+        }
+        Ok(())
+    }
+
+    fn follow_link(&mut self, node: u32) -> Result<(), String> {
+        let Some(path) = self.companion.node(node).and_then(|m| m.href.as_deref()) else {
+            return Ok(());
+        };
+        if path.starts_with('/') && !path.starts_with("//") {
+            let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
+            if self.engine.open(path).is_ok() {
+                self.finish_link(fragment)?;
+            }
+        } else {
+            #[cfg(feature = "web-links")]
+            self.browse(path);
         }
         Ok(())
     }
@@ -268,6 +278,17 @@ impl<
 
     /// Use the modifiers sampled with the release, before returning to the display loop.
     pub fn pointer_up_with(&mut self, x: f32, y: f32, held: Held) -> Result<(), String> {
+        self.pointer_release((x, y), (x, y), Some(held))
+    }
+
+    /// A scaled display can hit a rounded layout cell while reporting a finer press position.
+    pub fn pointer_release(
+        &mut self,
+        (x, y): (f32, f32),
+        at: (f32, f32),
+        held: Option<Held>,
+    ) -> Result<(), String> {
+        let held = held.unwrap_or_else(|| Held::of(self.modifiers));
         #[cfg(feature = "pointing")]
         if self.release_bar() {
             self.settle()?;
@@ -284,7 +305,7 @@ impl<
         self.release_hold(x, y, held)?;
         match self.pressed.take() {
             Some(node) if !self.click_canceled && self.hit(x, y) == Some(node) => {
-                self.activate(node, x, y, held)
+                self.activate(node, (x, y), at, held)
             }
             Some(_) => {
                 if let Some(clicks) = &mut self.clicks {
@@ -413,7 +434,7 @@ impl<
         match contact.target {
             Some(node) => {
                 let (x, y) = contact.last;
-                self.activate(node, x, y, Held::of(self.modifiers))
+                self.activate(node, (x, y), (x, y), Held::of(self.modifiers))
             }
             None => self.settle(),
         }
@@ -521,30 +542,40 @@ impl<
 
     /// Press `node` as a click or a tap does. A field is not pressed: with no keyboard to
     /// type on, the system's keyboard is put up for it.
-    fn activate(&mut self, node: u32, x: f32, y: f32, held: Held) -> Result<(), String> {
+    fn activate(
+        &mut self,
+        node: u32,
+        (x, y): (f32, f32),
+        at: (f32, f32),
+        held: Held,
+    ) -> Result<(), String> {
         if self.enabled(node) && self.editable(node) {
             if matches!(self.keys, Keys::Keypad(_)) {
                 self.ask_keyboard(node);
             }
-        } else if self.enabled(node) && self.pressable(node) {
+        } else if self.enabled(node)
+            && (self.pressable(node) || (self.engine.bubbles_presses() && self.button(node)))
+        {
             let Some(clicks) = &self.clicks else {
                 return self.press(node);
             };
             let border = self
                 .presented()
                 .and_then(|frame| {
-                    let mut parts = frame.controls.iter().filter(|c| c.node == node);
+                    let parts = frame.controls.iter().enumerate();
+                    let mut parts = parts.filter(|(_, c)| c.node == node);
                     let first = parts.next()?;
                     let covers =
                         |c: &crate::paint::Control| c.covers(x.floor() as i32, y.floor() as i32);
-                    if cfg!(feature = "text-links") && !covers(first) {
+                    let mut shown = first;
+                    if cfg!(feature = "text-links") && !covers(first.1) {
                         // A tap can drift just outside the link without becoming a pan.
-                        return parts.find(|c| covers(c)).or(Some(first));
+                        shown = parts.find(|(_, c)| covers(c)).unwrap_or(first);
                     }
-                    Some(first)
+                    Some(frame.corner(Target::Control(shown.0), shown.1.rect))
                 })
-                .map(|c| [x - c.rect.x as f32, y - c.rect.y as f32]);
-            let mut release = held.release([x, y], border, clicks.count.max(1));
+                .map(|corner| corner.offset(at.0, at.1));
+            let mut release = held.release([at.0, at.1], border, clicks.count.max(1));
             release.modifiers |= clicks.pointer();
             return self.press_with(node, release.press(node));
         }

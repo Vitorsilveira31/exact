@@ -43,6 +43,8 @@ impl PageKey for crate::SceneKey {
 }
 
 const PAGES_PER_CHUNK: usize = 256;
+/// The slots that page zero of a dense table takes before a whole page.
+const FEW_SLOTS: usize = 32;
 const ABSENT: u32 = u32::MAX;
 /// Page numbers below this threshold address primary dense-by-index pages (`slot as u32 >> 8`).
 /// Overflow pages for tag collisions or keys with bits >= 96 always have `number >= PRIMARY_LIMIT`.
@@ -123,6 +125,8 @@ pub struct Pages<V> {
     /// are read many times in a row on one page. `remove_page` forgets it.
     recent: core::cell::Cell<(u32, u32)>,
     dense: bool,
+    /// Of a dense table, whether page zero takes the room of a whole page at once.
+    whole_first: bool,
 }
 
 /// No primary page number: they are below `PRIMARY_LIMIT`.
@@ -137,6 +141,7 @@ impl<V> Default for Pages<V> {
             overflow: 0,
             recent: core::cell::Cell::new(NO_RECENT),
             dense: false,
+            whole_first: false,
         }
     }
 }
@@ -426,7 +431,7 @@ impl<V> Pages<V> {
                 .unwrap_or_else(|| self.push_page(pnum));
             let page = &mut *self.pages[i];
             if at == page.slots.len() {
-                page.make_room(at, 32);
+                page.make_room(at, FEW_SLOTS);
                 page.slots.push(Some(make()));
             } else {
                 page.reach(at);
@@ -842,11 +847,17 @@ impl<V> Pages<V> {
         }
     }
 
+    /// Before `count` values or more are inserted: if that is more than the first slots of page
+    /// zero hold, it does not grow to them first.
+    pub(crate) fn expect(&mut self, count: usize) {
+        self.whole_first = count > FEW_SLOTS;
+    }
+
     #[inline(never)]
     #[cold]
     fn push_page(&mut self, number: u128) -> usize {
         let index = self.pages.len();
-        let cap = if (self.dense && number != 0)
+        let cap = if (self.dense && (number != 0 || self.whole_first))
             || self
                 .pages
                 .last()

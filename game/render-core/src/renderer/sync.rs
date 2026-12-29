@@ -596,6 +596,7 @@ impl Renderer {
         self.target_format_fixed |= self.gpu.made_any();
         let msaa = self.gpu.next_samples();
         self.gpu = self.gpu.after(generation, transient);
+        self.gpu.queue_images(&self.slots);
         self.gpu.keep_samples(msaa);
         self.gpu.has_lit_post = has_lit_post;
         #[cfg(not(target_arch = "wasm32"))]

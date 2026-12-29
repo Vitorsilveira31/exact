@@ -497,7 +497,7 @@ impl MeasuredBlockFrame {
     }
     fn height_known(&self, ctx: &StepContext<'_>) -> HeightKnown {
         match self.kind {
-            QuestionTag::Intrinsic(known) => {
+            QuestionTag::Intrinsic(known) if known != HeightKnown::First => {
                 known.inside(ctx.tree.style(ctx.node), ctx.tree.calc_table())
             }
             _ => HeightKnown::First,

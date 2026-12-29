@@ -1294,6 +1294,66 @@ fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
 }
 
 #[test]
+fn only_selection_roles_link_window_emphasis() {
+    let cfg = MacosAppConfig::defaults_for("Selection");
+    let folder = contract::compile(
+        r#"component App:
+  state on = true
+  view:
+    button aria-label="Folder" color=(on ? "SelectedItemText" : "black"):
+      svg width=20 height=20:
+        rect width=20 height=20 fill="currentColor"
+"#,
+    )
+    .unwrap();
+    assert!(select_for_plan(&folder, &cfg, true).vector_colours);
+    for (attribute, expected) in [
+        (
+            r#"background-color="Highlight" color="HighlightText""#,
+            false,
+        ),
+        (r#"background-color="SelectedItem""#, true),
+        (r#"color=(on ? "SelectedItemText" : "CanvasText")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = true\n  view:\n    text \"Deck\" {attribute}\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            select_for_plan(&plan, &cfg, true).selection_colours,
+            expected
+        );
+    }
+}
+
+#[test]
+fn only_named_surfaces_and_drawings_link_system_colours() {
+    let cfg = MacosAppConfig::defaults_for("Colours");
+    for (background, ink, panel, drawing) in [
+        ("#fff", "#fff", false, false),
+        ("Canvas", "#fff", true, false),
+        ("#fff", "AccentColor", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state on = true
+  view:
+    column background-color="{background}":
+      text "Name" color="-exact-secondary-label"
+      svg width=20 height=20 color=(on ? "{ink}" : "red"):
+        rect width=20 height=20 fill="currentColor"
+"#
+        ))
+        .unwrap();
+        let selection = select_for_plan(&plan, &cfg, true);
+        assert_eq!(
+            (selection.system_backgrounds, selection.vector_colours),
+            (panel, drawing)
+        );
+    }
+}
+
+#[test]
 fn article_readers_skip_unsupported_paragraphs() {
     use exact_core_plan::{selectable_text, AdmissionHost};
     for (body, expected) in [

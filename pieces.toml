@@ -70,7 +70,7 @@ grow = [
 
 [[piece]]
 path = "web"
-check = "cargo test -p exact-static-web --lib --test delivery"
+check = "cargo test -p exact-static-web --lib --test all"
 seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
 ceiling = 44716
@@ -850,6 +850,29 @@ grow = [
   [105, "Keep grouped list spacing and reading positions stable as rows change."],
   [13, "Split long files into smaller source files."],
   [114, "Fade pictures in over a stand-in, post forms on routed pages, and run change tasks on every stream delivery."],
+  [2, "Let iOS editors show Cancel and search tabs stand apart."],
+  [9, "Share document sizing, web links and search tabs with the desktops."],
+  [108, "Keep root state with its tab or window using restore on the web, Android and Linux."],
+  [2, "Let shortcuts work from a web form, and open a route with a trailing slash."],
+  [17, "Take safe and unsafe before an alignment position."],
+  [8, "Reuse number formatters when web labels change."],
+  [4, "Copy PNGs on iOS and order clipboard writes from web TypeScript."],
+  [64, "Show a file in another app on Android, or in a tab on the web."],
+  [3, "Roll changed digits on iOS and macOS text."],
+  [28, "Report the selected sheet stop and place wide sheets by writing direction."],
+  [21, "Render Markdown links, tables and previews without an editor."],
+  [5, "Report companion link availability and iOS handoff results."],
+  [2, "Explain fixed Markdown modes in web diagnostics."],
+  [34, "Copy a picture by its address on the web, Android and Linux."],
+  [23, "Clear document selections from Contract on the web."],
+  [1, "Let VoiceOver navigate a named subset of mounted list rows."],
+  [106, "Let an open sheet change its heights on the web and Android."],
+  [8, "Run the tests of finished apps in the browser."],
+  [27, "Keep Mac button availability and wide captions in sync."],
+  [122, "Keep a held web press with its original button."],
+  [1, "Follow the macOS scrollbar preference and lay out inside legacy tracks."],
+  [3, "Report the mounted iOS tab accessory placement through exactGeometry."],
+  [1, "Read a baseline far down a long list as known, and repair checks."],
 ]
 
 [[piece]]
@@ -1199,6 +1222,23 @@ grow = [
   [36, "Build direct Android APKs for the Arm ABIs an app selects."],
   [3, "Split long files into smaller source files."],
   [320, "Save literal text edits in a running Simulator app, check release data providers and streams, and count the pages that a test reaches."],
+  [38, "Refresh Apple previews and reuse verified simulator links."],
+  [3, "Let shortcuts work from a web form, and open a route with a trailing slash."],
+  [5, "Open Contract routes from Spotlight on iOS and Mac."],
+  [4, "Show a file in another app on Android, or in a tab on the web."],
+  [18, "Register Finder viewers and scope Swift file reads to one Mac window."],
+  [1, "Roll changed digits on iOS and macOS text."],
+  [2, "Run iOS module callbacks at launch and open Home Screen destinations."],
+  [1, "Report the selected sheet stop and place wide sheets by writing direction."],
+  [1, "Report companion link availability and iOS handoff results."],
+  [19, "Copy a picture by its address on the web, Android and Linux."],
+  [5, "Send a fixed client identifier to loopback services on Linux and Windows."],
+  [82, "Link window commands in Linux apps with modules or the clipboard."],
+  [3, "Allow granted HTTP during iOS background tasks and flag short HealthKit reasons."],
+  [2, "Report the active formats of a Markdown field on Linux."],
+  [2, "Unlock one protected secret operation per iOS prompt."],
+  [32, "Locate what Linux refuses, and take solid border choices."],
+  [2, "Let a resource ask with a JSON POST on Linux and Windows."],
 ]
 
 [[piece]]
@@ -1298,6 +1338,12 @@ grow = [
   [6, "Share a row’s pressed background across its buttons."],
   [5, "Redraw variable SF Symbols when their level changes."],
   [38, "Carry item selection, tree and grid structure, native control sizes and image stand-ins."],
+  [14, "Let Option-drag copy a row in a macOS list."],
+  [227, "Report focus, pointers and the elements under a point in native apps."],
+  [6, "Move a search label between two rows on iOS and macOS."],
+  [4, "Keep keyed destinations in adaptive iPad sidebar sections."],
+  [3, "Let VoiceOver navigate a named subset of mounted list rows."],
+  [5, "Show a circular goal gauge on iOS and macOS."],
 ]
 
 [[piece]]
@@ -1432,6 +1478,13 @@ grow = [
   [2, "Run a named UIKit accessibility action in an iOS session."],
   [6, "Link Sign in with Apple for standalone iOS and macOS apps."],
   [110, "Check share grants and copy each shared file so that later edits do not change it."],
+  [7, "Keep keyed rows mounted outside the list window on iOS and macOS."],
+  [3, "Open Contract routes from Spotlight on iOS and Mac."],
+  [12, "Roll changed digits on iOS and macOS text."],
+  [64, "Run iOS module callbacks at launch and open Home Screen destinations."],
+  [1, "Open a slowly started page at its own address again."],
+  [7, "Link selectable paragraphs in article order on Apple hosts."],
+  [15, "Report companion link availability and iOS handoff results."],
 ]
 
 [[piece]]
@@ -2796,6 +2849,83 @@ grow = [
   [23, "Split long files into smaller source files."],
   [77, "Ask for missing Siri inputs and offer to open on a failed tool call."],
   [2423, "Route status bar taps, preview routed links above their menus, keep clipped controls available to VoiceOver, size native controls, and remember the keyboard of each editor."],
+  [117, "Wrap a single input value on iOS and macOS."],
+  [97, "Refresh Apple previews and reuse verified simulator links."],
+  [42, "Let VoiceOver move past the edge of a scrolling page on iOS."],
+  [18, "Export the still-transition reader from the iOS image archive."],
+  [71, "Let iOS editors show Cancel and search tabs stand apart."],
+  [35, "Keep named groups reachable and distinguish inert tabs with matching names."],
+  [61, "Share visit visibility across screen requests and Apple windows."],
+  [138, "Pause Swift widget frames while another page or pane covers the view."],
+  [6, "End slider previews on release or interruption on Apple platforms."],
+  [126, "Show card shadows outside a scroll on iOS and macOS."],
+  [230, "Keep removable iOS search filters separate from the query."],
+  [149, "Report the settled snap target on iOS and macOS."],
+  [14, "Keep keyed rows mounted outside the list window on iOS and macOS."],
+  [39, "Keep Apple panel clips and stacking in step with paint."],
+  [28, "Shrink a large iOS title when the page does not name its scroller."],
+  [102, "Open Contract routes from Spotlight on iOS and Mac."],
+  [43, "Report reduced resource usage to iOS views."],
+  [38, "Copy PNGs on iOS and order clipboard writes from web TypeScript."],
+  [82, "Follow UIKit contrast and sheet materials and resolve mode-selected tints."],
+  [135, "Share Swift packages and their macros across Apple providers."],
+  [2, "Link motion support in the shared iOS development app."],
+  [4, "Let Option-drag copy a row in a macOS list."],
+  [23, "Keep a text field steady while another person edits it."],
+  [78, "Follow playing audio on Mac and measure Apple HLS levels."],
+  [4, "Avoid keeping a second copy of inline image URLs on iOS."],
+  [127, "Let an open iOS sheet change which heights it offers."],
+  [9, "Register Finder viewers and scope Swift file reads to one Mac window."],
+  [136, "Roll changed digits on iOS and macOS text."],
+  [46, "Keep performanceNow() running in iOS apps without timers."],
+  [225, "Keep iOS menus attached to their source and update visible choices."],
+  [208, "Move a search label between two rows on iOS and macOS."],
+  [1, "Check the iPhone submit toolbar and count only input deliveries."],
+  [280, "Paint conic, repeating and pixel-stop gradients on Apple panels."],
+  [202, "Keep keyed destinations in adaptive iPad sidebar sections."],
+  [79, "Run iOS module callbacks at launch and open Home Screen destinations."],
+  [3, "Check foreground access before calling Apple module providers."],
+  [7, "Keep large data URLs out of the macOS thumbnail cache."],
+  [17, "Keep subtitles and meaningful symbols in native Apple menus."],
+  [93, "Report the selected sheet stop and place wide sheets by writing direction."],
+  [191, "Link selectable paragraphs in article order on Apple hosts."],
+  [65, "Report companion link availability and iOS handoff results."],
+  [226, "Save completed Apple game turns while the world stays active."],
+  [220, "Run an app source from a Live Activity button on iOS."],
+  [99, "Slide retained rows that trade places in Apple lists."],
+  [19, "Keep system colours and conditional SVG shapes on Apple hosts."],
+  [24, "Activate a button once in the iOS development app."],
+  [38, "Keep Apple keyframes in step with swipes and interrupted motion."],
+  [303, "Give iOS editors keyboard actions and Scan Text."],
+  [128, "Let a returning reader window wait for its local position."],
+  [12, "Show a quiz on a read-only external display from an iOS native view."],
+  [137, "Let VoiceOver navigate a named subset of mounted list rows."],
+  [99, "Drag tiles in a mounted grid on iOS."],
+  [1, "Skip iOS text input checks for labels and buttons."],
+  [109, "Keep growing boxes aligned and clip departing children."],
+  [119, "Let a Swift view answer a one-shot command on iOS and macOS."],
+  [37, "Show a circular goal gauge on iOS and macOS."],
+  [3, "Size bundled fonts to match the text on Android and Apple."],
+  [86, "Close Apple swipe rows when the enclosing page scrolls."],
+  [8, "Keep rotated views and native controls visible as an iOS sheet closes."],
+  [26, "Preserve Metal game proportions during iOS rotation."],
+  [124, "Respect recipient limits, composition edits and iOS picker settings."],
+  [7, "Read rotor names in iPhone apps with pictures."],
+  [310, "Offer paragraph actions in the iOS edit menu and VoiceOver Edit rotor."],
+  [138, "Allow granted HTTP during iOS background tasks and flag short HealthKit reasons."],
+  [381, "Zoom the child of a scroll on iOS and macOS."],
+  [7, "Separate window ownership from the rest of the build."],
+  [3, "Give a list's refresh control the pull before an enclosing pan."],
+  [128, "Move private cards within one session on iOS and macOS."],
+  [56, "Resolve system colours in Mac panels and drawings."],
+  [4, "Keep the vertical tab bar and returning pages in place on iPhone Duo."],
+  [588, "Unlock one protected secret operation per iOS prompt."],
+  [86, "Reject mobile updates whose app module fails to load."],
+  [6, "Follow the macOS scrollbar preference and lay out inside legacy tracks."],
+  [246, "Sign in to Apple account apps with an existing password grant."],
+  [64, "Fit iOS button subtitles and respect a link's pressed style."],
+  [74, "Report the mounted iOS tab accessory placement through exactGeometry."],
+  [70, "Hold every live read of an iOS, macOS or Android app over HTTP/2 or 3."],
 ]
 
 [[piece]]
@@ -2973,6 +3103,8 @@ grow = [
   [37, "Let a visible page follow the hinge on iOS and Android."],
   [104, "Refuse verification in a session of another Exact build."],
   [134, "Check the latest arguments of native streams, and count the pages that a test reaches."],
+  [70, "Run the tests of finished apps in the browser."],
+  [10, "Use the test time zone for local dates in app.ts."],
 ]
 
 [[piece]]
@@ -4401,6 +4533,60 @@ grow = [
   [64, "Split long files into smaller source files."],
   [13, "Ask for missing Siri inputs and offer to open on a failed tool call."],
   [1682, "Restore root state with each window's navigation record, report share outcomes, size native controls, and wrap button titles on Windows."],
+  [54, "Let iOS editors show Cancel and search tabs stand apart."],
+  [37, "Build Android input, sound and stream apps on Windows."],
+  [9, "Let a keyboard reach the buttons and links of a release Android app."],
+  [26, "Share visit visibility across screen requests and Apple windows."],
+  [61, "Share document sizing, web links and search tabs with the desktops."],
+  [3, "Keep root state with its tab or window using restore on the web, Android and Linux."],
+  [1, "Show card shadows outside a scroll on iOS and macOS."],
+  [69, "Keep removable iOS search filters separate from the query."],
+  [51, "Take safe and unsafe before an alignment position."],
+  [22, "Report the settled snap target on iOS and macOS."],
+  [136, "Keep keyed rows mounted outside the list window on iOS and macOS."],
+  [12, "Report reduced resource usage to iOS views."],
+  [49, "Let Option-drag copy a row in a macOS list."],
+  [32, "Show a file in another app on Android, or in a tab on the web."],
+  [22, "Keep a text field steady while another person edits it."],
+  [170, "Let an open iOS sheet change which heights it offers."],
+  [1, "Open the macOS file panel from an Import button."],
+  [23, "Roll changed digits on iOS and macOS text."],
+  [201, "Report focus, pointers and the elements under a point in native apps."],
+  [1, "Check authored columns when deciding who draws fixed boxes."],
+  [10, "Keep iOS menus attached to their source and update visible choices."],
+  [8, "Move a search label between two rows on iOS and macOS."],
+  [217, "Paint conic, repeating and pixel-stop gradients on Apple panels."],
+  [84, "Keep keyed destinations in adaptive iPad sidebar sections."],
+  [43, "Keep subtitles and meaningful symbols in native Apple menus."],
+  [56, "Report the selected sheet stop and place wide sheets by writing direction."],
+  [75, "Link selectable paragraphs in article order on Apple hosts."],
+  [63, "Report companion link availability and iOS handoff results."],
+  [41, "Keep system colours and conditional SVG shapes on Apple hosts."],
+  [5, "Keep Apple keyframes in step with swipes and interrupted motion."],
+  [51, "Let a returning reader window wait for its local position."],
+  [20, "Let VoiceOver navigate a named subset of mounted list rows."],
+  [4, "Drag tiles in a mounted grid on iOS."],
+  [8, "Keep growing boxes aligned and clip departing children."],
+  [43, "Show a circular goal gauge on iOS and macOS."],
+  [5, "Size bundled fonts to match the text on Android and Apple."],
+  [18, "Close Apple swipe rows when the enclosing page scrolls."],
+  [69, "Report and clear the selection of a paragraph on Linux."],
+  [2, "Let an open sheet change its heights on the web and Android."],
+  [72, "Report element sizes to resize on Linux."],
+  [4, "Read rotor names in iPhone apps with pictures."],
+  [15, "Offer paragraph actions in the iOS edit menu and VoiceOver Edit rotor."],
+  [16, "Draw an iOS app whose menu opens at a named box."],
+  [38, "Measure fixed-size text only when its lines are read."],
+  [53, "Report the active formats of a Markdown field on Linux."],
+  [19, "Keep accent styles in their own file."],
+  [17, "Ask an app before a person closes its Linux window."],
+  [69, "Move private cards within one session on iOS and macOS."],
+  [150, "Resolve system colours in Mac panels and drawings."],
+  [105, "Follow the macOS scrollbar preference and lay out inside legacy tracks."],
+  [46, "Fit iOS button subtitles and respect a link's pressed style."],
+  [26, "Report the mounted iOS tab accessory placement through exactGeometry."],
+  [11, "Open web links with undeclared query parameters on iOS and Android."],
+  [18, "Hold every live read of an iOS, macOS or Android app over HTTP/2 or 3."],
 ]
 
 [[piece]]
@@ -4438,6 +4624,7 @@ grow = [
   [24, "Leave line counts out of the checks before landing."],
   [2, "Leave the lock that the Apple build joins out of the lock check."],
   [22, "Give Apple catalogue publishers and readers the same Xcode selection."],
+  [6, "Check iOS landmarks and stop shortcut tests at the first missed key."],
 ]
 
 [[piece]]
@@ -4568,6 +4755,10 @@ grow = [
   [125, "Explain refused calls in app.ts and its packages."],
   [39, "Allow shared app.ts files to export handlers used only on the web."],
   [1, "Let a person choose the app's icon on Android."],
+  [2, "Declare Bluetooth and language model modules in TypeScript."],
+  [1, "Copy a picture by its address on the web, Android and Linux."],
+  [148, "Send stored file ranges from trusted web TypeScript sources."],
+  [17, "Unlock one protected secret operation per iOS prompt."],
 ]
 
 [[piece]]
@@ -4645,6 +4836,7 @@ grow = [
   [5, "Mark row reads of independent page status as opaque (LLP 1262)."],
   [70, "Share the compiler’s live activity envelope limit with installed presenters (LLP 1231.000 D30)."],
   [9, "Check Apple share grants and the outcomes that a share reports."],
+  [10, "Report reduced resource usage to iOS views."],
 ]
 
 [[piece]]
@@ -4716,6 +4908,7 @@ grow = [
   [3, "Sort through one shared body."],
   [14, "Share the iPhone plan validator with launch requests."],
   [1, "Show pictures from declared sources on iOS and macOS."],
+  [22, "Open web links with undeclared query parameters on iOS and Android."],
 ]
 
 [[piece]]
@@ -4745,6 +4938,9 @@ interface = "uniform/src/lib.rs"
 ceiling = 7201
 grow = [
   [577, "Scroll and stretch pages on Android, and show their text fields."],
+  [300, "Scroll Android pages in the uniform renderer."],
+  [231, "The uniform renderer draws whole pixels with a small shader."],
+  [1625, "The uniform renderer shows an Android page as whole frames."],
 ]
 
 [[piece]]
@@ -4842,6 +5038,8 @@ grow = [
   [5, "Change the hue of an Android or Windows app."],
   [177, "Draw keyed loops inside an SVG on Linux, Windows and Android."],
   [30, "Read the drawing catalogue for the canonical renderer."],
+  [82, "Keep system colours and conditional SVG shapes on Apple hosts."],
+  [10, "Resolve system colours in Mac panels and drawings."],
 ]
 
 [[piece]]
@@ -4931,6 +5129,20 @@ grow = [
   [1021, "Bake game shaders for OpenGL ES 3.1."],
   [50, "Pass a colour of the design to a canvas surface on the web and Android."],
   [539, "Draw the shader canvas on Android, and scroll the uniform renderer's tiles there."],
+  [1, "Request tier-one storage formats in web games that use compute."],
+  [37, "Scroll Android pages in the uniform renderer."],
+  [57, "Speed up the game engine's uploads, frames, world hash, clips and queries."],
+  [3537, "Let the GPU set the draw count on Metal and Vulkan."],
+  [2053, "Record GPU passes in parallel and replay them in order."],
+  [1460, "Map depth atlas pages on Metal and Vulkan."],
+  [464, "Queue atlas updates before the draws that use them."],
+  [11, "Accept newer shader tools and report the installed version."],
+  [867, "Keep GPU recordings ready for replay between submissions."],
+  [28, "The uniform renderer shows an Android page as whole frames."],
+  [938, "Support 16-bit depth and atomic image updates on Vulkan."],
+  [115, "Skip Metal clears for mips initialized by uploads."],
+  [588, "Check shader bindings and limit how many GPU pages stay mapped."],
+  [601, "Scan, compact and sort records on the GPU."],
 ]
 
 [[piece]]
@@ -5125,6 +5337,12 @@ grow = [
   [4, "Send Android keyboard edits to the focused GPU canvas."],
   [1, "Bake game shaders for OpenGL ES 3.1."],
   [57, "Accept the same pages in a game preview and its delivery, and reload every edit."],
+  [200, "Speed up the game engine's uploads, frames, world hash, clips and queries."],
+  [1, "Save completed Apple game turns while the world stays active."],
+  [60, "Borrow embedded PCM in the game audio mixer."],
+  [162, "Stream a looping game soundtrack at the native output rate."],
+  [2893, "Write a web game as one script, and name the fix in game mistakes."],
+  [145, "Test the nearest colliders first for a ray or a sweep."],
 ]
 
 [[piece]]
@@ -5143,6 +5361,7 @@ grow = [
   [252, "Keep logical contacts, their press positions and their release order across ticks, saves and checkpoints."],
   [38, "Check publication shapes on reads and declaration changes while preserving debug output."],
   [73, "Give a game every finger on Android and the web."],
+  [50, "Write a web game as one script, and name the fix in game mistakes."],
 ]
 
 [[piece]]
@@ -5153,6 +5372,7 @@ interface = "game/store/src/lib.rs"
 ceiling = 7446
 grow = [
   [7, "Expose Store::pages_copied counter in release builds for foresight page-copy budget enforcement."],
+  [294, "Batch component hashes and match presence words across a page."],
 ]
 
 [[piece]]
@@ -5172,6 +5392,10 @@ grow = [
   [50, "A game can draw any changing range of a large indexed geometry without its indices being read again, because the renderer keeps the lowest and highest index of each block."],
   [163, "Time selected game producers without attributing the whole scene to one draw range."],
   [30, "Time selected producers in shared multisampled game passes."],
+  [30, "Reuse frame storage between submissions."],
+  [42, "Release oversized game frame arenas when views stop drawing."],
+  [8, "Skip Metal clears for mips initialized by uploads."],
+  [20, "Register immutable R8 textures for game masks."],
 ]
 
 [[piece]]
@@ -5326,6 +5550,8 @@ grow = [
   [6, "Validate coordinates and view scale for primary and slotted pointer input."],
     [-36, "Remove the second set of gamepad connections from the native host (LLP 1226.002 D3)."],
     [10, "Finish split overlay submissions before a readback without advancing simulation (LLP 1231.000 D11)."],
+  [2, "Reuse frame storage between submissions."],
+  [3, "Save completed Apple game turns while the world stays active."],
 ]
 
 [[piece]]
@@ -5644,6 +5870,30 @@ grow = [
   [8, "Split long files into smaller source files."],
   [7, "Apply a wrapping column’s maximum height when breaking lines."],
   [263, "Size grid rows under height limits, and keep wrapping columns and boxes with a ratio on the fast path."],
+  [370, "Take safe and unsafe before an alignment position."],
+  [117, "A grid's percentage min-height widens it only if its height was known."],
+  [3, "A grid keeps its width limits where a column fits it."],
+  [5, "A grid that is only measured uses the layout a resize left."],
+  [3, "A column is as high as the table in it that has a ratio."],
+  [6, "A row counts a table at the width that its ratio gives."],
+  [59, "Images of a given width in grid cells take the fast path."],
+  [1, "A wrapping column is as wide as the lines a percentage height breaks it into."],
+  [6, "A row learns that no box in its item reads the item's height."],
+  [10, "Lay out grid cells containing images once."],
+  [21, "A percentage row gap keeps the layout that an item's ratio gives."],
+  [268, "Reuse measurements on the first text edit after resizing."],
+  [8, "An edited grid shares its free space anew among rows that grow to a length."],
+  [1, "Vertical text wraps in a grid item that takes a part of its row."],
+  [2, "Align items in tall lanes to the row height."],
+  [64, "Skip rejected layout choices when settling the first layout."],
+  [366, "Measure fixed-size text only when its lines are read."],
+  [17, "An edit in a positioned box as wide as its content ends inside it."],
+  [38, "Mark the readers of a page's height in parts."],
+  [15, "A flex container in a row sized late lays its items out by their first widths."],
+  [1, "A grid item that fits its content keeps its first width in a late row."],
+  [1, "A wrapping column in a grid is as wide as before its row had a height."],
+  [25, "An image that begins to fill its width changes the boxes around it."],
+  [5, "Check an item in one column of a grid without the sums for several."],
 ]
 
 [[piece]]
@@ -5685,6 +5935,7 @@ grow = [
   [27, "Keep lines above a float in place when laying out a paragraph."],
   [11, "Start right-to-left text at the right."],
   [6, "Keep spaced letters separate on Android and Windows."],
+  [398, "Read Latin glyphs and advances from Core Text tables."],
 ]
 
 [[piece]]
@@ -5831,6 +6082,12 @@ grow = [
   [56, "Color underlines and strikethroughs on the web, Android and Linux."],
   [2, "Split long files into smaller source files."],
   [60, "Size native controls, and give the uniform renderer Exact's fonts."],
+  [52, "Take safe and unsafe before an alignment position."],
+  [20, "Roll changed digits on iOS and macOS text."],
+  [10, "Keep subtitles and meaningful symbols in native Apple menus."],
+  [5, "Measure fixed-size text only when its lines are read."],
+  [22, "Follow the macOS scrollbar preference and lay out inside legacy tracks."],
+  [8, "Fit iOS button subtitles and respect a link's pressed style."],
 ]
 
 [[piece]]
@@ -6073,6 +6330,22 @@ grow = [
   [4, "Let an iOS widget supply the navigation bar’s scroll view."],
   [35, "Capture an Android still from the camera’s JPEG output."],
   [3143, "Connect to Bluetooth LE peripherals, keep a sentence selectable under its readings, record one process on macOS, find photos by capture time, hold Fn keys on macOS, and report incoming calls on iOS."],
+  [50, "Pause Swift widget frames while another page or pane covers the view."],
+  [14, "Open Contract routes from Spotlight on iOS and Mac."],
+  [54, "Copy PNGs on iOS and order clipboard writes from web TypeScript."],
+  [2, "Follow playing audio on Mac and measure Apple HLS levels."],
+  [140, "Register Finder viewers and scope Swift file reads to one Mac window."],
+  [251, "Copy ordered items on iOS and macOS."],
+  [339, "Capture a selected window's process audio on Windows."],
+  [4, "Give an app only the tapped events of an artifact sheet."],
+  [104, "Scan barcodes and start granted Swift modules on macOS."],
+  [170, "Copy a picture by its address on the web, Android and Linux."],
+  [33, "Let a Swift view answer a one-shot command on iOS and macOS."],
+  [427, "Edit picked text files on Apple hosts and reopen Mac packages."],
+  [113, "Unlock one protected secret operation per iOS prompt."],
+  [255, "Score live microphone input against scheduled sounds on iOS and macOS."],
+  [13, "Leave unused parameters unnamed in generated Rust providers."],
+  [5, "Map Rust provider replies directly to JSON."],
 ]
 
 [[piece]]
@@ -6367,6 +6640,16 @@ grow = [
   [30, "Keep an Android screen private or bright while an element is displayed."],
   [19, "Split long files into smaller source files."],
   [262, "Edit Markdown with styles and a toolbar, choose files with a file input, and close popovers as a browser does."],
+  [109, "Build Android input, sound and stream apps on Windows."],
+  [2, "Let a keyboard reach the buttons and links of a release Android app."],
+  [28, "Fit Android lines to the glyphs that show."],
+  [2, "Keep root state with its tab or window using restore on the web, Android and Linux."],
+  [11, "Show a file in another app on Android, or in a tab on the web."],
+  [15, "Report focus, pointers and the elements under a point in native apps."],
+  [3, "Give empty Android text zero height."],
+  [19, "Let an open sheet change its heights on the web and Android."],
+  [8, "Reject mobile updates whose app module fails to load."],
+  [3, "Open web links with undeclared query parameters on iOS and Android."],
 ]
 
 [[piece]]
@@ -6529,6 +6812,12 @@ grow = [
   [11, "Capture an Android still from the camera’s JPEG output."],
   [3, "Split long files into smaller source files."],
   [672, "Package the on-device language model, the shader canvas and Bluetooth LE."],
+  [28, "Build Android input, sound and stream apps on Windows."],
+  [86, "Show a file in another app on Android, or in a tab on the web."],
+  [3, "Report focus, pointers and the elements under a point in native apps."],
+  [13, "Copy a picture by its address on the web, Android and Linux."],
+  [1, "The uniform renderer shows an Android page as whole frames."],
+  [107, "Open verified web links in the running Android app."],
 ]
 
 [[piece]]
@@ -6606,6 +6895,7 @@ grow = [
   [15, "Arm Fence::Record on halfway commit_login failure after tombstone write and reconcile pending cleanup in retry_unlock."],
   [110, "Sign in to a Linux app with a user name and password."],
   [170, "Match the service's token request during password sign-in."],
+  [2, "Sign in to Apple account apps with an existing password grant."],
 ]
 
 [[piece]]
@@ -6906,6 +7196,10 @@ grow = [
   [2, "Color underlines and strikethroughs on the web, Android and Linux."],
   [6, "Let Windows apps draw and operate radio buttons."],
   [3, "Accept text in several languages and prominent buttons with captions, and refuse the file picker by name."],
+  [6, "Share document sizing, web links and search tabs with the desktops."],
+  [8, "Refuse the reduced resource usage preference on Windows."],
+  [1, "Explain how to open a link without requesting a result on Windows."],
+  [3, "Explain how to omit UIKit tab accessory placement on Windows."],
 ]
 
 [[piece]]
@@ -7151,6 +7445,10 @@ grow = [
   [118, "Preserve range selections and edits that fit in Windows fields."],
   [12, "Keep spaced letters separate on Android and Windows."],
   [126, "Wrap button titles, and follow a paragraph's language and spacing."],
+  [3, "Share document sizing, web links and search tabs with the desktops."],
+  [15, "Route pointer events and reject stale keys on Windows."],
+  [107, "Expose the Window pattern for modal dialogs on Windows."],
+  [1, "Send a fixed client identifier to loopback services on Linux and Windows."],
 ]
 
 [[piece]]
@@ -7590,6 +7888,19 @@ grow = [
   [96, "Keep grouped list spacing and reading positions stable as rows change."],
   [4, "Split long files into smaller source files."],
   [266, "Open a picker from a button, and show a stand-in while an image loads."],
+  [92, "Keep saved text when a GTK paste or AT-SPI replacement is too large."],
+  [48, "Report focus, pointers and the elements under a point in native apps."],
+  [53, "Identify each Linux dialog opening so a late close cannot dismiss its replacement."],
+  [238, "Copy a picture by its address on the web, Android and Linux."],
+  [16, "Show the checked state on switches in the plain Linux painter."],
+  [62, "Send a fixed client identifier to loopback services on Linux and Windows."],
+  [6, "Link window commands in Linux apps with modules or the clipboard."],
+  [204, "Report and clear the selection of a paragraph on Linux."],
+  [103, "Report element sizes to resize on Linux."],
+  [109, "Report the active formats of a Markdown field on Linux."],
+  [74, "Ask an app before a person closes its Linux window."],
+  [45, "Keep block markers visible in a Markdown field on Linux."],
+  [101, "Open an app's window from another Rust program on Linux."],
 ]
 
 [[piece]]
@@ -7749,6 +8060,17 @@ grow = [
   [1, "Color underlines and strikethroughs on the web, Android and Linux."],
   [6, "Split long files into smaller source files."],
   [41, "Admit pickers that a button opens, and image stand-ins."],
+  [18, "Share document sizing, web links and search tabs with the desktops."],
+  [5, "Keep subtitles and meaningful symbols in native Apple menus."],
+  [200, "Copy a picture by its address on the web, Android and Linux."],
+  [74, "Send a fixed client identifier to loopback services on Linux and Windows."],
+  [18, "Link window commands in Linux apps with modules or the clipboard."],
+  [14, "Report and clear the selection of a paragraph on Linux."],
+  [1, "Report element sizes to resize on Linux."],
+  [40, "Report the active formats of a Markdown field on Linux."],
+  [82, "Ask an app before a person closes its Linux window."],
+  [102, "Locate what Linux refuses, and take solid border choices."],
+  [49, "Let a resource ask with a JSON POST on Linux and Windows."],
 ]
 
 [[piece]]
@@ -8482,6 +8804,45 @@ grow = [
   [1, "Keep grouped list spacing and reading positions stable as rows change."],
   [8, "Split long files into smaller source files."],
   [1860, "Show menu popovers as submenus in the menu bar, capture a list's keys when its menu opens, size native controls, and set named window sizes."],
+  [100, "Wrap a single input value on iOS and macOS."],
+  [1, "Let iOS editors show Cancel and search tabs stand apart."],
+  [115, "End slider previews on release or interruption on Apple platforms."],
+  [62, "Show card shadows outside a scroll on iOS and macOS."],
+  [1, "Keep removable iOS search filters separate from the query."],
+  [33, "Report the settled snap target on iOS and macOS."],
+  [1, "Keep keyed rows mounted outside the list window on iOS and macOS."],
+  [28, "Keep Apple panel clips and stacking in step with paint."],
+  [7, "Open Contract routes from Spotlight on iOS and Mac."],
+  [36, "Let Option-drag copy a row in a macOS list."],
+  [22, "Keep a text field steady while another person edits it."],
+  [107, "Follow playing audio on Mac and measure Apple HLS levels."],
+  [138, "Register Finder viewers and scope Swift file reads to one Mac window."],
+  [164, "Open the macOS file panel from an Import button."],
+  [154, "Roll changed digits on iOS and macOS text."],
+  [10, "Move a search label between two rows on iOS and macOS."],
+  [193, "Track macOS status popovers and follow open windows in automatic mode."],
+  [13, "Keep large data URLs out of the macOS thumbnail cache."],
+  [52, "Keep subtitles and meaningful symbols in native Apple menus."],
+  [39, "Link selectable paragraphs in article order on Apple hosts."],
+  [41, "Keep Mac popovers and page sizes aligned with their windows."],
+  [33, "Scan barcodes and start granted Swift modules on macOS."],
+  [18, "Check the macOS image cache budget by bytes written."],
+  [63, "Slide retained rows that trade places in Apple lists."],
+  [155, "Keep Apple keyframes in step with swipes and interrupted motion."],
+  [1, "Let a returning reader window wait for its local position."],
+  [24, "Keep growing boxes aligned and clip departing children."],
+  [26, "Let a Swift view answer a one-shot command on iOS and macOS."],
+  [53, "Show a circular goal gauge on iOS and macOS."],
+  [45, "Close Apple swipe rows when the enclosing page scrolls."],
+  [53, "Respect recipient limits, composition edits and iOS picker settings."],
+  [82, "Edit picked text files on Apple hosts and reopen Mac packages."],
+  [212, "Zoom the child of a scroll on iOS and macOS."],
+  [40, "Move private cards within one session on iOS and macOS."],
+  [135, "Resolve system colours in Mac panels and drawings."],
+  [38, "Keep Mac button availability and wide captions in sync."],
+  [143, "Follow the macOS scrollbar preference and lay out inside legacy tracks."],
+  [2, "Sign in to Apple account apps with an existing password grant."],
+  [10, "Hold every live read of an iOS, macOS or Android app over HTTP/2 or 3."],
 ]
 
 [[piece]]

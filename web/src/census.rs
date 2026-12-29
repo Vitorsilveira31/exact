@@ -41,6 +41,8 @@ pub(crate) struct Census {
     pub(crate) tab_keys: crate::tab_keys::Selection,
     pub(crate) frame_sizing: crate::preview::FrameSizing,
     pub control_paint: BTreeMap<usize, String>,
+    /// Other sites that can print the same control number as the first site with their paint.
+    pub(crate) control_aliases: BTreeMap<usize, usize>,
     /// The rules that the current page's script added to `control_paint`, in order.
     pub(crate) press_rules: Vec<(usize, String)>,
     pub layout_defaults: crate::projection::styles::LayoutDefaults,
@@ -150,6 +152,7 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
+    pub jobs: crate::CheckJobs,
     /// The page around an embedded module owns the fit, also while the excluded arms are checked.
     pub outer_fit: bool,
     pub keep_omitted_style_reader: bool,
@@ -223,6 +226,7 @@ impl Census {
             scheme_cookie: self.scheme_cookie.clone(),
             lang: self.lang.clone(),
             control_paint: self.control_paint.clone(),
+            control_aliases: self.control_aliases.clone(),
             frame_sizing: self.frame_sizing.clone(),
             pointer: self.pointer.clone(),
             sdui_document: self.sdui_document,
@@ -286,6 +290,7 @@ impl Census {
             length_stops,
             frame_sizing,
             control_paint,
+            control_aliases,
             literal_regions,
             split_regions,
             tx_split,
@@ -713,6 +718,13 @@ impl Census {
         }
         self.emitted.entry(key).or_default().insert(class);
     }
+    pub(crate) fn control_number(&self, site: usize) -> Option<usize> {
+        self.control_paint
+            .contains_key(&site)
+            .then_some(site)
+            .or_else(|| self.control_aliases.get(&site).copied())
+    }
+
     /// Keeps the rule of a pressed style that a script can select.
     pub(crate) fn press_rule(&mut self, site: usize, rule: &str) {
         let rules = self.control_paint.entry(site).or_default();

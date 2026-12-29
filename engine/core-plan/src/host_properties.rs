@@ -148,6 +148,10 @@ pub fn activation_point(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
 }
 
+pub fn scroller_style(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ScrollerStyle)
+}
+
 /// Whether a `scroll` draws its content past the edges beside its axis.
 pub fn scroll_clip_margin(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollClipMargin)

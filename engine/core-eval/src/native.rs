@@ -63,6 +63,32 @@ pub fn filter(
     }
 }
 
+/// Borrow the row until the last field. A capture or an index in place
+/// of the item leaves the list to the ordinary callback.
+pub fn project<const FILTER: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    let Some([local, fields @ ..]) = f.steps.get(f.next..s.operand as usize) else {
+        return Err(Trap::Malformed { pc: s.pc });
+    };
+    let project = |outer: &Outer<'_>, item: &Value, _| {
+        if local.operand as usize != outer.locals.len() {
+            return None;
+        }
+        fields
+            .iter()
+            .try_fold(item, |v, step| field(v, step.operand as usize))
+            .cloned()
+    };
+    let reads = Reads {
+        inputs: &[],
+        records: &[],
+    };
+    if FILTER {
+        filter(f, s, &reads, project)
+    } else {
+        map(f, s, &reads, project)
+    }
+}
+
 #[inline]
 fn apply<const FILTER: bool>(
     f: &mut Frame<'_>,
@@ -104,10 +130,10 @@ fn apply<const FILTER: bool>(
     for (index, item) in items.iter().enumerate() {
         let value = body(&outer, item, index as f64)?;
         if !FILTER {
-            size.add_value(&value, s.pc).ok()?;
+            f.fuel.sizes.charge(&mut size, &value, s.pc).ok()?;
             out.push(value);
         } else if flag(&value)? {
-            size.add_value(item, s.pc).ok()?;
+            f.fuel.sizes.charge(&mut size, item, s.pc).ok()?;
             if !all_kept {
                 out.push(item.clone());
             }
@@ -188,7 +214,7 @@ pub fn record<const N: usize>(fields: [Value; N]) -> Option<Value> {
         .iter()
         .all(|v| matches!(v, Value::Number(_) | Value::Bool(_)));
     let value = Value::Record(fields.into());
-    (plain || bounds::check(&value, 0).is_ok()).then_some(value)
+    (plain || bounds::Sizes::default().check(&value, 0).is_ok()).then_some(value)
 }
 #[inline]
 pub fn rem(a: f64, b: f64) -> f64 {

@@ -53,7 +53,9 @@ uint64_t exact_account_origin_deadline_ns(void *origin);
 // The most bytes of a response body the host buffers before it cancels the request.
 size_t exact_account_origin_body_ceiling(void);
 void exact_account_origin_free(void *origin);
-// A sheet's end: 0 with the callback URL, 1 closed by the person, 2 any other end.
+// A sheet ends with 0 for success, 1 for cancellation or 2 for failure. With an empty
+// callback, authorize takes the token endpoint and returns user name, NUL and password
+// as counted UTF-8. Otherwise it takes the authorization URL and returns the callback URL.
 void exact_account_origin_authorized(void *done, int32_t end, const uint8_t *callback,
                                      size_t len);
 // A request's answer: an HTTP status, its headers and its body, or -1 network, -2 timeout,

@@ -198,17 +198,14 @@ test('A9 a literal link opens under a policy that blocks eval', async () => {
   }, {csp: true});
 });
 
-test('B an authored route can occupy the destination template pathname', () => {
+test('B an authored route cannot take the address of a template', () => {
   const initial = build(base(), cli);
   assert.equal(initial.ok, true);
   assert.ok(initial.regions, 'the source without a collision uses templates');
   const path = initial.regions.templates.item;
-  const code = base({path});
-  if (control) assert.equal(build(code, control).ok, true);
-  const result = build(code, cli);
-  assert.equal(result.ok, true, JSON.stringify(result.findings));
-  assert.equal(result.regions, undefined);
-  assert.ok(readFileSync(join(result.out, path.slice(1), 'index.html')).length);
+  const result = build(base({path}), cli);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.findings, [`Route ${path} uses reserved prefix /regions/`]);
 });
 
 test('C a flattened template omits empty view functions', () => {

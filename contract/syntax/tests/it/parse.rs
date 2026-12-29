@@ -221,7 +221,7 @@ fn a_task_fires_each_frame_with_every_frame() {
 }
 
 #[test]
-fn a_child_s_wrong_task_body_names_the_places_without_tasks_first() {
+fn a_wrong_task_body_has_the_same_remedy_in_a_child() {
     let task = "  task t mount\n    scrollIntoView(\"boats\")\n  view\n    text \"a\"\n";
     let refusal = |src: String| {
         let error = parse(&src).unwrap_err();
@@ -234,9 +234,7 @@ fn a_child_s_wrong_task_body_names_the_places_without_tasks_first() {
     let child = refusal(format!(
         "component App\n  view\n    Boats()\ncomponent Boats\n{task}"
     ));
-    let place =
-        "a component that a tab or a route shows cannot own a task: declare it in the root.";
-    assert!(child.starts_with(place) && child.contains(body), "{child}");
+    assert_eq!(child, root);
 }
 
 #[test]
@@ -1082,6 +1080,55 @@ answer events "reading" with [] error at 1
 }
 
 #[test]
+fn a_socket_step_takes_text_and_a_close_code() {
+    use contract_syntax::{SocketCheck, Step, StreamEvent};
+    let source = r#"answer socket "wss://a.example.test" with [
+  at 0 "hello",
+  at 20 {"n": 1}
+] close 4000 at 30
+answer socket "wss://b.example.test" with [] error at 1
+test "talks":
+  expect sent "wss://a.example.test" times == 2
+  expect sent "wss://a.example.test" == "hello"
+  expect sent "wss://a.example.test" == {"n": 1}
+"#;
+    let file = parse(source).unwrap();
+    let Step::AnswerSocket { events, code, .. } = &file.launch[0] else {
+        panic!("{:?}", file.launch)
+    };
+    let value = |text: &str| StreamEvent::Value(text.into());
+    let heard = [
+        (0, value("hello")),
+        (20, value(r#"{"n":1}"#)),
+        (30, StreamEvent::Close),
+    ];
+    assert_eq!((&events[..], *code), (&heard[..], 4000));
+    let checks = file.tests[0].steps.iter().map(|step| match step {
+        Step::ExpectSocket { check, .. } => check.clone(),
+        other => panic!("{other:?}"),
+    });
+    let expected = [
+        SocketCheck::Times(2),
+        SocketCheck::Text("hello".into()),
+        SocketCheck::Json(r#"{"n":1}"#.into()),
+    ];
+    assert_eq!(checks.collect::<Vec<_>>(), expected);
+    for line in [
+        "answer socket \"wss://a\" with [] close 999 at 1",
+        "answer socket \"wss://a\" with [] close 5000 at 1",
+        "answer socket \"wss://a\" with [] error 1000 at 1",
+        "answer socket \"wss://a\" with [at 5 1, at 4 2]",
+        "answer events \"message\" with [] close 1000 at 1",
+        "answer events \"message\" with [at 0 \"a\"] close",
+        "expect sent \"wss://a\" times == 1.5",
+        "expect sent \"wss://a\" != 1",
+    ] {
+        let source = format!("test \"t\":\n  {line}\n");
+        assert!(parse(&source).is_err(), "{line}");
+    }
+}
+
+#[test]
 fn an_exact_2_stream_fixture_explains_how_to_run_independent_tests() {
     let source = r#"answer stream "/events" with 200
   event "first"
@@ -1339,4 +1386,22 @@ fn a_task_takes_its_gate_and_key_in_either_order() {
         let e = parse(&source(repeated)).unwrap_err();
         assert_eq!(e.id, "syntax-expected-newline");
     }
+}
+
+#[test]
+fn a_presentation_after_the_screen_name_says_where_it_goes() {
+    let line = |rest: &str| {
+        let source = format!("routes nav:\n  home \"/\" Home\n  add \"/add\" {rest}\n");
+        parse(&source).map_err(|e| e.message)
+    };
+    for word in ["modal", "fullscreen", "split"] {
+        assert!(line(&format!("{word} Add")).is_ok());
+        let message = line(&format!("Add {word}")).unwrap_err();
+        assert!(
+            message.contains(&format!("as in `{word} Add`")),
+            "{message}"
+        );
+    }
+    let other = line("Add sheet").unwrap_err();
+    assert!(other.starts_with("unexpected positional"), "{other}");
 }

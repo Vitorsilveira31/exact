@@ -299,6 +299,35 @@ fn swift_sources_pass_swift_format_on_macos() {
 }
 
 #[test]
+fn seeded_macos_deployment_target_is_checked_before_compilation() {
+    let parse = |value: &str| {
+        MacosAppConfig::parse_json(
+            &format!(r#"{{"host":{{"macos":{{"minimumOS":{value}}}}}}}"#),
+            "shop",
+        )
+    };
+    for value in [
+        r#""11.0""#,
+        r#""13.6.9""#,
+        r#""14.x""#,
+        r#""+14""#,
+        r#""""#,
+        r#""14.0.0.1""#,
+        "14",
+    ] {
+        let error = parse(value).unwrap_err();
+        assert!(
+            error.contains("host.macos.minimumOS") && error.contains("14.0"),
+            "{error}"
+        );
+    }
+    for version in ["14", "14.0", "14.0.1", "15.2"] {
+        let config = parse(&format!(r#""{version}""#)).unwrap();
+        assert_eq!(config.minimum_os, version);
+    }
+}
+
+#[test]
 fn seeded_manifest_and_plist_validation_refuses_bad_bounds_and_escapes_xml() {
     let mut cfg = MacosAppConfig::parse_json(
         r#"{"name": "Alder & Spindle", "id": "com.example.shop", "host": {"macos": {"minimumOS": "14.2", "window": {"width": 800, "height": 600, "minWidth": 320, "minHeight": 240}}}}"#,

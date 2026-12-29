@@ -188,6 +188,7 @@ impl HttpTransport for Sender {
             encode_http_requests(&[PendingHttp {
                 id,
                 limit: 0,
+                picture: false,
                 method: request.method.as_str().into(),
                 url: request.url.clone(),
                 headers: request.headers.clone(),

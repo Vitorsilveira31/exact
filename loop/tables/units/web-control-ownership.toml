@@ -2,7 +2,7 @@ build_prepare = "EXACT_CONTROL_AUDIT=1 cargo build -p exact-cli --bin exact"
 check = '''
 bun install --frozen-lockfile &&
 export EXACT_CONTROL_AUDIT=1 &&
-TMPDIR="$PWD/target" EXACT_MATRIX_OUTPUT="$PWD/target/control-audit/matrix" cargo test -p exact-static-web --test mechanism_matrix every_mechanism_and_pair_publishes -- --exact &&
+TMPDIR="$PWD/target" EXACT_MATRIX_OUTPUT="$PWD/target/control-audit/matrix" cargo test -p exact-static-web --test all mechanism_matrix::every_mechanism_and_pair_publishes -- --exact &&
 bun web/tests/controls/ownership.mjs target/control-audit/matrix
 '''
 

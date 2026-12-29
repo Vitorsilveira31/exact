@@ -914,6 +914,18 @@ fn row_guard(repo: &Repo, row: &str, inherited: Option<&Path>) -> Guard {
 // publish the wrapper snapshot there; a private row keeps it in its own target.
 #[test]
 fn an_inherited_target_directory_holds_shared_device_snapshots() {
+    // A guard drops the target directory it inherits from a private row, such as the one that
+    // runs this test in an hourly round.
+    if std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").is_some() {
+        let name = "an_inherited_target_directory_holds_shared_device_snapshots";
+        let output = crate::test_environment::command(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("hourly::regressions_tests::cargo_admission::{name}")])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && log.contains("ok. 1 passed"), "{log}");
+        return;
+    }
     let repo = Repo::new();
     let external = tempfile::tempdir().unwrap();
     let external = external.path().canonicalize().unwrap();

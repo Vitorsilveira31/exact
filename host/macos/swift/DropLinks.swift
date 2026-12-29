@@ -11,13 +11,13 @@ func isLocalDropHit(_ box: SceneBoxView) -> Bool {
 extension SessionView {
   // AppKit supplies window coordinates. Conversion through the actual views
   // accounts for flipped coordinates, enclosing scroll views and the toolbar.
-  func localLinkDrop(_ sender: NSDraggingInfo, commit: Bool) -> Bool? {
+  func localLinkDrop(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation? {
     guard let item = macLocalTransfer(sender) else {
-      return fileDrops.route(sender, on: self, commit: commit)
+      return fileDrops.route(sender, on: self, commit: commit).map { $0 ? .copy : [] }
     }
     fileDrops.begin()
     guard !item.ended, let root = activePointerRoot(in: sender.draggingDestinationWindow)
-    else { return false }
+    else { return [] }
     func leave() {
       if commit {
         item.end()?.finish()
@@ -27,24 +27,28 @@ extension SessionView {
     }
     // The last clip movement can still be waiting for the run loop. Its action
     // chooses the insertion slot and can replace the scene under the pointer.
-    guard session != nil, sender.draggingSourceOperationMask.contains(.copy),
+    let operation: NSDragOperation = item.moves ? .move : .copy
+    guard session != nil, sender.draggingSourceOperationMask.contains(operation),
       !commit || flushAppScrollReports(self, beforeDrop: true),
       !item.ended, activePointerRoot(in: sender.draggingDestinationWindow) === root,
-      session != nil, let scene = snapshot
+      session != nil, let scene = snapshot, item.belongs(to: self, scene)
     else {
       leave()
-      return false
+      return []
     }
     guard let path = dropPath(sender.draggingLocation, root, scene, item, commit: commit) else {
       leave()
-      return nil
+      return item.confined ? [] : nil
     }
+    let accepted: Bool
     if commit {
-      let taken = item.commit(path, on: self, scene: scene)
-      return path.hasReceiver ? taken : nil
+      accepted = item.commit(path, on: self, scene: scene)
+    } else {
+      item.propose(path, on: self, root: root, scene: scene)
+      accepted = path.receiver != nil
     }
-    item.propose(path, on: self, root: root, scene: scene)
-    return path.hasReceiver ? path.receiver != nil : nil
+    if accepted { return operation }
+    return path.hasReceiver || item.confined ? [] : nil
   }
 
   func dropPath(
@@ -91,14 +95,17 @@ extension SessionView {
     (item.preview as? LinkPreview)?.exitAfterHandoff(from: root)
   }
 
-  func postLocalDrag(_ id: UInt32, _ kind: SceneNativeEvent, _ wire: String, _ scene: Snapshot)
+  func postLocalDrag(
+    _ id: UInt32, _ kind: SceneNativeEvent, _ wire: String, _ scene: Snapshot, request: UInt64 = 0
+  )
     -> Bool
   {
     guard let session, !retired, let node = scene.node(id) else { return false }
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: id, generation: node.generation)
-    guard postAppNativeEvent(session, target, kind.rawValue, wire, scene) else { return false }
-    take()
-    return true
+    let delivered = postAppNativeEventWithRequest(
+      session, target, kind.rawValue, request, wire, scene)
+    if delivered || !macCoreOffMain { take() }
+    return delivered
   }
 }

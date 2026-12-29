@@ -21,11 +21,21 @@ class MacDisclosureBox: SceneBoxView {
     }
   }
 
+  override func layout() {
+    super.layout()
+    if expanded != nil { layoutSectionIndicator(self) }
+  }
+
   override func resetForRecycle(newId: UInt32) {
     super.resetForRecycle(newId: newId)
+    clearSectionIndicator(self)
     expanded = nil
   }
 }
+
+private func layoutSectionIndicator(_: some NSView) {}
+private func clearSectionIndicator(_: some NSView) {}
+private func syncSectionIndicator(_: some NSView, _: Snapshot, _: Bool?) {}
 
 private func macExpanded(_ snapshot: Snapshot, _ id: UInt32) -> Bool? {
   let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
@@ -34,7 +44,9 @@ private func macExpanded(_ snapshot: Snapshot, _ id: UInt32) -> Bool? {
 }
 
 @MainActor func syncMacDisclosure(_ view: SceneControlView, _ snapshot: Snapshot) {
-  view.applyExpanded(macExpanded(snapshot, view.nodeId))
+  let expanded = macExpanded(snapshot, view.nodeId)
+  view.applyExpanded(expanded)
+  syncSectionIndicator(view, snapshot, expanded)
 }
 
 /// AppKit moves the focus out of a view that hides to the next control in the window. Content

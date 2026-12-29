@@ -93,7 +93,7 @@ pub fn live_product(
     plan: &Plan,
     release: Release<'_>,
     slots: &[(&str, &str)],
-) -> Result<App, String> {
+) -> Result<App, Refusals> {
     let handoff = Handoff {
         installed: read(root, plan, Some(release))?,
         slots: slots

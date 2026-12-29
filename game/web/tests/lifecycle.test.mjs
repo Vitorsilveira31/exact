@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'bun:test';
+import { withoutHalf } from '../build.mjs';
 import { pageSeams } from '../pages.mjs';
 import { page as kept } from '../store.mjs';
 import { session } from './away-harness.mjs';
@@ -280,9 +281,34 @@ for (const [name, kase, file, from, to] of seeds) test(`lifecycle seed ${name} i
   await assert.rejects(cases[kase]({ ...sources, [file]: sources[file].replace(from, to) }), assert.AssertionError);
 });
 
+test('the worker compiles a shader that declares `shading` in half precision where the device has it', async () => {
+  const [worker, refusalSource] = await Promise.all(['worker', 'refusal'].map(name => readFile(`game/web/${name}.mjs`, 'utf8')));
+  const text = await readFile('game/bake/src/shading-comments.wgsl', 'utf8');
+  const plain = '// alias shading = f32;\n/* /* inner */\nalias shading = f32;\n*/\nfn f() {}';
+  const compiled = async (source, features) => {
+    const codes = [], raw = { features: new Set(features), destroy() {}, lost: new Promise(() => {}), limits: {}, createShaderModule: desc => { codes.push(desc.code); } };
+    const adapter = { info: {}, features: raw.features, requestDevice: async () => raw };
+    gameWorker(source, { refusalSource, adapter: { promise: Promise.resolve(adapter) } })
+      .send('start', { canvas: {}, facts: { width: 100, height: 100, ratio: 1 }, options: {} });
+    await turns();
+    for (const code of [text, plain]) raw.createShaderModule({ code });
+    return codes;
+  };
+  const half = 'enable f16; ' + text.replace('f32; // used', 'f16; // used');
+  const check = async source => {
+    assert.deepEqual(await compiled(source, ['shader-f16']), [half, plain]);
+    assert.deepEqual(await compiled(source, []), [text, plain]);
+  };
+  await check(worker);
+  await assert.rejects(check(worker.replace("if (found.features?.has('shader-f16'))", '')), assert.AssertionError);
+  const without = withoutHalf(worker);
+  assert(!/f16|HALF|halfPrecision/.test(without));
+  assert.deepEqual(await compiled(without, ['shader-f16']), [text, plain]);
+});
+
 test('the worker requests the optional GPU features its build can use and its adapter offers', async () => {
   const [worker, refusalSource] = await Promise.all(['worker', 'refusal'].map(name => readFile(`game/web/${name}.mjs`, 'utf8')));
-  const always = ['texture-compression-astc', 'texture-compression-bc', 'indirect-first-instance'];
+  const always = ['texture-compression-astc', 'texture-compression-bc', 'indirect-first-instance', 'shader-f16'];
   const request = async (source, offered, env, isFallbackAdapter = false) => {
     const asked = [];
     const adapter = { info: { isFallbackAdapter }, features: new Set(offered), requestDevice: async desc => { asked.push(desc?.requiredFeatures ?? []); return w.raw; } };
@@ -295,7 +321,7 @@ test('the worker requests the optional GPU features its build can use and its ad
   const check = async source => {
     for (const computeCommands of [false, true]) for (const gpuTimestamps of [false, true]) for (const fallback of [false, true]) {
       const usable = [...always, ...(computeCommands ? ['texture-formats-tier1'] : []), ...(gpuTimestamps ? ['timestamp-query'] : [])].sort();
-      const all = [...always, 'texture-formats-tier1', 'timestamp-query', 'shader-f16'], flags = { computeCommands, gpuTimestamps };
+      const all = [...always, 'texture-formats-tier1', 'timestamp-query'], flags = { computeCommands, gpuTimestamps };
       assert.deepEqual(await request(source, all, flags, fallback), usable);
       for (const missing of usable) assert.deepEqual(await request(source, all.filter(name => name !== missing), flags, fallback), usable.filter(name => name !== missing));
     }

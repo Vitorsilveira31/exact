@@ -88,6 +88,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect state count == 2` | Checks a state, derive or resource. `>=` and `<=` also work. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
 | `answer events "message" with [at 100 {"text":"Hi"}]` | Supplies [events on a subscription](#answer-a-stream) at offsets in milliseconds. |
+| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Plays the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts` opens. |
 | `expect fetch "https://api.example.com/" times == 1` | Counts requests with this URL prefix since the test began, including across reloads. Add `method GET` before `times` to count only GETs. |
 | `expect fetch "https://notes.example/" method PATCH has header "Content-Type"` | Checks the last matching request for that header name, ignoring case. Omit `method PATCH` to include every method. |
 | `expect request GET "https://api.example.com/meal"` | Requires a batch of exactly one request. Match its method and full URL, then its JSON body if present. |
@@ -727,8 +728,30 @@ test "Two callers share a refresh":
 - To test replies in another order, defer each address and release them in the order you want.
 - `nav = reset(…)` starts a new module, discards the held replies and fails the calls that wait for it.
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
+- `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` keeps the real time.
+- [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a `WebSocket`.
 - `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a standalone iOS or macOS development app.
 - `expect no failures` allows every caller of a request to fail with it.
+
+### Answer a WebSocket from TypeScript
+
+`answer socket` plays the server for each `WebSocket` that a session actor opens at an address with this prefix. It accepts the connection and sends each message at its time, in milliseconds after opening. A quoted string is a text message. Anything else is sent as the text of that JSON. In this test, the `latest` source of [the guide](typescript.md#share-typescript-state-across-calls) answers the `Refresh` button:
+
+```contract-test
+test "The screen shows the last price":
+  answer socket "wss://feed.example.com/" with [at 0 "1.08", at 100 "1.09"] close 1001 at 500
+  tap "refresh"
+  expect sent "wss://feed.example.com/" times == 1
+  expect sent "wss://feed.example.com/" == {"watch":"EUR"}
+  clock +100
+  tap "refresh"
+  expect text "price" == "1.09"
+```
+
+- `close CODE at MS` ends the connection with that code, or 1000 without one. `error at MS` drops it, so the app gets `error` and then `close` with code 1006. Leave both out to keep the socket open.
+- `expect sent "<prefix>" times == N` counts the messages that the app sent since the test began. `expect sent "<prefix>" == …` compares the last one, as text or as JSON.
+- Each new socket starts the schedule again. A new `answer socket` for the same prefix during the test also gives the sockets that are already open the new schedule, counted from that step.
+- A test that opens a socket without a matching `answer socket` fails and names the address.
 
 ### Pass a reply to TypeScript
 
@@ -897,9 +920,11 @@ exact test macos.test.contract --target macos
 macos: 1 tests, 0 failed
 ```
 
+Without `--target`, a step such as `answer call "openBrowser"` is refused if the app makes that call on other platforms only. The refusal names those platforms and the option to add.
+
 The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-styles): `ios`, `macos`, `tvos`, `android`, `web`, `linux` and `windows`. The target also decides `formatShortcut` labels, and the app does not run if it uses an element, attribute or package call that the platform does not support. To check everything that a build for the platform refuses, run `exact check macos`. If `host` in `app.json` names platforms and leaves this one out, a warning says so. Repeat the option to run the files once for each platform, as in `exact test --target ios --target macos`. Each line of the report then starts with its platform.
 
-The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`.
+The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs that test in UIKit if it uses only the steps listed there.
 
 `exact open` and `exact verify` take the same option, for one platform:
 
@@ -912,6 +937,25 @@ exact open / --target macos
 - `exact show`, `exact inspect`, `exact set-token` and the other commands that name no host act on the platform the session opened with.
 - A session keeps its platform. To switch, or to go back to no target, run `exact close` first.
 - `exact open web` and `exact open ios` run on those hosts and refuse `--target`.
+
+### Run a file on the iPhone simulator
+
+On a Mac with Xcode, run `exact test ios phone.test.contract` beside `app.contract` to test the app in UIKit. Omit the file to run `app.test.contract`. Each test without `on`, or with `ios` in its list, starts from a fresh install.
+
+```contract-test
+test "Read the title after scrolling" on ios:
+  tap "list" drag 0 -80 over 300
+  expect text "title" == "Title"
+```
+
+A test can use these steps:
+
+- `at "/notes/1"` chooses the URL that the app opens. Put it before the other steps. The default is `/`.
+- `tap "id"` presses a control, `type "id" "text"` replaces the text of a field, and `back` leaves a screen. A disabled control fails the step, and so does `back` on the first screen.
+- `tap "id" drag 0 -80 over 300` drags a scroll view along the axis that it scrolls. The time is a whole number from 1 to 10,000 milliseconds. Without `over`, it is 300.
+- `expect text "id" == "…"` compares the text that UIKit shows. An element that is hidden or missing fails, even for `""`.
+
+Any other step or form of `tap`, `type` or drag makes the test `unknown`, and the app does not open for it. Keep tests that need `clock`, `answer fetch` or `expect state` in another file, without `on ios`, and run them with plain `exact test`.
 
 ### Run a file in a browser
 

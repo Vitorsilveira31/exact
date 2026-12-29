@@ -1,7 +1,7 @@
 # LLP 1163: App icons on every host
 
 **Type:** RFC
-**Status:** Decided. Android is built; iOS follows
+**Status:** Decided. Android and standalone iOS are built
 **Related:** LLP 1172.008.000 (the package roster)
 **Governs:** `modules/packages/app-icon/`, `modules/registry/declarations/app-icon.json`, `contract/cli/src/app_icons.rs`, `contract/cli/src/manifest/icons.rs`, `android/tool/src/native_views/app_icon.rs`, `android/hybrid/icons.sh`
 
@@ -112,3 +112,14 @@ An app that has never shipped alternate icons has no aliases, launcher
 activity or alternate pictures. If it calls `appIcon()`, it gets
 `available = false`. A build with aliases keeps their activity out of the
 shared host DEX cache.
+
+## D8. A standalone iOS app reads the system choice
+
+The build writes `ExactAlternateIcons` in manifest order even when Xcode writes
+the system icon dictionaries. `appIcon()` reads `UIApplication.alternateIconName`
+for each call. When the system supports alternate icons, a
+person can return to the original even after an update drops the chosen name.
+Choosing the current icon again leaves it alone. For a change, wait for
+`setAlternateIconName` to finish and read the choice again. The system shows
+the confirmation. While the system call is pending, a second change
+fails with `busy` for `app-icon`.

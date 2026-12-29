@@ -294,19 +294,23 @@ private final class WindowFrames: NSObject, SCStreamOutput, Sendable {
       state.draining = picture != nil
       return picture
     }) {
-      let buffer = picture.buffer
-      let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-        pixelFormat: .bgra8Unorm, width: CVPixelBufferGetWidth(buffer),
-        height: CVPixelBufferGetHeight(buffer), mipmapped: false)
-      descriptor.storageMode = .shared
-      guard let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue(),
-        let texture = device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0)
-      else { return end("failed") }
-      guard !ended else { return }
-      consumer.consume(
-        WindowFrame(
-          captureTime: picture.time, texture: texture, validRect: picture.rect,
-          pixelBuffer: buffer, slots: slots))
+      autoreleasepool { deliver(picture) }
     }
+  }
+
+  private func deliver(_ picture: Picture) {
+    let buffer = picture.buffer
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .bgra8Unorm, width: CVPixelBufferGetWidth(buffer),
+      height: CVPixelBufferGetHeight(buffer), mipmapped: false)
+    descriptor.storageMode = .shared
+    guard let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue(),
+      let texture = device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0)
+    else { return end("failed") }
+    guard !ended else { return }
+    consumer.consume(
+      WindowFrame(
+        captureTime: picture.time, texture: texture, validRect: picture.rect,
+        pixelBuffer: buffer, slots: slots))
   }
 }

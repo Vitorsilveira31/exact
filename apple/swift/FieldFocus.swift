@@ -5,6 +5,11 @@ import UIKit
 extension SessionView {
   @inline(__always) private func selectEditorText<T>(_ id: T) {}
 
+  func takeFinalBlur(_ commands: inout ArraySlice<(UInt32, UInt32)>) -> UInt32? {
+    guard commands.last?.0 == 3 else { return nil }
+    return commands.removeLast().1
+  }
+
   func applyEditorCommand(_ kind: UInt32, _ id: UInt32) {
     cancelPendingAutofocus(self)
     if kind == 2 {

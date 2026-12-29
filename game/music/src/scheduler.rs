@@ -137,6 +137,10 @@ impl MusicScheduler {
         }
     }
 
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+
     pub fn active_layers(&self) -> usize {
         self.layers.len()
     }
@@ -307,6 +311,19 @@ impl MusicScheduler {
     }
 }
 
+/// Combine one channel and count clips before applying the listener volume.
+pub fn mix_sample(
+    effects: f32,
+    music: f32,
+    music_gain: f32,
+    master: f32,
+    clipped: &mut u64,
+) -> f32 {
+    let sum = (effects + music * music_gain) * master;
+    *clipped += u64::from(sum.abs() > 1.0);
+    sum.clamp(-1.0, 1.0)
+}
+
 /// Mixes pre-clamp SFX (`Mixer::render_unclamped` with `BusId::MASTER = 1.0`) and
 /// streaming music BEFORE multiplying by `master_gain` and clamping ONCE to `[-1.0, 1.0]`.
 /// Avoids `f32::mul_add` for arm64 / wasm32 parity (LLP 1183.024 U1).
@@ -322,12 +339,13 @@ pub fn mix_pre_clamp(
     out_clamped.reserve(n);
     let mut clipped = 0u64;
     for i in 0..n {
-        let m = music_stereo[i] * music_bus_gain;
-        let combined = (sfx_unclamped[i] + m) * master_gain;
-        if combined.abs() > 1.0 {
-            clipped += 1;
-        }
-        out_clamped.push(combined.clamp(-1.0, 1.0));
+        out_clamped.push(mix_sample(
+            sfx_unclamped[i],
+            music_stereo[i],
+            music_bus_gain,
+            master_gain,
+            &mut clipped,
+        ));
     }
     clipped
 }

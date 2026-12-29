@@ -14,6 +14,19 @@ pub struct Selection {
     pub words: Vec<u32>,
 }
 
+impl Selection {
+    /// The second row of a shader with optional half precision. A part with
+    /// this many values cannot be a producer's first part.
+    pub fn half(&self) -> Self {
+        let mut words = vec![0, u32::MAX];
+        words.extend(&self.words);
+        Self {
+            name: self.name.clone(),
+            words,
+        }
+    }
+}
+
 /// The pixel clear's selection: one fixed module outside the producer list.
 pub const PIXEL_CLEAR: &str = "pixel-clear";
 

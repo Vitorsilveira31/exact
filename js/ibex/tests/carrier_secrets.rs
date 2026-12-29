@@ -20,6 +20,10 @@ struct Store {
     /// Set the item to this before the next write, as another session would.
     racer: Mutex<Option<String>>,
     unavailable: Mutex<bool>,
+    /// Whether the store applies presence policies, and if so whether an unlock is there.
+    presence: Mutex<Option<bool>>,
+    /// The policy words each protected name was declared with.
+    protected: Mutex<BTreeMap<String, String>>,
 }
 
 impl Store {
@@ -35,7 +39,20 @@ impl Store {
 impl SecretStore for Store {
     fn read(&self, name: &str) -> Result<Option<String>, String> {
         self.operation()?;
+        let protected = self.protected.lock().unwrap().contains_key(name);
+        if protected && *self.presence.lock().unwrap() != Some(true) {
+            return Err("secret EPRESENCE: no unlock".into());
+        }
         Ok(self.items.lock().unwrap().get(name).cloned())
+    }
+
+    fn protect(&self, name: &str, words: &str) -> bool {
+        let applies = self.presence.lock().unwrap().is_some();
+        if applies {
+            let mut protected = self.protected.lock().unwrap();
+            protected.insert(name.into(), words.into());
+        }
+        applies
     }
 
     fn write(
@@ -137,11 +154,15 @@ fn module(lines: &[&str]) -> (exact_plan::Plan, Vec<u8>) {
 }
 
 fn carrier() -> (IbexAppCarrier, Arc<Store>) {
+    carrier_over(Store::default())
+}
+
+fn carrier_over(store: Store) -> (IbexAppCarrier, Arc<Store>) {
     let (plan, bytes) = module(&[
         "secret.keep totp.entries",
-        "secret.keep vault.key user-presence",
+        "secret.keep vault.key user-presence apple.accessible=whenUnlockedThisDeviceOnly",
     ]);
-    let store = Arc::new(Store::default());
+    let store = Arc::new(store);
     let carrier = IbexAppCarrier::from_plan(plan, bytes, EngineConfig::default())
         .unwrap()
         .with_secret_store(store.clone())
@@ -232,6 +253,25 @@ fn undeclared_protected_and_oversized_calls_never_reach_the_store() {
     assert_eq!(send(&mut carrier, "guarded"), "PresenceRequired");
     assert_eq!(send(&mut carrier, "huge"), "TooLarge");
     assert_eq!(*store.operations.lock().unwrap(), 0);
+}
+
+#[test]
+fn a_store_that_applies_presence_decides_with_its_unlock() {
+    let store = Store {
+        presence: Mutex::new(Some(false)),
+        ..Store::default()
+    };
+    let (mut carrier, store) = carrier_over(store);
+    assert_eq!(send(&mut carrier, "guarded"), "PresenceRequired");
+    assert_eq!(
+        store.protected.lock().unwrap()["vault.key"],
+        "user-presence apple.accessible=whenUnlockedThisDeviceOnly",
+        "the store gets the policy and its words"
+    );
+    assert!(!store.protected.lock().unwrap().contains_key("totp.entries"));
+    *store.presence.lock().unwrap() = Some(true);
+    assert_eq!(send(&mut carrier, "guarded"), "read");
+    assert_eq!(send(&mut carrier, "add"), "added:1");
 }
 
 #[test]
@@ -504,4 +544,14 @@ fn a_wakes_http_authority_does_not_authorize_secret_writes() {
         "only the read reached the store"
     );
     assert!(store.items.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_update_requires_the_installed_secrets_binding() {
+    let (_, bytes) = module(&["secret.keep totp.entries"]);
+    let bytes = bytes.as_slice();
+    IbexAppCarrier::verify_update_load::<false, false>(bytes).unwrap_err();
+    IbexAppCarrier::verify_update_load::<true, false>(bytes).unwrap_err();
+    IbexAppCarrier::verify_update_load::<false, true>(bytes).unwrap();
+    IbexAppCarrier::verify_update_load::<true, true>(bytes).unwrap();
 }

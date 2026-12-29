@@ -386,12 +386,6 @@ pub fn release_set(
                 }
             }
             let src = blobs(&candidate)?;
-            if let Some(build) = ios.filter(|_| app.target == "ios-arm64") {
-                build
-                    .verify(&boot_hash, &asset(&src, &new, "hello.plan")?)
-                    .map_err(invalid)?;
-                checked = true;
-            }
             let new_state = evolution(&src, &new)?;
             let check = |data: &[u8], dir: &Directory| -> Result<()> {
                 let prior: SignedUpdateMetadata = serde_json::from_slice(data)?;
@@ -408,7 +402,15 @@ pub fn release_set(
             // runs, so the published heads say nothing about them.
             let first: SignedUpdateMetadata = serde_json::from_slice(&initial)?;
             let first: BundleManifest = serde_json::from_str(&first.manifest)?;
-            check_plan_needs(&app, (&installed, &first), (&src, &new), needs)?;
+            let build = ios.filter(|_| app.target == "ios-arm64");
+            check_plan_needs(
+                &app,
+                (&installed, &first),
+                (&src, &new),
+                needs,
+                build.map(|build| (build, boot_hash.as_str())),
+            )?;
+            checked |= build.is_some();
             if !route.heads.is_empty() {
                 let root_archive = root.join("archive");
                 let root_blobs = Directory::open(&root.join("blobs"))?;

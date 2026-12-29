@@ -48,6 +48,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn style_reader(&self) -> crate::paint::Reader<'_> {
         crate::paint::Reader {
             windows: self.window_reader(),
+            geometry: self
+                .state
+                .as_ref()
+                .and_then(|state| state.geometry.as_deref()),
             core: &self.core,
             plan: &self.plan,
             paint: self.styles.as_ref().and_then(|s| s.paint()),

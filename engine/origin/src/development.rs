@@ -34,6 +34,8 @@ impl Collecting {
         pub fn take_terminal_dialog_change(&mut self) -> bool;
         pub fn take_prevented(&mut self) -> bool;
         pub fn take_window_close(&mut self) -> bool;
+        #[cfg(feature = "motion-results")]
+        pub fn take_awaited_motions(&mut self) -> Vec<(u32, u32)>;
         pub fn take_selection_clear(&mut self) -> bool;
         /// The texts of `postMessage` for the canvases of the app's own surfaces, oldest first.
         pub fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage>;
@@ -143,6 +145,13 @@ impl Collecting {
     #[cfg(feature = "development")]
     pub fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         self.dispatch(|engine| engine.test_preference(name, value))
+    }
+
+    /// Read the app's data source again as `CoreEngine::refresh_app_sources` does, then
+    /// publish what its turn left owed.
+    #[cfg(feature = "development")]
+    pub fn refresh_app_sources(&mut self) -> bool {
+        self.dispatch(|engine| engine.refresh_app_sources())
     }
 
     /// Dispatch a development carrier's text as `CoreEngine::type_from_host` does, then

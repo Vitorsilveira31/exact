@@ -693,6 +693,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
 const DISPOSE_HARNESS_SWIFT: &str = r#"
 import UIKit
 
+func limitedBody(_: SessionView, _: UInt32, _ body: UIFont) -> UIFont { body }
 struct HistoryPops { func removeAll() {} }
 
 enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
@@ -756,7 +757,32 @@ func exact_session_resize(_ p: UnsafeMutableRawPointer?, _ w: Float, _ h: Float,
 func exact_session_open(_ p: UnsafeMutableRawPointer?, _ b: UnsafePointer<UInt8>?, _ n: Int) -> Bool { true }
 func exact_snapshot_side_text(_ r: UnsafeRawPointer?, _ t: UInt32, _ k: UInt64, _ n: UnsafeMutablePointer<Int>?) -> UnsafePointer<UInt8>? { n?.pointee = 0; return nil }
 func exact_session_native_decision(_ s: UnsafeMutableRawPointer?, _ o: UnsafeMutablePointer<ExactSceneNativeDecision>?) -> Bool { false }
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "" }
+final class ScreenController: UIViewController {
+  var rootedLaunch = false
+  var sessions: [SessionView] = []
+}
+typealias SessionPointer = UnsafeMutableRawPointer
+typealias Bytes = UnsafePointer<UInt8>
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> Bytes?) -> String {
+  var count = 0
+  guard let bytes = read(&count) else { return "" }
+  return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+}
+func exact_session_url(_ session: SessionPointer, _ count: UnsafeMutablePointer<Int>) -> Bytes? {
+  let path: StaticString = "https://example.org/articles/1"
+  count.pointee = path.utf8CodeUnitCount
+  return path.utf8Start
+}
+func exact_session_allows_handoff(_ session: SessionPointer) -> Bool { session.load(as: Bool.self) }
+func exact_session_target_id(_: SessionPointer, _: UnsafeMutablePointer<Int>) -> Bytes? { nil }
+func exact_session_set_webpage_origin(_: SessionPointer, _: Bytes?, _: Int) {}
+func exact_session_sync_auth_fence(_: SessionPointer) -> Bool { false }
+func exact_session_export_nav(_: SessionPointer, _: inout Int) -> Bytes? { nil }
+func exact_session_restore_nav(_: SessionPointer, _: Bytes?, _: Int) -> Bool { false }
+func exact_session_take_window_intent(
+  _: SessionPointer, _: inout Bytes?, _: inout Int, _: inout Bytes?, _: inout Int,
+  _: inout Bool, _: inout UInt64
+) -> Int { 0 }
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ f: Float, _ open: Bool) -> UnsafeMutableRawPointer? { nil }
 func createSessionInApp(_ a: UnsafeMutableRawPointer?, _ id: UInt64, _ p: Bool, _ r: Bool, _ w: Float, _ h: Float, _ f: Float, _ open: Bool) -> UnsafeMutableRawPointer? { nil }
 func installAppInputs(_ p: UnsafeMutableRawPointer?) -> Bool { true }
@@ -771,7 +797,7 @@ extension SessionView: UINavigationControllerDelegate, UITextFieldDelegate {
   func fieldCompletionAcknowledged(_ accepted: Bool) {}
   func take(resizingDialog: Bool = false) {}
   func presentDocumentTitle() {}
-  func publishWindowActivity() {}
+  ACTIVITY_HOOKS
   func presentWaitingModals() {}
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
@@ -801,57 +827,6 @@ extension DialogHost {
   func auditDialogInnerCover(_ content: SceneContent) {}
   func auditDialogFocus(_ phase: String, _ labels: [String]) {}
 }
-
-@main
-@MainActor
-struct DisposeMain {
-  static func check(_ cond: Bool, _ msg: String) {
-    if !cond {
-      fputs("FAIL: \(msg)\n", stderr)
-      exit(2)
-    }
-  }
-
-  static func main() {
-    let view = SessionView(frame: CGRect(x: 0, y: 0, width: 300, height: 300), identity: 1)
-    let nav = UINavigationController()
-    nav.delegate = view
-    let field = UITextField()
-    field.delegate = view
-    view.views[1] = field
-    view.fieldValues[2] = "orphan"
-    view.dirtyFields[2] = ("orphan", .input)
-    view.composingFields[2] = FieldComposition()
-    view.leavingField = LeavingField()
-    view.entryByNode[1] = ExactSceneEntry(node: 1, visit: 1, outlet: 1)
-    view.orderIndex = [ObjectIdentifier(view): [ObjectIdentifier(field): 0]]
-    view.orderKeeps = [ObjectIdentifier(view): [ObjectIdentifier(field)]]
-    view.recyclePool = NSObject()
-    view.navigation[1] = nav
-    view.routeDetents[1] = [.medium()]
-    view.windowHost = NSObject()
-    view.dialogues.controllers[9] = UIViewController()
-    view.dialogues.handlers[9] = { _ in }
-    view.dialogues.actionShapes[9] = ["a"]
-
-    view.dispose()
-
-    check(view.radioGroups.disposed, "dispose must release radio groups")
-    check(nav.delegate == nil, "dispose must clear nav.delegate")
-    check(field.delegate == nil, "dispose must clear field.delegate")
-    check(view.leavingField == nil, "dispose must let a field go that waits to leave")
-    check(view.windowHost == nil, "dispose must clear windowHost")
-    check(view.entryByNode.isEmpty, "dispose must clear entryByNode")
-    check(view.orderIndex == nil && view.orderKeeps.isEmpty, "dispose must clear orderIndex/orderKeeps")
-    check(view.recyclePool == nil, "dispose must release the view and layer pool")
-    check(view.routeDetents.isEmpty, "dispose must clear routeDetents")
-    check(view.fieldValues.isEmpty && view.dirtyFields.isEmpty && view.composingFields.isEmpty, "dispose must clear orphaned field maps")
-    check(view.dialogues.controllers.isEmpty && view.dialogues.handlers.isEmpty && view.dialogues.actionShapes.isEmpty, "dispose must dispose DialogHost collections")
-
-    print("SESSION_VIEW_DISPOSE_PASSED")
-    exit(0)
-  }
-}
 "#;
 
 #[test]
@@ -861,12 +836,16 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
     let swift = repo_root().join("apple/swift");
     let applier_src = fs::read_to_string(swift.join("Applier.swift")).unwrap();
 
+    let mut hooks = String::new();
+    exact_apple_tool::build::emit_activity_hooks(&mut hooks, true, false, false);
+    let harness = DISPOSE_HARNESS_SWIFT.replace("ACTIVITY_HOOKS", &hooks);
+    let host = fs::read_to_string(swift.join("WindowHost.swift")).unwrap();
     let compile = |dir: &Path, src: &str, name: &str| -> PathBuf {
         let applier_path = dir.join("Applier.swift");
         let harness_path = dir.join("Harness.swift");
         let bin_path = dir.join(name);
         fs::write(&applier_path, src).unwrap();
-        fs::write(&harness_path, DISPOSE_HARNESS_SWIFT).unwrap();
+        fs::write(&harness_path, &harness).unwrap();
         let out = Command::new("xcrun")
             .args([
                 "swiftc",
@@ -885,6 +864,10 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
                 "FIELD",
                 "-D",
                 "REPORTS",
+                swift
+                    .join("../image-pipeline/SymbolVariantStub.swift")
+                    .to_str()
+                    .unwrap(),
                 applier_path.to_str().unwrap(),
                 swift.join("Dialogs.swift").to_str().unwrap(),
                 swift.join("DialogPresentation.swift").to_str().unwrap(),
@@ -893,6 +876,10 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
                     .to_str()
                     .unwrap(),
                 swift.join("ModalPresent.swift").to_str().unwrap(),
+                repo_root()
+                    .join("apple/tool/tests/DisposeProbe.swift")
+                    .to_str()
+                    .unwrap(),
                 harness_path.to_str().unwrap(),
                 "-o",
                 bin_path.to_str().unwrap(),
@@ -908,14 +895,8 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
     };
 
     let tmp = tempfile::tempdir().unwrap();
+    let applier_src = format!("{applier_src}\n{host}");
     let bin = compile(tmp.path(), &applier_src, "dispose_fix");
-    let seeded_src = applier_src.replacen("dialogues.dispose()", "dialogues.resetRequests()", 1);
-    assert_ne!(
-        seeded_src, applier_src,
-        "W1 dispose seed anchor must exist in Applier.swift"
-    );
-    let seeded_bin = compile(tmp.path(), &seeded_src, "dispose_seeded");
-
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
@@ -927,17 +908,32 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
         res.status.success() && stdout.contains("SESSION_VIEW_DISPOSE_PASSED"),
         "dispose test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
-    let seeded_res = run_on_sim(&sim, &seeded_bin);
-    assert!(
-        !seeded_res.status.success(),
-        "W1 seeded Applier.swift skipping dialogues.dispose() MUST fail"
-    );
-    assert!(
-        String::from_utf8_lossy(&seeded_res.stderr)
-            .contains("dispose must dispose DialogHost collections"),
-        "unexpected dispose seed stderr: {}",
-        String::from_utf8_lossy(&seeded_res.stderr)
-    );
+    for (from, to, failure) in [
+        (
+            "dialogues.dispose()",
+            "dialogues.resetRequests()",
+            "dispose must dispose DialogHost collections",
+        ),
+        (
+            "disposeWindowHost()",
+            "",
+            "dispose must withdraw the article",
+        ),
+        (
+            "exact_session_allows_handoff(session)",
+            "true",
+            "private visit must withdraw",
+        ),
+    ] {
+        let seeded = applier_src.replacen(from, to, 1);
+        assert_ne!(seeded, applier_src, "{from}");
+        let result = run_on_sim(&sim, &compile(tmp.path(), &seeded, "dispose_seeded"));
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && stderr.contains(failure),
+            "{from}: {stderr}"
+        );
+    }
 }
 
 const TAB_BAR_ACCENT_HARNESS_SWIFT: &str = r##"
@@ -1167,8 +1163,20 @@ fn tab_bar_host_propagates_accent_color_and_refuses_seed() {
 
 const TAB_SWITCH_PROBE_SWIFT: &str = include_str!("navigation/TabSwitchProbe.swift");
 
-/// Edits to `TabBarHost.swift` that bring back a tab bar glitch, with the failure the probe gives.
+/// Each mutation must reproduce the named failure in the tab probe.
 const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
+    (
+        "accessory-report",
+        "arrangement | classes | accessory",
+        "arrangement | classes",
+        "wrong placement",
+    ),
+    (
+        "accessory-observer",
+        "host.scheduleViewportUpdate()",
+        "_ = host",
+        "missed accessory trait change",
+    ),
     (
         "forces-tab-layout",
         "    if tbc.view.frame != targetBounds {",
@@ -1209,9 +1217,18 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+fn tab_switch_source() -> String {
+    tab_bar_source()
+        + include_str!("../../tabs/SidebarDelegate.swift")
+        + include_str!("../../tabs/SidebarVisibility.swift")
+        + include_str!("../../tabs/TabPresentation.swift")
+        + include_str!("../../swift/AccessoryEnvironment.swift")
+        + include_str!("../../swift/ViewGeometry.swift")
+}
+
 #[test]
 fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
-    let tab_src = tab_bar_source();
+    let tab_src = tab_switch_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(
@@ -1219,7 +1236,7 @@ fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
             src,
             TAB_SWITCH_PROBE_SWIFT,
             name,
-            &["NAVIGATION"],
+            &["NAVIGATION", "VIEWPORT"],
         )
     };
     let bin = compile(&tab_src, "tab_switch");
@@ -1250,6 +1267,9 @@ fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
         String::from_utf8_lossy(&res.stderr)
     );
     for (name, bin, failure) in seeded {
+        if name.starts_with("accessory-") && stdout.contains("ACCESSORY_UNAVAILABLE") {
+            continue;
+        }
         let res = run_on_sim(&sim, &bin);
         let stderr = String::from_utf8_lossy(&res.stderr);
         assert!(

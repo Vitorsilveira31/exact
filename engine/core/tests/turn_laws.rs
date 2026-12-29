@@ -455,6 +455,7 @@ fn a_splice_naming_another_generation_is_refused() {
 #[test]
 fn a_first_line_that_moves_inside_a_box_of_given_height_reaches_the_host() {
     use exact_core::layout_seam::{Grid, GridMeasure, MeasureFont, Measurement};
+    use exact_core::style_ir::{Align, Display};
     struct Lines;
     impl GridMeasure for Lines {
         fn measure(

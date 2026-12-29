@@ -35,7 +35,7 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 The beta waiver pending owner ratification covers standalone iOS and macOS
 development apps. In `app.json`, `dataActor` has scope `session-reset` and a
-`sources` array naming one or more Contract app sources exported by `app.ts`.
+`sources` array naming 1 to 32 distinct Contract app sources exported by `app.ts`.
 The worker selects by source name and runs all of them in one realm, so a
 read sees what a write left in module state. Every other export keeps the
 fresh realm per call required by LLP 1208 D3, even in the same bytecode file.
@@ -174,7 +174,7 @@ Apply the same rule to standalone test entries. A local binding
 named `Intl` and a bare `typeof Intl` probe need no catalogue. Reading
 `typeof Intl.NumberFormat` evaluates `Intl` and requires it.
 
-The `timers` grant is for stateful actors (LLP 1209.001 D1). Native builds and `exact test` reject it on a stateless app entry even if the code never calls `setTimeout`. Mobile and strict preview checks point to the grant declaration. A Contract task can schedule a delayed action with `after(ms, action)`.
+The timers of a stateful actor need no grant (LLP 1209.001 D1). Native builds and `exact test` reject the `timers` grant on an app entry even if the code never calls `setTimeout`. Mobile and strict preview checks point to the grant declaration. A Contract task can schedule a delayed action with `after(ms, action)`.
 
 A `net.fetch` grant cannot enable a global `fetch`. Check and build warn at an unused `app.ts` grant and direct the author to a Contract `source` with a `url` (LLP 1162.001). Omit the warning when the grant covers a declared source's origin, a native operation in use requires it, or the entry or a relative dependency imports `exact:http` or `exact:fetch` as a value (LLP 1209.001 D1).
 

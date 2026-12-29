@@ -22,7 +22,7 @@ pub fn style_operand(id: StyleId) -> Option<exact_core::style_ir::StylePropId> {
 /// declaration another host honours, which a product links no style for.
 pub fn unread_style(id: StyleId) -> bool {
     support::unread_row(id as u16).is_some()
-        || id == StyleId::Transform
+        || matches!(id, StyleId::Transform | StyleId::TouchCallout)
         || matches!(
             support::binding(BindingKind::Style, id as u16),
             Some(support::Lower::Metadata)

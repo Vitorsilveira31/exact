@@ -635,6 +635,8 @@ fn procedural_patterns_water_and_clouds_render_distinct_pixels_on_gpu() {
 
     let flat_clear = render_case(&[SurfacePattern::None], 0.0, 0.0, None);
     let stone_clear = render_case(&[Stone], 0.9, 0.0, None);
+    let [pixels_clear, tiles_clear] = [SurfacePattern::Pixels, SurfacePattern::Tiles]
+        .map(|squares| render_case(&[squares], 0.9, 0.0, None));
     let all_patterns = render_case(
         &[
             Stone, Brick, Planks, Shingles, Stucco, Cobble, Grass, Water, TimberY,
@@ -666,6 +668,13 @@ fn procedural_patterns_water_and_clouds_render_distinct_pixels_on_gpu() {
         diff_count(&flat_clear, &stone_clear) > 200,
         "SurfacePattern::Stone must visibly modulate surface pixels"
     );
+    for (squares, name) in [(&pixels_clear, "Pixels"), (&tiles_clear, "Tiles")] {
+        assert!(
+            diff_count(&flat_clear, squares) > 200,
+            "SurfacePattern::{name} must visibly modulate surface pixels"
+        );
+    }
+    assert!(diff_count(&pixels_clear, &tiles_clear) > 200);
     assert!(
         diff_count(&flat_clear, &water_clouds) > 400,
         "SurfacePattern::Water and sky clouds must visibly modulate rendered pixels"
@@ -751,6 +760,11 @@ fn shader_keeps_only_registered_pattern_families() {
     assert!(mixed.0.contains("let blade =") && mixed.0.contains("uv.x * 1.45"));
     assert!(!mixed.0.contains("let pebble ="));
     assert_eq!(shader(&[TimberZ]), shader(&[TimberX, TimberY]));
+    let blocks = shader(&[Pixels]).0;
+    assert!(blocks.contains("let clump =") && !blocks.contains("fn fx_timber("));
+    let both = shader(&[Pixels, TimberX]).0;
+    assert!(both.contains("pat >= 9u && pat < 12u"));
+    assert!(!shader(&[TimberX]).0.contains("let clump ="));
 }
 
 #[test]

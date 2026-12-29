@@ -10,7 +10,12 @@ publish = false
 # Builds the carrier of an app. The carrier itself and the hosts on a device leave it out.
 build = ["dep:exact-plan", "dep:exact-core-plan", "dep:exact-module-schema", "dep:sha2", "dep:toml", "dep:syn"]
 
+# Serves the files of an app to its data source.
+files = ["dep:exact-fs", "dep:exact-grants"]
+
 [dependencies]
+exact-fs = { path = "../../fs", optional = true }
+exact-grants = { path = "../../grants", optional = true }
 exact-plan = { path = "../../plan", optional = true }
 exact-core-plan = { path = "../core-plan", optional = true }
 exact-data-seam = { path = "../../data/seam" }
@@ -28,7 +33,7 @@ getrandom = "0.4"
 miow = "0.6.1"
 
 [dev-dependencies]
-exact-engine-carrier = { path = ".", features = ["build"] }
+exact-engine-carrier = { path = ".", features = ["build", "files"] }
 tempfile = "3"
 exact-canvas-fixture = { path = "tests/fixtures/rectangle" }
 serde_json = "1"

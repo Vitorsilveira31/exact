@@ -54,4 +54,8 @@ set -- "$@" \
 if [ -n "${OUT_DIR:-}" ]; then
     set -- "$@" "--remap-path-prefix=$OUT_DIR=exact3/generated/$CARGO_PKG_NAME"
 fi
+# An app can generate core-links.rs outside the checkout and Cargo's output directory.
+if [ -n "${EXACT_CORE_LINKS:-}" ]; then
+    set -- "$@" "--remap-path-prefix=$EXACT_CORE_LINKS=exact3/generated/core-links.rs"
+fi
 exec "$@"

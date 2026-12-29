@@ -29,6 +29,16 @@ impl DataSource for App {
                 format!("Hello {name} {next}")
             }
             "greet" => {
+                if name == "Replacement" {
+                    if let Some(path) = std::env::var_os("EXACT_TEST_HOLD_GREET") {
+                        let gate = std::os::unix::net::UnixDatagram::bind(
+                            std::path::Path::new(&path).with_extension("reply"),
+                        )
+                        .unwrap();
+                        gate.send_to(b"h", path).unwrap();
+                        gate.recv(&mut [0]).unwrap();
+                    }
+                }
                 if let Some(delay) = std::env::var_os("EXACT_TEST_GREET_DELAY_MS") {
                     let ms = delay.to_str().unwrap().parse().unwrap();
                     std::thread::sleep(std::time::Duration::from_millis(ms));

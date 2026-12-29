@@ -297,13 +297,14 @@ pub(super) fn section(
         if tag == "view" {
             return Ok(node.clone()); // The footer's spacing box.
         }
-        if !messages::text_label(tag, children) {
-            let (message, at) = messages::label(tag, children, *span);
+        let mut children = children.clone();
+        let disclosure = style_disclosure(tag, &mut children);
+        if !disclosure && !messages::text_label(tag, &children) {
+            let (message, at) = messages::label(tag, &children, *span);
             return err("lower-grouped-list", message, at);
         }
         let footer = tag == "footer";
         let span = *span;
-        let mut children = children.clone();
         let (font, ink, weight) = if list.heads(&children) {
             // The platform chooses the weight on the header. Keep strong's
             // semantics and let it inherit that weight in every branch.
@@ -328,6 +329,10 @@ pub(super) fn section(
             list.padding("padding-left", span),
             list.padding("padding-right", span),
         ];
+        if disclosure {
+            rows.push(s("display", "flex", span));
+            rows.push(s("flex-direction", "column", span));
+        }
         rows.extend(if footer {
             [
                 m("padding-top", "footer-padding-top", span),
@@ -460,4 +465,37 @@ pub(super) fn section(
         span,
         instance: *instance,
     })
+}
+
+fn style_disclosure(tag: &str, children: &mut [Node]) -> bool {
+    let [Node::Element {
+        tag: button,
+        attrs,
+        span,
+        ..
+    }] = children
+    else {
+        return false;
+    };
+    if tag != "header"
+        || button != "button"
+        || !["aria-expanded", "press"]
+            .iter()
+            .all(|name| attrs.iter().any(|a| a.name == *name))
+    {
+        return false;
+    }
+    let span = *span;
+    attrs.splice(
+        ..0,
+        [
+            s("button-context", "grouped-list section header", span),
+            n("min-height", 32.0, span),
+            s("width", "100%", span),
+            s("box-sizing", "border-box", span),
+            s("text-align", "start", span),
+            n("padding-inline-end", 32.0, span),
+        ],
+    );
+    true
 }

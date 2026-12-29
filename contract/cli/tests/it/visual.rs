@@ -299,9 +299,8 @@ fn a_cancelled_press_has_one_handler() {
     }
 }
 
-/// An agent who knows CSS writes `animationend=`: the refusal names the timer.
 #[test]
-fn a_motion_end_handler_names_the_gated_timer() {
+fn a_motion_end_handler_names_the_action_and_supported_hosts() {
     for name in ["animationend", "transitionend"] {
         let e = contract::compile(&format!(
             "component App\n  state shown = true\n  action hide\n    shown = false\n  view\n    view {name}=hide\n      text \"Toast\"\n",
@@ -309,7 +308,10 @@ fn a_motion_end_handler_names_the_gated_timer() {
         .unwrap_err();
         assert_eq!(e.id, "lower-unknown-attr");
         assert!(
-            e.message.contains("a gated task's `after(ms, action)`"),
+            e.message.contains(r#"motion("card", then=advance)"#)
+                && e.message
+                    .contains("web, on Linux and in standalone iOS and macOS apps")
+                && !e.message.contains("after("),
             "{e}"
         );
     }

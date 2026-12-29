@@ -142,7 +142,9 @@ struct MacWheelRoute {
       else { return }
       let live = ExactSceneTarget(
         revision: snapshot.header.revision, node: target.node, generation: target.generation)
-      if postAppNativeEventWithRequest(session, live, kind.rawValue, request, value, snapshot) {
+      if postAppNativeEventWithRequest(session, live, kind.rawValue, request, value, snapshot)
+        || !macCoreOffMain
+      {
         host.take()
       }
     }

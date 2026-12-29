@@ -1283,3 +1283,33 @@ fn a_list_menu_without_a_selection_drops_the_keys_of_the_last_one() {
     open_menu(&mut s, "D");
     assert_eq!(press_menu(&mut s).as_deref(), Some(" B,D B,D"));
 }
+
+#[test]
+fn selection_follows_a_resource_field_in_a_root_list() {
+    let mut s = selection_session(
+        r#"type Catalog = {
+  items: string[],
+}
+component App:
+  state selected: string[] = []
+  resource stock = read() as shape Catalog
+  view:
+    list virtualized=true bind=selected height=120:
+      for item in stock.items key=item:
+        button item testId=item height=40
+"#,
+    );
+    let items = |keys: &[&str]| Value::list(keys.iter().map(|k| Value::str(k)).collect());
+    let send = |s: &mut Session, keys: &[&str]| {
+        s.overlay_resources(vec![(0, Value::record(vec![items(keys)]))])
+            .unwrap();
+    };
+    send(&mut s, &["A", "B", "C"]);
+    select_row(&mut s, "A", 0);
+    select_row(&mut s, "C", 8);
+    assert_eq!(s.slot(SlotsId(0)), Some(&items(&["A", "C"])));
+    send(&mut s, &["C", "B", "A"]);
+    assert_eq!(s.slot(SlotsId(0)), Some(&items(&["C", "A"])));
+    send(&mut s, &["C", "B"]);
+    assert_eq!(s.slot(SlotsId(0)), Some(&items(&["C"])));
+}

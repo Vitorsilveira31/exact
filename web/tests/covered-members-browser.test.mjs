@@ -27,7 +27,7 @@ describe('covered collection membership', () => {
   beforeAll(async () => {
     if (!process.env.EXACT_TURN_CASES) {
       temp = mkdtempSync(join(tmpdir(), 'exact-covered-'));
-      const build = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'turn-correctness', 'covered_members'], {
+      const build = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'turn_correctness::covered_members'], {
         env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_TURN_CASES: temp },
         stdout: 'inherit', stderr: 'inherit',
       });

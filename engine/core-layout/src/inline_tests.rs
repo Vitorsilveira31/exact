@@ -1277,3 +1277,32 @@ fn a_label_is_as_tall_as_the_face_of_its_weight() {
     });
     assert_eq!(heights.map(|units| units / 64), [16, 8]);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mounted_scroll_keeps_gutters_across_kind_changes() {
+    let mut driver = driver_all_with_inline(Rc::new(RefCell::new(DeterministicShaper::default())));
+    let id = SlotId {
+        slot: 1,
+        generation: 1,
+    };
+    driver.begin();
+    let mut style = ComputedStyle::default();
+    style.overflow = [3, 3];
+    assert!(driver
+        .mount(
+            id,
+            None,
+            LayoutKind::Scroll,
+            &style,
+            "",
+            Some(Constraints {
+                width: 420 * 64,
+                height: 200 * 64
+            })
+        )
+        .unwrap());
+    driver.set_scroll_gutters(id, [34, 0]).unwrap();
+    driver.set_kind(id, LayoutKind::Container).unwrap();
+    assert_eq!(driver.scroll_gutters(id), [34, 0]);
+}

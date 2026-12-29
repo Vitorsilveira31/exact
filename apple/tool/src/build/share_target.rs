@@ -158,7 +158,12 @@ pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &
     );
 }
 
-pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> Value {
+pub(super) fn info(
+    target: &Value,
+    opts: &PlistOptions,
+    app: &Entitlements,
+    simulator: bool,
+) -> Value {
     let parts = parts(target);
     let mut rule = json!({});
     if parts.is_empty() || parts.contains(&"text") {
@@ -177,6 +182,7 @@ pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> V
             "NSExtensionPrincipalClass": "ExactShare.Controller",
             "NSExtensionAttributes": {"NSExtensionActivationRule": rule}
         }),
+        simulator,
     );
     info["ExactShareGroup"] = json!(app.application_groups[0]);
     if !parts.is_empty() {
@@ -320,7 +326,9 @@ fn link_handler(
         "-dead_strip",
     ]));
     if !code.origins.is_empty() {
-        args.push(sources.join("Send.swift").display().to_string());
+        for file in ["Send.swift", "HandleSend.swift"] {
+            args.push(sources.join(file).display().to_string());
+        }
     }
     Ok(())
 }
@@ -385,7 +393,7 @@ pub(super) fn link_arguments(
 ) -> Result<(Vec<String>, swift_link::SimulatorEntitlements)> {
     let bundle = ctx.bundle.join(EXTENSION);
     let target = &ctx.manifest.json["share_target"];
-    let mut info = info(target, opts, app);
+    let mut info = info(target, opts, app, ctx.options.simulator);
     if let Some(code) = ctx.share_code {
         let account = ctx.origin.is_some_and(|origin| origin.account.is_some());
         handled(&mut info, ctx.manifest, ctx.identifier, code, account);

@@ -1,12 +1,15 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 pub(crate) mod local;
+mod rust;
 mod split;
+use crate::app_data::rust_module;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::{input_error, Refused};
 use crate::regions::data_library::word;
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
+use exact_js_ts_build::RustBuild;
 use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
     PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
@@ -15,6 +18,7 @@ use exact_module_schema::local::{
     device, media, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
 };
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
+pub(crate) use rust::check as check_wasm;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,8 +95,7 @@ pub(crate) struct Modules {
     press_free: BTreeSet<(String, String)>,
     /// A script of the app or of a provider can need more than the policy of a split page admits.
     beyond_policy: bool,
-    /// A `local/*` provider can start a worker of `modules/web`.
-    pub(crate) local_workers: bool,
+    pub(crate) workers: crate::chunk_api::Workers,
     /// The page loads the app's trusted module, which can hold file handlers.
     pub(crate) app_sources: bool,
     pub(crate) file_picker: bool,
@@ -206,6 +209,8 @@ impl Modules {
         let reached = contract::reached_module_slices(plan);
         let mut loaders = BTreeMap::new();
         let mut local_grants = BTreeSet::new();
+        // The files and folders whose WebAssembly and worker the page's policy admits.
+        let mut in_rust = Vec::new();
         let mut configs = BTreeMap::new();
         let mut modules = Self::default();
         let mut views: BTreeMap<String, (String, String)> = BTreeMap::new();
@@ -469,6 +474,14 @@ impl Modules {
                 .into_iter()
                 .filter_map(|(used, name)| used.then_some(name))
                 .collect();
+                let watched = std::cell::RefCell::new(&mut *resolve);
+                let observe = |path: &Path| {
+                    let _ = (watched.borrow_mut())(path);
+                };
+                let package = manifest["rust"]["module"]["package"].as_str();
+                let mut rust = package.map(|package| {
+                    |names: &[String]| rust_module::build(app, package, plan, names, observe)
+                });
                 let files = exact_js_ts_build::bundle_app_sources(
                     &crate::app_data::types::required(app)?,
                     app,
@@ -479,12 +492,21 @@ impl Modules {
                     &names,
                     &handlers,
                     account,
+                    rust.as_mut().map(|build| build as RustBuild<'_>),
                     app_bundle,
-                    |path| {
-                        let _ = resolve(path);
-                    },
+                    observe,
                 )
                 .map_err(|e| Refused::build(e, |e| format!("app.ts [{}]: {e}", e.code())))?;
+                if files.contains_key("exact-rust.wasm") {
+                    modules.workers.verified = true;
+                    in_rust.push(format!("{APP_FILES}exact-rust.wasm"));
+                    // The entry starts the worker of the Rust sources. The policy refuses one that
+                    // the app starts from an address, there or in another file.
+                    let index = String::from_utf8_lossy(&files["index.mjs"]);
+                    if index.matches("Worker").count() == 1 {
+                        in_rust.push(format!("{APP_FILES}index.mjs"));
+                    }
+                }
                 for (name, bytes) in files {
                     assets.insert(format!("exact-app-modules/{name}"), bytes);
                 }
@@ -500,7 +522,14 @@ impl Modules {
             modules
                 .press_free
                 .extend(free.map(|op| (ext.to_owned(), op)));
-            modules.local_workers |= bundle.workers;
+            modules.workers.own |= bundle.workers;
+            if bundle.runs_wasm {
+                modules.workers.verified = true;
+                in_rust.push(format!(
+                    "exact-pkg/local/{}/",
+                    exact_module_schema::local::slug(pkg)?
+                ));
+            }
             if !bundle.split.is_empty() {
                 modules.split.insert(ext.to_owned(), bundle.split);
             }
@@ -593,12 +622,20 @@ impl Modules {
 
         // The packages of the SDK run under the policy. Without an entry of the app's own, its
         // files are the workers of a provider, which the page's policy does not govern.
-        let workers = modules.local_workers;
+        let workers = modules.workers;
         let beyond_policy = assets.iter().any(|(path, js)| {
             let page = path.starts_with("exact-pkg/local/") && !split::generated(path)
                 || providers.contains(path)
                 || path.starts_with(APP_FILES) && loaders.contains_key("app");
-            page && beyond_policy(path, js, workers)
+            let verified = in_rust.iter().any(|at| path.starts_with(at));
+            page && beyond_policy(
+                path,
+                js,
+                crate::chunk_api::Workers {
+                    verified,
+                    ..workers
+                },
+            )
         });
         Ok(Self {
             host,
@@ -1131,13 +1168,14 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let login = pick(m.account_sources, ",login:accountSource");
     let command = if m.account_sources {
         "function moduleCommand([ext,op,args]){const gen=accountGen;if(accountHold)return;\
-        $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch(e=>console.error('exact: '+op+' did nothing.',e));}"
+        $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
     } else {
-        "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args)).catch(e=>console.error('exact: '+op+' did nothing.',e));}"
+        "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
     };
+    // Only hand the host a view we asked it to mount. It walks the view’s children itself.
     let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs,name):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
-        function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}");
+        function $modUnmountView(node){if(node._modSpec){delete node._modSpec;$modHost?.unmountView(node);}if(node.children)for(const c of node.children)$modUnmountView(c);}");
     let cancel = crate::commands::reaches_command(plan, "preventDefault");
     let view_helpers = select_template(view_helpers, "cancel", cancel);
     // `playbackLevel` goes on after a failure, which comes as an error in place of a value.
@@ -1153,10 +1191,10 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         format!("if(fault&&![{read}].includes(row.family??entry.resource))console.error('exact: unhandled resource failure ['+moduleCode(v)+'] '+v.message);")
     });
     let sample = sample.replace("LOG", &log);
-    // V8 reads the whole function around an `import()` again for its position, so this one has a
-    // function of its own.
+    // Start the import after the session script returns. Otherwise V8 can reparse
+    // that script to find the source positions of the callers on the stack.
     format!(
-        "let $modHost=null;const $modReady=(()=>import({host_url}))().then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
+        "let $modHost=null;const $modReady=Promise.resolve().then(()=>import({host_url})).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
         {command}\
         function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
         function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\
@@ -1266,9 +1304,9 @@ pub(crate) fn row_name<'a>(plan: &'a Plan, row: &exact_plan::ModulesRow) -> &'a 
 /// Whether a module file names what `script-src 'self'` refuses, or a worker where the policy
 /// does not admit the app's `workers`. A name in a comment counts too, which only keeps the page
 /// whole.
-fn beyond_policy(path: &str, js: &[u8], workers: bool) -> bool {
+fn beyond_policy(path: &str, js: &[u8], workers: crate::chunk_api::Workers) -> bool {
     const WORKERS: [&str; 3] = ["Worker", "SharedWorker", "serviceWorker"];
-    const NAMES: [&str; 4] = ["WebAssembly", "importScripts", "eval", "Function"];
+    const NAMES: [&str; 3] = ["importScripts", "eval", "Function"];
     let text = String::from_utf8_lossy(js);
     // An element name and a scheme can have capitals.
     let lower = text.to_ascii_lowercase();
@@ -1284,9 +1322,16 @@ fn beyond_policy(path: &str, js: &[u8], workers: bool) -> bool {
             .iter()
             .any(|import| before.trim_end().ends_with(import))
     };
-    path.ends_with(".wasm")
+    if path.ends_with(".wasm") {
+        return !workers.verified;
+    }
+    // The policy admits WebAssembly for a module in Rust.
+    !workers.verified && word(&text, "WebAssembly")
         || NAMES.iter().any(|name| word(&text, name))
-        || !workers && WORKERS.iter().any(|name| word(&text, name))
+        || !workers.own
+            && WORKERS
+                .iter()
+                .any(|&name| word(&text, name) && !(workers.verified && name == "Worker"))
         || script.iter().any(|tag| lower.contains(tag))
         || lower.match_indices("//").any(remote)
 }

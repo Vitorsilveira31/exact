@@ -412,7 +412,12 @@ fn pointer_difference(reads: &Reads, baked: Viewport) -> Option<String> {
 }
 
 /// Hide the mount only while the measured answers differ from the snapshot.
-pub(crate) fn paint_guard(document: bool, reads: &Reads, autofocus: bool) -> Checked<String> {
+pub(crate) fn paint_guard(
+    document: bool,
+    reads: &Reads,
+    autofocus: bool,
+    large: bool,
+) -> Checked<String> {
     if !document {
         return Err(
             "an embedded mount does not measure itself yet; publish a standalone document".into(),
@@ -522,8 +527,17 @@ pub(crate) fn paint_guard(document: bool, reads: &Reads, autofocus: bool) -> Che
     } else {
         ("", "guard.remove()")
     };
+    // The published rows can be the wrong ones for this screen. Skip their
+    // layout until the first reveal. A rule on the sheet disappears when the
+    // guard detaches, so a later resize keeps the reader's scroll position.
+    // On the body itself, the containment would keep its color off the canvas.
+    let skip = if large {
+        "if(!location.hash&&performance.getEntriesByType('navigation')[0]?.type==='navigate')guard.sheet?.insertRule('@media screen{body>*{content-visibility:hidden}}');"
+    } else {
+        ""
+    };
     let guard = format!(
-        "<script>(()=>{{const root=document.currentScript.parentElement,guard=document.createElement('style');guard.dataset.exactViewportPending='';guard.textContent='@media screen{{body,body *{{visibility:hidden!important}}}}';{show}const check=()=>{{{sample}if({condition})document.head.append(guard);else {remove};}},reveal=()=>{{{remove};clearTimeout(timer);{close}removeEventListener('error',reveal);delete root._viewportReveal;}},timer=setTimeout(reveal,1000);root._viewportReveal=reveal;addEventListener('error',reveal);{install}check();document.currentScript.remove();}})();</script>"
+        "<script>(()=>{{const root=document.currentScript.parentElement,guard=document.createElement('style');guard.dataset.exactViewportPending='';guard.textContent='@media screen{{body,body *{{visibility:hidden!important}}}}';{show}const check=()=>{{{sample}if({condition})document.head.append(guard);else {remove};}},reveal=()=>{{{remove};clearTimeout(timer);{close}removeEventListener('error',reveal);delete root._viewportReveal;}},timer=setTimeout(reveal,1000);root._viewportReveal=reveal;addEventListener('error',reveal);{install}check();{skip}document.currentScript.remove();}})();</script>"
     );
     Ok(guard)
 }

@@ -1,4 +1,8 @@
-check = "cargo test --release -p exact-core-cost --test peak --test phases --test product -- --ignored --nocapture --test-threads=1"
+check = '''
+set -e
+cargo test --release -p exact-core-cost --test peak --test phases -- --ignored --nocapture --test-threads=1
+cargo test --release -p exact-core-cost --features products --test product -- --include-ignored --nocapture --test-threads=1
+'''
 
 requires = ["test $(uname -s) = Darwin"]
 

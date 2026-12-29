@@ -2,6 +2,25 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
+fn only_a_translated_account_uses_the_session_clock_for_collection_languages() {
+    for piece in ["origin", "account-origin"] {
+        for localized in [false, true] {
+            let flags = origin_product::target_flags(&CoreArchivePlan {
+                appkit_host: true,
+                localized,
+                piece: piece.into(),
+                catalogue: "rust-native".into(),
+                ..Default::default()
+            });
+            assert_eq!(
+                flags.contains(&"exact_wall_clock"),
+                localized && piece == "account-origin"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_a_persisted_state_selects_the_preference_store() {
     for (root_settings, piece, kept) in [
         (true, "origin", true),
@@ -21,7 +40,7 @@ fn only_a_persisted_state_selects_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 15] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 16] = [
         (|p| p.mac_access_sets = true, "exact_access_sets"),
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
@@ -35,6 +54,7 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.suggestions = true, "exact_suggestions"),
         (|p| p.box_edges = true, "exact_box_edges"),
         (|p| p.scroll_clip = true, "exact_scroll_clip"),
+        (|p| p.scroll_zoom = true, "exact_scroll_zoom"),
         (|p| p.list_selection = true, "exact_list_selection"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
     ];
@@ -73,15 +93,29 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 }
 
 #[test]
-fn local_origin_reads_markdown_runs_only_for_styled_labels() -> Result<()> {
+fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
     let out = tempfile::tempdir()?;
     let source = out.path().join("app.contract");
     let editor = include_str!("../../tests/origin/outbox.contract");
-    for (label, runs) in [
-        ("text n.body", false),
-        (r#"text n.body markup="markdown""#, true),
+    for (app, runs, subtitle) in [
+        (editor.to_string(), false, false),
+        (
+            editor.replace("text n.body", r#"text n.body markup="markdown""#),
+            true,
+            false,
+        ),
+        (
+            editor.replace(
+                r#"button "Add" press=add"#,
+                r#"button press=add flex-direction="column":
+        text "Add"
+        text draft"#,
+            ),
+            false,
+            true,
+        ),
     ] {
-        fs::write(&source, editor.replace("text n.body", label))?;
+        fs::write(&source, app)?;
         let app = contract::compile_path_collection_mapped(&source).unwrap();
         let archive = crate::selection::OriginArchive::for_envelope(&app.envelope)?;
         let (_, args) = origin_product::command(
@@ -91,18 +125,21 @@ fn local_origin_reads_markdown_runs_only_for_styled_labels() -> Result<()> {
             (false, archive, &Default::default()),
         )?;
         let directory = &args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1];
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_apple_markdown")),
-            runs
-        );
-        assert_eq!(
-            Path::new(directory)
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .contains("-markdown"),
-            runs
-        );
+        for (flag, suffix, enabled) in [
+            ("exact_apple_markdown", "-markdown", runs),
+            ("exact_button_subtitles", "-subtitles", subtitle),
+        ] {
+            assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
+            assert_eq!(
+                Path::new(directory)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .contains(suffix),
+                enabled,
+                "{directory}"
+            );
+        }
     }
     Ok(())
 }
@@ -122,6 +159,7 @@ fn local_origin_separates_development_and_optional_controls() -> Result<()> {
             (false, true, false),
             (false, true, true),
         ] {
+            archive.widget_values = gestures;
             let hooks = swift_hooks::SwiftHooks {
                 gestures,
                 select_control,
@@ -138,6 +176,7 @@ fn local_origin_separates_development_and_optional_controls() -> Result<()> {
             let name = Path::new(directory).file_name().unwrap().to_str().unwrap();
             for (enabled, suffix, cfg) in [
                 (development, "-development", "exact_ios_development"),
+                (archive.widget_values, "-widgets", "exact_widget_values"),
                 (gestures, "-gestures", "exact-apple-session/gestures"),
                 (select_control, "-select", "exact_select_control"),
                 (live_options, "-live-options", "exact_live_options"),
@@ -172,16 +211,19 @@ fn origin_archive_matches_the_swift_readers() {
             pointer_samples: context_events,
             context_events,
             access_focus,
+            focus_pairs: access_focus,
             background_layers,
             alerts: true,
             apple_backdrop,
             popover_side: popover,
             popover_anchor: popover,
+            popover_rect: popover,
             ..Default::default()
         };
         let mut swift = String::new();
         hooks.emit(&mut swift);
         let mut selected = crate::selection::OriginArchive {
+            widget_values: false,
             collection: OriginCollection::Flat,
             markdown_runs: false,
             list_pins: false,
@@ -197,7 +239,9 @@ fn origin_archive_matches_the_swift_readers() {
             text_language: false,
             box_edges: false,
             scroll_clip: false,
+            scroll_zoom: false,
             inset_clip: false,
+            button_subtitles: false,
             text_size_limit: false,
             conditional_pan: false,
             slider_limits: false,
@@ -264,6 +308,8 @@ fn origin_archive_matches_the_swift_readers() {
             ("-context", context_events),
             ("exact_access_focus", access_focus),
             ("-access-focus", access_focus),
+            ("exact_focus_pairs", access_focus),
+            ("-focus-pairs", access_focus),
             ("exact_background_layers", background_layers),
             ("-background-layers", background_layers),
             ("exact_apple_backdrop", apple_backdrop),
@@ -271,6 +317,7 @@ fn origin_archive_matches_the_swift_readers() {
             ("exact_popover_side", popover),
             ("-popover-side", popover),
             ("exact_popover_anchor", popover),
+            ("exact_popover_rect", popover),
             ("-popover-anchor", popover),
             ("exact_native", native),
             ("exact_typography", native),

@@ -488,3 +488,82 @@ pub fn projector(app: &Path) {
     )
     .unwrap();
 }
+
+#[test]
+fn handoff_needs_a_public_origin_and_an_ios_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let build = |host: &str, origin: &str, choice: &str| {
+        let mut json = serde_json::json!({"app":{"id":"org.example.reader","name":"Reader"}});
+        if !origin.is_empty() {
+            json["app"]["origin"] = origin.into();
+        }
+        fs::write(dir.path().join("app.json"), json.to_string()).unwrap();
+        fs::write(
+            &path,
+            format!(
+                r#"routes nav:
+  home "/"
+  article "/articles/:id" Article {choice}
+  draft "/draft/:id" Draft handoff=false
+
+component App:
+  view:
+    main:
+      outlet
+
+component Article:
+  props:
+    id: string
+  view:
+    text id
+
+component Draft:
+  props:
+    id: string
+  view:
+    text id
+"#
+            ),
+        )
+        .unwrap();
+        contract::CompileSession::new()
+            .check_target(&path, Some(host), &mut Default::default())
+            .map_err(|errors| errors[0].message.clone())
+            .map(|compiled| {
+                let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+                    panic!()
+                };
+                let manifest = contract::Manifest::read(dir.path()).unwrap();
+                use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
+                let opts = PlistOptions::minimal("org.example.reader", "Reader")
+                    .with_manifest(&manifest)
+                    .unwrap()
+                    .with_handoff(&manifest, plan.publishes_handoff())
+                    .unwrap();
+                render_info_plist(&opts)
+            })
+    };
+    let site = "https://example.org";
+    let on = "handoff=true";
+    let xml = build("ios", site, on).unwrap();
+    assert!(xml.contains("ExactWebpageOrigin") && xml.contains(site));
+    assert!(!build("ios", site, "")
+        .unwrap()
+        .contains("ExactWebpageOrigin"));
+    for invalid in [
+        "",
+        "http://example.org",
+        "https://example.org/path",
+        "https://user@example.org",
+    ] {
+        let reason = build("ios", invalid, on).unwrap_err();
+        assert!(reason.contains("app.origin"), "{invalid}: {reason}");
+    }
+    for host in ["macos", "android", "web"] {
+        assert!(build(host, site, on).unwrap_err().contains("handoff=true"));
+    }
+    assert!(build("ios", site, "handoff=maybe")
+        .unwrap_err()
+        .contains("handoff=false"));
+}

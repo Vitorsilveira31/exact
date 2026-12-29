@@ -40,6 +40,7 @@ import UIKit
         to: path, options: .atomic)
     }
     do {
+      if await inlineForm() { return }
       try await opened("one")
       let retired = view("one")
       try await remove("one")
@@ -74,6 +75,56 @@ import UIKit
     } catch {
       failures.append(error.localizedDescription)
     }
+  }
+
+  private func inlineForm() async -> Bool {
+    let end = CACurrentMediaTime() + 10
+    while view("one") == nil && view("low") == nil && CACurrentMediaTime() < end {
+      await withCheckedContinuation { frame = $0 }
+    }
+    guard let low = view("low") as? UITextField else { return false }
+    guard let high = view("high"), let window = low.window,
+      let form = view("form") as? UIScrollView,
+      low.becomeFirstResponder()
+    else {
+      failures.append("could not focus last field")
+      return true
+    }
+    let guide = window.rootViewController!.view.keyboardLayoutGuide
+    func field() -> CGRect { low.convert(low.bounds, to: window) }
+    while CACurrentMediaTime() < end {
+      await withCheckedContinuation { frame = $0 }
+      if guide.layoutFrame.height > 200 && field().maxY <= guide.layoutFrame.minY { break }
+    }
+    if guide.layoutFrame.height < 200 || field().maxY > guide.layoutFrame.minY {
+      failures.append("last field \(field()) with docked keyboard \(guide.layoutFrame)")
+    }
+    guard high.becomeFirstResponder() else {
+      failures.append("could not change fields")
+      return true
+    }
+    let keys = CGRect(x: 0, y: 360, width: window.bounds.width - 50, height: 80)
+    NotificationCenter.default.post(
+      name: UIResponder.keyboardWillChangeFrameNotification, object: window.screen,
+      userInfo: [
+        UIResponder.keyboardFrameEndUserInfoKey: window.convert(
+          keys, to: window.screen.coordinateSpace)
+      ])
+    form.contentOffset.y += field().midY - keys.midY
+    guard keys.intersects(field()), low.becomeFirstResponder() else {
+      failures.append("floating keyboard missed the last field \(field())")
+      return true
+    }
+    // Refocusing the same insertion point need not send a selection change.
+    form.contentOffset.y += field().midY - keys.midY
+    low.delegate?.textFieldDidBeginEditing?(low)
+    if let caret = low.selectedTextRange?.end {
+      let rect = low.convert(low.caretRect(for: caret), to: window)
+      if keys.intersects(rect) { failures.append("caret \(rect) inside floating keyboard \(keys)") }
+    } else {
+      failures.append("missing caret")
+    }
+    return true
   }
 
   /// UIKit reads the form at the moment its first field leaves the window.

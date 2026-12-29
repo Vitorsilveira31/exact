@@ -44,6 +44,7 @@ admission! {
         KeepMounted,
         NavigationInitialDetent,
         NavigationHistory,
+        ConfirmLeave,
         TypeSelect,
         // Only the Apple hosts turn them off.
         WritingSuggestions,
@@ -169,6 +170,7 @@ admission! {
         ("table.writes", Metadata),
         ("table.timers", Metadata),
         ("table.modules", Metadata),
+        ("table.module_events", Metadata),
         ("modules.live", Metadata),
         ("modules.request", Metadata),
         ("modules.substitute", Metadata),
@@ -351,6 +353,7 @@ admission! {
         // splitCollapsed result shape and its split index when loading the plan.
         ("table.route_splits", Metadata),
         ("table.route_windows", Metadata),
+        ("table.route_handoffs", Metadata),
         ("table.route_inspectors", Metadata),
         ("table.route_sheet_sizes", Metadata),
         ("table.route_results", Metadata),
@@ -413,6 +416,7 @@ admission! {
         ("handlers.event.panrelease", Metadata),
         ("command.showModal", Metadata),
         ("command.showPopover", Metadata),
+        ("command.togglePopover", Metadata),
         ("command.hidePopover", Metadata),
         ("command.close", Metadata),
         ("command.focus", Metadata),

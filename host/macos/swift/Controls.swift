@@ -201,14 +201,19 @@ class SceneBoxView: SceneLayerNode {
   private func uniformWidth(_ p: ExactScenePaint, _ dark: Bool, _ scale: CGFloat, in rect: CGRect)
     -> CGFloat
   {
-    let width = max(0, CGFloat(p.top))
-    guard width > 0, scale > 0, (dark ? p.top_dark : p.top_light) & 255 != 0 else { return width }
-    // A stroke as wide as a one-pixel rounded box can disappear entirely.
-    return max(width, min(1 / scale, min(rect.width, rect.height) * 0.5))
+    MacBoxBorder.rasterWidth(
+      max(0, CGFloat(p.top)), dark ? p.top_dark : p.top_light, scale,
+      min(rect.width, rect.height))
   }
 
   private func widthChanges(_ prev: BoxPaint, at scale: CGFloat, in rect: CGRect) -> Bool {
-    guard let p = prev.paint, p.top > 0 else { return false }
+    guard let p = prev.paint else { return false }
+    if prev.radius < 0 {
+      let border = MacBoxBorder(p: p, dark: prev.dark)
+      return border.rasterWidths(in: rect, scale: scale)
+        != border.rasterWidths(in: paintedBounds, scale: prev.scale)
+    }
+    guard p.top > 0 else { return false }
     return uniformWidth(p, prev.dark, scale, in: rect)
       != uniformWidth(p, prev.dark, prev.scale, in: paintedBounds)
   }
@@ -243,6 +248,9 @@ class SceneBoxView: SceneLayerNode {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     paintedBounds = bounds
+    #if MAC_SYSTEM_BACKGROUNDS
+      watchBackground(self, paint)
+    #endif
     defer {
       NativeGradient.current(self)?.paint(fillLayer ?? layer, dark: dark)
       backgroundTransition.painted(fillLayer ?? layer)
@@ -256,8 +264,7 @@ class SceneBoxView: SceneLayerNode {
       painted = (dark, scale, clips, 0, nil, headerFace)
       return
     }
-    let bg = dark ? p.background_dark : p.background_light
-    let bgColor: CGColor? = (bg & 255) == 0 ? nil : packedCGColor(bg)
+    let bgColor = macBackground(self, p, dark: dark)
     let border = MacBoxBorder(p: p, dark: dark)
     if border.uniform {
       MacBoxBorder.clear(&borderLayers)
@@ -298,19 +305,36 @@ class SceneBoxView: SceneLayerNode {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    if canReusePaint, painted?.dark == macViewIsDark(self) { return }
+    if canReusePaint, painted?.dark == macViewIsDark(self) {
+      #if MAC_SYSTEM_BACKGROUNDS
+        guard let paint, paint.background_dark == 0, paint.background_light != 0,
+          paint.background_light & 255 == 0
+        else { return }
+      #else
+        return
+      #endif
+    }
     painted = nil
     needsDisplay = true
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if painted != nil { refreshBorderScale() }
+  }
+
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
+    refreshBorderScale()
+  }
+
+  private func refreshBorderScale() {
     if let window {
       let scale = macRasterScale(self, window.backingScaleFactor)
-      if let prev = painted, prev.scale != scale, prev.radius >= 0 {
+      if let prev = painted, prev.scale != scale {
         if widthChanges(prev, at: scale, in: paintedBounds) {
           needsDisplay = true
-        } else {
+        } else if prev.radius >= 0 {
           painted?.scale = scale
         }
       }
@@ -588,6 +612,16 @@ final class MacButtonFace: SceneBitmapView {
   var isRtl = false
   override var isFlipped: Bool { false }
 
+  func alignCaption() {
+    switch faceSpec.textAlign {
+    case 1: cell.alignment = isRtl ? .right : .left
+    case 2: cell.alignment = isRtl ? .left : .right
+    case 3: cell.alignment = .left
+    case 4: cell.alignment = .right
+    default: cell.alignment = .center
+    }
+  }
+
   func applyAccent(_ accent: Bool, disabled: Bool) {
     let wasAccented = faceSpec.bezel == .accent && cell.isBordered
     guard accent || wasAccented else { return }
@@ -641,6 +675,11 @@ final class MacButtonFace: SceneBitmapView {
   face.cell.draw(withFrame: face.bounds, in: face)
 }
 
+@MainActor @inline(__always) func macButtonInk<T>(_ face: T, _ ink: ExactSceneTextColour) -> NSColor
+{
+  macCaptionColor(ink.light, ink.dark)
+}
+
 func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
   // AppKit finds two dynamic colors equal by their name.
   NSColor(name: "\(light) \(dark)") { appearance in
@@ -653,7 +692,7 @@ func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
 class SceneControlView: MacInterestControl {
   var onPress: ((NSEvent?) -> Void)?
   private(set) var pressed = false
-  private var face: MacButtonFace?
+  private(set) var face: MacButtonFace?
   var showsSpinner: Bool { hasMacButtonSpinner(face) }
   private(set) var choiceSelected = false
   var symbol: NSImage? { face?.cell.image }
@@ -730,13 +769,7 @@ class SceneControlView: MacInterestControl {
     view.userInterfaceLayoutDirection = isRtl ? .rightToLeft : .leftToRight
     cell.userInterfaceLayoutDirection = view.userInterfaceLayoutDirection
     cell.isBordered = bordered
-    switch resolvedSpec.textAlign {
-    case 1: cell.alignment = isRtl ? .right : .left
-    case 2: cell.alignment = isRtl ? .left : .right
-    case 3: cell.alignment = .left
-    case 4: cell.alignment = .right
-    default: cell.alignment = .center
-    }
+    view.alignCaption()
     if resolvedSpec.lineBreak == 2 {
       cell.wraps = true
       cell.usesSingleLineMode = false
@@ -754,7 +787,7 @@ class SceneControlView: MacInterestControl {
       cell.attributedTitle = NSAttributedString(
         string: title,
         attributes: [
-          .font: font, .foregroundColor: macCaptionColor(ink.light, ink.dark),
+          .font: font, .foregroundColor: macButtonInk(view, ink),
           .paragraphStyle: paragraph,
         ])
     } else {

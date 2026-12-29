@@ -1,0 +1,10 @@
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add a little" press=add buttonStyle="prominent-glass" -exact-control-size="large" accent-color="#245c46"
+      button "Add" press=add buttonStyle="clear-glass" -exact-control-size="large"
+      button "Increment" press=add buttonStyle="prominent-clear-glass" -exact-control-size="large"
+      text `${count}`

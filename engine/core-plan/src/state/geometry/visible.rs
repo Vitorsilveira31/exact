@@ -56,6 +56,9 @@ pub fn visible_rows<'a>(
         .find(|&(family, _)| family == "scroll")
         .and_then(|(_, ty)| {
             let port = plan.type_(ty).elem?;
+            if plan.type_(port).fields.len != 1 {
+                return None;
+            }
             let at = plan.field_index(port, FIELD)?;
             let keys = plan.field(plan.type_(port).fields.iter().nth(at)?).ty;
             key_kind(plan, keys)
@@ -89,13 +92,28 @@ pub(super) fn keys(plan: &Plan, ty: TypesId, keys: Option<&[Value]>) -> Option<V
     Some(Value::list(keys.cloned().collect()))
 }
 
+fn watches(samples: Option<&Samples>) -> impl Iterator<Item = (SlotId, &Watch)> {
+    samples
+        .into_iter()
+        .flat_map(|samples| &samples.entries)
+        .filter_map(|(_, entry)| Some((entry.target?, entry.rows.as_ref()?)))
+}
+
+fn holds(core: &exact_core::CoreSession, ancestor: SlotId, list: SlotId) -> bool {
+    let up = |&id: &SlotId| core.geometry_box(id)?.1;
+    core::iter::successors(up(&list), up).any(|id| id == ancestor)
+}
+
+impl crate::paint::Reader<'_> {
+    /// A predicted offset would count rows the user has yet to see.
+    pub fn needs_actual_offset(&self, id: SlotId) -> bool {
+        watches(self.geometry).any(|(list, _)| list == id || holds(self.core, id, list))
+    }
+}
+
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     fn watches(&self) -> impl Iterator<Item = (SlotId, &Watch)> {
-        let entries = self.geometry_samples().filter(|_| DATA);
-        entries
-            .into_iter()
-            .flat_map(|samples| &samples.entries)
-            .filter_map(|(_, entry)| Some((entry.target?, entry.rows.as_ref()?)))
+        watches(self.geometry_samples().filter(|_| DATA))
     }
 
     /// Whether the plan reads the rows that show in a list.
@@ -121,7 +139,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     /// Whether the scroll of `id` moves a list inside it whose visible rows are read.
     pub fn moves_visible_rows(&self, id: SlotId) -> bool {
-        SELECT & crate::WINDOWS != 0 && self.watches().any(|(list, _)| self.holds(id, list))
+        SELECT & crate::WINDOWS != 0 && self.watches().any(|(list, _)| holds(&self.core, id, list))
     }
 
     /// The list moved. Every report counts until the rows that show are read again, which can wait

@@ -796,24 +796,24 @@ fn query_param(entry: &str, name: &str) -> String {
 pub(crate) fn call(
     plan: &Plan,
     f: exact_plan::Stdlib,
-    stack: &mut Vec<String>,
+    args: &[impl AsRef<str>],
 ) -> Result<String, String> {
     use exact_plan::Stdlib::*;
-    let pop = |s: &mut Vec<String>| s.pop().ok_or("route argument".to_string());
+    let arg = |i: usize| args.get(i).map(AsRef::as_ref).ok_or("route argument");
     Ok(match f {
         EncodeRouteSegment => {
             plan.facts.route_encode.set(true);
-            format!("((v)=>{{if(!v||v==='.'||v==='..'||/[\\/\\\\\\0]/.test(v))throw Error('PathParameter: Use a path segment without separators or NUL');return urlEncode(v)}})({})",pop(stack)?)
+            format!("((v)=>{{if(!v||v==='.'||v==='..'||/[\\/\\\\\\0]/.test(v))throw Error('PathParameter: Use a path segment without separators or NUL');return urlEncode(v)}})({})",arg(0)?)
         }
         Select => {
-            let name = pop(stack)?;
-            let nav = pop(stack)?;
+            let name = arg(1)?;
+            let nav = arg(0)?;
             format!("routeMove('select',{nav},{name})")
         }
-        Back => format!("routeMove('back',{},'')", pop(stack)?),
-        Stack => format!("{}.stack", pop(stack)?),
+        Back => format!("routeMove('back',{},'')", arg(0)?),
+        Stack => format!("{}.stack", arg(0)?),
         Depth | Top => {
-            let router = pop(stack)?;
+            let router = arg(0)?;
             match f {
                 Depth if !plan.facts.development && !stateful(plan) => "visitCount".into(),
                 Depth => format!("{router}.stack.length"),
@@ -822,13 +822,13 @@ pub(crate) fn call(
             }
         }
         SearchParam => {
-            let name = pop(stack)?;
-            let entry = pop(stack)?;
-            query_param(&entry, &name)
+            let name = arg(1)?;
+            let entry = arg(0)?;
+            query_param(entry, name)
         }
         Push | Replace | Go | Open | Reset => {
-            let url = pop(stack)?;
-            let nav = pop(stack)?;
+            let url = arg(1)?;
+            let nav = arg(0)?;
             let verb = match f {
                 Push => "push",
                 Replace => "replace",
@@ -838,7 +838,7 @@ pub(crate) fn call(
             };
             format!(r#"routeMove("{verb}", {nav}, {url})"#)
         }
-        Fragment => format!("{}[5]", pop(stack)?),
+        Fragment => format!("{}[5]", arg(0)?),
         _ => return Err(format!("route {f:?} standard function")),
     })
 }
@@ -1078,7 +1078,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     )?;
     source = select_template(&source, "overlay-scroll", overlay);
     let framed = plan.nodes.iter().any(|node| entry_frame(plan, &node));
-    // The page on top can have no heading. A list beside its detail is not on top.
+    // A list beside its detail is not on top.
     let headings = if split::selected(plan) {
         "' :is(h1,h2,h3,h4,h5,h6,[role=heading]):not([data-route-top=false] *)'"
     } else {
@@ -1195,7 +1195,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "development", plan.facts.development);
     // Back or Forward can make a visit again with a new ID. A saved path then needs its loop.
     let visits = crate::active::visit_loop(plan);
-    // A loop can also write the visit's ID into a text, which its row key puts in quotes.
+    let source = crate::tx_opt::tab_index(plan, source);
     let pages = plan.nodes.iter().filter(|node| entry_frame(plan, node));
     let mut rows = pages
         .filter_map(|node| plan.repeat_regions(node.arm).next())
@@ -1205,6 +1205,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let visits = visits.map(|row| row.0.to_string());
     let source = source.replace("/*visit-loop*/", visits.as_deref().unwrap_or("null"));
     let source = select_template(&source, "frame-walk", framed);
+    let source = select_template(&source, "headings", crate::resource_heading::possible(plan));
     let framed = framed || visits.is_some();
     let source = select_template(&source, "frame-record", plan.facts.development || framed);
     let source = select_template(&source, "visit-frame", framed);

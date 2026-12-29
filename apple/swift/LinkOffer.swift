@@ -212,7 +212,7 @@ struct LinkOffer {
   let document: LinkDocument?
   let localTransfer: LocalLinkTransfer?
   let dragStart: Bool
-  let dragEnd: Bool
+  let dragEnd: UInt32
 
   init?(_ scene: Snapshot, _ id: UInt32, resources: URL? = Bundle.main.resourceURL) {
     guard let offer: ExactSceneDragOffer = scene.row(id, .dragoffer)
@@ -245,13 +245,16 @@ struct LinkOffer {
           paths.compactMap { LinkPhoto($0, named: nil, resources: root) }
         } ?? []
     }
-    guard b > 0 || (files && !images.isEmpty) else { return nil }
+    let confined = b == 0 && type.hasPrefix("x-exact/") && !files
+    guard b > 0 || (files && !images.isEmpty) || confined,
+      offer.moves == 0 || confined
+    else { return nil }
     photos = images
     // Providers outlive the originating node and the borrowed scene bytes.
     self.plain = plain
     style = LinkLiftStyle(offer)
     dragStart = offer.drag_start != 0
-    dragEnd = offer.drag_end != 0
+    dragEnd = offer.drag_end
     html = Data(bytes[a..<b])
     if offer.has_pictures == 1 && !html.isEmpty {
       guard
@@ -267,7 +270,8 @@ struct LinkOffer {
       type.isEmpty
       ? nil
       : LocalLinkTransfer(
-        type: type, data: data, origin: (scene.header.session, scene.header.generation))
+        type: type, data: data, origin: (scene.header.session, scene.header.generation),
+        confined: confined, moves: offer.moves != 0)
   }
 }
 
@@ -279,33 +283,48 @@ final class LinkLift {
   private var phase = Phase.prepared
   private let start: Bool
   private let end: Bool
-  private let post: (SceneNativeEvent) -> Void
+  private let post: (SceneNativeEvent, Bool) -> Void
 
   init?(
     _ offer: LinkOffer, _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ generation: UInt32
   ) {
-    guard offer.dragStart || offer.dragEnd else { return nil }
+    let item = offer.localTransfer
+    item?.owner = host
+    let reports = offer.dragEnd == 2
+    if reports { item?.reports = true }
+    guard offer.dragStart || offer.dragEnd != 0 else { return nil }
     start = offer.dragStart
-    end = offer.dragEnd
+    end = offer.dragEnd != 0
     let owner = scene.header.session
     let epoch = scene.header.generation
-    post = { [weak host] kind in
+    post = { [weak host] kind, copied in
       guard let host, let current = host.snapshot, current.header.session == owner,
         current.header.generation == epoch, current.node(id)?.generation == generation
       else { return }
-      host.postLinkDrag(id, generation, kind, current)
+      var value = ""
+      if reports && kind == .dragend {
+        // Only the engine can confirm a local drop. The system can confirm an export.
+        let result: String
+        if let item, item.ticket != 0 {
+          result = String(item.ticket)
+        } else {
+          result = copied && item?.confined != true ? "copy" : "none"
+        }
+        value = "\(result)\n\(item?.type ?? "")"
+      }
+      host.postLinkDrag(id, generation, kind, current, value)
     }
   }
 
   func begin() {
     guard phase == .prepared else { return }
     phase = .dragging
-    if start { post(.dragstart) }
+    if start { post(.dragstart, false) }
   }
 
-  func finish() {
+  func finish(copied: Bool = false) {
     let moved = phase == .dragging
     phase = .ended
-    if moved && end { post(.dragend) }
+    if moved && end { post(.dragend, copied) }
   }
 }

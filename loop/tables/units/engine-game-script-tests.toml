@@ -1,0 +1,12 @@
+check = "bun test game/script/tests/script.test.mjs game/script/tests/scene.test.mjs"
+measured_ms = 1590
+budget_ms = 3200
+readings_ms = [1580, 1590, 1510, 1500, 1270]
+
+builds = "The script runs outside Cargo, and the shell command retains build ownership."
+exclusive = ["build-directory"]
+gate = true
+
+paths = ["game/script", "bun.lock"]
+
+reason = "A script game's state is plain and its run repeats; the check finds each fault it names in a game seeded with it, and passes a sound one; a scene's bytes, its CPU picture and the rays through it agree; and an error names the game's own line (LLP 1183.032). The stage itself is a page, which the hourly page builds cover."

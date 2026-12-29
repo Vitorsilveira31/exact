@@ -1,0 +1,9 @@
+check = "RUSTFLAGS='--cfg exact_live_queries --cfg exact_mac_calls --cfg exact_host_appkit' cargo test -p exact-apple-inputs --lib queries_tests"
+
+gate = false
+
+package = "exact-apple-inputs"
+
+paths = ["apple/inputs", "apple/src/mac_calls.rs"]
+
+reason = "A Mac app whose engine runs off main reads its Rust queries again after a wake, and stops one that nobody waits for. The flags select that engine and the query worker, which the ordinary library tests leave out. They leave native views out, so the calls also have to compile without them."

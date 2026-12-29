@@ -121,6 +121,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let attached = syncInspector(host, snap.entries)
         check(attached == info.visit && !split.isCollapsed, "missing initial inspector")
         let panel = host.controllers[info.visit]
+        var pending = info
+        pending.modal_group = sheet.modal_group
+        check(
+          routePresentationOwner(host, pending, false, requireTop: false) === panel,
+          "inspector lost its child before the column was acknowledged")
         func checkMaterial() {
           host.checkInspectorPaint(info, check)
           check(

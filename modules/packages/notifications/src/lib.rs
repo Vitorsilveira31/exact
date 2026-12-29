@@ -499,6 +499,15 @@ pub fn schema() -> ModuleSchema {
             policy: CoordinatorPolicy::Share,
         }],
         shapes: vec![subscription(), push_event(), ShapeDecl {
+            name: "NotificationEvent".into(),
+            fields: ["id", "action", "reply", "data"].map(|name| FieldDecl {
+                name: name.into(),
+                ty: TypeRef::String { max_bytes: None },
+                optional: false,
+                doc: String::new(),
+            }).into(),
+            doc: "A notification activation. An ordinary tap has an empty action.".into(),
+        }, ShapeDecl {
             name: "NotificationSettings".into(),
             fields: ["authorizationStatus", "alertSetting", "badgeSetting"].map(|name| FieldDecl {
                 name: name.into(),

@@ -40,14 +40,28 @@ impl Scope {
         self
     }
     pub(crate) fn owner(&self, plan: &Plan, owner: Option<exact_plan::ArmsId>) -> Checked<Self> {
-        let frames = plan
-            .owner_frames(self.visible_frames(), owner, |f| f.3)
-            .ok_or("derive owner is outside its lexical scope")?;
         Ok(Self {
-            shift: (self.frames.len() - frames.len()) as u32,
+            shift: self.shift + self.owner_offset(plan, owner)?,
             timer_clock: false,
             ..self.clone()
         })
+    }
+    pub(crate) fn owner_offset(
+        &self,
+        plan: &Plan,
+        owner: Option<exact_plan::ArmsId>,
+    ) -> Checked<u32> {
+        let frames = plan
+            .owner_frames(self.visible_frames(), owner, |f| f.3)
+            .ok_or("derive owner is outside its lexical scope")?;
+        Ok((self.visible_frames().len() - frames.len()) as u32)
+    }
+    pub(crate) fn index(&self, plan: &Plan, depth: u64) -> Option<String> {
+        if self.uses_route_frames(plan) {
+            Some(format!("items[{}]", self.frame_offset(plan, depth) + 1))
+        } else {
+            self.frame(depth)?.1.clone()
+        }
     }
     pub(crate) fn slot(&self, plan: &Plan, id: u32, index: usize) -> String {
         if let Some(visit) = self
@@ -68,27 +82,49 @@ impl Scope {
     pub(crate) fn shift(&self) -> u32 {
         self.shift
     }
-    pub(crate) fn values(&self, plan: &Plan) -> Vec<String> {
-        self.visible_frames()
+    /// Joined routes store the innermost frame first. Every arm counts toward
+    /// lexical depth, but only an arm that binds a value has a place in `items`.
+    /// If any row reads its index, the slot after each value holds it.
+    pub(crate) fn frame_offset(&self, plan: &Plan, depth: u64) -> usize {
+        let bound = self
+            .frames
             .iter()
-            .enumerate()
-            .flat_map(|(i, (value, index, ..))| {
-                if self.uses_route_frames(plan) {
-                    let at = self.frames.len() - 1 - i;
-                    let mut values = vec![format!("items[{at}]")];
-                    if crate::expr::indexed(plan) {
-                        values.push(format!("indices[{at}]"));
-                    }
-                    values
-                } else {
-                    value.iter().chain(index.iter()).cloned().collect()
-                }
-            })
+            .rev()
+            .take(self.shift as usize + depth as usize)
+            .filter(|frame| frame.0.is_some())
+            .count();
+        bound * if indexed(plan) { 2 } else { 1 }
+    }
+    pub(crate) fn values(&self, plan: &Plan) -> Vec<String> {
+        if !self.uses_route_frames(plan) {
+            return self
+                .visible_frames()
+                .iter()
+                .flat_map(|(value, index, ..)| value.iter().chain(index.iter()).cloned())
+                .collect();
+        }
+        let end = self.frame_offset(plan, self.visible_frames().len() as u64);
+        (self.frame_offset(plan, 0)..end)
+            .rev()
+            .map(|at| format!("items[{at}]"))
             .collect()
     }
-    /// Component factories bind row arguments by name, including on a routed page.
+    /// A flat key receives the row separately from its parent's array.
+    /// A condition takes no position in it.
+    pub(crate) fn key_arguments(mut self) -> Self {
+        self.named_key = true;
+        let outer = self.frames.iter_mut().rev().skip(1);
+        for (i, (value, index, ..)) in outer.filter(|frame| frame.0.is_some()).enumerate() {
+            *value = Some(format!("a[{}]", i * 2));
+            if let Some(name) = index {
+                *name = format!("a[{}]", i * 2 + 1);
+            }
+        }
+        self
+    }
+    /// Component factories and flat keys bind row arguments by name.
     pub(crate) fn uses_route_frames(&self, plan: &Plan) -> bool {
-        self.component_def.is_none() && crate::routes::joined(plan)
+        !self.named_key && self.component_def.is_none() && crate::routes::joined(plan)
     }
     pub(super) fn visible_frames(&self) -> &[Frame] {
         &self.frames[..self.frames.len() - self.shift as usize]

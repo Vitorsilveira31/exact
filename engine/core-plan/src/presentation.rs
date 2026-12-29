@@ -749,6 +749,17 @@ fn grouped_count(b: &BindingsRow) -> bool {
     b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
+fn section_button(plan: &Plan, id: NodesId) -> bool {
+    enclosing(plan, id).is_some_and(|header| crate::Site::section_header(plan, header))
+}
+
+pub fn has_section_disclosures(plan: &Plan) -> bool {
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        node_bindings(plan, &node).any(|b| b.is_prop(PropId::AccessibilityExpanded))
+            && section_button(plan, NodesId(i as u32))
+    })
+}
+
 pub fn has_grouped_counts(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| grouped_count(&b))
 }
@@ -804,6 +815,9 @@ fn readable(plan: &Plan, b: &BindingsRow) -> bool {
         && b.is_style(StyleId::PaddingRight)
         && b.direct_text(plan) == Some(exact_schema::metrics::READABLE_ROW_INSET)
 }
+
+/// Marks a section button whose disclosure follows the row direction.
+pub const SECTION_DISCLOSURE: u32 = 1 << 12;
 
 /// Marks the title that the separator under its grouped row starts at.
 pub const GROUPED_TITLE: u32 = 1 << 31;
@@ -889,7 +903,14 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                     }
                 }
             }
-            if let Some(edges) = swipe_group(plan, &b) {
+            if matches!(
+                host,
+                AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
+            ) && b.is_prop(PropId::AccessibilityExpanded)
+                && section_button(plan, NodesId(i as u32))
+            {
+                row.grouped_edges |= SECTION_DISCLOSURE;
+            } else if let Some(edges) = swipe_group(plan, &b) {
                 row.grouped_edges |= edges;
             } else if matches!(
                 host,

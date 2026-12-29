@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const UPLOAD_RUN: u64 = 2 << 20;
 
-pub(super) type Output = BTreeMap<(u64, u64), (u32, u32, Format, Vec<u8>)>;
+pub(super) type Output = BTreeMap<(u64, u64), (Option<(u32, u32, Format)>, Vec<u8>)>;
 
 /// Submits every frame before polling, so up to all of them are in flight together.
 pub(super) fn collect(
@@ -18,7 +18,7 @@ pub(super) fn collect(
     let readbacks = frames
         .iter()
         .flat_map(|(_, f)| &f.commands)
-        .filter(|c| matches!(c, Command::ReadTexture { .. }))
+        .filter(|c| matches!(c, Command::ReadTexture { .. } | Command::ReadBuffer { .. }))
         .count();
     for (id, frame) in frames {
         device.submit(*id, frame);
@@ -39,7 +39,10 @@ pub(super) fn collect(
                     format,
                     bytes,
                 } => {
-                    out.insert((r.submission.0, id), (width, height, format, bytes));
+                    out.insert((r.submission.0, id), (Some((width, height, format)), bytes));
+                }
+                ReplyBody::BufferReadback { id, bytes } => {
+                    out.insert((r.submission.0, id), (None, bytes));
                 }
                 ReplyBody::PipelineReady(_) | ReplyBody::PassTime { .. } => {}
                 // A frame with a picture is answered once more: nothing here observes a display.
@@ -242,10 +245,13 @@ fn asked() -> bool {
     std::env::var_os("EXACT_VULKAN_VALIDATION").is_some()
 }
 
+/// `rule` separates the names that different validation layers give it by `|`.
 fn seeded(seed: Seed, rule: &str, validation: bool) {
     let failures = compare(validation, &(0..24).collect::<Vec<_>>(), false, seed);
     assert!(
-        failures.keys().any(|k| k.contains(rule)),
+        failures
+            .keys()
+            .any(|k| rule.split('|').any(|r| k.contains(r))),
         "{seed:?} must be refused by {rule}: {failures:?}"
     );
 }
@@ -253,7 +259,8 @@ fn seeded(seed: Seed, rule: &str, validation: bool) {
 #[test]
 #[ignore = "needs the Khronos validation layer"]
 fn validated_seeded_missing_transition_is_refused() {
-    seeded(Seed::Transition, "InvalidImageLayout", true);
+    let rule = "InvalidImageLayout|VUID-vkCmdDraw-None-09600";
+    seeded(Seed::Transition, rule, true);
 }
 
 #[test]

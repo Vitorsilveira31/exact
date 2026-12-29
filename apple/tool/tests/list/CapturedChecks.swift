@@ -12,6 +12,8 @@ func capturedInputChecks(_ container: UIView, frame: CGRect) async {
         "text", in: container, frame: frame, failures: &failures, observations: &observations)
     #endif
     #if CLOCK
+      try await checkTap(in: container, frame: frame, failures: &failures)
+      try await checkRefusedBack(in: container, frame: frame, failures: &failures)
       try await checkLinkMenu(in: container, frame: frame, failures: &failures)
       try await checkClock(
         in: container, frame: frame, failures: &failures, observations: &observations)
@@ -199,6 +201,38 @@ private func checkShown(
   private let fixtureUptime = TaskLocal<Double>(wrappedValue: 1_000_000_000_000)
 
   @MainActor
+  private func checkRefusedBack(in container: UIView, frame: CGRect, failures: inout [String])
+    async throws
+  {
+    let host = testHost(in: container, frame: frame)
+    defer {
+      host.dispose()
+      host.removeFromSuperview()
+    }
+    try await settle(host)
+    var press = try target(host, kind: "press")
+    guard let session = host.session, let shown = host.snapshot?.shown(press) else {
+      throw NSError(domain: "missing press target", code: 1)
+    }
+    var first: Bool?
+    for slot in 0..<16 {
+      var queued = false
+      guard exact_session_press(session, &press, shown.authority.raw, &queued), queued else {
+        throw NSError(domain: "press did not enter the queue", code: 1)
+      }
+      host.runPosted(shown: true) { if slot == 0 { first = $0 } }
+    }
+    host.postBack(0)
+    if host.failure?.text?.contains("QueueFull") != true || host.postedRuns != 16 {
+      failures.append("a refused Back scheduled a turn")
+    }
+    try await settle(host)
+    if first != true || host.views.values.contains(where: { $0 is UITextField }) {
+      failures.append("a refused Back took the first press's turn")
+    }
+  }
+
+  @MainActor
   private func checkLinkMenu(in container: UIView, frame: CGRect, failures: inout [String])
     async throws
   {
@@ -364,6 +398,9 @@ private func checkShown(
     }
     if host.failure != nil { failures.append("the stale wake displayed a refusal") }
 
+    // Drain the first edit synchronously, then queue another before either callback runs.
+    var receipts: [Bool] = []
+    host.runPosted(shown: true) { receipts.append($0) }
     var ran = false
     guard exact_session_run_shown(session, &ran), ran,
       try state(host).turns == stale.turns + 1
@@ -371,8 +408,17 @@ private func checkShown(
       throw NSError(
         domain: "the edit did not remain in the queue after the retired callback", code: 1)
     }
+    queued = false
+    let next = Array("arm".utf8).withUnsafeBufferPointer {
+      exact_session_text(session, &aimed, shown.authority.raw, $0.baseAddress, $0.count, &queued)
+    }
+    guard next, queued else { throw NSError(domain: "the second edit was not queued", code: 1) }
+    host.runPosted(shown: true) { receipts.append($0) }
+    try await settle(host)
+    if receipts != [false, true] {
+      failures.append("the drained edit took the next edit's receipt: \(receipts)")
+    }
     // A recorded edit can retire its engine arm. Read the new authority before firing.
-    host.take()
     guard let currentArm = host.wake.arm else {
       throw NSError(domain: "the pending deadline disappeared after the edit", code: 1)
     }
@@ -419,5 +465,48 @@ private func checkShown(
     {
       failures.append("the platform clock did not run a single wake after the edit")
     }
+  }
+
+  @MainActor
+  private func checkTap(in container: UIView, frame: CGRect, failures: inout [String]) async throws
+  {
+    let host = testHost(in: container, frame: frame)
+    defer {
+      host.dispose()
+      host.removeFromSuperview()
+    }
+    try await settle(host)
+    let id = try target(host, kind: "press").node
+    guard let raw = host.session, let control = host.views[id] as? UIControl,
+      let motion = MotionHost.attached(to: host)
+    else { throw NSError(domain: "missing tap fixture", code: 1) }
+    motion.reduceMotionOverride = false
+    let layer = motion.paintLayerFor(id, on: host) ?? control.layer
+    let key = "exact.press.backgroundColor"
+    control.sendActions(for: .touchDown)
+    control.sendActions(for: .touchUpInside)
+    host.take()
+    if exact_session_pending_inputs(raw) != 1 || layer.animation(forKey: key)?.speed != 0 {
+      failures.append("an empty take released a queued press")
+    }
+    // Drain before the posted callback, as a layout turn can do.
+    var ran = false
+    guard exact_session_run_shown(raw, &ran), ran else {
+      throw NSError(domain: "the button did not post a press", code: 1)
+    }
+    host.take()
+    if exact_session_pending_inputs(raw) != 0 || layer.animation(forKey: key)?.speed != 1 {
+      failures.append("the consuming take did not release the button")
+    }
+    try await settle(host)
+    for _ in 0..<32 {
+      if !exact_session_back(raw) {
+        let before = tapPosition(host)
+        host.postBack(0)
+        if tapPosition(host) != before { failures.append("a refused back counted as a post") }
+        return
+      }
+    }
+    failures.append("back posts did not reach the queue limit")
   }
 #endif

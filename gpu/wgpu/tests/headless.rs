@@ -510,3 +510,52 @@ fn baked_shader_matches_the_wgsl_quad_fixture() {
     }
     assert_eq!(draw(&mut baked, &rebuilt), expected);
 }
+
+/// The near layer discards and is drawn first. A forced early test writes its
+/// depth, which hides the far layer. A device without the feature drops the
+/// attribute, and the far layer shows.
+#[test]
+fn a_forced_early_depth_test_writes_the_depth_of_a_discarded_pixel() {
+    let mut device = open();
+    let mut frame = scene(device.generation());
+    let range = frame
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            Command::CreateShaderModule(_, range, _) => Some(*range),
+            _ => None,
+        })
+        .unwrap();
+    let start = range.offset as usize;
+    let text = &frame.bytes[start..start + range.length as usize];
+    let source = String::from_utf8(text.to_vec()).unwrap();
+    let mut red = |attribute: &str| {
+        let code = source.replace(
+            "@fragment fn fs(input: Out) -> @location(0) vec4f { return",
+            &format!(
+                "@fragment {attribute} fn fs(input: Out) -> @location(0) vec4f {{
+                if (input.color.y > 0.5) {{ discard; }} return"
+            ),
+        );
+        assert!(code.contains("discard"));
+        let bytes = ByteRange {
+            offset: frame.bytes.len() as u32,
+            length: code.len() as u32,
+        };
+        frame.bytes.extend_from_slice(code.as_bytes());
+        for command in &mut frame.commands {
+            if let Command::CreateShaderModule(_, range, _) = command {
+                *range = bytes;
+            }
+        }
+        device = open();
+        let pixels = draw(&mut device, &frame);
+        let (pixels, _) = pixels.as_chunks::<4>();
+        let red = pixels.iter().filter(|p| **p == [255, 0, 0, 255]).count();
+        (red, device.early_depth_tests())
+    };
+    assert_eq!(red("").0, 12_800);
+    let (count, early) = red("@early_depth_test(force)");
+    eprintln!("EARLY DEPTH TESTS: {early}");
+    assert_eq!(count, if early { 9_600 } else { 12_800 }, "early: {early}");
+}

@@ -714,7 +714,7 @@ fn multi_page_allocator_and_zero_sized_column_round_trip() {
     }
     component!(Tag, 0);
     for rows in [64, 512] {
-        let count = rows + 188;
+        let count = rows + if cfg!(miri) { 9 } else { 188 };
         let kinds = || vec![Kind::saved::<Tag>(Tag::ID, "Tag", rows)];
         let mut src = Store::new(rows, vec![(LIST, kinds())]);
         for i in 0..count {

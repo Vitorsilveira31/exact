@@ -1,6 +1,7 @@
 //! Local activity programs and their Linux package section (LLP 1231.000 D30).
-#[cfg(feature = "activity-queries")]
 use super::live;
+#[cfg(feature = "activity-queries")]
+use super::Refusals;
 use super::{delivery, App, Payload, Provider};
 use exact_core_plan::{host_facts, vocab::NodeType};
 use exact_plan::{bytecode::Instruction, Opcode, Plan, SlotsId, StrId, TypeKind, TypesId, Value};
@@ -93,7 +94,7 @@ struct Description {
 pub use super::services::is_send;
 
 #[cfg(feature = "activity-compiler")]
-pub fn compile(root: &std::path::Path, owner: &Plan, dev: bool) -> Result<App, String> {
+pub fn compile(root: &std::path::Path, owner: &Plan, dev: bool) -> Result<App, Refusals> {
     compile_for(root, owner, dev, None)
 }
 
@@ -103,7 +104,7 @@ pub fn compile_for(
     owner: &Plan,
     dev: bool,
     package: Option<&str>,
-) -> Result<App, String> {
+) -> Result<App, Refusals> {
     product(root, owner, dev, package, None)
 }
 
@@ -114,7 +115,7 @@ pub fn product(
     dev: bool,
     package: Option<&str>,
     release: Option<delivery::Release<'_>>,
-) -> Result<App, String> {
+) -> Result<App, Refusals> {
     let installed = if package.is_some() {
         delivery::read(root, owner, release)?
     } else {
@@ -298,7 +299,7 @@ impl Drawing {
         owner: &Plan,
         package: &str,
         release: Option<delivery::Release<'_>>,
-    ) -> Result<App, String> {
+    ) -> Result<App, Refusals> {
         self.build(root, owner, package, release, None)
     }
 
@@ -310,7 +311,7 @@ impl Drawing {
         package: &str,
         release: Option<delivery::Release<'_>>,
         names: &[&str],
-    ) -> Result<App, String> {
+    ) -> Result<App, Refusals> {
         self.build(root, owner, package, release, Some(names))
     }
 
@@ -322,7 +323,7 @@ impl Drawing {
         package: &str,
         release: Option<delivery::Release<'_>>,
         names: Option<&[&str]>,
-    ) -> Result<App, String> {
+    ) -> Result<App, Refusals> {
         let installed = delivery::read(root, owner, release)?;
         let manifest = contract::Manifest::read(root)?;
         let mode = manifest

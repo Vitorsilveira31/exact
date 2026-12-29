@@ -1,0 +1,30 @@
+component App:
+  state wide = false
+  state blocked = false
+  state right = true
+  action block:
+    blocked = true
+  action flip:
+    right = !right
+  action resize:
+    wide = !wide
+  action define(x: number):
+    showPopover("definition", source="page", sourceRect=DOMRect(x=x, y=32, width=64, height=18))
+  action toggle:
+    togglePopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18))
+  view:
+    column:
+      row:
+        button "Define" press=define(20) testId="open"
+        button "Next" press=define(120) testId="next"
+        button "Resize" press=resize testId="resize"
+        button "Toggle" press=toggle testId="toggle"
+        button "Block" press=block testId="block"
+        button "Flip" press=flip testId="flip"
+      row inert=blocked testId="line":
+        column id="sidebar" testId="sidebar" width=(wide ? 140 : 80) height=200
+        image "symbol:book" alt="Page" id="page" testId="page" width=600 height=400
+      column id="definition" testId="definition" popover="manual" position-area=(right ? "right" : "left") width=180 height=100:
+        input aria-label="Note"
+      column id="second" testId="second" popover="manual" width=120 height=80:
+        text "Second"

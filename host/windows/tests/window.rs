@@ -2,7 +2,7 @@ use exact_windows::{Display, Frame, Held, Input::*};
 
 #[path = "window/close.rs"]
 mod close;
-#[cfg(feature = "sheet")]
+#[cfg(all(feature = "paired-fields", feature = "range-text"))]
 #[path = "window/fields.rs"]
 mod fields;
 #[cfg(feature = "global-shortcuts")]

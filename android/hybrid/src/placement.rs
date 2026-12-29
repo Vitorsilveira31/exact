@@ -34,7 +34,12 @@ impl Session {
         buf[start + 4..start + 8].copy_from_slice(&count.to_le_bytes());
     }
 
-    pub(crate) fn placement_answer(&mut self, target: Target, ack: exact_core_plan::PlacementAck) {
+    pub(crate) fn placement_answer(
+        &mut self,
+        target: Target,
+        ack: exact_core_plan::PlacementAck,
+        now_ms: u64,
+    ) {
         let h = self.snapshot.header;
         let (record, value) = placement_observation(
             h.session,
@@ -47,6 +52,7 @@ impl Session {
         );
         if self.engine.post(Event::Observed { record, value }) == Verdict::Queued {
             self.drain_engine();
+            self.pump_loader(now_ms);
         }
     }
 

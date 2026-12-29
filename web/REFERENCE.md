@@ -1179,7 +1179,8 @@ size by `n`, or `` line-height=`${n}px` `` for a length. Write `aspect-ratio=n`
 for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
 terms. A transform origin takes one or two signed pixel lengths, as in
 `` transform-origin=`${x}px ${y}px` ``. SVG positions (`x`, `y`, `cx`, `cy`) can
-be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative.
+be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative. A `line-clamp`
+is a whole number from 0 to 4294967295, and 0 sets no limit.
 
 A length may interpolate one number followed by `px`, `%`, `em`, `rem`, `vw`,
 `vh`, `vmin`, `vmax`, `svw`, `svh`, `lvw`, `lvh`, `dvw` or `dvh`. The property

@@ -280,6 +280,21 @@ final class Observe: XCTestCase {
   }
 
   @MainActor
+  func testPrivateMove() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.spring-links-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let source = app.links["Private"]
+    XCTAssertTrue(source.waitForExistence(timeout: 8))
+    let deck = app.staticTexts["Deck"]
+    for expected in ["Moved 47move/move", "Moved 47move/move/none"] {
+      source.press(forDuration: 0.8, thenDragTo: deck)
+      XCTAssertTrue(app.staticTexts[expected].waitForExistence(timeout: 5))
+    }
+  }
+
+  @MainActor
   func testSheetDrop() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.spring-links-core.release")

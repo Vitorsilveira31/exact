@@ -396,8 +396,85 @@ impl NativeSurface {
     }
 }
 
+/// A window with its HWND and HINSTANCE. Windows toolkits give a window's handle to the
+/// thread that owns it alone, so make this there, then attach it from the thread that submits.
+#[cfg(target_os = "windows")]
+pub struct OwnedWindow<W> {
+    window: Arc<W>,
+    handle: raw_window_handle::Win32WindowHandle,
+}
+
+#[cfg(target_os = "windows")]
+impl<W: raw_window_handle::HasWindowHandle> OwnedWindow<W> {
+    pub fn new(window: Arc<W>) -> std::result::Result<Self, String> {
+        let handle = window
+            .window_handle()
+            .map_err(|e| {
+                format!("window handle: {e}; fix: take it on the thread that owns the window")
+            })?
+            .as_raw();
+        match handle {
+            raw_window_handle::RawWindowHandle::Win32(handle) => Ok(Self { window, handle }),
+            _ => Err("no HWND; fix: attach a Win32 window".into()),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl<W> Clone for OwnedWindow<W> {
+    fn clone(&self) -> Self {
+        let (window, handle) = (self.window.clone(), self.handle);
+        Self { window, handle }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl<W> std::ops::Deref for OwnedWindow<W> {
+    type Target = W;
+    fn deref(&self) -> &W {
+        &self.window
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 impl<M: crate::Mode> crate::GraphicsQueue<M> {
+    /// [`Self::attach_window`] for a window whose handle its owning thread has taken.
+    #[cfg(target_os = "windows")]
+    pub fn attach_owned_window<W: 'static>(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        window: &OwnedWindow<W>,
+    ) -> std::result::Result<(), String> {
+        let renewal = crate::present::Attachment::Window;
+        self.owned(id, size, window, renewal).map(drop)
+    }
+
+    /// [`Self::reattach_window`] for a window whose handle its owning thread has taken.
+    #[cfg(target_os = "windows")]
+    pub fn reattach_owned_window<W: 'static>(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        window: &OwnedWindow<W>,
+    ) -> std::result::Result<bool, String> {
+        self.owned(id, size, window, crate::present::Attachment::Renewal)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn owned<W: 'static>(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        window: &OwnedWindow<W>,
+        attachment: crate::present::Attachment,
+    ) -> std::result::Result<bool, String> {
+        self.check_attach(id, size, Format::Rgba8Unorm)?;
+        let display = raw_window_handle::WindowsDisplayHandle::new().into();
+        let handles = (display, window.handle.into());
+        self.native_window(id, size, handles, window.window.clone(), attachment)
+    }
+
     /// Attaches an owned desktop window. The game's target is RGBA8. On a
     /// BGRA8-only window the presentation copy converts the channels.
     /// On Windows provide both HWND and HINSTANCE. Keep dispatching window
@@ -440,21 +517,39 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
     where
         W: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + 'static,
     {
-        use raw_window_handle::{RawDisplayHandle as Display, RawWindowHandle as Window};
-        let format = Format::Rgba8Unorm;
-        self.check_attach(id, size, format)?;
+        self.check_attach(id, size, Format::Rgba8Unorm)?;
         let display = window
             .display_handle()
-            .map_err(|e| format!("window display: {e}; fix: attach a live window"))?;
+            .map_err(|e| format!("window display: {e}; fix: attach a live window"))?
+            .as_raw();
         let handle = window
             .window_handle()
-            .map_err(|e| format!("window handle: {e}; fix: attach a live window"))?;
+            .map_err(|e| format!("window handle: {e}; fix: attach a live window"))?
+            .as_raw();
+        self.native_window(id, size, (display, handle), window, attachment)
+    }
+
+    /// Attaches the window that `handles` name, which are those of `window`, their owner.
+    fn native_window<W: 'static>(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        handles: (
+            raw_window_handle::RawDisplayHandle,
+            raw_window_handle::RawWindowHandle,
+        ),
+        window: Arc<W>,
+        attachment: crate::present::Attachment,
+    ) -> std::result::Result<bool, String> {
+        use raw_window_handle::{RawDisplayHandle as Display, RawWindowHandle as Window};
+        let format = Format::Rgba8Unorm;
         let instance = &self.cx.instance;
-        // SAFETY: The borrowed handles are live for creation. The native surface keeps
-        // their window owner through its destruction, after the last swapchain. Each
-        // call uses this instance's enabled extension and the default allocator.
+        // SAFETY: Both callers read the handles from `window`, which is held here, so they
+        // are live for creation. The native surface keeps that owner through its
+        // destruction, after the last swapchain. Each call uses this instance's enabled
+        // extension and the default allocator.
         let raw = unsafe {
-            match (self.cx.platform(), display.as_raw(), handle.as_raw()) {
+            match (self.cx.platform(), handles.0, handles.1) {
                 #[cfg(target_os = "windows")]
                 (Some(SurfacePlatform::Win32), Display::Windows(_), Window::Win32(w)) => {
                     let module = w.hinstance.ok_or(

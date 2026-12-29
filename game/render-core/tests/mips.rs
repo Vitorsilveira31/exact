@@ -151,9 +151,14 @@ fn sampler_anisotropic_emits_and_replays_anisotropy_and_panics_on_invalid() {
     }
 }
 
+enum GroundImage {
+    Mips(Vec<Vec<u8>>),
+    Mask(Vec<u8>),
+}
+
 struct Scenery {
     size: [u32; 2],
-    levels: Vec<Vec<u8>>,
+    image: GroundImage,
     batch: Option<Batch>,
 }
 
@@ -161,23 +166,38 @@ impl Producer for Scenery {
     fn register(&mut self, r: &mut Registrar<'_>) {
         r.name("yard scenery");
         r.look::<crate::common::yard::Ground>();
-        r.mip_texture(1, self.size, std::mem::take(&mut self.levels));
-        r.sampler(2, Filter::Nearest);
+        let fragment = match &mut self.image {
+            GroundImage::Mips(levels) => {
+                r.mip_texture(1, self.size, std::mem::take(levels));
+                r.sampler(2, Filter::Nearest);
+                "colour"
+            }
+            GroundImage::Mask(pixels) => {
+                r.r8_texture(1, self.size, std::mem::take(pixels));
+                r.sampler(2, Filter::Linear);
+                "mask"
+            }
+        };
         r.shader(
             r#"@group(1) @binding(1) var ground: texture_2d<f32>;
-@group(1) @binding(2) var nearest: sampler;
+@group(1) @binding(2) var ground_sampler: sampler;
 @vertex fn vertex(@location(0) corner: vec2f) -> @builtin(position) vec4f {
     return vec4f(corner, 0.5, 1.0);
 }
 @fragment fn colour(@builtin(position) p: vec4f) -> @location(0) vec4f {
-    let near = textureSampleLevel(ground, nearest, vec2f(0.5), floor(p.x));
-    let far = textureSample(ground, nearest, p.xy * vec2f(0.8, 0.25));
+    let near = textureSampleLevel(ground, ground_sampler, vec2f(0.5), floor(p.x));
+    let far = textureSample(ground, ground_sampler, p.xy * vec2f(0.8, 0.25));
     return select(near, far, p.x >= 3.0);
+}
+@fragment fn mask(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    // Three texel centres and the midpoint between the first two.
+    let uv = vec2f(select(p.x, 1.0, p.x > 3.0), p.y) / vec2f(3.0, 2.0);
+    return textureSample(ground, ground_sampler, uv);
 }"#,
         );
         let layout = [VertexFormat::Float32x2];
         let quad = r.geometry(&layout, crate::common::quad(1.0), None);
-        let pipeline = Pipeline::new(Role::Color, "vertex", &layout).fragment("colour");
+        let pipeline = Pipeline::new(Role::Color, "vertex", &layout).fragment(fragment);
         self.batch = Some(Batch::new(r.pipeline(pipeline), quad));
     }
     fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
@@ -195,11 +215,11 @@ impl Producer for Scenery {
     fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
 }
 
-fn scenery(size: [u32; 2], levels: Vec<Vec<u8>>) -> Renderer {
+fn scenery(size: [u32; 2], image: GroundImage) -> Renderer {
     let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
     renderer.add(Scenery {
         size,
-        levels,
+        image,
         batch: None,
     });
     renderer
@@ -239,12 +259,16 @@ fn seeded_bad_scenery_mips_fail_at_registration() {
         ([3, 5], vec![60, 7, 5]),
         ([3, 5], vec![60, 8, 3]),
         ([3, 5], vec![60, 8, 5]),
+        ([524289, 1], vec![524289 * 4]),
         ([1 << 30, 1], vec![0]),
         ([65536, 65536], vec![0]),
         ([u32::MAX; 2], vec![4]),
     ] {
         let error = std::panic::catch_unwind(|| {
-            scenery(size, lengths.iter().map(|&n| vec![0; n]).collect());
+            scenery(
+                size,
+                GroundImage::Mips(lengths.iter().map(|&n| vec![0; n]).collect()),
+            );
         })
         .expect_err("invalid mip chain was accepted");
         assert!(
@@ -256,21 +280,94 @@ fn seeded_bad_scenery_mips_fail_at_registration() {
     }
 }
 
+const MASK: [u8; 6] = [0, 40, 80, 120, 160, 200];
+
+#[test]
+fn r8_upload_keeps_tight_rows_once_per_generation() {
+    use crate::common::{advance, stage, target, view};
+    let mut renderer = scenery([3, 2], GroundImage::Mask(MASK.to_vec()));
+    let (mut sim, mut view) = (stage(0), view(4, 2));
+    advance(&mut renderer, &mut sim, &mut [&mut view], 1);
+    for generation in [1, 2] {
+        if generation == 2 {
+            renderer.rebuild(generation);
+        }
+        let frame = renderer.frame(&sim, &view, 1.0, target(0, generation));
+        let mut writes = 0;
+        for command in &frame.commands {
+            if let Command::WriteTexture(texture, rect, bytes, pitch, layer) = command {
+                assert!(frame.commands.iter().any(|c| matches!(
+                    c, Command::CreateTexture(t, desc) if t == texture
+                        && desc.format == Format::R8Unorm && desc.layers == 0
+                )));
+                assert_eq!((rect.width, rect.height, *pitch, *layer), (3, 2, 3, 0));
+                assert_eq!(exact_gpu_device::arena(&frame, *bytes).unwrap(), MASK);
+                writes += 1;
+            }
+        }
+        assert_eq!(writes, 1);
+        let next = renderer.frame(&sim, &view, 1.0, target(0, generation));
+        assert!(!next
+            .commands
+            .iter()
+            .any(|c| matches!(c, Command::WriteTexture(..))));
+    }
+}
+
+#[test]
+fn seeded_bad_r8_images_fail_at_registration() {
+    for (size, length) in [
+        ([0, 1], 0),
+        ([1, 0], 0),
+        ([3, 2], 5),
+        ([3, 2], 7),
+        ([3, 2], 24),
+        ([(2 << 20) + 1, 1], (2 << 20) + 1),
+        ([65536, 65536], 0),
+    ] {
+        let error = std::panic::catch_unwind(|| {
+            scenery(size, GroundImage::Mask(vec![0; length]));
+        })
+        .expect_err("invalid R8 texture was accepted");
+        assert!(
+            error
+                .downcast_ref::<String>()
+                .is_some_and(|s| s.contains("R8") && s.contains("binding 1")),
+            "{size:?} {length}"
+        );
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn yard_ground_samples_authored_levels_at_distance_and_after_rebuild() {
+    let (base, middle, far) = ([120, 90, 60, 255], [41, 99, 53, 255], [66, 77, 88, 255]);
+    let renderer = scenery(
+        [5, 3],
+        GroundImage::Mips(vec![base.repeat(15), middle.repeat(2), far.to_vec()]),
+    );
+    check_ground(renderer, &[base, middle, far, far].repeat(2));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn yard_ground_filters_r8_before_and_after_rebuild() {
+    let renderer = scenery([3, 2], GroundImage::Mask(MASK.to_vec()));
+    check_ground(
+        renderer,
+        &[0, 40, 80, 20, 120, 160, 200, 140].map(|r| [r, 0, 0, 255]),
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_ground(mut renderer: Renderer, expected: &[[u8; 4]]) {
     use crate::common::{advance, device, make_target, view, yard};
     use exact_game_core::math::Pose;
     use exact_gpu_device::{Handle, PresentTarget};
 
-    let Some(mut gpu) = device::open("yard ground mips") else {
+    let Some(mut gpu) = device::open("yard ground") else {
         return;
     };
-    let (base, middle, far) = ([120, 90, 60, 255], [41, 99, 53, 255], [66, 77, 88, 255]);
-    let mut renderer = scenery(
-        [5, 3],
-        vec![base.repeat(15), middle.repeat(2), far.to_vec()],
-    );
     let (mut sim, mut view) = (yard::yard(), view(4, 2));
     yard::prop(&mut sim, 0, [255; 4], Pose::IDENTITY);
     advance(&mut renderer, &mut sim, &mut [&mut view], 1);
@@ -293,7 +390,7 @@ fn yard_ground_samples_authored_levels_at_distance_and_after_rebuild() {
             .commands
             .push(Command::ReadTexture { texture, into: 1 });
         let pixels = device::submit(&mut gpu, &frame).unwrap().unwrap();
-        assert_eq!(device::pixels(&pixels), [base, middle, far, far].repeat(2));
+        assert_eq!(device::pixels(&pixels), expected);
         let next = renderer.frame(&sim, &view, 1.0, target);
         assert!(!next.commands.iter().any(|c| matches!(
             c,
@@ -312,7 +409,7 @@ fn narrow_partial_chains_upload_each_row_once_and_leave_the_layer_queue_empty() 
         if height > 1 {
             levels.push(vec![23; height * 2]);
         }
-        let mut renderer = scenery([1, height as u32], levels.clone());
+        let mut renderer = scenery([1, height as u32], GroundImage::Mips(levels.clone()));
         let (mut sim, mut view) = (stage(0), view(4, 2));
         advance(&mut renderer, &mut sim, &mut [&mut view], 1);
         for generation in [1, 2] {
@@ -468,4 +565,160 @@ fn plain_textures_do_not_displace_a_mip_chain_or_streamed_layers() {
         ));
         assert!(!renderer.writing());
     }
+}
+
+#[test]
+fn a_large_r8_mask_splits_at_whole_rows() {
+    let mut renderer = scenery([1024, 2049], GroundImage::Mask(vec![17; 1024 * 2049]));
+    for (y, height) in [(0, 2048), (2048, 1)] {
+        assert!(renderer.uploading_images());
+        let frame = renderer.upload();
+        assert!(
+            matches!(frame.commands.last(), Some(Command::WriteTexture(_, rect, _, 1024, 0))
+            if rect.y == y && rect.height == height)
+        );
+        assert_eq!(frame.bytes.len(), 1024 * height as usize);
+        assert!(frame.bytes.iter().all(|&b| b == 17));
+    }
+    assert!(!renderer.uploading_images());
+}
+
+#[test]
+fn immutable_uploads_bound_the_whole_set_and_restart_after_loss() {
+    const LIMIT: usize = 2 << 20;
+    let mut renderer = scenery(
+        [1024, 513],
+        GroundImage::Mips(vec![vec![19; LIMIT + 4096], vec![27; 512 * 256 * 4]]),
+    );
+    for generation in 1..=3 {
+        if generation != 1 {
+            renderer.rebuild(generation);
+        }
+        let mut rows = [0; 2];
+        let mut uploads = 0;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut arena = None;
+        while renderer.writing() {
+            let before = renderer.counters().frame_bytes;
+            let frame = renderer.upload();
+            assert_eq!(
+                renderer.counters().frame_bytes - before,
+                frame.bytes.len() as u64
+            );
+            uploads += 1;
+            assert!(!frame
+                .commands
+                .iter()
+                .any(|c| matches!(c, Command::CreateTextureView(..))));
+            assert!(uploads <= 4 && frame.bytes.len() <= LIMIT);
+            for command in &frame.commands {
+                let (texture, rect, bytes, pitch, level) = match command {
+                    Command::WriteTexture(t, r, b, p, 0) => (t, r, b, p, 0),
+                    Command::WriteTextureMip(t, r, b, p, 0, 1) => (t, r, b, p, 1),
+                    _ => continue,
+                };
+                assert_eq!(texture.generation, generation);
+                assert_eq!(
+                    (rect.x, rect.y, rect.width, *pitch),
+                    (0, rows[level], 1024 >> level, 4096 >> level)
+                );
+                rows[level] += rect.height;
+                assert_eq!(bytes.length, rect.height * pitch);
+                let data = &frame.bytes[bytes.offset as usize..][..bytes.length as usize];
+                assert!(data.iter().all(|&b| b == [19, 27][level]));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                assert_eq!(frame.bytes.capacity(), LIMIT);
+                assert_eq!(
+                    *arena.get_or_insert(frame.bytes.as_ptr()),
+                    frame.bytes.as_ptr()
+                );
+                renderer.reuse(frame);
+            }
+            if generation == 1 && rows[0] > 0 {
+                break;
+            }
+        }
+        if generation == 1 {
+            assert!(rows[0] > 0 && rows[0] < 513);
+        } else {
+            assert_eq!(rows, [513, 256]);
+            assert!(renderer.upload().commands.is_empty());
+        }
+    }
+}
+
+struct Atlas(fn(&mut Registrar<'_>));
+
+impl Producer for Atlas {
+    fn register(&mut self, r: &mut Registrar<'_>) {
+        r.name("atlas");
+        (self.0)(r);
+        r.shader("@vertex fn v()->@builtin(position) vec4f{return vec4f(0);}");
+        r.pipeline(Pipeline::new(Role::DepthOnly, "v", &[]));
+    }
+    fn sync(&mut self, _: &Changes<'_>, _: &mut Records<'_>) {}
+    fn draw(&self, _: Role, _: &mut Pass<'_>) {}
+    fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+}
+
+fn atlas(register: fn(&mut Registrar<'_>)) -> Renderer {
+    let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
+    renderer.add(Atlas(register));
+    renderer
+}
+
+#[test]
+fn seeded_invalid_immutable_sources_fail_at_registration() {
+    const WIDE: u32 = (2 << 20) / 4 + 1;
+    let invalid: [fn(&mut Registrar<'_>); 7] = [
+        |r| r.texture(1, [0, 1], vec![]),
+        |r| r.texture(1, [1, 1], &[0; 3]),
+        |r| r.texture(1, [1, 1], vec![0; 5]),
+        |r| r.texture(1, [WIDE, 1], vec![0; WIDE as usize * 4]),
+        |r| r.texture_rows(1, [1, 0], |_, _| {}),
+        |r| r.texture_rows(1, [WIDE, 1], |_, _| {}),
+        |r| r.texture_rows(1, [32768; 2], |_, _| {}),
+    ];
+    for (index, register) in invalid.into_iter().enumerate() {
+        let error = std::panic::catch_unwind(|| {
+            atlas(register);
+        })
+        .expect_err("invalid immutable source was accepted");
+        let message = error.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains("2 MiB") && message.contains("RGBA8"),
+            "{index}: {message}"
+        );
+        assert!(!message.contains("mip"), "{index}: {message}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "Renderer::upload")]
+fn seeded_draw_after_only_the_first_upload_is_refused() {
+    use crate::common::{advance, stage, target, view};
+    let (mut sim, mut view) = (stage(0), view(4, 2));
+    let mut renderer = atlas(|r| r.texture_rows(1, [1024, 513], |_, row| row.fill(1)));
+    advance(&mut renderer, &mut sim, &mut [&mut view], 1);
+    renderer.upload();
+    renderer.frame(&sim, &view, 1.0, target(0, 1));
+}
+
+#[test]
+fn one_more_pixel_moves_the_whole_set_to_uploads() {
+    let exact = atlas(|r| r.texture_rows(1, [524288, 1], |_, _| {}));
+    assert!(!exact.uploading_images());
+    let mut renderer = atlas(|r| {
+        r.texture_rows(1, [1024, 512], |y, row| row.fill(y as u8));
+        r.texture(2, [1, 1], &[1, 2, 3, 4]);
+    });
+    assert!(renderer.uploading_images());
+    let first = renderer.upload();
+    assert_eq!(first.bytes.len(), 2 << 20);
+    assert_eq!(&first.bytes[first.bytes.len() - 4..], &[255; 4]);
+    assert!(renderer.uploading_images());
+    assert_eq!(renderer.upload().bytes, [1, 2, 3, 4]);
+    assert!(!renderer.uploading_images());
 }

@@ -53,7 +53,10 @@ func takeDialogCommands(
   _ session: UnsafeMutableRawPointer,
   _ ack: UnsafeMutablePointer<ExactSceneAcknowledgement>,
   _ ctx: UnsafeMutableRawPointer?,
-  _ recv: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void
+  _ recv:
+    @convention(c) (
+      UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32, UnsafePointer<Double>?
+    ) -> Void
 ) -> Bool { true }
 @MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 func publishDialogStack(
@@ -101,7 +104,7 @@ final class Snapshot {
     case .dialogpart: return parts[id] as? T
     case .invocation: return invocations[id] as? T
     case .paint: return paint[id] as? T
-    case .paintorder: return nil
+    case .paintorder, .nativeviewdata, .authored, .cliprect: return nil
     }
   }
 }

@@ -23,6 +23,8 @@ pub struct RouteOps {
     pub(super) windows: fn(&Routes, &mut [(String, Vec<Value>)]) -> Result<(), super::ActionError>,
     #[cfg(exact_route_results)]
     pub(super) visits: super::results::Visits,
+    #[cfg(exact_visit_visible)]
+    pub(super) covered: super::visible::Covered,
     pub(super) columns: fn(
         &Plan,
         &mut State,
@@ -56,11 +58,54 @@ impl RouteOps {
                 windows: prepare_windows,
                 #[cfg(exact_route_results)]
                 visits: super::results::VISITS,
+                #[cfg(exact_visit_visible)]
+                covered: super::visible::covered,
                 columns: super::splits::route_columns,
                 stage_columns: super::splits::stage_columns,
             }
         }
     }
+}
+
+#[cfg(exact_confirm_leave)]
+pub(super) fn departures(
+    plan: &Plan,
+    state: &State,
+    changes: &Changes,
+    turn: &Turn<'_>,
+) -> Vec<u64> {
+    let Some(slot) = plan.router.map(|s| s.0 as usize) else {
+        return Vec::new();
+    };
+    let Some(next) = changes.get(&slot) else {
+        return Vec::new();
+    };
+    let Some((routes, _)) = state.routing() else {
+        return Vec::new();
+    };
+    let previous = routes
+        .router(&state.graph.slots[slot].value)
+        .expect("settled router");
+    let next = routes.router(next).expect("admitted router");
+    let kept: BTreeSet<_> = next
+        .tabs
+        .iter()
+        .flat_map(|tab| &tab.stack)
+        .map(|e| e.id)
+        .collect();
+    let mut dirty = BTreeSet::new();
+    turn.flagged_pages(crate::vocab::PropId::ConfirmLeave as u16, |visit| {
+        if !kept.contains(&visit) {
+            dirty.insert(visit);
+        }
+    });
+    previous
+        .tabs
+        .iter()
+        .flat_map(|tab| &tab.stack)
+        .map(|e| e.id)
+        .filter(|id| dirty.contains(id))
+        .collect()
 }
 
 // A reset counts only if every committed visit is fresh across all tabs (LLP 1212.000 D4).

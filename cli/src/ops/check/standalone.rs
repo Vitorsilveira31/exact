@@ -160,10 +160,12 @@ pub(super) fn check_standalone(
             exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         }
         let actor = !release && !manifest.data_actor().is_empty();
-        // `app_module` compiles `app.ts` for a check, and the link does for a build.
+        // Collection checks skip `app_module`. Check their compiled grants here too.
+        let check_collection = request.verb == "check" && map.collection_source().is_some();
         let kept = keeps
             && (!root.join("app.ts").is_file()
-                || flag("plan") && exact_js_ts_build::Tools::resolve().is_ok());
+                || (flag("plan") || check_collection)
+                    && exact_js_ts_build::Tools::resolve().is_ok());
         if kept || actor && (!windows_build || flag("plan")) {
             if let Err(why) = exact_apple_tool::build::actor::check_module(plan, map, release) {
                 if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {

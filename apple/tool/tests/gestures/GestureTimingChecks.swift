@@ -89,6 +89,7 @@ import UIKit
           "pair": pair,
           "handle": handled,
           "swipe": swipe,
+          "destinations": self.destinations(view("swipe"), in: host, time: &time),
           "mounted": mounted, "competing": onMount || onEdit, "fade": fading,
           "card": immediate, "midpoint": midpoint, "stopped": photo.transform.tx,
         ]
@@ -97,6 +98,75 @@ import UIKit
         try! JSONSerialization.data(withJSONObject: samples).write(to: url, options: .atomic)
       }
     }
+  }
+
+  private func destinations(_ box: UIView, in host: SessionView, time: inout Double) -> [String:
+    [CGFloat]]
+  {
+    let session = GestureSessionHost.forHost(host)
+    var node = UInt64(box.tag)
+    var row: ExactSceneGesture = host.snapshot!.row(UInt32(node), .gesture)!
+    defer { exact_gesture_set_still(session.raw, false) }
+
+    func drag(_ dsl: String, still: Bool = false, addTravel: Bool = false, cancel: Bool = false)
+      -> [CGFloat]
+    {
+      let vertical = dsl.hasPrefix("detents")
+      func place(_ value: Float) {
+        row.tx = vertical ? 0 : value
+        row.ty = vertical ? value : 0
+        ExactGestureBridge.sync(box, in: host, row: row, dsl: dsl)
+      }
+      func position() -> CGFloat { vertical ? box.transform.ty : box.transform.tx }
+      func step(_ phase: UInt32, _ distance: Double) {
+        time += 0.2
+        _ = exact_gesture_step_pointer(
+          session.raw, 1, phase, vertical ? 0 : distance, vertical ? distance : 0,
+          time, .infinity, .infinity, &node, 1)
+        session.display(at: time)
+      }
+
+      ExactGestureBridge.detach(box)
+      exact_gesture_set_still(session.raw, still)
+      place(160)
+      step(0, 0)
+      step(1, 20)
+      step(1, 80)
+      var samples = [position()]
+      place(40)
+      samples.append(position())
+      step(1, 80)
+      samples.append(position())
+      _ = session.gestureCommits()
+      step(cancel ? 3 : 2, 80)
+      if addTravel {
+        let release = session.gestureCommits().first {
+          $0.0 == node && $0.1 == SceneNativeEvent.panrelease.rawValue
+        }!
+        let dx = Float(release.2.split(separator: ",")[2])!
+        place(160 + dx)
+      }
+      samples.append(position())
+      for elapsed in [1.0 / 60, 5] {
+        time += elapsed
+        session.display(at: time)
+        samples.append(position())
+      }
+      return samples
+    }
+    // A sheet and a photo choose their own destination on release. Cancellation
+    // exposes the authored destination that the finger held back.
+    let sheet = "detents(translate, 40, 160, 240)"
+    return [
+      "pan": drag("pan(x)"),
+      "still": drag("pan(x)", still: true),
+      "addTravel": drag("pan(x)", addTravel: true),
+      "swipe": drag("swipe(both, knee=100)"),
+      "cancelSheet": drag(sheet, cancel: true),
+      "cancelPhoto": drag("photo-transform()", cancel: true),
+      "sheet": drag(sheet),
+      "photo": drag("photo-transform()"),
+    ]
   }
 
   private func replaceSwipe(_ card: UIView, in host: SessionView) -> [CGFloat] {

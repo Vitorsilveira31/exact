@@ -277,6 +277,7 @@ fn seeded_an_element_gets_only_the_edges_that_it_hears() {
                 pointer: PointerType::Mouse,
                 pressure: 0.5,
                 moved: [0.; 2],
+                aim: None,
             };
             // The pointer comes back over the element before each event.
             if edge != Over {
@@ -475,4 +476,266 @@ async fn use_panes() {
 fn seeded_scrollers_and_controls_keep_their_press_in_a_real_window() {
     let name = "contacts::tests::seeded_scrollers_and_controls_keep_their_press_in_a_real_window";
     in_window(name, contract::compile(PANES).unwrap(), use_panes());
+}
+
+/// A browser gives the same log for the same mouse.
+const TARGETS: &str = r#"component App:
+  state log = ""
+  action hear(name: string, e: PointerEvent):
+    log = `${log}${name}:${e.target} ${e.width}x${e.height}; `
+  action clear:
+    log = ""
+  view:
+    column id="page" width=400 height=600:
+      box id="outer" width=200 height=100 touch-action="none" pointerdown=hear("down") pointerup=hear("up"):
+        box id="inner" width=100 height=60:
+          text "Word"
+        box width=100 height=40
+      box id="after" width=200 height=40:
+        text "After"
+      box id="rail" width=200 height=40 pointerdown=hear("down") pointermove=hear("move") pointerup=hear("up"):
+        box id="thumb" width=60 height=40
+      scroll id="list" width=200 height=60:
+        box id="row" width=180 height=200 pointerdown=hear("down") pointerup=hear("up")
+      input id="level" type="range" value=50 pointerdown=hear("down") pointerup=hear("up") aria-label="Level" width=200 height=30
+      button "Clear" press=clear width=100 height=30
+      text `Log ${log}.`
+      button "Ask" commandfor="card" command="show-modal" width=100 height=30
+      dialog id="card" aria-label="Card":
+        box id="grip" width=100 height=40 pointerdown=hear("down") pointerup=hear("up"):
+          text "Grip"
+"#;
+
+async fn use_targets() {
+    const OUTER: f32 = 0.;
+    const AFTER: f32 = 100.;
+    const RAIL: f32 = 140.;
+    const LIST: f32 = 180.;
+    const LEVEL: f32 = 240.;
+    let hand = Hand::opened("Word").await;
+    let press = ["mousedown", "1"].as_slice();
+    let lift = ["mouseup", "1"].as_slice();
+    // Text without an `id` gives the box around it, and so does a box without one.
+    at(&hand, OUTER, [10., 10.], press).await;
+    at(&hand, OUTER, [20., 80.], lift).await;
+    logs(&hand, "down:inner 1x1; up:outer 1x1; ").await;
+    cleared(&hand).await;
+    // The release belongs to the box that heard the press, and names what is under it.
+    at(&hand, OUTER, [150., 30.], press).await;
+    at(&hand, AFTER, [150., 20.], lift).await;
+    logs(&hand, "down:outer 1x1; up:after 1x1; ").await;
+    cleared(&hand).await;
+    // The move that starts a drag still names what is under it. Then the box holds the pointer.
+    at(&hand, RAIL, [20., 20.], press).await;
+    at(&hand, RAIL, [40., 20.], &[]).await;
+    let drag = "move:thumb 1x1; down:thumb 1x1; move:thumb 1x1; ";
+    logs(&hand, drag).await;
+    at(&hand, RAIL, [45., 20.], &[]).await;
+    let drag = format!("{drag}move:rail 1x1; ");
+    logs(&hand, &drag).await;
+    at(&hand, OUTER, [50., 20.], &[]).await;
+    let drag = format!("{drag}move:rail 1x1; ");
+    logs(&hand, &drag).await;
+    hand.run(lift).await;
+    logs(&hand, &format!("{drag}up:rail 1x1; ")).await;
+    cleared(&hand).await;
+    // The scroller hides the part of the row under the slider, which holds its own pointer.
+    at(&hand, LIST, [20., 20.], press).await;
+    at(&hand, LEVEL, [20., 15.], lift).await;
+    logs(&hand, "down:row 1x1; up:level 1x1; ").await;
+    cleared(&hand).await;
+    at(&hand, LEVEL, [100., 15.], press).await;
+    at(&hand, AFTER, [100., 20.], lift).await;
+    logs(&hand, "down:level 1x1; up:level 1x1; ").await;
+    cleared(&hand).await;
+    // A finger keeps the target of its press.
+    swipes(&hand, [20., OUTER + 80.]).await;
+    logs(&hand, "down:outer 1x1; up:outer 1x1; ").await;
+    // Outside a dialog is its backdrop.
+    hand.click("1", "Ask").await;
+    hand.shows("Grip").await;
+    let grip = labelled(hand.0.upcast_ref(), "Grip").unwrap();
+    let [x, y] = native::aim::bounds(&grip).map(|b| [b.x(), b.y()]).unwrap();
+    at(&hand, y, [x + 5., 5.], press).await;
+    at(&hand, OUTER, [5., 5.], lift).await;
+    let ends = "down:outer 1x1; up:outer 1x1; down:grip 1x1; up:card 1x1; ";
+    logs(&hand, ends).await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_pointer_names_its_target_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_pointer_names_its_target_in_a_real_window";
+    in_window(name, contract::compile(TARGETS).unwrap(), use_targets());
+}
+
+/// The page is scrolled by the height of its first box. A browser gives the same log.
+const PLACES: &str = r#"component App:
+  state log = ""
+  action hear(name: string, e: PointerEvent):
+    log = `${log}${name}:${e.target}; `
+  action clear:
+    log = ""
+  view:
+    column id="page" width=400 height=2000:
+      box id="top" width=200 height=40:
+        box id="pin" position="fixed" left=300 top=10 width=80 height=40
+      box id="card" width=200 height=60 pointerdown=hear("down") pointerup=hear("up"):
+        text "Card"
+      box id="below" width=200 height=40
+      box id="clip" width=200 height=40 overflow="hidden":
+        box id="tall" width=180 height=100 flex-shrink=0 pointerdown=hear("down") pointerup=hear("up")
+      box id="floor" width=200 height=60
+      box id="rail" width=200 height=60 touch-action="none" pointerdown=hear("down") pointermove=hear("move") pointerup=hear("up"):
+        box id="thumb" width=60 height=60
+      button "Clear" press=clear width=100 height=30
+      text `Log ${log}.`
+      button "Ask" commandfor="sheet" command="show-modal" width=100 height=30
+      dialog id="sheet" aria-label="Sheet":
+        box id="grip" width=100 height=40 pointerdown=hear("down") pointerup=hear("up"):
+          text "Grip"
+        box id="side" width=100 height=40:
+          text "Side"
+"#;
+
+async fn use_places() {
+    const CARD: f32 = 0.;
+    const BELOW: f32 = 60.;
+    const CLIP: f32 = 100.;
+    const FLOOR: f32 = 140.;
+    const RAIL: f32 = 200.;
+    let hand = Hand::opened("Card").await;
+    let press = ["mousedown", "1"].as_slice();
+    let lift = ["mouseup", "1"].as_slice();
+    let card = labelled(hand.0.upcast_ref(), "Card").unwrap();
+    let page = card.ancestor(ScrolledWindow::static_type());
+    let axis = page.and_downcast::<ScrolledWindow>().unwrap().vadjustment();
+    // GTK moves the page only once it has laid it out.
+    while native::aim::bounds(&card).unwrap().y() != 0. {
+        axis.set_value(40.);
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+    for (from, [x, y], to) in [
+        (CARD, [150., BELOW + 20.], "down:card; up:below; "),
+        // A fixed box stays while the page scrolls.
+        (CARD, [340., 30.], "down:card; up:pin; "),
+        // The box around it hides the part of the row over the floor.
+        (CLIP, [150., FLOOR + 20.], "down:tall; up:floor; "),
+    ] {
+        at(&hand, from, [150., 20.], press).await;
+        at(&hand, 0., [x, y], lift).await;
+        logs(&hand, to).await;
+        cleared(&hand).await;
+    }
+    // A finger keeps the target of its press until the rail takes the drag.
+    swipes(&hand, [20., RAIL + 50.]).await;
+    logs(
+        &hand,
+        "down:thumb; move:thumb; move:thumb; move:rail; move:rail; move:rail; move:rail; up:rail; ",
+    )
+    .await;
+    cleared(&hand).await;
+    hand.click("1", "Ask").await;
+    hand.shows("Grip").await;
+    let place = |text| {
+        let widget = labelled(hand.0.upcast_ref(), text).unwrap();
+        native::aim::bounds(&widget).map(|b| [b.x() + 5., b.y() + 5.])
+    };
+    let (grip, side) = (place("Grip").unwrap(), place("Side").unwrap());
+    at(&hand, 0., grip, press).await;
+    at(&hand, 0., side, lift).await;
+    logs(&hand, "down:grip; up:side; ").await;
+    at(&hand, 0., grip, press).await;
+    at(&hand, 0., [5., 5.], lift).await;
+    logs(&hand, "down:grip; up:side; down:grip; up:sheet; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_pointer_names_what_it_is_over_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_pointer_names_what_it_is_over_in_a_real_window";
+    in_window(name, contract::compile(PLACES).unwrap(), use_places());
+}
+
+/// Which presses an element captures, and what a finger keeps. A browser gives the same log.
+const HOLDS: &str = r#"component App:
+  state log = ""
+  state gone = false
+  action hear(name: string, e: PointerEvent):
+    log = `${log}${name}:${e.target}; `
+  action take(e: PointerEvent):
+    log = `${log}take:${e.target}; `
+    gone = true
+  action clear:
+    log = ""
+  view:
+    column id="page" width=400 height=400:
+      row height=30:
+        button "Clear" press=clear width=100 height=30
+        button "More" popovertarget="tools" width=100 height=30
+      box id="card" width=200 height=40 touch-action="none" pointerdown=hear("down") pointerup=hear("up"):
+        box id="side" width=40 height=20:
+          box id="wide" width=150 height=20 flex-shrink=0
+      box id="rail" width=200 height=60 touch-action="none" pointerdown=hear("down") pointermove=hear("move"):
+        box id="thumb" width=60 height=60
+      scroll id="list" width=200 height=60:
+        box id="row" width=180 height=600 pointerdown=hear("down") pointermove=hear("move") pointerup=hear("up") pointercancel=hear("cancel"):
+          box id="cell" width=60 height=600
+      box id="nest" width=200 height=60 touch-action="none" pointerdown=take pointerup=hear("up"):
+        if !gone:
+          box id="egg" width=60 height=60
+      text `Log ${log}.`
+      column id="tools" popover="auto" role="menu" position="absolute" width=200 height=120:
+        box id="slider" width=200 height=60 pointerdown=hear("down") pointermove=hear("move") pointerup=hear("up"):
+          box id="knob" width=60 height=60:
+            text "Knob"
+"#;
+
+async fn use_holds() {
+    let hand = Hand::opened("Clear").await;
+    let press = ["mousedown", "1"].as_slice();
+    let lift = ["mouseup", "1"].as_slice();
+    at(&hand, 0., [300., 10.], &[]).await;
+    for (from, log) in [
+        // The child is outside the box around it.
+        ([100., 40.], "down:wide; up:wide; "),
+        // Without an end the rail captures nothing.
+        (
+            [20., 120.],
+            "down:thumb; move:thumb; move:thumb; move:thumb; move:thumb; move:thumb; move:thumb; ",
+        ),
+        // The row captures the finger before the scroller takes it.
+        ([20., 180.], "down:cell; move:cell; move:cell; cancel:row; "),
+        ([20., 240.], "take:egg; up:nest; "),
+    ] {
+        swipes(&hand, from).await;
+        logs(&hand, log).await;
+        cleared(&hand).await;
+    }
+    hand.click("1", "More").await;
+    hand.shows("Knob").await;
+    let knob = labelled(hand.0.upcast_ref(), "Knob").unwrap();
+    let [x, y] = native::aim::bounds(&knob)
+        .map(|b| [b.x() + 5., b.y() + 5.])
+        .unwrap();
+    at(&hand, 0., [x, y], press).await;
+    logs(&hand, "move:knob; down:knob; ").await;
+    at(&hand, 0., [x + 20., y], &[]).await;
+    at(&hand, 0., [x + 25., y], &[]).await;
+    at(&hand, 0., [x + 25., y], lift).await;
+    logs(
+        &hand,
+        "move:knob; down:knob; move:knob; move:slider; up:slider; ",
+    )
+    .await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_pointer_names_what_holds_it_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_pointer_names_what_holds_it_in_a_real_window";
+    in_window(name, contract::compile(HOLDS).unwrap(), use_holds());
 }

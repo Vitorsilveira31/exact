@@ -19,6 +19,9 @@ internal fun SceneNode.readLanguage(buf: ByteBuffer, scene: SceneState) {}
 internal fun EditText.speak(language: String) {}
 internal fun SceneNode.spoken(words: CharSequence): CharSequence = words
 internal fun SceneState.spokenText(node: SceneNode): CharSequence = node.text
+internal fun SceneState.spokenLiveText(
+    node: SceneNode, text: String, transformFor: (Int) -> GestureController.TransformState?,
+): CharSequence = text
 internal fun SceneState.spokenName(
     node: SceneNode, skipNestedLive: Boolean, transformFor: (Int) -> GestureController.TransformState?,
 ): CharSequence = ""

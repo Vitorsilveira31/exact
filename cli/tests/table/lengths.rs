@@ -264,7 +264,9 @@ component App:
     ];
     let (web, _) = run("exact check web", &files);
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-    for host in ["ios", "macos", "android", "linux", "windows"] {
+    let (mac, _) = run("exact check macos", &files);
+    assert_eq!(mac.exit_code, 0, "{:?}", mac.findings);
+    for host in ["ios", "android", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         assert_eq!(out.exit_code, 1, "{host}");
         let sites: Vec<_> = out
@@ -282,6 +284,64 @@ component App:
             "{host} {:?}",
             out.findings
         );
+    }
+}
+
+#[test]
+fn writing_mode_on_mac_allows_selection_but_refuses_decoration() {
+    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
+        let source = format!(
+            r#"component Preview:
+  view:
+    text "今日" writing-mode="vertical-rl" {name}="{value}"
+"#
+        );
+        let (out, _) = run("exact check macos", &[("app.contract", source.as_bytes())]);
+        if name == "user-select" {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            continue;
+        }
+        assert_eq!(out.exit_code, 1, "{name}");
+        assert!(
+            out.findings.iter().any(|d| d.message.contains(name)),
+            "{:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn writing_mode_checks_ancestors_and_runs_on_mac() {
+    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
+        let attr = format!(r#"{name}="{value}""#);
+        for (parent, block, child) in [
+            (&*attr, "", ""),
+            (&*attr, &*attr, ""),
+            ("", "", &*attr),
+            ("", "", ""),
+        ] {
+            let source = format!(
+                r#"component Preview:
+  view:
+    article {parent}:
+      text writing-mode="vertical-rl" {block}:
+        text "今日"
+        strong "ABC" {child}
+"#
+            );
+            let (out, _) = run("exact check macos", &[("app.contract", source.as_bytes())]);
+            if parent.is_empty() && child.is_empty() {
+                assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            } else {
+                assert!(
+                    out.findings
+                        .iter()
+                        .any(|d| d.message.contains(name) && d.range.as_ref().unwrap().line == 4),
+                    "{source} {:?}",
+                    out.findings
+                );
+            }
+        }
     }
 }
 

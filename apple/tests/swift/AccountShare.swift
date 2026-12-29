@@ -56,7 +56,10 @@ struct AccountOriginHost { let entries: AccountOriginEntries }
     adapt(&entries)
     return AccountOriginHost(entries: entries)
   }
-  func mount(_ session: UnsafeMutableRawPointer?, at url: String = "exact3:///") {
+  func mount(
+    _ session: UnsafeMutableRawPointer?, at url: String = "exact3:///",
+    pictures: ((AnyObject) -> Void)? = nil
+  ) {
     mounted = session.map { _ in SessionView(at: url) }
     shown = mounted
   }

@@ -6,11 +6,19 @@ use std::fmt::Write;
 
 impl Packages {
     pub fn opens_window_routes(&self) -> bool {
-        !self.routes.is_empty() || self.reminder_paths || self.spotlight.is_some()
+        self.mac_widgets.is_some()
+            || !self.routes.is_empty()
+            || self.reminder_paths
+            || self.spotlight.is_some()
     }
 
     pub fn url_schemes(&self) -> Vec<String> {
-        self.routes.keys().chain(&self.callbacks).cloned().collect()
+        self.routes
+            .keys()
+            .chain(&self.callbacks)
+            .cloned()
+            .chain(self.mac_widgets.as_ref().map(|_| "exact3".to_string()))
+            .collect()
     }
     pub(super) fn register_routes(&self, library: &mut String) {
         library.push_str(&mapper(&self.routes, &self.callbacks, true));
@@ -22,7 +30,11 @@ impl Packages {
     ) -> Option<String> {
         return_if!(self.resident && !mac =>
             Some([TABLE, ENCODE, IOS_HEAD, RESIDENT_GUARD, IOS_BODY].concat()));
-        if !self.installed_abi && self.routes.is_empty() && (mac || self.callbacks.is_empty()) {
+        if self.mac_widgets.is_none()
+            && !self.installed_abi
+            && self.routes.is_empty()
+            && (mac || self.callbacks.is_empty())
+        {
             return None;
         }
         let mut code = if let Some(library) = registration {
@@ -31,11 +43,17 @@ impl Packages {
         } else {
             mapper(&self.routes, &self.callbacks, false)
         };
-        code.push_str(&if mac {
-            MAC.into()
+        if mac {
+            code.push_str(MAC);
+            code.push_str(if self.mac_widgets.is_some() {
+                WIDGET_ROUTE
+            } else {
+                PROTOCOL_ROUTE
+            });
         } else {
-            [IOS_HEAD, IOS_BODY].concat()
-        });
+            code.push_str(IOS_HEAD);
+            code.push_str(IOS_BODY);
+        }
         Some(code)
     }
 }
@@ -111,6 +129,20 @@ const IOS_BODY: &str = r#"  guard entries() <= 1 else { return nil }
 }
 "#;
 
+const PROTOCOL_ROUTE: &str = r#"
+private func macOpenRoute(_ url: URL) -> String? { appProtocolRoute(url.absoluteString) }
+"#;
+
+const WIDGET_ROUTE: &str = r#"
+private func macOpenRoute(_ url: URL) -> String? {
+  let raw = url.absoluteString
+  guard url.scheme?.lowercased() == "exact3" else { return appProtocolRoute(raw) }
+  let suffix = raw.dropFirst("exact3:".count)
+  guard suffix.hasPrefix("///"), !suffix.hasPrefix("////") else { return nil }
+  return String(suffix.dropFirst(2))
+}
+"#;
+
 const MAC: &str = r#"import AppKit
 @MainActor
 func macLaunchLocation(_ app: ExactMacAppDelegate, _ raw: String) -> String {
@@ -119,7 +151,7 @@ func macLaunchLocation(_ app: ExactMacAppDelegate, _ raw: String) -> String {
 extension ExactMacAppDelegate {
   @MainActor func application(_ application: NSApplication, open urls: [URL]) {
     guard urls.count == 1, let url = urls.first else { return }
-    guard let route = appProtocolRoute(url.absoluteString), route.hasPrefix("/") else { return }
+    guard let route = macOpenRoute(url), route.hasPrefix("/") else { return }
     if !started { startIfNeeded(at: route); return }
     openMacProtocol(self, route)
   }

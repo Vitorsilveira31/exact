@@ -1,5 +1,5 @@
 function resourceKey(v){
-  if(typeof v==='string'||typeof v==='boolean'||Number.isFinite(v))return JSON.stringify(v);
+  if(typeof v==='string'||typeof v==='boolean'||Number.isFinite(v))return v;
   throw Error('expected a string, finite number or boolean key');
 }
 function familyRows(f){
@@ -14,13 +14,15 @@ function gates(){
   let changed;
   do{changed=false;
     resources.forEach((f,family)=>{if(!f.entries)return;
-      const old=f.members,left=new Map(old.map(i=>[resources[i].key,i])),seen=new Map();
+      const old=f.members,seen=new Map();
+      for(const i of old)seen.set(resources[i].key,-i);
       let next=0;
       const order=f.entries().map(([keyValue,item])=>{
         const key=resourceKey(keyValue);
-        if(seen.has(key))return seen.get(key);
-        let index=left.get(key);
-        if(!left.delete(key)){
+        let index=seen.get(key);
+        if(index>0)return index;
+        if(index<0)index=-index;
+        else{
           while(next<resources.length&&resources[next].free!==family)next++;
           index=next++;
           resources[index]={...f,entries:null,members:null,family,key,value:f.initial()};
@@ -34,7 +36,7 @@ function gates(){
         }
         return index;
       });
-      for(const i of left.values()){resources[i]={free:family};changed=true;}
+      for(const i of seen.values())if(i<0){resources[-i]={free:family};changed=true;}
       f.members=order;
       const state=()=>JSON.stringify([f.value,f.pending,f.failed,f.failure]);
       const before=state(),rows=familyRows(f);

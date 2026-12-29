@@ -95,7 +95,8 @@ done
     );
     std::fs::write(&file, script).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let (mut worker, supervisor) = Queries::start(file).unwrap();
+    let (mut worker, supervisor) =
+        Queries::start(file, Box::new(exact_engine_carrier::Nothing)).unwrap();
     let mailbox = Arc::new(Mailbox::default());
     let (send, hear) = mpsc::channel();
     mailbox.wake_with(Box::new(move || send.send(()).unwrap()));

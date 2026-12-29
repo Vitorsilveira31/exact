@@ -1,11 +1,18 @@
 // Two named windows with a sidebar and a toolbar each. One page hides the tabs.
+type Page = { name: string }
 routes nav:
   tab library "/":
     card "/card"
     focus "/focus"
   tab review "/review"
 
+type Bars = { tabBarPlacement: string?, isTabBarShowingSections: bool? }
+
 component Sidebars:
+  resource page = exactPage() as shape Page
+  resource bars = exactGeometry("reading-library") as shape Bars
+  derive sections = match bars.isTabBarShowingSections { case some(v) => (v ? "groups" : "flat"), case none => "absent" }
+  derive place = (bars.tabBarPlacement ?? "none") + " " + sections
   state added = 0
   action pick(name: string):
     nav = select(nav, name)
@@ -17,6 +24,8 @@ component Sidebars:
     added = added + 1
   view:
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      row role="toolbar" toolbarPlacement="window" id="library" display=(page.name == "later" && added == 1 ? "none" : "flex"):
+        button "Add" id="add" press=add
       column testId="content" flex=1 min-height=0 position="relative":
         for t in nav.tabs key=t.name:
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
@@ -24,8 +33,9 @@ component Sidebars:
               column navigationKey=`${e.id}` testId=`page-${e.name}` position="absolute" inset=0:
                 header display="flex" padding="8px 16px":
                   text e.name role="heading"
-                  button "Add" press=add
+                button "Show tabs" press=add testId=`show-${e.name}`
                 column height="var(--exact-window-content-safe-area-inset-top, 1px)" testId=`title-${e.name}`
+                text place id=`reading-${e.name}` testId=`placement-${e.name}`
                 text `Added ${added}` testId=`added-${e.name}`
                 link href="/card" testId=`card-${e.name}`:
                   text "Open card"
@@ -33,7 +43,9 @@ component Sidebars:
                   text "Focus"
                 link href="/" target="notes" testId=`notes-${e.name}`:
                   text "Open notes"
-      row role="tablist" aria-label="Sections" toolbarPlacement="sidebar-adaptable" display=(top(nav).name == "focus" ? "none" : "flex"):
+                link href="/" target="later" testId=`later-${e.name}`:
+                  text "Open without tabs"
+      row role="tablist" aria-label="Sections" toolbarPlacement="sidebar-adaptable" display=(top(nav).name == "focus" || (page.name == "main" && added == 1) || (page.name == "later" && added == 0) ? "none" : "flex"):
         button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") flex=1:
           image "symbol:book"
           text "Library"

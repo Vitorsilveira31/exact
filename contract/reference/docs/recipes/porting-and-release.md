@@ -43,7 +43,7 @@ install the [MIDI module](../../../../modules/AUTHORING.md#read-notes-from-a-mid
 in place of `exactMIDI()` and `requestMIDIAccess()`. For live samples from
 `@exact/media-capture`, install the
 [microphone module](../../../../modules/AUTHORING.md#hear-the-microphone)
-on Android and the web.
+on standalone iOS, macOS, Android and the web.
 
 **Splitting a port among helpers:** commit the seam between the halves first (the shared types,
 the package or source interface), then run helpers in parallel from that commit,

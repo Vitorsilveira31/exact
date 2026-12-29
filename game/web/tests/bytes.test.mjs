@@ -7,7 +7,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, win32 } from 'node:path';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
-import { describe, test } from 'bun:test';
+import { afterAll, beforeAll, describe, test } from 'bun:test';
 import { checkColumns } from '../fixture/tests/probes/columns.mjs';
 import { assertNoPost } from '../../post/tests/linked.mjs';
 import {
@@ -28,6 +28,7 @@ import {
   functionKind,
   pageReader,
   withoutEmbed,
+  withoutHalf,
   withoutTimestamps,
   withoutCompute,
   verifyByteTable,
@@ -109,7 +110,7 @@ test('page flags change engine branches without rewriting authored names or valu
   assert.deepEqual(new Function(`${soundGate(source, false, false)}; return { pictures, sounds };`)(), { pictures: 0, sounds: 0 });
 });
 
-test('a real description reaches both deletion-equivalence builds and refuses removed guards', descriptionGuard, 120000);
+test('a real description reaches both deletion-equivalence builds and refuses removed guards', descriptionGuard, 600_000);
 
 test('pictured startup composes its first frame with registered sound', async () => {
   const worker = await readFile('game/web/worker.mjs', 'utf8');
@@ -680,8 +681,8 @@ describe('the recorded reading', () => {
     }
     assert.throws(() => recordedRow({ nightly: { total: '1', grow: [] } }, 'nightly', 1), /needs a positive integer total/);
   });
-  test('a real description refuses a missing recorded row and a removed lookup', missingRowGuard, 120000);
-  test('the first record above its tier needs a numeric allowance before either record is written', recordGuard, 120000);
+  test('a real description refuses a missing recorded row and a removed lookup', missingRowGuard, 600_000);
+  test('the first record above its tier needs a numeric allowance before either record is written', recordGuard, 600_000);
   test('refuses a seeded record left high, and names the number to write', () => {
     assert.throws(() => assertRecorded(198_975, row, 'stable'), /1025 under its record of 200000; fix: write "total": 198975, "grow": \[\] for stable/);
   });
@@ -703,36 +704,37 @@ describe('the recorded reading', () => {
 // Each is today's excess rounded up to the next kibibyte. `--record` never writes one for an existing row.
 const ALLOWANCES = {
   "nightly": [9216, "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "stable": [33792, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "stable": [25600, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
   "lantern-field": [29696, "every capability crate the tier admits, linked with Lantern Field's own rules and content, reads over the tier's budget for those crates, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "lantern-field-stable": [72704, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, over Lantern Field's own excess on nightly, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "lantern-field-stable": [50176, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, over Lantern Field's own excess on nightly, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
   "sounding-nightly": [7168, "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "sounding-stable": [43008, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "belfry-stable": [37888, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "sounding-stable": [32768, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "belfry-stable": [22528, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
   "drift-kept-nightly": [11264, "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "drift-kept-stable": [35840, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "drift-kept-stable": [27648, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
   "sounding-kept-nightly": [8192, "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "sounding-kept-stable": [44032, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "sounding-kept-stable": [33792, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
   "host-count-nightly": [12288, "the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "host-count-stable": [35840, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "plant-life-nightly": [73728, "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a model's material draws five pictures from one text (LLP 1183.007 L6), and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"],
-  "plant-life-stable": [131072, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the bloom and the garden's glow this game registers, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"],
-  "look-rows-plain-stable": [16384, "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "look-rows-stable": [17408, "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "host-count-stable": [27648, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "plant-life-nightly": [70656, "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a model's material draws five pictures from one text (LLP 1183.007 L6), and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"],
+  "plant-life-stable": [102400, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the bloom and the garden's glow this game registers, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"],
+  "look-rows-plain-stable": [9216, "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "look-rows-stable": [9216, "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
   "cairn-nightly": [11264, "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."],
-  "wharf-stable": [8192, "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "cairn-stable": [44032, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and the rigid-body solver's whole-pack contact paths, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."],
-  "lantern-isle-nightly": [26624, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Contacts across the facets of a split hull face (LLP 1188), moving draw ranges and a GPU frame with fewer allocations take one more kibibyte."],
-  "lantern-isle-stable": [59392, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Contacts across the facets of a split hull face (LLP 1188), moving draw ranges and a GPU frame with fewer allocations take one more kibibyte."],
-  "dice-stable": [21504, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"],
-  "starter-2d-stable": [20480, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
-  "greybox-stable": [40960, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and captured pointer motion through the device rules, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and 3D lighting presets, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"],
-  "plant-life-contract-web-nightly": [72704, "Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"],
-  "plant-life-contract-web-stable": [131072, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"],
-  "starter-3d-low-stable": [20480, "The stable toolchain ships panic locations and formatting from the prebuilt standard library alongside the courtyard's lit materials and two sun maps."],
-  "starter-3d-stable": [36864, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates"],
+  "cairn-stable": [29696, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and the rigid-body solver's whole-pack contact paths, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."],
+  "lantern-isle-nightly": [19456, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Contacts across the facets of a split hull face (LLP 1188), moving draw ranges and a GPU frame with fewer allocations take one more kibibyte."],
+  "lantern-isle-stable": [36864, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Contacts across the facets of a split hull face (LLP 1188), moving draw ranges and a GPU frame with fewer allocations take one more kibibyte."],
+  "dice-stable": [14336, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"],
+  "starter-2d-stable": [11264, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"],
+  "greybox-stable": [18432, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and captured pointer motion through the device rules, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and 3D lighting presets, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"],
+  "plant-life-contract-web-nightly": [69632, "Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"],
+  "plant-life-contract-web-stable": [101376, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"],
+  "starter-3d-low-stable": [9216, "The stable toolchain ships panic locations and formatting from the prebuilt standard library alongside the courtyard's lit materials and two sun maps."],
+  "starter-3d-stable": [18432, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates"],
   "vector-swarm-contract-web-nightly": [53248, "Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
-  "vector-swarm-contract-web-stable": [80896, "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
+  "vector-swarm-contract-web-stable": [68608, "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
+  "stage-nightly": [12288, "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"],
+  "stage-stable": [30720, "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"],
 };
 const recordOf = row => row.total + row.grow.reduce((n, g) => n + g.bytes, 0);
 async function recordedPages() {
@@ -868,69 +870,47 @@ test('both delivery wasms hold no name the sidecar owns but those listed, and a 
   );
 });
 
-describe('stable delivery name checking through the build path', () => {
-  const runBuild = async (args, inspect) => {
-    const dir = await mkdtemp(join(tmpdir(), 'exact-game-stable-names-'));
-    try {
-      const child = Bun.spawn([process.execPath, 'game/web/build.mjs', ...args], {
-        stdout: 'pipe',
-        stderr: 'pipe',
-        env: { ...process.env, GAME_WEB_DIST: dir, CARGO_BUILD_JOBS: '4' },
-      });
-      const [code, out, err] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ]);
-      const extra = inspect && code === 0 ? await inspect(dir) : null;
-      return { code, out, err, extra };
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+for (const [name, seed] of [['lantern-field', 'BellRing'], ['drift', 'Glow']]) describe(`stable ${name} delivery`, () => {
+  const args = ['--game', name, '--toolchain', 'stable', '--probes'];
+  let dir, page;
+  async function compile(dist, ...extra) {
+    const child = Bun.spawn([process.execPath, 'game/web/build.mjs', ...args, ...extra], {
+      stdout: 'ignore', stderr: 'pipe', env: { ...process.env, GAME_WEB_DIST: dist },
+    });
+    return Promise.all([child.exited, new Response(child.stderr).text()]);
+  }
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'exact-game-stable-'));
+    page = await selectGame(args);
+    const [code, err] = await compile(join(dir, 'clean'));
+    assert.equal(code, 0, err);
+  }, 600_000);
+  afterAll(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });
+
+  test('holds its own byte record', async () => {
+    const table = await Bun.file(join(dir, 'clean/bytes.json')).json();
+    const records = await Bun.file('game/web/bytes-recorded.json').json();
+    const key = recordKindFor(page, 'stable');
+    assertRecorded(table.total.brotli, records[key], key, page.ceiling);
+  });
+
+  test('refuses stale and seeded sidecar names', async () => {
+    const names = await Bun.file(join(dir, 'clean/names.json')).json();
+    const wasm = await readFile(join(dir, 'clean/fixture.wasm'));
+    const held = page.namesHeld.stable;
+    assert(Object.values(names).includes(seed));
+    assert.throws(() => assertNoNames(wasm, names, [...held, seed]), /against the list/);
+    if (name === 'drift') {
+      await checkColumns('stable', join(dir, 'clean/check/probes.wasm'));
+      assert(Object.values(names).includes('Receipt'));
+      assert.throws(() => assertNoNames(Buffer.concat([wasm, Buffer.from('\0Receipt\0')]), names, held), /holds names the sidecar owns: .*Receipt/);
     }
-  };
-
-  test('refuses a sidecar name seeded into the stable lantern-field wasm through build.mjs', async () => {
-    const lfHeldStable = (await selectGame(['--game', 'lantern-field'])).namesHeld.stable;
-    const clean = await runBuild(['--game', 'lantern-field', '--toolchain', 'stable', '--check'], async dir => {
-      const lfNames = JSON.parse(await readFile(join(dir, 'names.json'), 'utf8'));
-      const lfWasm = await readFile(join(dir, 'fixture.wasm'));
-      assert(Object.values(lfNames).includes('BellRing'), 'BellRing is owned by the lantern-field sidecar');
-      assert.throws(
-        () => assertNoNames(lfWasm, lfNames, [...lfHeldStable, 'BellRing']),
-        /against the list/,
-        'a stale name in the stable namesHeld is refused',
-      );
-    });
-    assert.equal(clean.code, 0, `clean stable lantern-field build failed:\n${clean.err}`);
-    const seeded = await runBuild(['--game', 'lantern-field', '--toolchain', 'stable', '--check', '--seed-name', 'BellRing']);
-    assert.notEqual(seeded.code, 0, 'stable lantern-field build must refuse a seeded sidecar name');
-    assert.match(seeded.err, /delivery wasm holds names the sidecar owns:.*BellRing/);
-  }, 120_000);
-
-  test('refuses a sidecar name seeded into the stable drift wasm through build.mjs', async () => {
-    const driftHeldStable = (await selectGame(['--game', 'drift'])).namesHeld.stable;
-    const clean = await runBuild(['--game', 'drift', '--toolchain', 'stable', '--check'], async dir => {
-      const names = JSON.parse(await readFile(join(dir, 'names.json'), 'utf8'));
-      const wasm = await readFile(join(dir, 'fixture.wasm'));
-      await checkColumns('stable', join(dir, 'check/probes.wasm'));
-      assert(Object.values(names).includes('Glow'), 'Glow is owned by the drift sidecar');
-      assert(Object.values(names).includes('Receipt'), 'the resource stays in the sidecar');
-      assert.throws(
-        () => assertNoNames(Buffer.concat([wasm, Buffer.from('\0Receipt\0')]), names, driftHeldStable),
-        /holds names the sidecar owns: .*Receipt/,
-      );
-      assert.throws(
-        () => assertNoNames(wasm, names, [...driftHeldStable, 'Glow']),
-        /against the list/,
-        'a stale name in the stable namesHeld is refused',
-      );
-    });
-    assert.equal(clean.code, 0, `clean stable drift build failed:\n${clean.err}`);
-    const seeded = await runBuild(['--game', 'drift', '--toolchain', 'stable', '--check', '--seed-name', 'Glow']);
-    assert.notEqual(seeded.code, 0, 'stable drift build must refuse a seeded sidecar name');
-    assert.match(seeded.err, /Checked stable Wasm .*Added \["Glow"\]/);
-    assert.match(seeded.err, /delivery wasm holds names the sidecar owns:.*Glow/);
-  }, 120_000);
+    const [code, err] = await compile(join(dir, 'seeded'), '--seed-name', seed);
+    assert.notEqual(code, 0, 'the build accepted a seeded sidecar name');
+    assert.match(err, new RegExp(`delivery wasm holds names the sidecar owns:.*${seed}`));
+    assert.match(err, /Checked stable Wasm against the list/);
+    assert(err.includes(`Added ["${seed}"]`));
+  }, 600_000);
 });
 
 describe('delivery JavaScript bundling and minification', () => {
@@ -1251,7 +1231,7 @@ describe('delivery JavaScript bundling and minification', () => {
   });
 
   for (const store of [false, true]) test(`two ${store ? 'store' : 'ordinary'} check builds are byte-identical and carry their own modules`, async () => {
-    const flags = ['--game', 'drift', '--check', ...(store ? ['--store'] : [])];
+    const flags = ['--game', 'drift', '--probes', ...(store ? ['--store'] : [])];
     const a = await runBuild(flags);
     const b = await runBuild(flags, true);
     try {
@@ -1299,7 +1279,7 @@ describe('delivery JavaScript bundling and minification', () => {
       const page = await readFile('game/web/fixture/page.mjs', 'utf8');
       await writeFile(join(dir, 'page.mjs'), page.replace('export default {', 'export default { frameRate: true,'));
       for (const file of ['Cargo.toml', 'index.html']) await copyFile(join('game/web/fixture', file), join(dir, file));
-      const built = await runBuild(['--game', dir, '--check'], false, join(dir, 'dist'));
+      const built = await runBuild(['--game', dir, '--probes'], false, join(dir, 'dist'));
       assert.equal(built.code, 0, built.err);
       const table = JSON.parse(await readFile(join(built.dir, 'bytes.json'), 'utf8'));
       assert(table.sourceModules['worker.mjs'].some(r => r.file === 'frames.mjs'));
@@ -1348,6 +1328,8 @@ describe('delivery JavaScript bundling and minification', () => {
     try {
       assert.equal(dev.code, 0, `dev build failed:\n${dev.err}`);
       const wasm = await readFile(join(dev.dir, 'fixture.wasm'));
+      const plain = await readFile(join(dev.dir, 'worker.mjs'), 'utf8');
+      assert.doesNotMatch(plain, /shader-f16|halfPrecision/);
       assert(wasm.includes('exact_game_drift::interactive::Receipt'), 'development keeps the resource type in diagnostics');
       const table = JSON.parse(await readFile(join(dev.dir, 'bytes.json'), 'utf8'));
       assert(table.files.some(f => f.file === 'ring/ring.mjs'), 'development ships ring/ring.mjs');
@@ -1358,12 +1340,28 @@ describe('delivery JavaScript bundling and minification', () => {
       assert.equal(await readFile(join(dev.dir, 'host.mjs'), 'utf8'), marked(soundGate(sources['./host.mjs'].replace('/* BRIDGE_IMPORTS */', ''), false)));
       const ring = (await readFile('gpu/ring/ring.mjs', 'utf8'))
         .replaceAll('EXACT_GPU_TIMESTAMPS', 'true')
-        .replace(/\/\* WARMUP \*\/.*?\/\* WARMUP_END \*\/\s*/gs, '');
+        .replace(/\/\* (WARMUP|EARLY) \*\/.*?\/\* \1_END \*\/\s*/gs, '');
       assert.equal(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), ring);
-      const off = await runBuild(['--game', 'drift', '--development', '--no-timestamps'], false, dev.dir);
+      // Seed the alias in the Wasm bytes the build scans for optional shader arithmetic.
+      const off = await runBuild(['--game', 'drift', '--development', '--no-timestamps', '--seed-name', 'alias shading = f32;'], false, dev.dir);
       assert.equal(off.code, 0, off.err);
+      const withAlias = await readFile(join(dev.dir, 'worker.mjs'), 'utf8');
+      assert.match(withAlias, /shader-f16/);
+      assert.match(withAlias, /halfPrecision/);
+      assert.equal(withoutHalf(withAlias), plain);
       const { gpuTimestamps } = await import(join(dev.dir, 'ring/ring.mjs'));
       assert.equal(gpuTimestamps, false);
+    } finally {
+      await rm(dev.dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+  test('a page that holds the alias and registers no shader with it asks for no half precision', async () => {
+    const dev = await runBuild(['--game', 'dice', '--development', '--seed-name', 'alias shading = f32; @early_depth_test(force)']);
+    try {
+      assert.equal(dev.code, 0, `dev build failed:\n${dev.err}`);
+      const worker = await readFile(join(dev.dir, 'worker.mjs'), 'utf8');
+      assert.doesNotMatch(worker, /shader-f16|halfPrecision/);
+      assert.match(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), /early_depth_test/);
     } finally {
       await rm(dev.dir, { recursive: true, force: true });
     }

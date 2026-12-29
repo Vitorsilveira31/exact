@@ -343,3 +343,16 @@ fn offline_leaves_out_only_what_the_site_opens_without() {
     let refused = site(json!({"except": ["words/en.txt"]})).unwrap_err();
     assert!(refused.contains("under modules/web or assets"), "{refused}");
 }
+
+#[test]
+fn only_publication_keeps_a_lowering_witness() {
+    let (_temp, options) = crate::regressions_tests::fixture(
+        "component App:\n  state n = 1\n  derive twice = n + n\n  view:\n    text \"Count\"\n",
+    );
+    let mut census = census::Census::default();
+    census.check_only = true;
+    let checked = crate::prepare_recorded(&options, &mut census).unwrap();
+    assert!(checked.lowering_witness.is_none());
+    let published = build_unmeasured(&options);
+    assert!(published.result["lowering_witness"]["bodies"].is_array());
+}

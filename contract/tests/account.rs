@@ -1240,10 +1240,10 @@ fn provider_parameters_are_bound_once_without_overriding_pkce() {
     }
 }
 
-/// `auth.kind: "password"` needs no browser settings and refuses each one by its name. Every
-/// target but Linux refuses the kind, unless the web signs in with its own cookie session.
+/// `auth.kind: "password"` needs no browser settings and refuses each one by its name.
+/// Linux, iOS and macOS provide a sheet. The web uses its own cookie session.
 #[test]
-fn a_password_sign_in_is_admitted_on_linux_and_refused_by_name_elsewhere() {
+fn a_password_sign_in_requires_a_host_with_a_password_sheet() {
     use serde_json::json;
     let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
     manifest["auth"] =
@@ -1285,9 +1285,9 @@ fn a_password_sign_in_is_admitted_on_linux_and_refused_by_name_elsewhere() {
         contract::check_plan_target(plan.plan(), target, Some(&compiled.map), &app.source())
     };
     check("linux").unwrap();
-    for target in [
-        "ios", "macos", "android", "windows", "tvos", "watchos", "web",
-    ] {
+    check("ios").unwrap();
+    check("macos").unwrap();
+    for target in ["android", "windows", "tvos", "watchos", "web"] {
         let errors = check(target).unwrap_err();
         assert_eq!(errors[0].id, "target-account-unsupported", "{target}");
         for part in ["auth.kind `password`", &format!("`{target}`"), "Linux"] {

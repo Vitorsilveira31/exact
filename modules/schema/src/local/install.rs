@@ -31,7 +31,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
     Ok(match name {
         "audio" => vec![
             ("module.contract".into(), include_str!("install/audio/module.contract").into()),
-            ("ios/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
+            ("apple/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
             ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
@@ -75,6 +75,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 "android/AndroidManifest.xml".into(),
                 include_str!("install/microphone/AndroidManifest.xml").into(),
             ),
+            ("apple/Provider.swift".into(), include_str!("install/microphone/Provider.swift").into()),
             ("android/Microphone.kt".into(), include_str!("install/microphone/Microphone.kt").into()),
             ("web/index.mjs".into(), include_str!("install/microphone/index.mjs").into()),
         ],
@@ -155,6 +156,20 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/process/lib.rs").into(),
             ),
         ],
+        "reading-editor" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/reading-editor/module.contract").into(),
+            ),
+            (
+                "ios/ReadingDocument.swift".into(),
+                include_str!("install/reading-editor/ios/ReadingDocument.swift").into(),
+            ),
+            (
+                "ios/ReadingEditor.swift".into(),
+                include_str!("install/reading-editor/ios/ReadingEditor.swift").into(),
+            ),
+        ],
         "reading-text" => vec![
             (
                 "apple/Reading.swift".into(),
@@ -224,6 +239,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("module.contract".into(), include_str!("install/window-capture/module.contract").into()),
             ("macos/Provider.swift".into(), include_str!("install/window-capture/Provider.swift").into()),
             ("macos/Frame.swift".into(), include_str!("install/window-capture/Frame.swift").into()),
+            ("macos/Audio.swift.in".into(), include_str!("install/window-capture/Audio.swift").into()),
             ("macos/Encoder.swift.in".into(), include_str!("install/window-capture/Encoder.swift").into()),
             ("rust/Cargo.toml".into(), include_str!("install/window-capture/Cargo.toml.in").into()),
             ("rust/Cargo.lock".into(), include_str!("install/window-capture/Cargo.lock").into()),
@@ -241,7 +257,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, live-text, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, window-capture or window-resize."
+                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, window-capture or window-resize."
                     .into(),
             )
         }

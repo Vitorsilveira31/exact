@@ -365,6 +365,27 @@ export const NIGHTLY = 'nightly-2026-01-14';
     assert.deepEqual(read(trace).trim().split('\n'), alone, 'direct proof refused before building into the recorded pin');
   });
 
+  test('test names each line that can differ between machines, whether the tests pass or fail, and refuses nothing for one', async () => {
+    const { at, game } = fresh(), stubs = join(at, 'stubs'), log = console.log;
+    mkdirSync(stubs);
+    writeFileSync(join(stubs, 'cargo'), '#!/bin/sh\ncase "$*" in metadata*) echo \'{"packages":[]}\';; *--list*) echo "starts: test";; *) exit "$CODE";; esac\n', { mode: 0o755 });
+    const said = async CODE => {
+      const lines = [];
+      console.log = line => lines.push(line);
+      try { await main(['--dir', game, 'test'], { commands: BODIES, env: { PATH: `${stubs}:${process.env.PATH}`, CARGO_HOME: unconfigured, CODE } }); }
+      catch (error) { lines.push(error.message); }
+      finally { console.log = log; }
+      return lines.slice(1);
+    };
+    assert.deepEqual(await said('0'), [], 'the starter has no such line');
+    writeFileSync(join(game, 'src/sway.rs'), 'fn sway(t: f32) -> f32 {\n    t.sin()\n}\nfn drawn(t: f32) -> f32 {\n    t.cos() // exact:nondet-ok\n}\n');
+    const [heading, line, ...rest] = await said('0');
+    assert.match(heading, /^determinism: 1 line\(s\) can differ between machines/);
+    assert.match(line, /^ {2}src\/sway\.rs:2 \.sin\( — use exact_game_core::math/);
+    assert.deepEqual(rest, []);
+    assert.deepEqual(await said('1'), [heading, line, 'cargo test --locked … failed; fix: read its output above']);
+  });
+
   test('seeded: with the check skipped, every command runs on a broken line, and the law refuses that', async () => {
     for (const name of ['the checkout at another commit', 'a file changed under game/', 'a profile value that is not the engine\'s', 'the lock resolving a crate the engine names to another version']) {
       const { engine, game } = fresh(), refusal = BROKEN[name]({ engine, game });
@@ -878,7 +899,7 @@ describe('the launcher and the engine command', () => {
     const expectedGuide = stripPublishedBanner(read(engine, 'game/GUIDE.md'));
     assert.deepEqual([guide.code, guide.err, guide.out], [0, '', expectedGuide]);
     assert.equal(guide.out.includes('Published on exact.expo.dev'), false);
-    assert.deepEqual(launch(game, 'play'), { code: 2, out: '', err: 'refused: game has no command "play"; fix: usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ship [--mac | [--toolchain stable|nightly] [--webgpu hardware|software]] | dev | guide | engine --at <path> | engine <commit>\n' });
+    assert.deepEqual(launch(game, 'play'), { code: 2, out: '', err: 'refused: game has no command "play"; fix: usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ship [--mac | [--toolchain stable|nightly] [--webgpu hardware|software]] | dev | guide | api [name] | engine --at <path> | engine <commit>\n' });
     for (const flags of [['--webgpu'], ['--webgpu', 'typo'], ['--gpu', 'hardware'], ['--webgpu', 'hardware', '--record']]) {
       const run = launch(game, 'ship', ...flags);
       assert.equal(run.code, 2);

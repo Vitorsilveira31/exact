@@ -325,6 +325,7 @@ static bool g_quiet;
 static double g_reported;
 static uint32_t g_reports;
 void test_scene_quiet(bool quiet) { g_quiet = quiet; g_reported = -1000; g_reports = 0; }
+double test_scene_offset(void) { return g_reported; }
 uint32_t test_scene_reports(void) { return g_reports; }
 bool exact_session_scrolled(void *s, uint64_t id, uint32_t g, const ExactSceneTarget *t, double o, double maximum, bool completed) { (void)s; (void)id; (void)g; (void)t; (void)maximum; (void)completed; g_reported = o; ++g_reports; return true; }
 bool exact_session_scroll_quiet(void *s, uint32_t n, double *o, double *v) { (void)s; (void)n; *o = g_reported - 100; *v = g_reported + 100; return g_quiet; }
@@ -445,6 +446,8 @@ func test_scene_set_scroll_edge(_ id: UInt32, _ effect: UInt32)
 func test_scene_edges(_ id: UInt32, _ soft: UInt32, _ hard: UInt32, _ hidden: UInt32)
 @_silgen_name("test_scene_quiet")
 func test_scene_quiet(_ quiet: Bool)
+@_silgen_name("test_scene_offset")
+func test_scene_offset() -> Double
 @_silgen_name("test_scene_reports")
 func test_scene_reports() -> UInt32
 @_silgen_name("test_scene_clear_scroll_edge")
@@ -552,7 +555,7 @@ struct ScrollEdgeProbe {
     )
 
     test_scene_set_node(1, 1, SceneKind.box.rawValue, 0, 0, 0, 390, 844, -1, SceneRole.none.rawValue)
-    test_scene_set_node(10, 1, SceneKind.scroll.rawValue, SceneFlag.scrolls, 0, 0, 390, 300, 1, SceneRole.none.rawValue)
+    test_scene_set_node(10, 1, SceneKind.scroll.rawValue, SceneFlag.scrolls | SceneFlag.scrollChanges, 0, 0, 390, 300, 1, SceneRole.none.rawValue)
     test_scene_set_node(11, 1, SceneKind.scroll.rawValue, SceneFlag.scrolls, 0, 300, 390, 300, 1, SceneRole.none.rawValue)
     test_scene_set_node(12, 1, SceneKind.field.rawValue, 0, 0, 600, 390, 120, 1, SceneRole.none.rawValue)
     test_scene_set_node(15, 1, SceneKind.scroll.rawValue, SceneFlag.scrolls, 0, 720, 390, 100, 1, SceneRole.none.rawValue)
@@ -716,6 +719,14 @@ struct ScrollEdgeProbe {
     }
     require(test_scene_reports() == 1, "\(test_scene_reports()) reports for one interval")
     test_scene_quiet(false)
+    // A watched list reports where the finger took it, even at prefetch speed.
+    scrollA.delegate = nil
+    for _ in 0..<2 {
+      scrollA.contentOffset.y += 180
+      session.enqueueScroll(scrollA, allowQuiet: true, interactive: true)
+      session.flushReports()
+      require(test_scene_offset() == mainAxis(scrollA).offset, "reported \(test_scene_offset()) at \(mainAxis(scrollA).offset)")
+    }
 
     // SessionView.dispose() -> closeScrollEdgeHost resets active views and detaches host (P12)
     applyEdge(10, effect: 1, revision: 12)
@@ -751,7 +762,7 @@ fn compile_real_session_probe(dir: &Path, name: &str, host_swift: &Path) -> Path
         &links_swift,
         format!(
             "{}{SCROLL_EDGE_HOOKS}",
-            build::emit_row_raster_list_links(false)
+            build::emit_row_raster_list_links(false, false)
         ),
     )
     .unwrap();

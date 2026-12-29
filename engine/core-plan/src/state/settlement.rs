@@ -311,8 +311,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mutation_rows = const { DATA && SELECT & crate::MUTATION_OWNERS != 0 }
             .then(|| state.data.as_ref()?.mutation_rows())
             .flatten();
+        #[cfg(exact_confirm_leave)]
+        let mut departing = Vec::new();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
+                #[cfg(exact_confirm_leave)]
+                user_move,
                 #[cfg(exact_list_selection)]
                 boot_questions,
                 #[cfg(exact_list_selection)]
@@ -586,6 +590,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     context.stage(&mut locals, id.0, value, exact_core_eval::equivalent)?;
                 }
             }
+            #[cfg(exact_visit_visible)]
+            if let Some((slot, value)) = state.covered_by(&self.plan, &staging.candidate.changes) {
+                staging.stage(turn, slot.0 as usize, value)?;
+            }
             let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
             if edited_visit {
                 staging.ask_visits(|id| locals.values().any(|writes| writes.contains_key(&id)))?;
@@ -826,9 +834,30 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 for (index, value) in writes.slots.into_iter().flatten() {
                     staging.stage(turn, index, value)?;
                 }
+                #[cfg(exact_visit_visible)]
+                if let Some((slot, value)) =
+                    state.covered_by(&self.plan, &staging.candidate.changes)
+                {
+                    staging.stage(turn, slot.0 as usize, value)?;
+                }
                 if writes.reset {
                     did_reset = true;
                     settled_view.end_answers(&self.plan);
+                }
+            }
+            #[cfg(exact_confirm_leave)]
+            if user_move
+                && !did_reset
+                && state
+                    .split_saved_styles
+                    .requests
+                    .as_ref()
+                    .is_some_and(|r| r.departure.is_some())
+            {
+                departing = guards::departures(&self.plan, state, &staging.candidate.changes, turn);
+                if !departing.is_empty() {
+                    // Roll back the entire proposal, including writes made alongside navigation.
+                    return Err(CoreFault::InvalidPlan);
                 }
             }
             let data::Staging {
@@ -857,6 +886,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     None
                 };
+                if DATA && state.project_fields {
+                    state.changed_fields(&self.plan, &candidate.changes, &mut changed, |id| {
+                        let field = exact_core::small_set([id]);
+                        region.reads_any(&field) || windows.is_some_and(|w| w.reads_changed(&field))
+                    });
+                }
                 let reads_changed = region.reads_any(&changed);
                 let inputs_changed =
                     reads_changed || windows.is_some_and(|w| w.reads_changed(&changed));
@@ -872,6 +907,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         &refused_style,
                     );
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
+                    image.project_fields = state.project_fields;
                     image.selecting = locals.is_empty()
                         && questions.is_empty()
                         && changed
@@ -1156,13 +1192,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             true
                         }
                         ("showModal" | "close", [id, ..]) => ok(id, Modal),
-                        ("showPopover", [id, Value::Option(None)]) | ("hidePopover", [id]) => {
-                            ok(id, Popover)
-                        }
-                        ("showPopover", [id, src]) => {
-                            id != src && ok(id, Popover) && ok(src, Anchor)
-                        }
-                        ("showModal" | "showPopover" | "hidePopover", _) => false,
+                        ("showPopover" | "togglePopover", [id, Value::Option(None)])
+                        | ("hidePopover", [id]) => ok(id, Popover),
+                        (
+                            "showPopover" | "togglePopover",
+                            [id, src]
+                            | [Value::Record(_), id, src]
+                            | [Value::Number(_), Value::Number(_), id, src],
+                        ) => id != src && ok(id, Popover) && ok(src, Anchor),
+                        ("showModal" | "showPopover" | "togglePopover" | "hidePopover", _) => false,
                         _ => true,
                     })
                 {
@@ -1274,6 +1312,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if let Some(hook) = &state.action_hook {
             hook.borrow_mut().commit_concluded(result.is_err());
         }
+        #[cfg(exact_confirm_leave)]
+        if let Some(check) = state
+            .split_saved_styles
+            .requests
+            .as_mut()
+            .and_then(|r| r.departure.as_mut())
+        {
+            check.withheld = !departing.is_empty();
+            if check.withheld {
+                check.visits = departing;
+                return Ok(Vec::new());
+            }
+            if let Ok((_, written)) = &result {
+                if self.plan.router.is_some_and(|id| written.contains(&id)) {
+                    check.visits.clear();
+                }
+            }
+        }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
         if const { SELECT & crate::ROOT_FONT != 0 } {
             if let (Some(font), Some(size)) = (font, next_size) {
@@ -1371,6 +1427,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let written = self.rested(written);
         if DATA {
             self.ask_guards(turn_did_reset, &turn_asked);
+        }
+        #[cfg(exact_visit_visible)]
+        if self.covers_anew(&written) {
+            self.cover_visits();
         }
         Ok(written)
     }

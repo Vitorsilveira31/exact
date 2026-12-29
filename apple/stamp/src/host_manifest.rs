@@ -169,6 +169,8 @@ pub struct HostTemplate {
     #[serde(default)]
     pub scroll_policy: bool,
     #[serde(default)]
+    pub split_presenter: bool,
+    #[serde(default)]
     pub view_margins: bool,
     #[serde(default)]
     pub system_bars: bool,
@@ -515,6 +517,7 @@ impl HostPackManifest {
                 core_admission_digest: admission,
                 materials: true,
                 scroll_policy: true,
+                split_presenter: true,
                 view_margins: true,
                 system_bars: true,
                 clipboard_writer: true,

@@ -1,4 +1,5 @@
 use super::*;
+use exact_engine_carrier::Need;
 use std::{cell::Cell, sync::mpsc};
 
 fn call(ticket: Ticket) -> Call<CapabilityInfo> {
@@ -222,10 +223,10 @@ exit 17"#,
         "the write discarded a queued answer"
     );
     assert_eq!(
-        channel.carried.heard(answer),
+        channel.carried.heard(answer, |_| true),
         [(first_info, Reply::Called(Ok(vec![1])))]
     );
-    let failed = channel.carried.heard(end);
+    let failed = channel.carried.heard(end, |_| true);
     assert!(matches!(
         failed.as_slice(), [(info, Reply::Called(Err(failure)))]
         if info == &second_info && failure.message.starts_with("source2: the carrier ended")
@@ -294,6 +295,32 @@ fn a_released_call_wakes_the_owner_once_no_pump_runs() {
     channel.arm(false);
     assert_eq!(woken(), 0, "a taken release needs no more turns");
     assert!(!channel.begin_pump(true));
+}
+
+#[test]
+fn a_wake_of_the_source_waits_for_the_answers_that_are_out() {
+    let mut channel = CarrierChannel::waking(
+        Box::new(|| shell("read a; read b")),
+        CarrierStarts::default(),
+    );
+    let (tell, told) = mpsc::channel();
+    channel.set_wake(Some(Arc::new(move || tell.send(()).unwrap())));
+    channel.arm(false);
+    let told = || told.try_iter().count();
+    assert!(channel.ask(call(1)).is_empty());
+    let (inbox, running) = (channel.carried.inbox.clone(), channel.carried.generation);
+    inbox.put(running, Heard::Woke);
+    assert_eq!((told(), channel.take_woken()), (0, false));
+    channel.cancel(1);
+    channel.arm(false);
+    assert_eq!((told(), channel.take_woken()), (1, true));
+    channel.begin_pump(true);
+    channel.arm(false);
+    assert_eq!((told(), channel.take_woken()), (0, false));
+    // The carrier that woke has gone, so there is no source to read.
+    channel.retire();
+    inbox.put(running, Heard::Woke);
+    assert_eq!((told(), channel.take_woken()), (0, false));
 }
 
 fn repeated_answers(pending: u64, seed: bool) -> Result<(), String> {
@@ -491,7 +518,7 @@ export { load };"#;
 
     fn answers(&mut self) -> Vec<Reply> {
         let carried = self.carried.as_mut().unwrap();
-        let answers = carried.receive(Duration::ZERO).into_iter();
+        let answers = carried.receive(Duration::ZERO, |_| true).into_iter();
         answers.map(|(_, reply)| reply).collect()
     }
 }
@@ -534,5 +561,124 @@ fn a_failed_script_request_waits_for_the_data_and_then_for_its_deferral() {
     assert!(
         matches!(answers.as_slice(), [Reply::Called(Err(_))]),
         "{answers:?}"
+    );
+}
+
+/// Records what the session serves.
+struct Served(Arc<Mutex<Vec<Need>>>);
+
+impl SourceHost for Served {
+    fn give(&mut self, need: Need) -> Given {
+        self.0.lock().unwrap().push(need);
+        Given::Kept
+    }
+}
+
+/// The query of `app` asks to keep a secret only after a press of `leave`, which cancels it.
+/// The host must not hear of it, and a reopen of the checkpoint before the press must ask again.
+fn a_cancelled_query_keeps_nothing(app: &str) {
+    use crate::api::{Answer, Op};
+    use crate::SessionEngine as _;
+    use exact_engine_api::{Answered, Event, Question, Verdict};
+
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().to_owned();
+    let file = |name: &str| std::fs::read_to_string(at.join(name)).unwrap_or_default();
+    std::fs::write(at.join("app.contract"), app).unwrap();
+    let engine = crate::calling(&at).unwrap();
+    let script = format!(
+        r#"cd '{}'; read -r line; echo "$line" > asked
+until test -e left; do sleep 0.01; done
+echo 'exact-carrier needs [1,{{"keep":[["token","late"]]}}]'
+while read -r line; do case "$line" in given*) echo "$line" > given;; *) echo "$line" >> asked;; esac; done"#,
+        at.display()
+    );
+    let served = Arc::<Mutex<Vec<Need>>>::default();
+    let starts: Starts = Box::new(move || shell(&script));
+    let carried = Hostless::new(Ok(starts), CarrierStarts::default());
+    let carried = carried.serving(Served(served.clone()));
+    let (tell, told) = mpsc::channel();
+    arm_session(&carried, tell);
+    let again = at.clone();
+    let make = Box::new(move || crate::calling(&again));
+    let mut local = crate::Local {
+        state: crate::state::State::new(engine, make, None, "s".into()),
+        carried: Some(carried),
+        key: 0,
+    };
+    let until = |local: &mut crate::Local<_>, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(Instant::now() < end, "{}", file("asked"));
+            if let Ok(msg) = told.recv_timeout(Duration::from_millis(5)) {
+                local.wake(msg);
+                local.settle(None);
+            }
+        }
+    };
+    local.handle(Op::Open("/".into())).unwrap();
+    local.settle(None);
+    let before = local.checkpoint();
+    until(&mut local, &|| !file("asked").is_empty());
+    let test_id = "leave".into();
+    let Ok(Answer::Answered(Answered::Node(Some(node)))) =
+        local.handle(Op::Sync(Question::Find { test_id }))
+    else {
+        panic!("no button");
+    };
+    let pressed = local.handle(Op::Input(Event::Press { node })).unwrap();
+    assert!(
+        matches!(pressed, Answer::Verdict(Verdict::Accepted)),
+        "{pressed:?}"
+    );
+    local.settle(None);
+    std::fs::write(at.join("left"), "").unwrap();
+    until(&mut local, &|| !file("given").is_empty());
+    assert_eq!(*served.lock().unwrap(), []);
+    assert_eq!(file("given"), "given \"dropped\"\n");
+    let asked = local.key;
+    local.handle(Op::Reopen(before)).unwrap();
+    local.settle(None);
+    assert_eq!(local.key, asked + 1, "the reopened query is asked again");
+    until(&mut local, &|| {
+        file("asked").lines().count() as u64 == asked + 1
+    });
+}
+
+#[test]
+fn a_query_whose_argument_changed_keeps_nothing() {
+    a_cancelled_query_keeps_nothing(
+        r#"component App:
+  state n = 1
+  resource held = hold(n) as shape string
+  action leave:
+    n = 2
+  view:
+    column:
+      button "Leave" press=leave testId="leave"
+      text `${held}`
+"#,
+    );
+}
+
+#[test]
+fn a_query_that_navigation_ended_keeps_nothing() {
+    a_cancelled_query_keeps_nothing(
+        r#"routes nav:
+  home "/":
+    detail "/detail"
+component App:
+  resource held = hold(1) as shape string when top(nav).name == "home"
+  action leave:
+    nav = push(nav, "/detail")
+  view:
+    column:
+      button "Leave" press=leave testId="leave"
+      match held:
+        Ok(value):
+          text value
+        _:
+          text "none"
+"#,
     );
 }

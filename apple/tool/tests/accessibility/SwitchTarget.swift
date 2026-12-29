@@ -19,6 +19,7 @@ final class Observe: XCTestCase {
     let end = app.staticTexts["End of the list"].frame.minY
     var on = Set<String>()
     var count = 0
+    var changes = 0
     func tap(_ name: String, _ dy: CGFloat, toggles: Bool, presses: Int = 0) {
       let label = "\(name) at \(dy)"
       let spot = point(name, dy)
@@ -26,10 +27,12 @@ final class Observe: XCTestCase {
       XCTAssertLessThan(spot.screenPoint.y, end, "\(label) is out of view")
       spot.tap()
       if toggles { on.formSymmetricDifference([name]) }
+      if toggles && name == "Wi-Fi" { changes += 1 }
       count += presses
       let inner = ["Row", "Cover"].map { on.contains($0) ? "on" : "off" }
-      let state = "Count \(count), row \(inner[0]), cover \(inner[1])"
+      let state = "Count \(count)/\(changes), row \(inner[0]), cover \(inner[1])"
       XCTAssertTrue(app.staticTexts[state].waitForExistence(timeout: 5), label)
+      XCTAssertFalse(app.staticTexts["turn CommitRefused"].exists, label)
       for item in switches {
         XCTAssertEqual(
           app.switches[item].value as? String, on.contains(item) ? "1" : "0", "\(label): \(item)")

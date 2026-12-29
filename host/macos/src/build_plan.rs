@@ -44,6 +44,8 @@ pub(super) fn admit_updates(
     origin: bool,
     use_pack: bool,
 ) -> Result<Option<Vec<u8>>, String> {
+    reject_if!(use_pack && packages.mac_widgets.is_some() =>
+        "host.macos.widgetBundle needs a dedicated build. Omit the host pack options.".into());
     let updates = delivery::prepare(app_dir, header, sources, packages)
         .map_err(|e| format!("configure Mac updates: {e}"))?;
     reject_if!(updates.is_some() && origin =>

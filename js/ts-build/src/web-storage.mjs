@@ -56,6 +56,13 @@ function file(path) {
 }
 
 async function readFile(path) {
+  const value = await storedFile(path);
+  const bytes = value instanceof Blob ? await value.arrayBuffer() : value;
+  /*login*/__exactLogin.signal.throwIfAborted();/*login*/
+  return bytes;
+}
+
+async function storedFile(path) {
   const key = file(path);
   return transact('readonly', store => {
     const request = store.get(key);
@@ -80,9 +87,9 @@ async function rm(path) {
 }
 
 function snapshot(data) {
-  if (data instanceof Uint8Array) return new Uint8Array(data).buffer;
-  if (data instanceof ArrayBuffer) return data.slice(0);
-  throw new TypeError('Supply an ArrayBuffer or Uint8Array');
+  if (data instanceof Blob) return data;
+  if (data instanceof Uint8Array || data instanceof ArrayBuffer) return new Blob([data]);
+  throw new TypeError('Supply a Blob, ArrayBuffer or Uint8Array');
 }
 
 async function writeFile(path, data) {
@@ -97,15 +104,12 @@ async function appendFile(path, data) {
   return transact('readwrite', store => {
     const previous = store.get(key);
     previous.onsuccess = () => {
-      const head = new Uint8Array(previous.result);
-      const bytes = new Uint8Array(head.length + tail.byteLength);
-      bytes.set(head);
-      bytes.set(new Uint8Array(tail), head.length);
-      store.put(bytes.buffer, key);
+      const head = previous.result;
+      store.put(new Blob(head === undefined ? [tail] : [head, tail]), key);
     };
   });
 }
 
 const fs = Object.freeze({directories, readFile, writeFile, atomicWriteFile: writeFile, appendFile, readdir, rm});
 const storage = Object.freeze({fs});
-export { storage as 'import.meta.storage' };
+export { storage as 'import.meta.storage', storedFile as __exactStoredFile };

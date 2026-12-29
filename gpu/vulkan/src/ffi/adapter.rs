@@ -61,6 +61,14 @@ impl VulkanAdapter {
         self.adapter.visibility
     }
 
+    /// Request half arithmetic when the selected adapter supports it.
+    pub fn with_half_precision(mut self) -> Self {
+        if self.adapter.profile.shader_f16 {
+            self.requested = self.requested | Capabilities::SHADER_F16;
+        }
+        self
+    }
+
     /// The capabilities this selected physical device supports.
     pub fn supported_capabilities(&self) -> Capabilities {
         self.adapter.profile.supported_capabilities()
@@ -143,6 +151,7 @@ pub(super) struct Adapter {
     pub sampled_indexing: bool,
     pub image_atomic32: bool,
     pub sparse_images: bool,
+    pub sparse_requirements: bool,
     pub sparse_buffer: bool,
     pub sparse_depth: Option<exact_gpu_device::Size>,
     pub extended_storage: bool,
@@ -233,8 +242,13 @@ impl Adapter {
                 );
             }
             let mut maintenance1 = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default();
+            let mut sparse_requirements = vk::PhysicalDeviceMaintenance4Features::default();
             let mut features = Features::default();
             let mut query = vk::PhysicalDeviceFeatures2::default();
+            let maintenance4_available = api >= vk::API_VERSION_1_3 || has(khr::maintenance4::NAME);
+            if maintenance4_available {
+                query = query.push_next(&mut sparse_requirements);
+            }
             let mut rate = vk::PhysicalDeviceFragmentShadingRateFeaturesKHR::default();
             if api >= vk::API_VERSION_1_2 && has(khr::fragment_shading_rate::NAME) {
                 query = query.push_next(&mut rate);
@@ -272,9 +286,8 @@ impl Adapter {
             if api >= vk::API_VERSION_1_2 || has(khr::shader_float16_int8::NAME) {
                 query = query.push_next(&mut features.float16_int8);
             }
-            if api >= vk::API_VERSION_1_2 || has(khr::_16bit_storage::NAME) {
-                query = query.push_next(&mut features.storage16);
-            }
+            // 16-bit storage is core in Vulkan 1.1, our minimum.
+            query = query.push_next(&mut features.storage16);
             if instance.maintenance && has(ext::swapchain_maintenance1::NAME) {
                 query = query.push_next(&mut maintenance1);
             }
@@ -372,7 +385,10 @@ impl Adapter {
             let queue = queue_families[family as usize].queue_flags;
             let sparse_images =
                 crate::sparse::supported(&features.core, &properties.sparse_properties, queue);
-            let sparse_buffer = features.core.sparse_binding != 0
+            // A buffer's allocation limit does not bound its padded virtual size.
+            // Require a pre-creation query even when only probing page size.
+            let sparse_buffer = sparse_requirements.maintenance4 != 0
+                && features.core.sparse_binding != 0
                 && features.core.sparse_residency_buffer != 0
                 && properties.sparse_properties.residency_non_resident_strict != 0
                 && queue.contains(vk::QueueFlags::SPARSE_BINDING);
@@ -389,11 +405,12 @@ impl Adapter {
                 rate_2x2: rate.pipeline_fragment_shading_rate != 0
                     && rate::supports_2x2(instance, physical),
                 visibility,
-                image_atomic32: driver
-                    .get_physical_device_format_properties(physical, vk::Format::R32_UINT)
-                    .optimal_tiling_features
-                    .contains(vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC),
+                image_atomic32: crate::convert::image_atomic32(
+                    driver.get_physical_device_format_properties(physical, vk::Format::R32_UINT),
+                ),
                 sparse_images,
+                sparse_requirements: (sparse_images || sparse_buffer)
+                    && sparse_requirements.maintenance4 != 0,
                 sparse_buffer,
                 sparse_depth: atlas_geometry(
                     instance,
@@ -454,6 +471,9 @@ impl Adapter {
             .storage_buffer16_bit_access(true)
             .uniform_and_storage_buffer16_bit_access(true);
         let mut extensions = p.extensions::<M>();
+        if self.sparse_requirements && p.api_version < vk::API_VERSION_1_3 {
+            extensions.push(khr::maintenance4::NAME.as_ptr());
+        }
         let enable_rate = self.rate_2x2 && instance.rate_entry.is_some();
         let mut rate = vk::PhysicalDeviceFragmentShadingRateFeaturesKHR::default()
             .pipeline_fragment_shading_rate(true);
@@ -549,6 +569,11 @@ impl Adapter {
             .queue_create_infos(&queues)
             .enabled_extension_names(&extensions)
             .enabled_features(&features);
+        let mut sparse_requirements =
+            vk::PhysicalDeviceMaintenance4Features::default().maintenance4(true);
+        if self.sparse_requirements {
+            info = info.push_next(&mut sparse_requirements);
+        }
         if enable_rate {
             info = info.push_next(&mut rate);
         }
@@ -604,7 +629,10 @@ impl Adapter {
             info = info.push_next(&mut robustness);
         }
         if enable_f16 {
-            info = info.push_next(&mut float16_int8).push_next(&mut storage16);
+            info = info.push_next(&mut float16_int8);
+            if p.half_buffers {
+                info = info.push_next(&mut storage16);
+            }
         }
         // SAFETY: All requested features, extensions and the queue were reported by this adapter.
         let made = unsafe {
@@ -681,6 +709,8 @@ pub(crate) fn choose<T>(candidates: Vec<(vk::PhysicalDeviceType, Choice<T>)>) ->
 
 #[derive(Default)]
 pub(super) struct Extensions {
+    pub sparse_image: Option<vk::PFN_vkGetDeviceImageMemoryRequirements>,
+    pub sparse_buffer: Option<vk::PFN_vkGetDeviceBufferMemoryRequirements>,
     pub rendering: Option<khr::dynamic_rendering::Device>,
     pub render_pass2: Option<khr::create_renderpass2::Device>,
     pub sync: Option<khr::synchronization2::Device>,
@@ -691,8 +721,27 @@ pub(super) struct Extensions {
 }
 
 impl Extensions {
-    pub fn load(p: Profile, instance: &ash::Instance, device: &ash::Device) -> Self {
+    pub fn load(adapter: &Adapter, instance: &ash::Instance, device: &ash::Device) -> Self {
+        let p = adapter.profile;
+        let (image, buffer) = if !adapter.sparse_requirements {
+            (None, None)
+        } else if p.api_version >= vk::API_VERSION_1_3 {
+            let fp = device.fp_v1_3();
+            (
+                Some(fp.get_device_image_memory_requirements),
+                Some(fp.get_device_buffer_memory_requirements),
+            )
+        } else {
+            let ext = khr::maintenance4::Device::new(instance, device);
+            let fp = ext.fp();
+            (
+                Some(fp.get_device_image_memory_requirements_khr),
+                Some(fp.get_device_buffer_memory_requirements_khr),
+            )
+        };
         Self {
+            sparse_image: image.filter(|_| adapter.sparse_images),
+            sparse_buffer: buffer.filter(|_| adapter.sparse_buffer),
             rendering: (p.rendering == Path::Extension)
                 .then(|| khr::dynamic_rendering::Device::new(instance, device)),
             render_pass2: (p.render_pass2 == Path::Extension)

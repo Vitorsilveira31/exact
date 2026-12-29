@@ -1,5 +1,7 @@
 import { assertBunVersion } from '../web/bun-pin.mjs';
 assertBunVersion();
+import { inspectWasm } from '../../gpu/ring/tests/wasm-bytes.mjs';
+import { stripNames } from '../web/build-ledger.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -101,13 +103,55 @@ export async function installOptimizer(home = optimizerHome(), platform = HOST, 
     await rm(`${staging}.replaced`, { recursive: true, force: true });
   }
 }
-async function runOptimizer(path) {
+
+function leb(value) {
+  return value < 128 ? [value] : [128 | (value & 127), ...leb(value >>> 7)];
+}
+function namedModule(wasm, first, names) {
+  const entries = names.map((name, i) => {
+    const bytes = Buffer.from(name);
+    return Buffer.concat([Buffer.from([...leb(first + i), ...leb(bytes.length)]), bytes]);
+  });
+  const table = Buffer.concat([Buffer.from(leb(entries.length)), ...entries]);
+  const section = Buffer.from([4, ...Buffer.from('name'), 1, ...leb(table.length)]);
+  return Buffer.concat([wasm, Buffer.from([0, ...leb(section.length + table.length)]), section, table]);
+}
+// Use the rank of each body as a temporary name. Binaryen rewrites calls,
+// exports and tables. Restore the original names for the byte ledger.
+async function groupBodies(bytes) {
+  const { functions } = inspectWasm(bytes);
+  if (functions.length < 2) return bytes;
+  let at;
+  const wasm = stripNames(bytes, start => { at = start; });
+  const first = WebAssembly.Module.imports(await WebAssembly.compile(wasm)).length;
+  // Binaryen writes canonical LEB128 lengths for the vector and each body.
+  at += leb(functions.length).length;
+  const order = functions.map(({ bytes: length, name }, index) => {
+    at += leb(length).length;
+    const body = bytes.subarray(at, at + length);
+    at += length;
+    return { index, body, name };
+  }).sort((a, b) => Buffer.compare(a.body, b.body));
+  const rank = i => String(i).padStart(10, '0');
+  const ranks = [];
+  for (const [i, fn] of order.entries()) ranks[fn.index] = rank(i);
+  const sorted = await runOptimizer(namedModule(wasm, first, ranks), ['--reorder-functions-by-name']);
+  const names = inspectWasm(sorted).functions.map(({ name }, i) => {
+    assert.equal(name, rank(i), 'optimizer changed the function order');
+    return order[i].name;
+  });
+  assert.equal(names.length, functions.length);
+  return namedModule(stripNames(sorted), first, names);
+}
+async function runOptimizer(input, passes) {
   // Binaryen opens named outputs in binary mode. Windows stdout can translate LF to CRLF.
-  const dir = process.platform === 'win32' ? await mkdtemp(join(tmpdir(), 'wasm-opt-')) : null;
+  const dir = process.platform === 'win32' || Buffer.isBuffer(input) ? await mkdtemp(join(tmpdir(), 'wasm-opt-')) : null;
   try {
+    const path = Buffer.isBuffer(input) ? join(dir, 'input.wasm') : input;
+    if (Buffer.isBuffer(input)) await writeFile(path, input);
     const output = dir ? join(dir, 'optimized.wasm') : '-';
-    const child = Bun.spawn([await resolveOptimizer(), path, '-Oz', '--converge', '-g', '--reorder-functions-by-name',
-      '--one-caller-inline-max-function-size=16', '--enable-bulk-memory', '--enable-sign-ext',
+    const child = Bun.spawn([await resolveOptimizer(), path, ...passes, '-g',
+      '--enable-bulk-memory', '--enable-sign-ext',
       '--enable-nontrapping-float-to-int', '-o', output], { stdout: 'pipe', stderr: 'pipe', env: optimizerEnv() });
     const [bytes, error] = await Promise.all([new Response(child.stdout).arrayBuffer(), new Response(child.stderr).text()]);
     assert.equal(await child.exited, 0, `delivery optimization failed: ${error.trim()}; fix: use valid Wasm with the pinned optimizer`);
@@ -124,11 +168,14 @@ export async function ownCopy(path) {
   return own;
 }
 /** Checks compiler bytes before optimization and refuses changed output exports. Development returns compiler bytes. */
-export async function optimizeWasm(path, development, { check = () => {}, run = runOptimizer } = {}) {
+export async function optimizeWasm(path, development, { check = () => {}, run = runOptimizer, group = false } = {}) {
   const source = await readFile(path);
   if (development) return source;
   await check(source);
-  const bytes = await run(path);
+  const passes = ['-Oz', '--converge', '--one-caller-inline-max-function-size=16'];
+  if (!group) passes.push('--reorder-functions-by-name');
+  const optimized = await run(path, passes);
+  const bytes = group ? await groupBodies(optimized) : optimized;
   const exports = async wasm => WebAssembly.Module.exports(await WebAssembly.compile(wasm)).sort((a, b) => a.name.localeCompare(b.name));
   assert.deepEqual(await exports(bytes), await exports(source), 'optimizer changed exports; fix: use an optimizer that preserves every export name and kind');
   return bytes;

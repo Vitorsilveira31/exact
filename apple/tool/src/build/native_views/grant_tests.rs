@@ -465,6 +465,14 @@ component App:
     let mac = resolve(&plan, root, Target::Macos).unwrap();
     assert_eq!(mac.url_schemes(), ios.url_schemes());
     assert_eq!(mac.routes, ios.routes);
+    manifest["host"]["macos"] =
+        serde_json::json!({"urlSchemes":["appauth","exact3"], "widgetBundle":"modules"});
+    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    let error = resolve(&plan, root, Target::Macos).unwrap_err();
+    assert!(
+        error.contains("widgetBundle") && error.contains("exact3"),
+        "{error}"
+    );
 }
 
 #[test]

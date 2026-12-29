@@ -26,6 +26,7 @@ final class KeyCanvas: SceneCanvas, KeySurface, UITextInput {
   }
 
   override func resignFirstResponder() -> Bool {
+    keys.leaving()
     keys.release()
     return super.resignFirstResponder()
   }

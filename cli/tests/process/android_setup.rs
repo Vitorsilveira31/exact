@@ -165,8 +165,35 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     android::executable(&tools.join("lib/tsc"));
     prepared();
     std::fs::remove_file(entry).unwrap();
+    #[cfg(target_os = "macos")]
+    surfaces_need_spirv_val(scratch.path(), &command);
 
     android_updates::left_out(scratch.path(), &command, &prepared);
+}
+
+/// Setup in the folder of an app with `surfaces` names the tool that checks their shaders.
+#[cfg(target_os = "macos")]
+fn surfaces_need_spirv_val(app: &std::path::Path, command: &dyn Fn(&[&str]) -> Command) {
+    use std::os::unix::fs::PermissionsExt;
+    let tool = app.join("spirv-val");
+    let android = || {
+        let mut setup = command(&["setup", "--check", "--json"]);
+        let output = setup.env("EXACT_SPIRV_VAL", &tool).output().unwrap();
+        let mut setup: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        setup["result"]["targets"]["android"].take()
+    };
+    assert_eq!(android()["ready"], true);
+    let config = app.join("app.json");
+    let plain = std::fs::read_to_string(&config).unwrap();
+    let surfaces = plain.replacen('{', r#"{"surfaces":{"meter":"meter::Meter"},"#, 1);
+    std::fs::write(&config, surfaces).unwrap();
+    let missing = android();
+    let remedy = missing["remedy"].as_str().unwrap();
+    assert!(remedy.contains("brew install spirv-tools"), "{remedy}");
+    std::fs::write(&tool, "#!/bin/sh\necho 'SPIRV-Tools v2025.1 v2025.1.rc1'\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(android()["ready"], true);
+    std::fs::write(&config, plain).unwrap();
 }
 
 #[cfg(unix)]

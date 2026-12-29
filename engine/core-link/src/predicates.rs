@@ -40,11 +40,31 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
 
 /// Whether `p` can let a tab bar turn into a sidebar.
 pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
-    uses_placement(p, "sidebar-adaptable")
+    uses_placement(p, "sidebar-adaptable") || exact_core_plan::customizable_tabs(p)
 }
 
 pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
     uses_placement(p, "sidebar")
+}
+
+pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        node_bindings(p, &n).any(|b| {
+            b.is_prop(PropId::SemanticTag) && matches!(b.direct_text(p), Some("header" | "footer"))
+                || b.is_prop(PropId::ToolbarPlacement)
+                    && any_word(p, &b, |w| w == "bottom")
+                    && node_bindings(p, &n).any(|role| {
+                        role.is_prop(PropId::AccessibilityRole)
+                            && any_word(p, &role, |s| {
+                                s.split_ascii_whitespace()
+                                    .any(|w| w.eq_ignore_ascii_case("toolbar"))
+                            })
+                    })
+        }) && enclosing_row(p, &n).is_some_and(|id| {
+            node_bindings(p, &p.node(id))
+                .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
+        })
+    })
 }
 
 fn uses_placement(p: &Plan, placement: &str) -> bool {
@@ -351,21 +371,30 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
     let drained = exact_core_plan::any_command(p, |name, argc| {
         matches!(
             name,
-            "setScheme" | "setSelectionRange" | "removeAllRanges" | "flashScrollIndicators"
-        ) || field_command(name, argc)
+            "restartSession"
+                | "setScheme"
+                | "setSelectionRange"
+                | "removeAllRanges"
+                | "flashScrollIndicators"
+        ) || name.starts_with(exact_plan::MOTION_THEN)
+            || field_command(name, argc)
             || window_command(name, argc)
     });
     drained || p.uses_text_ranges()
 }
 
+pub fn plan_restarts_session(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == "restartSession")
+}
+
 /// Whether `p` invokes `setScheme(...)`.
 pub fn plan_uses_set_scheme(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "setScheme")
+    exact_core_plan::calls_command(p, "setScheme")
 }
 
 /// Whether `p` invokes `openWindow(...)`.
 pub fn plan_uses_open_window(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "openWindow")
+    exact_core_plan::calls_command(p, "openWindow")
 }
 
 /// Whether `p` can start a second Android activity: a route declares `window=`, an action
@@ -464,29 +493,8 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
 /// decides, these are the tokens of the design and the names in the expression. A role that the
 /// design replaces or that follows the tint is no system colour.
 pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
-    system_colours(p, false)
-}
-
-/// The UIKit properties that a state-bound SVG fill or stroke can select.
-pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
-    system_colours(p, true)
-}
-
-fn system_colours(p: &Plan, vector: bool) -> std::collections::BTreeSet<u8> {
-    use crate::style::{parse_with_roles, Roles};
-    use exact_core_plan::{guarded_forms, literal_value};
-    use exact_kernel_style::style::roles;
-    let read = |p: &Plan, b: &BindingsRow, v: &Value| parse_with_roles(p, b, v, Roles::Scene);
-    let _batch = crate::style::theme_batch::enter(p);
-    let mut found = Vec::new();
-    for b in p.bindings.iter() {
-        if vector {
-            if !matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke))
-                || b.direct_text(p).is_some()
-            {
-                continue;
-            }
-        } else if !matches!(
+    let bindings = p.bindings.iter().filter(|b| {
+        matches!(
             b.style_id(),
             Some(
                 StyleId::BackgroundColor
@@ -496,9 +504,58 @@ fn system_colours(p: &Plan, vector: bool) -> std::collections::BTreeSet<u8> {
                     | StyleId::BorderColorBottom
                     | StyleId::BorderColorLeft
             )
-        ) {
-            continue;
-        }
+        )
+    });
+    system_colours(p, bindings, false)
+}
+
+/// The UIKit properties that a state-bound SVG fill or stroke can select.
+pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
+    let bindings = p.bindings.iter().filter(|b| {
+        matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke)) && b.direct_text(p).is_none()
+    });
+    system_colours(p, bindings, false)
+}
+
+/// Only a window that can draw a selected item needs to refresh on key changes.
+pub fn appkit_selection_colours(p: &Plan) -> bool {
+    let bindings = p
+        .bindings
+        .iter()
+        .filter(|b| b.is_style(StyleId::TextColor) || b.is_style(StyleId::BackgroundColor));
+    system_colours(p, bindings, true).into_iter().any(|role| {
+        exact_kernel_style::style::roles::role_of(role - 1).is_some_and(|r| r.window_selection())
+    })
+}
+
+/// Roles that AppKit resolves on the surface itself or as the current colour of a drawing.
+pub fn appkit_system_colours(p: &Plan, drawing: bool) -> std::collections::BTreeSet<u8> {
+    let property = if drawing {
+        StyleId::TextColor
+    } else {
+        StyleId::BackgroundColor
+    };
+    let bindings = p
+        .nodes
+        .iter()
+        .filter(|n| !drawing || n.node_type == NodeType::Svg as u8)
+        .flat_map(|n| node_bindings(p, &n))
+        .filter(|b| b.is_style(property));
+    system_colours(p, bindings, true)
+}
+
+fn system_colours(
+    p: &Plan,
+    bindings: impl Iterator<Item = BindingsRow>,
+    appkit: bool,
+) -> std::collections::BTreeSet<u8> {
+    use crate::style::{parse_with_roles, Roles};
+    use exact_core_plan::{guarded_forms, literal_value};
+    use exact_kernel_style::style::roles;
+    let read = |p: &Plan, b: &BindingsRow, v: &Value| parse_with_roles(p, b, v, Roles::Scene);
+    let _batch = crate::style::theme_batch::enter(p);
+    let mut found = Vec::new();
+    for b in bindings {
         if let Some(v) = literal_value(p, &b) {
             found.extend(read(p, &b, &v));
         } else if let Some(forms) = guarded_forms::<{ crate::STYLE_CHOICES }>(p, &b, read) {
@@ -515,7 +572,8 @@ fn system_colours(p: &Plan, vector: bool) -> std::collections::BTreeSet<u8> {
     }
     let system = |&role: &u8| {
         roles::role_of(role - 1).is_some_and(|row| {
-            !row.ios.starts_with('@') && crate::style::fixed_role_pair(p, row.name).is_none()
+            (appkit || !row.ios.starts_with('@'))
+                && crate::style::fixed_role_pair(p, row.name).is_none()
         })
     };
     let mut colours = std::collections::BTreeSet::new();
@@ -950,17 +1008,12 @@ pub fn plan_uses_paragraphs(p: &Plan) -> bool {
         .any(|id| p.node(id).node_type == NodeType::Text as u8)
 }
 
-/// A press handler or href on a run needs the geometry of its enclosing paragraph.
-pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
-    exact_core_plan::any_run(plan, |n| exact_core_plan::has_press_action(plan, n))
-}
-
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
 pub fn plan_uses_vectors(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
-pub use exact_core_plan::{plan_uses_hrefs, plan_uses_link_role};
+pub use exact_core_plan::{plan_uses_hrefs, plan_uses_inline_controls, plan_uses_link_role};
 
 /// The only member of a constant gesture dataset. Conditional values and
 /// additional properties require a host that can rebind the whole program.

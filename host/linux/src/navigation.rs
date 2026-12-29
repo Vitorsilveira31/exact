@@ -41,10 +41,10 @@ impl Navigation {
         if active.is_some() {
             let mut panels = std::collections::BTreeMap::<&str, bool>::new();
             for (&node, meta) in &companion.nodes {
-                if scene.role(node) != Some(exact_scene::Role::Tab) {
+                let Some(name) = meta.controls.as_deref() else {
                     continue;
-                }
-                if let Some(name) = meta.controls.as_deref() {
+                };
+                if scene.role(node) == Some(exact_scene::Role::Tab) {
                     let active = scene
                         .row::<exact_scene::Authored>(node)
                         .is_some_and(|(a, _)| a.state & exact_scene::state::SELECTED != 0);
@@ -52,8 +52,8 @@ impl Navigation {
                 }
             }
             for (&node, meta) in &companion.nodes {
-                if scene.role(node) == Some(exact_scene::Role::Tabpanel)
-                    && meta.id.as_deref().and_then(|id| panels.get(id)) == Some(&false)
+                if meta.id.as_deref().and_then(|id| panels.get(id)) == Some(&false)
+                    && scene.role(node) == Some(exact_scene::Role::Tabpanel)
                 {
                     result.hidden.insert(node);
                 }
@@ -79,12 +79,12 @@ impl Navigation {
             let Some((header, _)) = header else { continue };
             match nav.bar.as_str() {
                 "none" => {
-                    result.hidden.insert(header);
                     let Some(name) = &nav.scroll else { continue };
                     let scroll = children
                         .into_iter()
                         .find(|(_, m)| m.id.as_ref() == Some(name));
                     if let (Some((scroll, _)), Some(h)) = (scroll, scene.item(header)) {
+                        result.hidden.insert(header);
                         result.expand.push((scroll, h.node.height.round() as i32));
                     }
                 }

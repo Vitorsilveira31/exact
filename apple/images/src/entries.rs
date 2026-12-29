@@ -117,7 +117,7 @@ macro_rules! companion {
             #[export_name = concat!($prefix, "run")]
             pub unsafe extern "C" fn exact_images_run(raw: *mut c_void) -> bool {
                 let s = &mut *raw.cast::<SelectedSession>();
-                s.run_shown(&mut false)
+                s.run_shown(&mut false, &mut false)
             }
 
             /// # Safety
@@ -183,11 +183,31 @@ macro_rules! entry {
         }
     )+};
     (shown, $prefix:literal) => {
+        #[export_name = concat!($prefix, "pending_inputs")]
+        pub(crate) unsafe extern "C" fn pending_inputs(raw: *mut c_void) -> usize {
+            let s = &mut *raw.cast::<SelectedSession>();
+            s.pending.len() + s.base.engine().map_or(0, |loaded| loaded.engine.posted_len())
+        }
+
+        #[export_name = concat!($prefix, "has_posted_run")]
+        unsafe extern "C" fn has_posted_run(raw: *mut c_void, remaining: usize) -> bool {
+            let s = &mut *raw.cast::<SelectedSession>();
+            let pending = s.pending.len();
+            s.base.engine().map_or(true, |e| pending + e.engine.posted_len() >= remaining)
+        }
+
         #[export_name = concat!($prefix, "run_shown")]
         unsafe extern "C" fn run_shown(raw: *mut c_void, ran: *mut bool) -> bool {
+            run_shown_with_delivery(raw, ran, &mut false)
+        }
+
+        #[export_name = concat!($prefix, "run_shown_with_delivery")]
+        unsafe extern "C" fn run_shown_with_delivery(
+            raw: *mut c_void, ran: *mut bool, delivered: *mut bool,
+        ) -> bool {
             let s = &mut *raw.cast::<SelectedSession>();
             *ran = false;
-            s.run_shown(&mut *ran)
+            s.run_shown(&mut *ran, &mut *delivered)
         }
 
         /// # Safety

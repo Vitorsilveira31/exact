@@ -363,3 +363,84 @@ export async function run() { return (await fetch("https://api.example.test", {}
     // Other sources keep the name, which no native realm defines.
     assert!(build(global, false, false).unwrap()[0].contains("fetch("));
 }
+
+/// The other functions of `app.ts` run without the host that keeps the timers.
+#[test]
+fn only_a_session_actor_binds_the_timer_globals() {
+    if resolve_tools_or_skip("actor timers").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let build = |body: &str, actor: bool| {
+        let source = format!(
+            "let ticks: ReturnType<typeof setInterval> | undefined;\nexport async function run(): Promise<number> {{ {body} }}"
+        );
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
+        driver_output(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): Promise<number> }",
+            "dev": true, "skip_typecheck": false, "actor": actor, "source_map": false
+        }))
+        .map(|parts| parts[0].clone().unwrap())
+    };
+    let timers = "clearInterval(ticks); ticks = setInterval(() => {}, 1000);
+        await new Promise<void>(done => { const id = setTimeout(done, 5); if (!id) clearTimeout(id); });
+        return typeof setTimeout === 'function' ? 1 : 0;";
+    let bundle = build(timers, true).unwrap();
+    assert!(bundle.contains("__exact_turn_host"), "{bundle}");
+    assert!(!build("return 1;", true)
+        .unwrap()
+        .contains("__exact_turn_host"));
+    let refusal = build(timers, false).unwrap_err();
+    assert_eq!(refusal["code"], "contract-ts-admission", "{refusal}");
+    let message = refusal["message"].as_str().unwrap();
+    assert!(message.contains("setTimeout"), "{message}");
+}
+
+/// The lines of `net.websocket` select the transport that a host links.
+#[test]
+fn only_a_session_actor_opens_web_sockets() {
+    use exact_js_ts_build::{native_product, PublicEnv};
+    if resolve_tools_or_skip("actor sockets").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let socket = r#"
+let socket: WebSocket | undefined;
+export async function run(): Promise<number> {
+  socket ??= new WebSocket("wss://a.example.test/live", ["v1"]);
+  socket.onmessage = (event: MessageEvent) => { if (typeof event.data === "string") socket!.close(3000, "done"); };
+  socket.addEventListener("close", (event: CloseEvent) => { if (event.wasClean) socket = undefined; });
+  return socket.readyState;
+}"#;
+    let build = |grants: &str, source: &str, actor: bool| {
+        let source = format!("export const grants = {grants:?};\n{source}");
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
+        let request = BuildRequest {
+            app_dir: app.path(),
+            entry_file: "app.ts",
+            contract_dts: "export interface TypeScriptSources { run(): Promise<number> }",
+            expected_sources: &["run".into()],
+            dep_root: None,
+            grants: Default::default(),
+            mode: BuildMode::Release,
+        };
+        native_product(&request, &PublicEnv::default(), actor)
+    };
+    let grants = "net.fetch https://a.example.test\nnet.websocket wss://a.example.test";
+    // The bytecode ends with the grants that its host reads.
+    let line = b"net.websocket wss://a.example.test";
+    let sockets = |(_, _, code): (_, _, Vec<u8>)| code.windows(line.len()).any(|at| at == line);
+    assert!(sockets(build(grants, socket, true).unwrap()));
+    // Without the name, the module has neither the lines nor the class.
+    let plain = "export async function run() { return 1; }";
+    assert!(!sockets(build(grants, plain, true).unwrap()));
+    // Another source keeps the name, which no native realm defines.
+    let (bundle, manifest, code) = build(grants, socket, false).unwrap();
+    assert!(!bundle.as_ref().unwrap().contains("__exact_turn_host"));
+    assert!(!sockets((bundle, manifest, code)));
+    let refusal = build("net.websocket feed", socket, true)
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("net.websocket"), "{refusal}");
+}

@@ -17,10 +17,15 @@ fn shader() -> Vec<u8> {
         ("ios", _) => MetalTarget::Ios,
         other => panic!("no Metal shader for {other:?}"),
     };
-    let layout = [exact_uniform::vertex_layout()];
-    let wgsl = exact_uniform::PAGE_WGSL;
-    let shader = exact_gpu_bake::bake_metal(wgsl, &layout, target, MetalMathMode::Safe).unwrap();
-    encode_metal_manifest(&[shader]).unwrap()
+    let bake = |wgsl, layout: &[_]| {
+        exact_gpu_bake::bake_metal(wgsl, layout, target, MetalMathMode::Safe).unwrap()
+    };
+    let mut shaders = [
+        bake(exact_uniform::PAGE_WGSL, &[exact_uniform::vertex_layout()]),
+        bake(include_str!("src/display.wgsl"), &[]),
+    ];
+    shaders.sort_by_key(|shader| shader.reflection.key);
+    encode_metal_manifest(&shaders).unwrap()
 }
 
 /// Elsewhere this is only type-checked.

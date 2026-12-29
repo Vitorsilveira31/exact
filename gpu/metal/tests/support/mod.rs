@@ -21,7 +21,7 @@ pub fn replay(device: &mut impl Device, frames: &[Frame]) -> Vec<Reply> {
         let reads = frame
             .commands
             .iter()
-            .filter(|c| matches!(c, Command::ReadTexture { .. }))
+            .filter(|c| matches!(c, Command::ReadTexture { .. } | Command::ReadBuffer { .. }))
             .count();
         device.submit(id, frame);
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -48,7 +48,12 @@ pub fn replay(device: &mut impl Device, frames: &[Frame]) -> Vec<Reply> {
                 .any(|r| matches!(r.body, ReplyBody::Committed))
                 && replies
                     .iter()
-                    .filter(|r| matches!(r.body, ReplyBody::Readback { .. }))
+                    .filter(|r| {
+                        matches!(
+                            r.body,
+                            ReplyBody::Readback { .. } | ReplyBody::BufferReadback { .. }
+                        )
+                    })
                     .count()
                     == reads
             {
@@ -103,11 +108,16 @@ pub fn parity_with_native_change(
     let actual = replay(&mut native, &recording.frames);
     // Completion order between different readback IDs is independent of CPU acknowledgements.
     fn split(replies: Vec<Reply>) -> (Vec<Reply>, Vec<Reply>) {
-        let (mut reads, sync): (Vec<_>, Vec<_>) = replies
-            .into_iter()
-            .partition(|r| matches!(r.body, ReplyBody::Readback { .. }));
+        let (mut reads, sync): (Vec<_>, Vec<_>) = replies.into_iter().partition(|r| {
+            matches!(
+                r.body,
+                ReplyBody::Readback { .. } | ReplyBody::BufferReadback { .. }
+            )
+        });
         reads.sort_by_key(|r| match r.body {
-            ReplyBody::Readback { id, .. } => (r.submission.0, id),
+            ReplyBody::Readback { id, .. } | ReplyBody::BufferReadback { id, .. } => {
+                (r.submission.0, id)
+            }
             _ => unreachable!(),
         });
         (sync, reads)
@@ -128,9 +138,17 @@ pub fn parity_with_native_change(
                     format,
                     bytes,
                 } => (
-                    (r.submission, r.generation, id, width, height, format),
+                    (
+                        r.submission,
+                        r.generation,
+                        id,
+                        Some((width, height, format)),
+                    ),
                     bytes,
                 ),
+                ReplyBody::BufferReadback { id, bytes } => {
+                    ((r.submission, r.generation, id, None), bytes)
+                }
                 _ => unreachable!(),
             };
             let (key, bytes) = unpack(a);

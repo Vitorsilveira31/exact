@@ -217,7 +217,7 @@ impl Shadow {
         op: Op,
         g: &Group,
         (packs, aux, rows, points): (&mut [Pack], &mut [PackAux], &[Row], &[RowPoints]),
-        vels: &mut [BodyVel],
+        vels: &[BodyVel],
         visits: u64,
         mut scalar: impl FnMut(&mut Row, &mut RowPoints, &mut [Body]) -> u64,
     ) {
@@ -262,7 +262,7 @@ impl Shadow {
     }
 
     fn body(&self, op: Op, id: usize, vels: &[BodyVel]) {
-        let (body, got) = (&self.bodies[id], vels[id]);
+        let (body, got) = (&self.bodies[id], vels[id].get());
         assert!(
             [body.v, body.spin].map(vector) == [got.v, got.spin].map(vector),
             "{op:?}: body {id} differs from the scalar rows"
@@ -306,7 +306,7 @@ impl Shadow {
         }
     }
 
-    fn perturb(&mut self, op: Op, pack: &mut Pack, aux: &mut PackAux, vels: &mut [BodyVel]) {
+    fn perturb(&mut self, op: Op, pack: &mut Pack, aux: &mut PackAux, vels: &[BodyVel]) {
         let Some((seeded, k)) = self.seed else {
             return;
         };
@@ -322,7 +322,12 @@ impl Shadow {
             Op::Capture => aux.closing_gap[k][0] = !aux.closing_gap[k][0],
             Op::Warm => flip(&mut pack.t[0][0].0[k]),
             Op::Velocity | Op::RelaxFirst | Op::Relax => flip(&mut pack.j[0].0[k]),
-            Op::Bounce => flip(&mut vels[pack.ends[1][k] as usize].v.x),
+            Op::Bounce => {
+                let vel = &vels[pack.ends[1][k] as usize];
+                let mut to = vel.get();
+                flip(&mut to.v.x);
+                vel.set(to);
+            }
         }
     }
 }

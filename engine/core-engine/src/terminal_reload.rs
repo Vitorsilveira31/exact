@@ -44,6 +44,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(changed)
     }
 
+    /// Read again every mounted resource that the app's own data source answers. Its HTTP
+    /// and module resources keep what they have. A refused turn changes nothing.
+    pub fn refresh_app_sources(&mut self) -> bool {
+        let plan = self.plan.clone();
+        let names: Vec<_> = exact_core_plan::app_source_names(&plan).collect();
+        !names.is_empty() && self.refresh_terminal_sources(&names) == Ok(true)
+    }
+
     /// Stage a fresh terminal `CoreEngine` for `new_plan` with session id `next_id`,
     /// carrying runtime-mutated root slots (checking `types_compatible` and `boot_inits`),
     /// route URL (falling back to `"/"` if removed), open modals, synchronous surface sample,

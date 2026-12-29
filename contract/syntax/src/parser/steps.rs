@@ -121,6 +121,7 @@ impl Parser<'_> {
                 && !matches!(
                     s,
                     Step::AnswerEvents { .. }
+                        | Step::AnswerSocket { .. }
                         | Step::AnswerFetch { .. }
                         | Step::FailFetch { .. }
                         | Step::AnswerCall { .. }
@@ -930,6 +931,7 @@ impl Parser<'_> {
                 Step::AnswerCall { source, body, span }
             }
             "answer" if self.at_ident("events") => self.answer_events(span)?,
+            "answer" if self.at_ident("socket") => self.answer_socket(span)?,
             "answer" => self.answer_fetch(span)?,
             "defer" | "release" => self.defer_step(&word, span)?,
             "emit" => self.emit_step(false, span)?,
@@ -1143,6 +1145,7 @@ impl Parser<'_> {
                         self.expect_word("failures")?;
                         Step::ExpectNoFailures { span }
                     }
+                    "sent" if matches!(self.peek_kind(), TokenKind::Str(_)) => self.sent_to_socket(span)?,
                     "sent" => {
                         let path = self.state_path()?;
                         if !path.contains('.') {
@@ -1271,6 +1274,7 @@ pub(super) fn launch_word(step: &Step) -> &'static str {
         Step::Fresh { .. } => "fresh",
         Step::BeforeData { .. } => "before data",
         Step::AnswerEvents { .. } => "answer events",
+        Step::AnswerSocket { .. } => "answer socket",
         Step::AnswerFetch { .. } => "answer fetch",
         Step::FailFetch { .. } => "fail fetch",
         Step::AnswerCall { .. } => "answer call",
@@ -1313,6 +1317,7 @@ pub fn same_launch(a: &Step, b: &Step) -> bool {
     if let (Step::Prefer { name: x, .. }, Step::Prefer { name: y, .. })
     | (Step::StoredSecret { name: x, .. }, Step::StoredSecret { name: y, .. })
     | (Step::AnswerEvents { resource: x, .. }, Step::AnswerEvents { resource: y, .. })
+    | (Step::AnswerSocket { prefix: x, .. }, Step::AnswerSocket { prefix: y, .. })
     | (Step::Stored { name: x, .. }, Step::Stored { name: y, .. }) = (a, b)
     {
         return x == y;

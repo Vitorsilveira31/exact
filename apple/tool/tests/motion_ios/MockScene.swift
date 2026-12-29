@@ -5,6 +5,7 @@ enum SceneTable: UInt32 {
   case pressfeedback = 4
   case keyframeanim = 5
   case gesture = 6
+  case scrolledge = 7
 }
 
 enum SceneFlag { static let pressable: UInt32 = 1 }
@@ -35,6 +36,13 @@ struct ExactScenePaint {
   var left: Float = 0
   var left_light: UInt32 = 0
   var left_dark: UInt32 = 0
+}
+
+struct ExactSceneScrollEdge {
+  var effect: UInt32 = 0
+  var soft: UInt32 = 0
+  var hard: UInt32 = 0
+  var hidden: UInt32 = 0
 }
 
 struct ExactSceneEffect {
@@ -117,6 +125,7 @@ final class Snapshot {
   var paints: [UInt32: ExactScenePaint] = [:]
   var effects: [UInt32: ExactSceneEffect] = [:]
   var transforms: [UInt32: ExactSceneTransform] = [:]
+  var edges: [UInt32: ExactSceneScrollEdge] = [:]
   var gestures: [UInt32: ExactSceneGesture] = [:]
   var pressFeedback: [UInt32: ExactScenePressFeedback] = [:]
   var keyframeAnims: [UInt32: ExactSceneKeyframeAnim] = [:]
@@ -134,6 +143,7 @@ final class Snapshot {
     case .paint: return paints[id] as? T
     case .effect: return effects[id] as? T
     case .transform: return transforms[id] as? T
+    case .scrolledge: return edges[id] as? T
     case .gesture: return gestures[id] as? T
     case .pressfeedback: return pressFeedback[id] as? T
     case .keyframeanim: return keyframeAnims[id] as? T

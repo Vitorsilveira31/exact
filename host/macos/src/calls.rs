@@ -266,6 +266,10 @@ void exact_mac_calls_close(void *);
     } else {
         swift.push_str(exact_apple_tool::build::APP_HTTP_STUB);
     }
+    match archive.app_socket {
+        true => header.push_str(exact_apple_tool::build::APP_SOCKET_HEADER),
+        false => swift.push_str(exact_apple_tool::build::APP_SOCKET_STUB),
+    }
     let worker = crate::links::optional(selected.worker_engine, "worker_");
     bindings! { header, swift, "exact_";
         true, "bool", format_args!("{worker}mac_calls_pump"), "void *, void *" => "let pumpMacSessionCalls";

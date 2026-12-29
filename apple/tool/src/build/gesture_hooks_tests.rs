@@ -444,6 +444,52 @@ fn a_dialog_sheet_continues_its_surface_only_in_an_app_with_dialogs_and_paint() 
 }
 
 #[test]
+fn displayed_exits_link_only_for_shadows_or_scroll_edges_with_exits() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    let shadow = r#"box-shadow="0 4px 12px #000000""#;
+    let edge = r#"-exact-scroll-edge-effect-style="top hard""#;
+    let exit = r#"-exact-exit-animation="away 1s linear""#;
+    let enter = r#"animation="away 1s linear""#;
+    for (effect, animation, expected) in [
+        ("", exit, false),
+        (edge, "", false),
+        (edge, enter, false),
+        (edge, exit, true),
+        (shadow, enter, false),
+        (shadow, exit, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes away:
+  from opacity=1
+  to opacity=0
+component App:
+  view:
+    column {animation}:
+      scroll height=160 {effect}:
+        text "Title"
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        assert_eq!(
+            sources.iter().any(|s| s.ends_with("ShadowExit.swift")),
+            expected,
+            "{effect} {animation}"
+        );
+    }
+}
+
+#[test]
 fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
     use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
     let outer = r#"box-shadow="0 4px 12px #000000""#;

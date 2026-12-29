@@ -257,9 +257,15 @@ struct Pass<'a> {
     origins: origin::Origins,
     /// The derives that answer the same each time a body reads them, until a write.
     steady: Vec<bool>,
+    /// The slot that lists the covered visits.
+    covered: Option<SlotsId>,
     #[cfg(test)]
     seed: tests::Seed,
 }
+
+/// More visits than an app can have open. Each one is a mounted page, so memory runs out before the
+/// engine's list of covered visits is this long, and no edit to the app would shorten it.
+const OPEN_VISITS: u64 = 4_096;
 
 impl<'a> Pass<'a> {
     fn new(plan: &'a Plan) -> Self {
@@ -282,15 +288,21 @@ impl<'a> Pass<'a> {
             analysis_limit: None,
             origins: origin::Origins::new(),
             steady: origin::steady(plan),
+            covered: plan.covered_slot(),
             #[cfg(test)]
             seed: tests::Seed::None,
         };
         let panels = inputs::carried_panels(plan, &mut pass.graph);
         for (i, row) in plan.slots.iter().enumerate() {
             let id = SlotsId(i as u32);
-            let external = Self::external_slot(plan, id, row, &panels);
+            let external = pass.external_slot(id, row, &panels);
             let input = external.unwrap_or(Input::Slot(id));
-            let value = pass.unknown(Form::Typed(row.ty), input);
+            let value = if pass.covered == Some(id) {
+                let most = pass.graph.number(OPEN_VISITS);
+                Value::measured(most, Form::Typed(row.ty), input)
+            } else {
+                pass.unknown(Form::Typed(row.ty), input)
+            };
             if let Some(owner) = row
                 .owner
                 .filter(|_| external.is_none() && plan.list_maximum(row.ty).is_none())
@@ -382,7 +394,7 @@ impl<'a> Pass<'a> {
                 },
             );
             let entry = &self.slots[i];
-            if plan.list_maximum(row.ty).is_none() {
+            if plan.list_maximum(row.ty).is_none() && self.covered != Some(slot) {
                 let initial = match entry.external {
                     Some(input) => self.graph.input(input),
                     None => output.value.size,
@@ -435,9 +447,12 @@ impl<'a> Pass<'a> {
         }
     }
 
-    fn external_slot(plan: &Plan, id: SlotsId, row: &SlotsRow, panels: &[bool]) -> Option<Input> {
+    fn external_slot(&self, id: SlotsId, row: &SlotsRow, panels: &[bool]) -> Option<Input> {
+        let plan = self.plan;
         if plan.router == Some(id) {
             Some(Input::Route)
+        } else if self.covered == Some(id) {
+            Some(Input::RouteStack)
         } else if plan.locale == Some(id) || plan.format == Some(id) {
             Some(Input::Locale(id))
         } else if !plan.snapshot_entry.is_empty()

@@ -18,6 +18,21 @@ pub struct Selection {
     pub stateful: bool,
     pub drawing: bool,
     pub supply: Supply,
+    /// What the source may ask of its host, a line each. The build that reads the app's grants
+    /// sets it.
+    pub grants: String,
+}
+
+impl Selection {
+    pub fn keeps_secrets(&self) -> bool {
+        self.grants
+            .lines()
+            .any(|line| line.starts_with("secret.keep "))
+    }
+
+    pub fn keeps_files(&self) -> bool {
+        self.grants.lines().any(|line| line.starts_with("fs."))
+    }
 }
 
 fn path(root: &Path, name: &str) -> Result<PathBuf, String> {
@@ -315,6 +330,7 @@ pub fn selection(root: &Path, name: &str) -> Result<Selection, String> {
         } else {
             Supply::SdkAndApp
         },
+        grants: String::new(),
     })
 }
 

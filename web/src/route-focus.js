@@ -9,8 +9,8 @@ function routeArrive(visit){
       el.focus({preventScroll:true});
       if(el.matches(':focus'))return;
     }
-    /*}else{*//*}arrival-autofocus*/const heading=pane?.querySelector(':scope>header :is(h1,h2,h3,h4,h5,h6,[role=heading])');
-    const node=routeVisible(heading)?heading:pane;
+    /*}else{*//*}arrival-autofocus*//*headings{*/const heading=pane?.querySelector(':scope>header :is(h1,h2,h3,h4,h5,h6,[role=heading])');
+    /*}else{*//*}headings*/const node=/*headings{*/routeVisible(heading)?heading:/*}else{*//*}headings*/pane;
     if(routeVisible(node)){
       if(!node.hasAttribute('tabindex'))node.tabIndex=-1;
       node.focus({preventScroll:true});

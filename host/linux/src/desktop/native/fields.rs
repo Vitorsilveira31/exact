@@ -388,6 +388,15 @@ impl FieldEdit {
         self.send(text);
     }
 
+    /// What a Markdown editor calls with the formats at its selection.
+    #[cfg(feature = "commands")]
+    pub(super) fn tell_formats(&self) -> markdown::Tell {
+        let (target, input) = (self.target, self.input.clone());
+        Box::new(move |selection| {
+            let _ = input.send(Action::Formats(target, Box::new(selection)));
+        })
+    }
+
     fn send(&self, text: String) {
         let n = self.serial.get() + 1;
         self.serial.set(n);
@@ -429,7 +438,7 @@ pub(super) fn name_node(widget: &Widget, target: Target) {
 
 /// The node of the widget with the window's focus, or of the nearest one around it, with its
 /// generation.
-fn focused_node(window: &Window) -> Option<(u32, u32)> {
+pub(in crate::desktop) fn focused_node(window: &Window) -> Option<(u32, u32)> {
     std::iter::successors(
         gtk4::prelude::GtkWindowExt::focus(window),
         WidgetExt::parent,

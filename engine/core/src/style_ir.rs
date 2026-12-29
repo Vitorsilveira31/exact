@@ -258,8 +258,12 @@ impl StylePropId {
     pub fn padding_side(self) -> Option<usize> {
         self.physical(Direction::Ltr).side(Self::PAD_TOP)
     }
-    pub fn admission_gap(self, value: StyleValue, control: bool) -> Option<&'static str> {
-        (control && self == Self::APPEARANCE && value == StyleValue::Keyword(1))
+    pub fn admission_gap(
+        self,
+        value: StyleValue,
+        unmeasured_control: bool,
+    ) -> Option<&'static str> {
+        (unmeasured_control && self == Self::APPEARANCE && value == StyleValue::Keyword(1))
             .then_some("layout.native-control-size")
     }
     pub fn custom(token: u16) -> Result<Self, CoreFault> {

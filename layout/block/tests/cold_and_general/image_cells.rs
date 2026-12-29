@@ -269,10 +269,10 @@ fn an_image_that_has_not_loaded_has_the_sizes_of_its_style() {
     for (change, [in_block, in_column, in_row], [first, w, h]) in cases {
         let mut image = style(Display::Block);
         change(&mut image);
-        // The general solver lays out what holds an image of automatic width, a flex container
-        // around one of a least height, and a row that shrinks one.
+        // The general solver lays out a block or a grid around an image of automatic width, a flex
+        // container around one of a least height, and a row that shrinks one.
         let given = !image.size[0].is_auto();
-        let is_free = given && image.min_size[1].is_auto();
+        let is_free = image.min_size[1].is_auto();
         let children = || {
             let mut image = host_image(image.clone());
             image.1 = Source::Unloaded;
@@ -321,5 +321,61 @@ fn an_image_that_has_not_loaded_has_the_sizes_of_its_style() {
         if given {
             assert_cold_with_flex(&page(cells.clone()));
         }
+    }
+}
+
+/// An SVG without a `viewBox` is 300 by 150 and has no ratio. The columns of a grid as wide as its
+/// content take that width where the SVG's own is a percentage.
+#[test]
+fn a_drawing_without_a_ratio_keeps_its_height_at_any_width() {
+    // The size of the drawing in a block 100px wide, and in the grid, whose width comes first.
+    type Case = (fn(&mut BoxStyle), [f32; 2], [f32; 3]);
+    let cases: [Case; 5] = [
+        (
+            |s| s.size[0] = LengthValue::Percent(0.5),
+            [50., 150.],
+            [300., 150., 150.],
+        ),
+        (|s| s.size[0] = px(60.), [60., 150.], [60., 60., 150.]),
+        (
+            |s| s.size = [LengthValue::Percent(1.), px(30.)],
+            [100., 30.],
+            [300., 300., 30.],
+        ),
+        (
+            |s| (s.size[0], s.min_size[0]) = (px(60.), px(350.)),
+            [350., 150.],
+            [350., 350., 150.],
+        ),
+        (
+            |s| (s.size[0], s.max_size[1]) = (px(60.), px(20.)),
+            [60., 20.],
+            [60., 60., 20.],
+        ),
+    ];
+    for (change, [w, h], [grid, cell_w, cell_h]) in cases {
+        let page = |display, width| {
+            let mut image = style(Display::Block);
+            change(&mut image);
+            let mut image = host_image(image);
+            image.1 = Source::Drawing;
+            let mut around = style(display);
+            around.size[0] = width;
+            node(style(Display::Block), vec![node(around, vec![image])])
+        };
+        let block = page(Display::Block, px(100.));
+        assert_cold_with_blocks(&block);
+        assert_boxes(
+            block,
+            &[[0., 0., 320., h], [0., 0., 100., h], [0., 0., w, h]],
+        );
+        let grid_page = page(Display::Grid, LengthValue::Keyword(SizeKeyword::MaxContent));
+        let boxes = [
+            [0., 0., 320., cell_h],
+            [0., 0., grid, cell_h],
+            [0., 0., cell_w, cell_h],
+        ];
+        assert_cold_with_blocks(&grid_page);
+        assert_boxes(grid_page, &boxes);
     }
 }

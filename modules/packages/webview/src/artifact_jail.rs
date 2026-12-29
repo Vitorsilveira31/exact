@@ -22,6 +22,10 @@ pub const MIN_RESIZE_INTERVAL_MS: u64 = 100;
 /// Explicitly omits `data:image/svg+xml` from `img-src`.
 pub const ARTIFACT_SANDBOX_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:image/png data:image/jpeg data:image/webp data:image/gif; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
+/// Only images from this document may bypass the network block (LLP 1253.002 D10).
+pub const READER_IMAGE_POLICY: &str = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:image/png data:image/jpeg data:image/webp data:image/gif exact-reader://DOCUMENT; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+pub const READER_IMAGE_RULES: &str = r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^exact-reader://DOCUMENT/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}]"#;
+
 /// Compiled `WKContentRuleList` JSON blocking every outbound network load on iOS.
 pub const IOS_WK_BLOCK_ALL_RULE_LIST_JSON: &str =
     r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#;

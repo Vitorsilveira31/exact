@@ -474,20 +474,21 @@ pub(super) fn package(
     publication::finish_extension(&bundle, &bundle.join(NAME), ctx.options.simulator)
 }
 
+pub(super) fn extension_info(
+    opts: &exact_apple_stamp::plist::PlistOptions,
+    simulator: bool,
+) -> Value {
+    let point = json!({"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"});
+    publication::extension_info(opts, NAME, "widgets", point, simulator)
+}
+
 pub(super) fn link_arguments(
     ctx: &SwiftLinkInputs<'_>,
     opts: &exact_apple_stamp::plist::PlistOptions,
     app: &exact_apple_stamp::plist::Entitlements,
 ) -> Result<(Vec<String>, swift_link::SimulatorEntitlements)> {
     let bundle = ctx.bundle.join(EXTENSION);
-    let info = publication::extension_info(
-        opts,
-        NAME,
-        "widgets",
-        json!({
-            "NSExtensionPointIdentifier": "com.apple.widgetkit-extension"
-        }),
-    );
+    let info = extension_info(opts, ctx.options.simulator);
     publication::prepare_extension(&bundle, &info)?;
     let executable = bundle.join(NAME);
     let mut args = strings(&["--sdk", ctx.sdk_name]);

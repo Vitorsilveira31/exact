@@ -210,6 +210,11 @@ pub enum Shown {
 
 /// Where the world presents: a window, an offscreen target, or a test's double.
 pub trait Display {
+    /// GPU features granted before the game registers its producers.
+    fn capabilities(&self) -> exact_gpu_device::Capabilities {
+        exact_gpu_device::Capabilities::default()
+    }
+
     /// Picture format to select before registering a live world's producers.
     fn target_format(&self) -> exact_gpu_device::Format {
         exact_gpu_device::Format::Rgba8Unorm
@@ -835,6 +840,9 @@ impl World {
         read: bool,
         inspect: &mut dyn FnMut(&Frame),
     ) -> Result<Shown, String> {
+        if !self.session.arrived() && !self.session.shelved() {
+            self.arrive()?;
+        }
         if self.is(Seed::TakeBeforeCheck) {
             self.session.made();
         }
@@ -889,6 +897,9 @@ impl World {
             return Ok(());
         }
         let shown = self.display.show_for(frame, false, Some(&self.session))?;
+        if let Some(frame) = self.display.spent() {
+            self.session.reuse(frame);
+        }
         self.observe(&shown, false)?;
         if let (Shown::Lost(generation), false) = (&shown, self.is(Seed::RebuildSkipped)) {
             self.session.rebuild(*generation)?;
@@ -1008,14 +1019,14 @@ impl World {
         }
         self.turned = Some(turn);
         self.serve()?;
-        // While `start` arrives a turn writes a step of it to the device and draws
-        // nothing: a frame owed stays owed.
-        let arriving = !self.session.arrived();
-        if arriving {
+        // The last immutable upload can make the first picture ready after
+        // the live turn decided whether to draw.
+        let (due, phase, mut wants) = (turn.ticks, turn.phase, turn.draw);
+        if !self.session.arrived() {
             self.upload()?;
+            wants = self.session.arrived() && self.session.wants_frame(VIEW)?;
         }
-        let draws = !arriving || self.is(Seed::DrawsArriving);
-        let (due, phase, wants) = (turn.ticks, turn.phase, turn.draw);
+        let draws = self.session.arrived() || self.is(Seed::DrawsArriving);
         let (mut shown, mut encoded) = (None, Duration::ZERO);
         if draws && shows && !failed && (owed || wants) {
             if self.timing && self.summary.times.is_empty() {

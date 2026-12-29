@@ -181,11 +181,14 @@ pub struct Uneven(&'static [i32]);
 pub const UNEVEN: [i32; 2] = [998, 999];
 /// As wide as each other on one line. The first cannot break.
 pub const UNBROKEN: [i32; 2] = [996, 997];
+/// One word of 10px, which is higher than it is wide.
+pub const NARROW: i32 = 993;
 /// One word of 160, 40 and 120px.
 pub const ONE_WORD: [i32; 3] = [994, 995, 996];
 impl Uneven {
     pub fn of(n: i32) -> Option<Self> {
-        let words: [&[i32]; 6] = [
+        let words: [&[i32]; 7] = [
+            &[10],
             &[160],
             &[40],
             &[120],
@@ -193,7 +196,7 @@ impl Uneven {
             &[60, 40, 40, 40],
             &[60, 60, 60],
         ];
-        let at = usize::try_from(n - ONE_WORD[0]).ok()?;
+        let at = usize::try_from(n - NARROW).ok()?;
         words.get(at).copied().map(Self)
     }
 }
@@ -718,5 +721,59 @@ fn a_percentage_height_breaks_a_column_at_its_content_height() {
         let page = node(row, vec![around]);
         let edits = [px(30.), LengthValue::Percent(0.5)].map(|h| Edit::Style(5, second(h)));
         assert_widths(&page, &edits, 3, &[60., 50., 60.]);
+    }
+}
+
+/// A row lays out a wrapping column before the column has a width. An item that takes its width from
+/// its height by a ratio has that width only once the column has one. The widths of both browsers.
+#[test]
+fn an_item_of_a_wrapping_column_takes_its_width_from_its_height_after_an_edit() {
+    let auto = || LengthValue::Auto;
+    let item = |flex_grow, basis: f32, height| BoxStyle {
+        flex_basis: px(basis),
+        flex_grow,
+        ..sized(auto(), height)
+    };
+    let ratio = |ratio, s| {
+        let aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+        Node(BoxStyle { aspect_ratio, ..s }, 0, vec![])
+    };
+    let image = |mut s: BoxStyle| {
+        let ratio_from_host = true;
+        s.leaf_sizing = LeafSizing::Replaced { ratio_from_host };
+        Node(s, images::loaded(4, 2), vec![])
+    };
+    let start = |mut node: Node| {
+        node.0.align_self = AlignSelf::FlexStart;
+        node
+    };
+    let half = LengthValue::Percent(0.5);
+    let flex = || style(Display::Flex);
+    for (item, width) in [
+        (start(ratio(2., item(0., 20., auto()))), 40.),
+        (ratio(2., item(1., 0., auto())), 140.),
+        (ratio(0.5, item(0., 0., half)), 44.),
+        (start(ratio(0.5, item(0., 0., px(40.)))), 0.),
+        (image(item(0., 30., auto())), 60.),
+        (start(image(item(1., 0., auto()))), 140.),
+    ] {
+        let wide = BoxStyle {
+            size: [px(40.), item.0.size[1].clone()],
+            ..item.0.clone()
+        };
+        let own = item.0.clone();
+        let wraps = BoxStyle {
+            size: [auto(), px(80.)],
+            ..as_wide_as_its_content(FlexWrap::Wrap)
+        };
+        let column = node(wraps, vec![rigid(44., 10.), item]);
+        for rows in [1, 2] {
+            let around = |inside, _| node(flex(), vec![inside]);
+            let row = (0..rows).fold(column.clone(), around);
+            let page = node(sized(px(300.), auto()), vec![row]);
+            let at = 3 + rows;
+            let edits = [&wide, &own, &wide, &own].map(|s| Edit::Style(at, s.clone()));
+            assert_widths(&page, &edits, at, &[width, 40., width, 40., width]);
+        }
     }
 }

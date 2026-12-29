@@ -1,6 +1,6 @@
 //! The session's end of the pipe: a carrier process, each answer heard on a thread of its
 //! own, and its end heard once.
-use crate::{Answered, Asked, MARK};
+use crate::{Answered, Asked, Given, Need, GIVEN, MARK, NEEDS, WAKE};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc};
@@ -11,6 +11,11 @@ mod input;
 #[derive(Debug, PartialEq)]
 pub enum Heard {
     Answered(Answered),
+    /// The call with this key waits for one [`Carrier::give`], also after the session stopped
+    /// waiting for the call.
+    Needs(u64, Need),
+    /// The source asks the session to read its live queries again.
+    Woke,
     /// The writer stopped. Drain the reader through Ended before failing pending calls.
     WriteFailed(String),
     /// Its output closed, or carried a marked line that is not an answer: it answers no
@@ -22,7 +27,12 @@ pub enum Heard {
 pub struct Carrier {
     child: Child,
     input: Arc<input::Input>,
-    ask: Option<mpsc::Sender<Asked>>,
+    ask: Option<mpsc::Sender<Line>>,
+}
+
+enum Line {
+    Asked(Asked),
+    Given(Given),
 }
 
 impl Carrier {
@@ -46,7 +56,7 @@ impl Carrier {
             .spawn()
             .map_err(|e| format!("the carrier did not start: {e}"))?;
         let output = child.stdout.take().expect("piped output");
-        let (ask, requests) = mpsc::channel::<Asked>();
+        let (ask, requests) = mpsc::channel::<Line>();
         let heard = Arc::new(heard);
         let writing = heard.clone();
         let input = Arc::new(input);
@@ -55,7 +65,14 @@ impl Carrier {
             let mut line = Vec::new();
             for request in requests {
                 line.clear();
-                serde_json::to_writer(&mut line, &request).expect("a call encodes");
+                match &request {
+                    Line::Asked(asked) => serde_json::to_writer(&mut line, asked),
+                    Line::Given(given) => {
+                        line.extend_from_slice(GIVEN.as_bytes());
+                        serde_json::to_writer(&mut line, given)
+                    }
+                }
+                .expect("a line encodes");
                 line.push(b'\n');
                 if let Err(error) = (&*writer).write_all(&line) {
                     writing(Heard::WriteFailed(format!(
@@ -87,8 +104,16 @@ impl Carrier {
                 let Some(json) = line.strip_prefix(MARK) else {
                     continue;
                 };
-                match serde_json::from_str(json) {
-                    Ok(answered) => heard(Heard::Answered(answered)),
+                if json.trim_end() == WAKE {
+                    heard(Heard::Woke);
+                    continue;
+                }
+                let said = match json.strip_prefix(NEEDS) {
+                    Some(needs) => serde_json::from_str(needs).map(|(k, n)| Heard::Needs(k, n)),
+                    None => serde_json::from_str(json).map(Heard::Answered),
+                };
+                match said {
+                    Ok(said) => heard(said),
                     Err(e) => {
                         return heard(Heard::Ended(format!(
                             "it wrote an answer that does not decode: {e}"
@@ -107,10 +132,19 @@ impl Carrier {
 
     /// Queue a call on this carrier's writer without waiting for standard input.
     pub fn ask(&mut self, asked: &Asked) -> Result<(), String> {
+        self.queue(Line::Asked(asked.clone()))
+    }
+
+    /// Reply to one [`Heard::Needs`].
+    pub fn give(&mut self, given: Given) -> Result<(), String> {
+        self.queue(Line::Given(given))
+    }
+
+    fn queue(&mut self, line: Line) -> Result<(), String> {
         self.ask
             .as_ref()
             .ok_or("the carrier's writer has stopped")?
-            .send(asked.clone())
+            .send(line)
             .map_err(|_| "the carrier's writer has stopped".into())
     }
 

@@ -118,7 +118,7 @@ fn run_presenter<const MOTION: bool>(
     options.entry = entry;
     options.hint_delays = app.hint_delays;
     if MOTION {
-        options.motion = Some(motion::install);
+        options.play(plan.plan());
     }
     #[cfg(feature = "surfaces")]
     {
@@ -406,6 +406,9 @@ impl Backend for Device {
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
+    }
+    fn take_motions(&mut self) -> Vec<(u32, u32)> {
+        self.session.engine.0.take_awaited_motions()
     }
     fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
         if facts.tell(&mut self.session.engine.0) {
@@ -996,6 +999,10 @@ impl Display {
             }
             #[cfg(feature = "surfaces")]
             Action::Drawn(event) => return event.apply(engine),
+            Action::Moved(ended) => {
+                engine.post(ended.event());
+                return Ok(());
+            }
             Action::Back(_) => {
                 let core = engine.engine();
                 let modal = self.companion.open_modals.last();
@@ -1132,6 +1139,14 @@ impl Display {
                 event
             }
             #[cfg(feature = "commands")]
+            Action::Check(t, release) => {
+                // Both inputs name the displayed mount. Core checks it again at delivery.
+                let toggle = FieldAction::Control(exact_engine_api::ControlEdit::Toggle);
+                self.shown_field(engine, t, toggle)?;
+                let press = release.map_or(Event::Press { node: t.node }, |r| r.press(t.node));
+                return self.shown(engine, t.generation, press);
+            }
+            #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
                 return self.shown_field(engine, t, FieldAction::Control(edit));
             }
@@ -1167,6 +1182,10 @@ impl Display {
                 return self.field(engine, t, FieldAction::Focus(other));
             }
             Action::Change(t, value) => return self.field(engine, t, FieldAction::Change(value)),
+            #[cfg(feature = "commands")]
+            Action::Formats(t, selection) => {
+                return self.field(engine, t, FieldAction::Formats(selection));
+            }
             Action::Editor(t, n, false, other)
                 if n == self.focus_serial
                     && self.editor.as_ref().is_some_and(|e| e.target == t) =>

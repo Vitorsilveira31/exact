@@ -2,6 +2,8 @@
   import AppKit
 #else
   import UIKit
+
+  @MainActor private func controlLabel(_: some UIView) -> UILabel? { nil }
 #endif
 
 @MainActor final class GeometryObservers {
@@ -184,12 +186,17 @@
           readings[id] = reading
         }
       }
-      if layout && site.truncation != reading.truncation {
-        guard finished < Self.batchLimit,
-          deliver(target, EXACT_GEOMETRY_TRUNCATION, "")
-        else { break }
-        reading.truncation = site.truncation
-        readings[id] = reading
+      if layout && site.truncation != 0 {
+        // The natural width can stay over the limit as the last letter comes back into view.
+        let fits = site.truncation == 2 && fitsAfterTightening(host, id)
+        let shown = fits ? 1 : site.truncation
+        if shown != reading.truncation {
+          guard finished < Self.batchLimit,
+            deliver(target, EXACT_GEOMETRY_TRUNCATION, fits ? "0" : "")
+          else { break }
+          reading.truncation = shown
+          readings[id] = reading
+        }
       }
       if site.intersect != 0 {
         guard finished < Self.batchLimit else { break }
@@ -213,6 +220,70 @@
       if !dirty.isEmpty { schedule(host) }
     }
     if finished > 0 { host.take() }
+  }
+
+  private func fitsAfterTightening(_ host: SessionView, _ id: UInt32) -> Bool {
+    guard let view = host.views[id] else { return false }
+    let text: NSAttributedString
+    let width: CGFloat
+    let mode: NSLineBreakMode
+    let usesParagraph: Bool
+    // A control fills its bounds with the label on the next layout pass.
+    #if os(macOS)
+      guard let shown = (view as? SceneLinkTextView)?.textView ?? view as? SceneTextView,
+        let label = shown.label, label.clamp == 1, label.ellipsis, label.tightens
+      else { return false }
+      width = label.contentRect(view.bounds).width
+      text = shown.readerText(label)
+      mode = label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail
+      usesParagraph = true
+    #else
+      if let label = view as? UILabel ?? controlLabel(view) {
+        guard label.numberOfLines == 1, label.allowsDefaultTighteningForTruncation
+        else { return false }
+        mode = label.lineBreakMode
+        #if TYPOGRAPHY
+          let content = (label as? PlainTypographyLabel)?.textContentBounds ?? label.bounds
+          width = view.bounds.width - (label.bounds.width - content.size.width)
+        #else
+          width = view.bounds.width
+        #endif
+        text =
+          label.attributedText
+          ?? NSAttributedString(
+            string: label.text ?? "", attributes: [.font: label.font as Any])
+        usesParagraph = false
+      } else if let paragraph = view as? UITextView,
+        paragraph.textContainer.maximumNumberOfLines == 1
+      {
+        mode = paragraph.textContainer.lineBreakMode
+        width = paragraph.bounds.inset(by: paragraph.textContainerInset).width
+        text = paragraph.textStorage
+        usesParagraph = true
+      } else {
+        return false
+      }
+    #endif
+    guard width > 0, text.length > 0, mode == .byTruncatingTail || mode == .byTruncatingMiddle
+    else { return false }
+    let style = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+    if usesParagraph && style?.allowsDefaultTighteningForTruncation != true { return false }
+    let storage = NSTextStorage(attributedString: text)
+    let paragraph = style?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+    paragraph.lineBreakMode = mode
+    paragraph.allowsDefaultTighteningForTruncation = true
+    storage.addAttribute(
+      .paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+    let layout = NSLayoutManager()
+    let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    container.maximumNumberOfLines = 1
+    container.lineBreakMode = mode
+    layout.addTextContainer(container)
+    storage.addLayoutManager(layout)
+    let glyphs = layout.glyphRange(for: container)
+    return glyphs.length > 0 && NSMaxRange(glyphs) == layout.numberOfGlyphs
+      && layout.truncatedGlyphRange(inLineFragmentForGlyphAt: 0).location == NSNotFound
   }
 
   private func intersection(

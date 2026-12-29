@@ -10,8 +10,8 @@ const flat = ['continuous', '1', '1'];
 let out, browser, server, publication, release;
 beforeAll(async () => {
   out = mkdtempSync(join(tmpdir(), 'exact-topology-'));
-  const child = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'viewport',
-    'viewport_topology'], {
+  const child = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'viewport::viewport_topology'], {
     env: {...process.env, EXACT_VIEWPORT_TOPOLOGY_OUTPUT: out}, stdout: 'inherit', stderr: 'inherit',
   });
   expect(await child.exited).toBe(0);

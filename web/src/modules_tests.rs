@@ -19,11 +19,17 @@ fn a_module_file_beyond_the_split_policy_is_named() {
         ("a.js", "import x from './x.js' // the local one", false),
         ("a.wasm", "", true),
     ] {
-        let named = |workers| super::beyond_policy(path, js.as_bytes(), workers);
-        assert_eq!(named(false), beyond, "{path} {js}");
+        let named = |own, verified| {
+            let workers = crate::chunk_api::Workers { own, verified };
+            super::beyond_policy(path, js.as_bytes(), workers)
+        };
+        assert_eq!(named(false, false), beyond, "{path} {js}");
         // The policy of an app with workers of its own admits them.
         let worker = js.contains("Worker(") || js.contains("serviceWorker");
-        assert_eq!(named(true), beyond && !worker, "{path} {js}");
+        assert_eq!(named(true, false), beyond && !worker, "{path} {js}");
+        // A module in Rust needs WebAssembly and a worker from the text of a script.
+        let rust = js.contains("new Worker(") || js.contains("WebAssembly") || path == "a.wasm";
+        assert_eq!(named(false, true), beyond && !rust, "{path} {js}");
     }
 }
 
@@ -193,6 +199,11 @@ fn app_owned_native_view_bundles_modules_web_and_refuses_missing_module() {
     let html = crate::tests::publish(&app, &out);
     let host = addressed(&out, "exact-modules.*.mjs").unwrap();
     let host = std::fs::read_to_string(host).unwrap();
+    // The host loads once the session script has left the stack.
+    assert!(
+        html.contains("$modReady=Promise.resolve().then(()=>import("),
+        "{html}"
+    );
     for helper in [
         "function pinned",
         "function latestValues",

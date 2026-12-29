@@ -436,8 +436,17 @@ pub(super) fn compile_icon(
     plist: &mut exact_apple_stamp::plist::PlistOptions,
     archive: bool,
 ) -> Result<()> {
-    let launch = exact_apple_stamp::icons::launch_colour(&manifest.json);
-    let sets = exact_apple_stamp::icons::catalog(app, &manifest.json, archive)?;
+    let watch = matches!(sdk, "watchos" | "watchsimulator");
+    let launch = if watch {
+        None
+    } else {
+        exact_apple_stamp::icons::launch_colour(&manifest.json)
+    };
+    let sets = if watch {
+        exact_apple_stamp::icons::watch_catalog(app, &manifest.json)?
+    } else {
+        exact_apple_stamp::icons::catalog(app, &manifest.json, archive)?
+    };
     if sets.is_empty() && launch.is_none() {
         return Ok(());
     }
@@ -452,7 +461,7 @@ pub(super) fn compile_icon(
     };
     fs::create_dir(&catalog)?;
     let metadata = serde_json::json!({
-        "images":[{"filename":"Icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],
+        "images":[{"filename":"Icon.png","idiom":"universal","platform":if watch { "watchos" } else { "ios" },"size":"1024x1024"}],
         "info":{"author":"xcode","version":1}
     });
     let mut args = icon_args(sdk, &plist.minimum_os, &plist.device_family);
@@ -514,7 +523,11 @@ pub(super) fn icon_args(sdk_name: &str, minimum_os: &str, families: &[u8]) -> Ve
     for family in families {
         args.extend(strings(&[
             "--target-device",
-            if *family == 2 { "ipad" } else { "iphone" },
+            match family {
+                4 => "watch",
+                2 => "ipad",
+                _ => "iphone",
+            },
         ]));
     }
     args

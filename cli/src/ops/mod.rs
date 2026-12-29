@@ -35,11 +35,14 @@ pub(crate) fn test(request: &Request) -> exact_op::Outcome {
         return exact_session::cli::test_with_builder(request, crate::APP_BUILDER);
     }
     #[cfg(unix)]
-    return verify::web_test(request);
-    #[cfg(not(unix))]
+    if request.host != Some("ios") {
+        return verify::web_test(request);
+    } else if cfg!(target_os = "macos") {
+        return exact_session::cli::ios_test(request, &exact_session_ios::Ios::launch_test);
+    }
     exact_op::Outcome::refused(vec![exact_diag::Diagnostic::new(
         exact_diag::ids::CLI_HOST_UNSUPPORTED,
-        "Run `exact test web` on macOS or Linux. For a hostless test, run `exact test`.",
+        "Run `exact test ios` on macOS with Xcode or `exact test web` on macOS or Linux. For a hostless test, run `exact test`.",
     )])
 }
 

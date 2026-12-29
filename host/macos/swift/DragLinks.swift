@@ -18,11 +18,14 @@ func bindDragLink(_ view: SceneControlView, _ node: ExactSceneNode?, _ snapshot:
 }
 
 extension SessionView {
-  func postLinkDrag(_ id: UInt32, _ generation: UInt32, _ kind: SceneNativeEvent, _ scene: Snapshot)
-  {
+  func postLinkDrag(
+    _ id: UInt32, _ generation: UInt32, _ kind: SceneNativeEvent, _ scene: Snapshot, _ value: String
+  ) {
     guard !retired, let session else { return }
     let target = ExactSceneTarget(revision: scene.header.revision, node: id, generation: generation)
-    if postAppNativeEvent(session, target, kind.rawValue, "", scene) { take() }
+    if postAppNativeEvent(session, target, kind.rawValue, value, scene) || !macCoreOffMain {
+      take()
+    }
   }
 }
 
@@ -54,7 +57,11 @@ final class LinkSource: NSObject, NSDraggingSource {
     self.lift = lift
     style = offer.style
     localTransfer = offer.localTransfer
-    if offer.files {
+    if offer.localTransfer?.confined == true {
+      // AppKit routes by type. The source alone holds the private type and value.
+      guard markPrivateDrag(item) else { return nil }
+      writers = [item]
+    } else if offer.files {
       writers = linkFileWriters(offer.photos)
     } else {
       writers = [item]
@@ -126,12 +133,18 @@ final class LinkSource: NSObject, NSDraggingSource {
     _ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation
   ) {
     localTransfer?.end()?.finish()
-    lift?.finish()
+    lift?.finish(copied: operation == .copy)
   }
 
   func draggingSession(
     _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
-  ) -> NSDragOperation { .copy }
+  ) -> NSDragOperation { operations(in: context) }
+
+  func operations(in context: NSDraggingContext) -> NSDragOperation {
+    guard let item = localTransfer, item.confined else { return .copy }
+    guard context == .withinApplication else { return [] }
+    return item.moves ? .move : .copy
+  }
 }
 
 final class LinkDrag: NSPanGestureRecognizer {

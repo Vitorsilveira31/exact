@@ -24,6 +24,8 @@ pub(super) struct VerifiedModule<'a> {
     pub(super) ibc: &'a [u8],
     pub(super) grants: StatelessGrants,
     pub(super) fetch: Vec<String>,
+    /// The `net.websocket` lines, for a session actor that names `WebSocket`.
+    pub(super) sockets: Vec<String>,
     pub(super) secrets: Vec<String>,
 }
 
@@ -44,10 +46,13 @@ pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, Runtim
             bytes.len().saturating_sub(end)
         )));
     };
+    let socket = |line: &String| line.starts_with("net.websocket ");
+    let (sockets, fetch) = trailer.fetch.into_iter().partition(socket);
     Ok(VerifiedModule {
         ibc: &bytes[..end],
         grants: trailer.grants,
-        fetch: trailer.fetch,
+        fetch,
+        sockets,
         secrets: trailer.secrets,
     })
 }
@@ -122,6 +127,11 @@ pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
 /// The `net.fetch` grant lines a verified module carries for its HTTP capability.
 pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.fetch)
+}
+
+/// The `net.websocket` grant lines a verified module carries for the sockets of its actor.
+pub fn socket_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
+    verified_module(bytes).map(|module| module.sockets)
 }
 
 /// The `secret.keep` grant lines a verified module carries for `exact:secrets`.

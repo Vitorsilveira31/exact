@@ -611,6 +611,40 @@ fn controlled_field_answer_identity() -> Result<()> {
     composition_device("field-answers", field_answer_identity)
 }
 
+fn keyboard_done(device: &mut Simulator, product: &Product) -> Result<()> {
+    let steps = [
+        json!({"focus": "Message"}),
+        json!({"keyboard-fit": "done", "press": "Done"}),
+        json!({"keyboard-fit": "advance"}),
+        json!({"keyboard-fit": "advance"}),
+        json!({"keyboard-fit": "read"}),
+    ];
+    let motion = walk_capturing(device, product, "/", &steps, "", |_| false)?;
+    let rows = &motion["walk"];
+    assert_eq!(rows[1]["editorFocused"], true);
+    assert_eq!(rows[2]["editorFocused"], false);
+    let sample = |row: usize, key: &str| rows[row][key].as_f64().expect(key);
+    let from = sample(1, "startY");
+    let to = sample(2, "endY");
+    assert!(to - from > 150.0, "Done did not dismiss a docked keyboard");
+    let first = sample(3, "shownY");
+    let second = sample(4, "shownY");
+    assert!(
+        from < first && first < second && second < to,
+        "expected motion on both ticks, saw {from}, {first}, {second}, {to}"
+    );
+    for (row, key) in [
+        (1, "startGap"),
+        (2, "endGap"),
+        (3, "shownGap"),
+        (4, "shownGap"),
+    ] {
+        let gap = sample(row, key);
+        assert!((gap - 12.0).abs() < 1.0, "list gap {gap} at step {row}");
+    }
+    Ok(())
+}
+
 fn keyboard_fit(device: &mut Simulator, product: &Product, chat: bool) -> Result<()> {
     let mut fit = Vec::new();
     for phase in ["show", "hide", "show"] {
@@ -716,8 +750,12 @@ pub(super) fn field_answer_identity(device: &mut Simulator) -> Result<()> {
             include_str!("keyboard_routed.contract"),
         ),
     ] {
-        let product = field_product(name, &fixture(name, contract), false)?;
-        keyboard_fit(device, &product, true)?;
+        let source = fixture(name, contract);
+        for development in [true, false] {
+            let product = field_product(name, &source, development)?;
+            keyboard_fit(device, &product, true)?;
+            keyboard_done(device, &product)?;
+        }
     }
     Ok(())
 }

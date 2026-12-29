@@ -1,0 +1,105 @@
+use { Game, Level, place, reply } from "local/engine"
+
+// `x` is a dark disc, `o` a light one, and `+` a square where the person can play.
+fn opening() -> string = "...................+......+ox......xo+......+..................."
+
+style Choice:
+  appearance="none"
+  flex=1
+  height=44
+  border="none"
+  border-radius=12
+  font-size=16
+  font-weight=600
+
+component App:
+  mutation placed as shape Game then shown
+  mutation answered as shape Game then replied
+  state board = opening()
+  state turn = "you"
+  state last = -1
+  state level: Level = "medium"
+  state thought = ""
+  derive dark = board.slice(0, 64).split("x").length - 1
+  derive light = board.slice(0, 64).split("o").length - 1
+  derive waits = turn == "engine" || pending(placed)
+  derive broken = failed(placed) || failed(answered)
+  derive status = broken ? "The engine stopped. Reopen the app to play again." : turn == "over" ? (dark > light ? "You win." : dark < light ? "The engine wins." : "A draw.") : waits ? "The engine is thinking…" : "Your turn. You play dark."
+
+  action play(at: number):
+    send placed = place(board=board, square=at)
+  action shown:
+    match placed:
+      some(game):
+        board = game.board
+        turn = game.turn
+        last = game.last
+      none:
+        thought = ""
+  // A person without a move is passed over, and then the engine's turn comes again.
+  task think when turn == "engine" key=board:
+    after(300, ask)
+  action ask:
+    send answered = reply(board=board, level=level)
+  action replied:
+    match answered:
+      some(game):
+        board = game.board
+        turn = game.turn
+        last = game.last
+        thought = `Looked ${game.depth} ${game.depth == 1 ? "move" : "moves"} ahead. Positions: ${game.positions}.`
+      none:
+        thought = ""
+  action restart:
+    board = opening()
+    turn = "you"
+    last = -1
+    thought = ""
+  action choose(value: Level):
+    level = value
+
+  view:
+    column(
+      width="100%", min-height="100%", box-sizing="border-box", align-items="center",
+      background-color="light-dark(#F3F5EF, #101713)", color="light-dark(#17261E, #E8EFEA)",
+      padding-top="calc(env(safe-area-inset-top) + 16px)", padding-bottom="calc(env(safe-area-inset-bottom) + 16px)",
+      padding-left=16, padding-right=16
+    ):
+      column(width="100%", max-width=480, gap=14):
+        row(align-items="center", justify-content="space-between"):
+          text("Reversi", role="heading", aria-level=1, font-size=30, font-weight=800)
+          text(`You ${dark} · Engine ${light}`, font-size=18, font-weight=600, testId="score")
+        column(width="100%", aspect-ratio=1, box-sizing="border-box", padding=6, gap=3, border-radius=12, background-color="board.edge"):
+          for r in range(8) key=r:
+            row(flex=1, min-height=0, gap=3):
+              for c in range(8) key=c:
+                Square(at=(r * 8 + c), kind=board.slice(r * 8 + c, r * 8 + c + 1), last=(last == r * 8 + c), waits=waits, play=play)
+        text(status, role="status", font-size=17, font-weight=600, testId="status")
+        text(thought, font-size=14, min-height=20, color="light-dark(#52645A, #A5B5AB)", testId="thought")
+        row(gap=8, role="group", aria-label="Level"):
+          LevelChoice(value="easy", label="Easy", level=level, choose=choose)
+          LevelChoice(value="medium", label="Medium", level=level, choose=choose)
+          LevelChoice(value="hard", label="Hard", level=level, choose=choose)
+        button("New game", press=restart, disabled=(pending(placed) || pending(answered)), testId="restart", style=[Choice], flex="none", background-color="light-dark(#17261E, #E8EFEA)", color="light-dark(#FFFFFF, #17261E)")
+
+component Square(at: number, kind: string, last: bool, waits: bool, play: action(number)):
+  derive name = "ABCDEFGH".slice(at % 8, at % 8 + 1) + `${floor(at / 8) + 1}`
+  derive holds = match kind { case "x" => "dark disc", case "o" => "light disc", case "+" => "open", case _ => "empty" }
+  view:
+    button(
+      press=play(at), disabled=(kind != "+" || waits), aria-label=`${name}, ${holds}`, testId=name,
+      appearance="none", border="none", padding=0, flex=1, min-width=0, height="100%", border-radius=4,
+      background-color=(last ? "board.last" : "board.square"), display="flex", align-items="center", justify-content="center"
+    ):
+      if kind == "x" || kind == "o":
+        column(width="78%", height="78%", border-radius="50%", background-color=(kind == "x" ? "disc.dark" : "disc.light"))
+      elif kind == "+" && !waits:
+        column(width="24%", height="24%", border-radius="50%", background-color="board.open")
+
+component LevelChoice(value: Level, label: string, level: Level, choose: action(Level)):
+  view:
+    button(
+      label, press=choose(value), aria-pressed=(level == value), testId=label, style=[Choice],
+      background-color=(level == value ? "board.square" : "light-dark(#DDE5DC, #243029)"),
+      color=(level == value ? "ink.chosen" : "light-dark(#17261E, #E8EFEA)")
+    )

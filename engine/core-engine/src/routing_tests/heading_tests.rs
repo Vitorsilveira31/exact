@@ -1,9 +1,24 @@
 use super::{host, Host, Op};
 use exact_engine_api::Engine;
 
+fn uikit_host(plan: &exact_plan::Plan) -> Host {
+    let mut inputs = crate::failure_tests::test_host(exact_engine_api::Viewport {
+        width: 320.,
+        height: 640.,
+        font: 16.,
+    });
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut links = exact_core_link::dynamic(inputs.column);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    Host {
+        engine: crate::CoreEngine::selected(plan, 1, inputs, links).unwrap(),
+        scene: Default::default(),
+        last: None,
+    }
+}
+
 #[test]
 fn plain_dialog_header_stays_in_the_sheet_beside_a_projected_route_header() {
-    use crate::failure_tests::test_host;
     use exact_scene::{Chrome, Covered, TextStyle};
 
     let plan = contract::compile(
@@ -22,19 +37,7 @@ component App:
 "#,
     )
     .unwrap();
-    let mut inputs = test_host(exact_engine_api::Viewport {
-        width: 320.,
-        height: 640.,
-        font: 16.,
-    });
-    inputs.column = exact_core_plan::StyleColumn::Ios;
-    let mut links = exact_core_link::dynamic(inputs.column);
-    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
-    let mut h = Host {
-        engine: crate::CoreEngine::selected(&plan, 1, inputs, links).unwrap(),
-        scene: Default::default(),
-        last: None,
-    };
+    let mut h = uikit_host(&plan);
     h.engine.open("/").unwrap();
     h.apply(&Op::Present);
     let (bar, header, title) = (h.node("bar"), h.node("header"), h.node("title"));
@@ -135,6 +138,7 @@ component App:
       column navigationKey="1" navigationBar="auto":
         header:
           h2 "Build"
+          view height=4 visibility="hidden"
           row {attr}:
             text "Space" visibility="hidden"
             text "Details"
@@ -718,7 +722,11 @@ fn sidebar_favorites_keep_the_deck_visit() {
     use exact_scene::TabBarItem;
     let plan =
         contract::compile(include_str!("../../../../apps/duo-lab/favorites.contract")).unwrap();
-    let mut h = Host::new(&plan);
+    let mut h = if cfg!(exact_host_appkit) {
+        Host::new(&plan)
+    } else {
+        uikit_host(&plan)
+    };
     h.apply(&Op::Open("/review"));
     h.apply(&Op::Present);
     let link = h.node("deck-42");
@@ -729,6 +737,13 @@ fn sidebar_favorites_keep_the_deck_visit() {
         assert!(h.scene.row::<TabBarItem>(new).is_none());
         return;
     }
+    for (name, flag) in [("profile", 1024), ("sync", 2048), ("pinned", 4096)] {
+        let node = h.node(name);
+        let item = h.scene.row::<TabBarItem>(node).unwrap().0;
+        assert_eq!(item.flags, flag);
+        assert_eq!(item.bar, h.scene.row::<TabBarItem>(link).unwrap().0.bar);
+        assert!(!h.scene.inert(node));
+    }
     let visit = |h: &Host| {
         h.scene
             .entries()
@@ -738,6 +753,27 @@ fn sidebar_favorites_keep_the_deck_visit() {
             .max()
             .unwrap()
     };
+    let pinned = h.node("pinned");
+    let owner = exact_engine_api::ContentOwnerId {
+        node: pinned,
+        generation: h.scene.item(pinned).unwrap().node.generation,
+    };
+    let sample = exact_engine_api::OwnerSample {
+        width: 234.,
+        height: 456.,
+        safe_area: Default::default(),
+        cover: 0,
+    };
+    assert_eq!(
+        h.engine.update_owner(owner, Some(sample)),
+        Verdict::Accepted
+    );
+    h.apply(&Op::Take);
+    h.apply(&Op::Present);
+    let frame = &h.scene.item(pinned).unwrap().node;
+    assert_eq!((frame.x, frame.y, frame.width), (0., 0., 234.));
+    assert!(frame.height > 0. && frame.height < 456.);
+    assert_eq!(h.engine.update_owner(owner, Some(sample)), Verdict::Idle);
     assert!(h.scene.inert(link));
     assert!(h.scene.native_chrome_control_exposed(link));
     use exact_engine_api::{Event, Verdict};
@@ -774,4 +810,146 @@ fn sidebar_favorites_keep_the_deck_visit() {
     let (row, spec) = h.scene.row::<TabBarItem>(link).unwrap();
     assert_eq!(row.ordinal, 1);
     assert_eq!(spec, "10:Bird calls8:/deck/420:");
+}
+
+#[test]
+fn editable_tabs_publish_the_same_keys_after_translation_and_insertion() {
+    for (version, source) in [
+        (
+            "v1",
+            include_str!("../../../../apps/apple-tabs/custom-v1.contract"),
+        ),
+        (
+            "v2",
+            include_str!("../../../../apps/apple-tabs/custom-v2.contract"),
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Open("/"));
+        h.apply(&Op::Present);
+        for (key, placement) in [
+            ("library", "fixed"),
+            ("history", ""),
+            ("stats", "optional"),
+            ("search", ""),
+        ] {
+            let tab = h.node(&format!("{version}-{key}"));
+            let (row, spec) = h.scene.row::<exact_scene::TabBarItem>(tab).unwrap();
+            assert!(
+                spec.ends_with(&format!(
+                    "9:workspace{}:{key}{}:{placement}",
+                    key.len(),
+                    placement.len()
+                )),
+                "{spec}"
+            );
+            assert_eq!(row.flags & 4 != 0, key == "search");
+        }
+    }
+}
+
+#[test]
+fn compact_tabs_keep_the_history_visit() {
+    use exact_scene::TabBarItem;
+    let plan =
+        contract::compile(include_str!("../../../../apps/duo-lab/compact.contract")).unwrap();
+    for initial in [1000., 390.] {
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Resize(initial));
+        h.apply(&Op::Open("/history/42"));
+        let mut visits = None;
+        for width in [initial, 390., 1000.] {
+            h.apply(&Op::Resize(width));
+            h.apply(&Op::Present);
+            assert_eq!(h.engine.url(), "/history/42");
+            let id = h.node("tab-history");
+            let history = h.scene.row::<TabBarItem>(id).unwrap().0;
+            assert_eq!(history.flags & 1, 1);
+            assert_eq!(history.flags >> 16, 1);
+            let stack: Vec<_> = h
+                .scene
+                .entries()
+                .into_iter()
+                .filter(|(e, _)| e.presented_stack != 0)
+                .map(|(e, _)| e.visit)
+                .collect();
+            assert_eq!(stack.len(), 2);
+            assert_eq!(visits.get_or_insert_with(|| stack.clone()), &stack);
+        }
+        h.apply(&Op::Back);
+        assert_eq!(h.engine.url(), "/history");
+        h.apply(&Op::Press("tab-library"));
+        assert_eq!(h.engine.url(), "/");
+    }
+}
+
+#[test]
+fn compact_tabs_expose_history_while_library_is_hidden() {
+    let source = include_str!("../../../../apps/duo-lab/compact.contract").replace(
+        r#"id="library""#,
+        r#"id="library" display=(nav.tab == "history" ? "none" : "flex")"#,
+    );
+    let plan = contract::compile(&source).unwrap();
+    let mut h = Host::new(&plan);
+    for (url, parent) in [("/history/42", 0), ("/", 1)] {
+        h.apply(&Op::Open(url));
+        h.apply(&Op::Present);
+        let id = h.node("tab-history");
+        let row = h.scene.row::<exact_scene::TabBarItem>(id).unwrap().0;
+        assert_eq!(row.flags >> 16, parent);
+    }
+}
+
+#[test]
+fn rename_inline_title() {
+    use exact_engine_api::{Event, ShownInputs, Verdict};
+    use exact_scene::{Chrome, ChromeItem, NativeEvent, Target};
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state name = "Alpine"
+  action rename(key: string, value: string):
+    name = key + value
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` testId="route":
+          header:
+            input type="text" toolbarPlacement="title" value=name change=rename("A: ") aria-label="Deck name" testId="name"
+"#;
+    let flags = ["readonly", "disabled"].map(|attr| {
+        let locked = source.replace("value=name", &format!("{attr}=true value=name"));
+        let plan = contract::compile(&locked).unwrap();
+        let (mut h, _) = host(&plan);
+        let node = h.node("name");
+        h.scene.row::<ChromeItem>(node).unwrap().0.flags
+    });
+    assert_eq!(flags, [(1 << 25) | 2; 2]);
+    let plan = contract::compile(source).unwrap();
+    let (mut h, _) = host(&plan);
+    let node = h.node("name");
+    let route = h.node("route");
+    assert_eq!(h.scene.row::<Chrome>(route).unwrap().1, "Alpine");
+    assert_eq!(h.scene.row::<ChromeItem>(node).unwrap().0.route, route);
+    let target = Target::new(
+        h.scene.header.revision,
+        node,
+        h.scene.item(node).unwrap().node.generation,
+    );
+    let input = Event::Native {
+        target,
+        kind: NativeEvent::ControlChange,
+        request: 0,
+        value: "Summit".into(),
+    };
+    let shown = h.engine.shown_identity();
+    assert_eq!(
+        h.engine
+            .post_shown_at(shown, target.revision, target.generation, input, 1.),
+        Verdict::Queued
+    );
+    assert_eq!(h.engine.run(), Verdict::Accepted);
+    h.apply(&Op::Present);
+    assert_eq!(h.scene.row::<Chrome>(route).unwrap().1, "A: Summit");
 }

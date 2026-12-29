@@ -24,11 +24,11 @@ test.skipIf(!process.env.EXACT_WEB_PAGES_ACCEPTANCE)('pages publication prerequi
 
 async function fixtureBinary(){
   if(process.env.EXACT_WEB_TEST_BINARY)return process.env.EXACT_WEB_TEST_BINARY;
-  const build=Bun.spawn(['cargo','test','-p','exact-static-web','--test','browser_fixture','--no-run','--message-format=json'],{cwd:root,stdout:'pipe',stderr:'inherit'});
+  const build=Bun.spawn(['cargo','test','-p','exact-static-web','--test','all','--no-run','--message-format=json'],{cwd:root,stdout:'pipe',stderr:'inherit'});
   const output=await new Response(build.stdout).text();
   expect(await build.exited,output).toBe(0);
-  const artifact=output.trim().split('\n').map(line=>JSON.parse(line)).find(row=>row.reason==='compiler-artifact'&&row.target.name==='browser_fixture'&&row.executable);
-  if(!artifact)throw Error('browser_fixture build supplied no executable');
+  const artifact=output.trim().split('\n').map(line=>JSON.parse(line)).find(row=>row.reason==='compiler-artifact'&&row.target.name==='all'&&row.executable);
+  if(!artifact)throw Error('The web test build supplied no executable');
   return artifact.executable;
 }
 
@@ -47,7 +47,7 @@ async function fixtureAddress(file,child) {
 }
 
 test('a client hangs up mid-response and the next request is answered',async()=>{
-  const seed=Bun.spawn([fixtureExecutable,'--exact','seeded_client_hangup_keeps_the_next_request_alive','--nocapture'],{cwd:root,stdout:'pipe',stderr:'inherit'});
+  const seed=Bun.spawn([fixtureExecutable,'--exact','browser_fixture::seeded_client_hangup_keeps_the_next_request_alive','--nocapture'],{cwd:root,stdout:'pipe',stderr:'inherit'});
   const output=await new Response(seed.stdout).text();expect(await seed.exited,output).toBe(0);expect(output).toContain('1 passed');
 });
 
@@ -83,7 +83,7 @@ beforeAll(async () => {
   fixtureTemp=mkdtempSync(resolve(tmpdir(),'exact-fixture-ready-'));
   const ready=resolve(fixtureTemp,'address');
   fixtureExecutable=await fixtureBinary();
-  server = Bun.spawn([fixtureExecutable, 'std_site', '--ignored', '--nocapture'],
+  server = Bun.spawn([fixtureExecutable, 'browser_fixture::std_site', '--ignored', '--nocapture'],
     { cwd: root, env:{...process.env,EXACT_WEB_READY:ready}, stdout:'inherit', stderr:'inherit' });
   serverExit = server.exited;
   site = await fixtureAddress(ready,server);

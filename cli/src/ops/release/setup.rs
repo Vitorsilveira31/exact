@@ -86,6 +86,7 @@ pub(super) fn host_unavailable(refusal: Refusal) -> Outcome {
 }
 
 /// `exact setup [--check]`: verifies developer host triple and Web/iOS/Android build readiness.
+/// In an app's folder it also names what the app's Android build needs.
 pub fn setup(request: &Request) -> Outcome {
     let host = current_target();
     let mut targets = serde_json::Map::new();
@@ -98,7 +99,8 @@ pub fn setup(request: &Request) -> Outcome {
         ("windows", ReleasePlatform::Windows),
         ("android", ReleasePlatform::Android),
     ] {
-        let readiness = plan_host(platform, None, None)
+        let android = platform == ReleasePlatform::Android && !cfg!(windows);
+        let readiness = plan_host(platform, None, android.then_some(&request.cwd))
             .map_err(|e| e.reason)
             .and_then(|mode| {
                 if platform == ReleasePlatform::Linux {

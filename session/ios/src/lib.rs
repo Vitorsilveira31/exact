@@ -166,7 +166,40 @@ impl IsolatedSimulator {
     }
 }
 
+impl exact_session::cli::IosTestHost for Ios {
+    fn reset_case(&mut self) -> Result<(), String> {
+        self.relaunch()?;
+        self.live = false;
+        Ok(())
+    }
+}
+
 impl Ios {
+    pub fn launch_test(
+        app: &Path,
+        dir: &Path,
+    ) -> Result<Box<dyn exact_session::cli::IosTestHost>, exact_session::cli::web_test::Unpublished>
+    {
+        use exact_apple_tool::Failure;
+        use exact_session::cli::web_test::Unpublished;
+        let id = exact_session::id(dir).map_err(|e| e.to_string())?;
+        let host = Self::launch_with_device::<Failure>(
+            &id,
+            app,
+            dir,
+            exact_session::CarrierStarts::default(),
+            || socket_path(&id),
+            |holder, identifier, stage| pool::Device::lease(holder, identifier, false, stage),
+        )
+        .map_err(|e| match e {
+            Failure::Findings(found)
+            | Failure::Admission(found)
+            | Failure::DevelopmentHost(found) => Unpublished::Refused(found),
+            other => Unpublished::Failed(other.to_string()),
+        })?;
+        Ok(Box::new(host))
+    }
+
     pub fn launch_at(app: &Path, dir: &Path) -> Result<ResidentIos, String> {
         let parent = dir
             .parent()
@@ -208,7 +241,7 @@ impl Ios {
             },
         )
     }
-    fn launch_with_device(
+    fn launch_with_device<E: From<String> + From<exact_apple_tool::Failure>>(
         session: &str,
         app: &Path,
         root: &Path,
@@ -219,9 +252,9 @@ impl Ios {
             &str,
             &mut dyn FnMut(&str) -> Result<(), String>,
         ) -> Result<pool::Device, String>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, E> {
         exact_session_host::stage::advance(root, "bundle assembly")?;
-        let worker = checked(Resident::preflight(session, app))?;
+        let worker = Resident::preflight(session, app)?;
         let compiler_inputs = edit::CompilerInputs::read(app)?;
         let carrier = worker.map(|program| {
             let starts = Box::new(move || std::process::Command::new(&program));
@@ -235,9 +268,9 @@ impl Ios {
             fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut draft_key)),
         )?;
         let draft_key = draft_key.iter().map(|byte| format!("{byte:02x}")).collect();
-        let product = checked(Resident::launch_with(session, &out, app, false, |name| {
+        let product = Resident::launch_with(session, &out, app, false, |name| {
             exact_session_host::stage::advance(root, name).map_err(Into::into)
-        }))?;
+        })?;
         compiler_inputs.check(&out.join("source"))?;
         let setup = (|| {
             exact_session_host::stage::advance(root, "simulator lease")?;

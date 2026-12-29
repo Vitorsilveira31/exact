@@ -112,6 +112,9 @@ const LAYOUTS: [Layout; 4] = [
     Layout::of(64, 128, false, false),
 ];
 
+/// The rows each layout's marks are read over: at least a page past its last.
+const READ: u32 = if cfg!(miri) { 320 } else { 3_200 };
+
 impl Layout {
     const fn of(rows: usize, n: u32, holes: bool, empty: bool) -> Layout {
         Layout {
@@ -171,7 +174,7 @@ fn seen(s: &mut Store, since: Revision) -> String {
     let marked: Vec<u32> = s.marked::<A>(since).collect();
     let pages: Vec<_> = s.changed_pages::<A>(since).collect();
     let column = &s.columns()[0];
-    let rows = (0..LAYOUTS.len() as u32 * 640).filter(|i| column.row_marked(*i, since));
+    let rows = (0..READ).filter(|i| column.row_marked(*i, since));
     let (rows, any): (Vec<u32>, _) = (rows.collect(), column.any_marked(since));
     let mut picked = Vec::new();
     s.derive_marked::<A, D>(

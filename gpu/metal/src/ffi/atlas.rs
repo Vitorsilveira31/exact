@@ -72,9 +72,13 @@ pub(crate) fn atlas_clear(
         .ok_or("invalid atlas dimensions")?
         .min(zeros.length());
     let buffer = transfer::shared(device, len)?;
-    let upload = Upload::new(buffer)?;
-    upload.write(0, &word.to_le_bytes().repeat(len / 4));
-    Ok(upload.buffer().clone())
+    // SAFETY: This new shared buffer is private to the caller until the
+    // first blit. The word arrays have byte alignment and fit in len bytes.
+    let words = unsafe {
+        std::slice::from_raw_parts_mut(contents(&buffer)?.as_ptr().cast::<[u8; 4]>(), len / 4)
+    };
+    words.fill(word.to_le_bytes());
+    Ok(buffer)
 }
 
 pub(crate) fn sparse_atlas(
@@ -82,7 +86,8 @@ pub(crate) fn sparse_atlas(
     desc: &TextureDesc,
     budget: usize,
     tile: Size,
-    clear: Obj<dyn MTLBuffer>,
+    zeros: &Obj<dyn MTLBuffer>,
+    init: AtlasInit,
 ) -> Result<(Obj<dyn MTLTexture>, SparseAtlas), AtlasFallback> {
     let spec = encode::describe(desc, 1).ok_or(AtlasFallback::Allocation)?;
     let state = AtlasResidency::new(desc.size, tile, budget)
@@ -106,17 +111,20 @@ pub(crate) fn sparse_atlas(
     let texture = storage
         .newTextureWithDescriptor(&spec)
         .ok_or(AtlasFallback::Allocation)?;
-    (texture.isSparse() && texture.firstMipmapInTail() > 0)
-        .then_some((
-            texture,
-            SparseAtlas {
-                residency: state,
-                clear,
-                fence: device.newFence().ok_or(AtlasFallback::Allocation)?,
-                _heap: storage,
-            },
-        ))
-        .ok_or(AtlasFallback::UnsupportedLayout)
+    if !texture.isSparse() || texture.firstMipmapInTail() == 0 {
+        return Err(AtlasFallback::UnsupportedLayout);
+    }
+    let clear = atlas_clear(device, zeros, tile, desc.format, init)
+        .map_err(|_| AtlasFallback::Allocation)?;
+    Ok((
+        texture,
+        SparseAtlas {
+            residency: state,
+            clear,
+            fence: device.newFence().ok_or(AtlasFallback::Allocation)?,
+            _heap: storage,
+        },
+    ))
 }
 
 pub(crate) fn map_tiles(

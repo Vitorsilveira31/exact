@@ -27,7 +27,25 @@ export async function test(game, [filter], { env = process.env } = {}) {
   const names = text.split('\n').filter(line => line.endsWith(': test')).map(line => line.slice(0, -': test'.length)), selected = names.filter(name => !filter || name.includes(filter));
   if (!selected.length) throw new Refusal(`no test's name holds ${JSON.stringify(filter ?? '')}; the tests are ${names.join(', ') || 'none'}`, names.length ? `./game test ${names[0]}` : 'write a #[test] in tests/game.rs');
   console.log(`test: found ${names.length}, selected ${selected.length}`);
-  await run(['cargo', 'test', ...cargoOf(game), ...(filter ? [filter] : [])], { cwd: game.dir, env: cargo });
+  try { await run(['cargo', 'test', ...cargoOf(game), ...(filter ? [filter] : [])], { cwd: game.dir, env: cargo }); }
+  finally { await noteDeterminism(game); }
+}
+
+/** Names the lines that can differ between machines. It refuses nothing, since the scan cannot
+ * tell a tick from drawing, where they are allowed. */
+async function noteDeterminism(game) {
+  const { scanPaths } = await import('../scripts/determinism.mjs');
+  const src = join(game.dir, 'src'), { violations } = existsSync(src) ? await scanPaths([src], game.dir) : { violations: [] };
+  if (!violations.length) return;
+  console.log(`determinism: ${violations.length} line(s) can differ between machines, and ./game dev does not reload them. In a tick, make the fix. Where only drawing reaches the line, end it with // exact:nondet-ok`);
+  for (const { file, line, token, fix } of violations.slice(0, 8)) console.log(`  ${file}:${line} ${token} — ${fix}`);
+}
+
+/** `game api [name]`: the engine's public items of that name, from the source this game links. */
+export async function api(game, [query, ...rest]) {
+  if (rest.length) throw new Refusal('api takes one name', './game api <Type>::<method>');
+  const { describe } = await import('./api.mjs');
+  console.log(describe(game.engine, query));
 }
 
 /** `game prove`: the drive's hashes on this machine and as wasm32, through the engine's proof,
@@ -95,12 +113,12 @@ const guide = game => {
 
 /** The commands of a game's directory. Each runs only after the engine line holds, but
  * `engine`, which is the fix a refusal of the line names. */
-export const NAMES = ['test', 'prove', 'inspect', 'ship', 'dev', 'guide', 'engine'];
+export const NAMES = ['test', 'prove', 'inspect', 'ship', 'dev', 'guide', 'api', 'engine'];
 /** The commands that compile. Each asks Cargo first what it would build the engine's crates from (`sourced`). */
 export const BUILDS = ['test', 'prove', 'inspect', 'ship', 'dev'];
 /** Their bodies, but `ship`'s. */
-export const BODIES = { test, prove, inspect, dev, guide, engine };
-const USAGE = 'usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ' + SHIP + ' | dev | guide | engine --at <path> | engine <commit>';
+export const BODIES = { test, prove, inspect, dev, guide, api, engine };
+const USAGE = 'usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ' + SHIP + ' | dev | guide | api [name] | engine --at <path> | engine <commit>';
 
 /** Runs one command line with the bodies in `commands`, one for each of `NAMES`. A check
  * doubles how the engine checkout is read (`state`), the check itself (`held`), what Cargo
@@ -113,6 +131,11 @@ export async function main(argv, { cwd = process.cwd(), state = engineState, hel
     const options = { '--starter': '2d' }, places = [];
     for (let i = 0; i < rest.length; i++) if (rest[i] === '--member') options.member = true; else if (rest[i] === '--starter') options['--starter'] = rest[++i] ?? ''; else places.push(rest[i]);
     if (places.length !== 1 || places[0].startsWith('-')) throw new Refusal('new takes one directory', USAGE);
+    if (options['--starter'] === 'script') {
+      const made = await (await import('../script/new.mjs')).make(resolve(cwd, places[0]));
+      console.log(`new: ${made.name} in ${made.dir}\n${made.wrote.map(file => `  ${file}`).join('\n')}\nnext: cd ${relative(cwd, made.dir) || '.'} && ./game check`);
+      return made;
+    }
     const made = scaffold({ engine: ENGINE, dir: resolve(cwd, places[0]), kind: options['--starter'], member: !!options.member, state, resolved, env, home, ...(lock ? { lock } : {}) });
     console.log(`new: ${made.name} in ${made.dir}${made.member ? `, a member of ${made.member}` : `, on the engine at ${made.commit}`}\n${made.wrote.map(file => `  ${file}`).join('\n')}\nnext: cd ${relative(cwd, made.dir) || '.'} && ./game test`);
     return made;

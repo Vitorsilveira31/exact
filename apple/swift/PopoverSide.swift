@@ -14,11 +14,14 @@ import UIKit
     if panel.preferredContentSize != size { panel.preferredContentSize = size }
   }
   panel.side = row.side
-  followNamedBox(panel)
+  guard dialogs.stands(row.node) else { return }
+  if !followSourceRect(panel, dialogs) { followNamedBox(panel) }
 }
 
 @MainActor func stopFollowingAnchor(_ controller: UIViewController) {
-  (controller as? AnchoredPanel)?.stop()
+  guard let panel = controller as? AnchoredPanel else { return }
+  panel.stop()
+  panel.opener = nil
 }
 
 @MainActor func placePopover(
@@ -34,7 +37,7 @@ class AnchoredPanel: DialogHost.ContentController {
       if side != oldValue { place?(preferredContentSize) }
     }
   }
-  private var observations: [NSKeyValueObservation] = []
+  private(set) var observations: [NSKeyValueObservation] = []
   private var place: ((CGSize) -> Void)?
 
   override var preferredContentSize: CGSize {
@@ -46,7 +49,10 @@ class AnchoredPanel: DialogHost.ContentController {
     if isBeingDismissed || presentingViewController == nil { stop() }
   }
 
+  func reposition() { place?(preferredContentSize) }
+
   func stop() {
+    watchPopoverEdits(self, nil)
     observations.removeAll()
     place = nil
   }
@@ -79,13 +85,11 @@ class AnchoredPanel: DialogHost.ContentController {
         popover.sourceItem = anchor
       }
     }
-    place?(preferredContentSize)
-    let moved = { [weak self] in
-      guard let self else { return }
-      self.place?(self.preferredContentSize)
-    }
+    let origin = watchPopoverEdits(self, anchor) ?? anchor
+    reposition()
+    let moved = { [weak self] in self?.reposition() }
     observations.append(container.observe(\.safeAreaInsets) { _, _ in moved() })
-    for view in sequence(first: anchor, next: \.superview) {
+    for view in sequence(first: origin, next: \.superview) {
       observations.append(view.layer.observe(\.bounds) { _, _ in moved() })
       if view === container { break }
       observations.append(view.layer.observe(\.position) { _, _ in moved() })
@@ -113,4 +117,11 @@ class AnchoredPanel: DialogHost.ContentController {
 @MainActor @inline(__always) private func anchoredPanel(_: some Any) -> AnchoredPanel {
   AnchoredPanel()
 }
+@MainActor @inline(__always) private func followSourceRect(_: some AnchoredPanel, _: DialogHost)
+  -> Bool
+{ false }
 @MainActor @inline(__always) private func followNamedBox(_: some AnchoredPanel) {}
+
+@MainActor @discardableResult @inline(__always) private func watchPopoverEdits(
+  _: some AnyObject, _: UIView?
+) -> UIView? { nil }

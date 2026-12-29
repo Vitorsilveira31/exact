@@ -143,7 +143,7 @@ impl Item {
         space.ignore_own_bounds[0] |= self.stretch_bound;
         *kind = QuestionKind::Intrinsic(IntrinsicInput {
             fits_nested_table: style.part == Some(BoxPart::NestedTable),
-            ..intrinsic_input(tree, self.node, space, HeightKnown::First)
+            ..intrinsic_input(tree, self.node, space, c.height_known)
         });
         Some(offer)
     }

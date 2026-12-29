@@ -176,6 +176,20 @@ async function checkDestination(page, expected) {
   assert.equal(await page.locator('body').innerText(), expected);
 }
 
+test('a cold route hands held button tracking to the next route once', async () => {
+  const site = publish(fixture(flattenedSource().replace('        button press=increment', `        if draft == ""
+          button "Extra" press=increment
+        button press=increment`)));
+  assert.ok(site.regions);
+  await open(site, async (page, origin, documents) => {
+    await page.goto(origin.href);
+    await page.getByTestId('open').click();
+    await page.getByTestId('first').click({timeout:4000});
+    assert.deepEqual(documents, ['/']);
+    assert.equal(await page.getByTestId('second').textContent(), 'Changed');
+  });
+});
+
 test('a flattened view and its destination shape group run cold and through the door', async () => {
   const app = fixture(flattenedSource());
   const site = publish(app);

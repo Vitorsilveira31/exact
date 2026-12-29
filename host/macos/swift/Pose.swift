@@ -12,7 +12,8 @@ import AppKit
 
   static func play(
     _ layer: CALayer, from old: ExactSceneTransform, to row: ExactSceneTransform,
-    _ now: CFTimeInterval, resizes: Bool, still: Bool = false
+    _ now: CFTimeInterval, resizes: Bool, still: Bool = false,
+    observe: (String, CABasicAnimation?) -> Void = { _, _ in }
   ) {
     let running = layer.animation(forKey: key)
     var clocks: [String: CABasicAnimation] = [:]
@@ -23,6 +24,7 @@ import AppKit
     ) {
       let last = running?.value(forKey: name) as? CABasicAnimation
       guard !timing.disabled, timing.duration + timing.delay > 0 else {
+        if last != nil { observe(name, nil) }
         changed = changed || last != nil
         return
       }
@@ -31,12 +33,13 @@ import AppKit
         return
       }
       changed = true
-      if still { return }
+      if still { return observe(name, nil) }
       let from = change + (last.map { left($0, at: now) } ?? 0)
-      guard from != 0 else { return }
+      guard from != 0 else { return observe(name, nil) }
       let clock = timing.animation("transform", from: from, to: 0, now: now)
       if timing.duration == 0 { clock.beginTime = now }
       clocks[name] = clock
+      observe(name, clock)
     }
     func degrees(_ pose: ExactSceneTransform) -> CGFloat {
       CGFloat(pose.axis_z < 0 ? -pose.angle : pose.angle)

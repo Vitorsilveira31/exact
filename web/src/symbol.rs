@@ -20,8 +20,8 @@ pub(crate) fn is_symbol(plan: &Plan, source: &str) -> bool {
 }
 
 /// The kinds of source an image can select.
-#[derive(Default)]
-struct Sources {
+#[derive(Clone, Default)]
+pub(crate) struct Sources {
     template: bool,
     url: bool,
     /// Some names exist only at run time.
@@ -35,8 +35,18 @@ struct Sources {
 
 impl Sources {
     fn of(plan: &Plan, node: &NodesRow, code: Code) -> Self {
+        // Only cache checks made after the template names are known. Each
+        // enclosing arm gives a row expression its own scope.
+        let key = (node.arm, code);
+        let cache = &plan.facts.image_sources;
+        if let Some(found) = cache.borrow().get(&key) {
+            return found.clone();
+        }
         let mut found = Self::default();
         found.read(plan, node.arm, code, &mut BTreeSet::new());
+        if !plan.facts.templates.is_empty() {
+            cache.borrow_mut().insert(key, found.clone());
+        }
         found
     }
 
@@ -349,8 +359,18 @@ pub(super) fn live(
     site: usize,
     source: &str,
     scope: &Scope,
+    census: &mut crate::census::Census,
 ) -> Result<String, String> {
     let art = symbol(plan, source)?;
+    // A split route template can travel without the view's declarations.
+    let mut literal = |s: &str| {
+        let value = quote(s);
+        if scope.turns && !census.development && !census.region_template && !census.split_regions {
+            census.view_functions.literal(&value)
+        } else {
+            value
+        }
+    };
     plan.facts.live_rows.borrow_mut().file_mask |= art.mask.is_some();
     let hidden = symbol_control(plan, NodesId(site as u32)).live(plan, scope)?;
     let role = match hidden.as_deref() {
@@ -367,12 +387,12 @@ pub(super) fn live(
     let mask = art
         .mask
         .as_ref()
-        .map(|m| format!(",mask:{}", quote(m)))
+        .map(|m| format!(",mask:{}", literal(m)))
         .unwrap_or_default();
     Ok(format!(
         "viewBox:{},width:'1em',height:'1em'{role},'data-symbol':{}{mask}{mark}",
         quote(&art.view_box),
-        quote(&art.content)
+        literal(&art.content)
     ))
 }
 
@@ -479,12 +499,26 @@ pub(crate) fn symbol(plan: &Plan, source: &str) -> Result<Symbol, String> {
 /// choices among literals, still go through the static symbol and URL checks.
 pub(crate) fn dynamic(plan: &Plan, node: &NodesRow) -> bool {
     crate::plan::first_prop(plan, node, PropId::ImageSource).is_some_and(|b| {
+        // A row can hold a name even when its list has finitely many choices.
+        // Keep this answer separate from the list of sources for a template.
+        let live = || {
+            let key = (node.arm, b.expr);
+            let cache = &plan.facts.live_images;
+            if let Some(&answer) = cache.borrow().get(&key) {
+                return answer;
+            }
+            #[cfg(test)]
+            crate::census::record_visit(&plan.facts.publication_work.live_image_proofs);
+            let answer = Sources::in_data(plan, node, b.expr);
+            cache.borrow_mut().insert(key, answer);
+            answer
+        };
         let artwork = !plan.icons.is_empty() || !plan.facts.templates.is_empty();
         (artwork || plan.facts.data_symbols)
             && !matches!(crate::lowering::text(plan, b.expr), Ok(Some(_)))
             && (!plan.icons.is_empty()
                 || templated(plan, node)
-                || plan.facts.data_symbols && Sources::in_data(plan, node, b.expr))
+                || plan.facts.data_symbols && live())
     })
 }
 
@@ -509,32 +543,40 @@ pub(crate) fn data_symbols(plan: &Plan) -> bool {
     if !(0..plan.strings.len()).any(symbol) {
         return false;
     }
-    let args = plan.component_uses.iter().flat_map(|site| site.args.iter());
-    let mut listed: BTreeSet<_> = args.map(|id| plan.arg(id).expr.offset).collect();
-    // The compiler asks in a tint whether the source is a symbol.
-    let styles = plan
-        .bindings
-        .iter()
-        .filter(|b| b.kind == BindingKind::Style);
-    listed.extend(styles.map(|b| b.expr.offset));
-    for (_, node) in plan.view_nodes() {
-        let source = (node.node_type == NodeType::Image as u8)
-            .then(|| crate::plan::first_prop(plan, &node, PropId::ImageSource))
-            .flatten();
-        listed.extend(
-            source
-                .filter(|b| !Sources::in_data(plan, &node, b.expr))
-                .map(|b| b.expr.offset),
-        );
-    }
-    let mut found = false;
+    // Only code that names a symbol can require the page's table. Most
+    // images read a URL or a template, so avoid proving all their choices.
+    let mut candidates = BTreeSet::new();
     plan.each_code(&mut |body| {
-        found |= !listed.contains(&body.offset)
-            && exact_plan::bytecode::instructions(plan.code(body))
-                .flatten()
-                .any(|op| op.op == Opcode::Str && symbol(op.args[0] as usize));
+        if exact_plan::bytecode::instructions(plan.code(body))
+            .flatten()
+            .any(|op| op.op == Opcode::Str && symbol(op.args[0] as usize))
+        {
+            candidates.insert(body.offset);
+        }
     });
-    found
+    for id in plan.component_uses.iter().flat_map(|site| site.args.iter()) {
+        candidates.remove(&plan.arg(id).expr.offset);
+    }
+    // The compiler asks in a tint whether the source is a symbol.
+    for b in plan.bindings.iter() {
+        if b.kind == BindingKind::Style {
+            candidates.remove(&b.expr.offset);
+        }
+    }
+    for (_, node) in plan.view_nodes() {
+        if candidates.is_empty() {
+            return false;
+        }
+        if node.node_type != NodeType::Image as u8 {
+            continue;
+        }
+        if let Some(b) = crate::plan::first_prop(plan, &node, PropId::ImageSource) {
+            if candidates.contains(&b.expr.offset) && !Sources::in_data(plan, &node, b.expr) {
+                candidates.remove(&b.expr.offset);
+            }
+        }
+    }
+    !candidates.is_empty()
 }
 
 pub(super) fn live_source(

@@ -107,7 +107,9 @@ extension MacMenuHost {
     context = nil
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: list.node, generation: list.generation)
-    return postAppNativeEventWithRequest(session, target, 18, 0, "", scene)
+    let delivered = postAppNativeEventWithRequest(session, target, 18, 0, "", scene)
+    if !delivered && !macCoreOffMain { host?.take() }
+    return delivered
   }
 
   @objc(menuWillOpen:) func menuWillOpen(_ menu: NSMenu) {

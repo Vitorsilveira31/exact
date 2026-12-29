@@ -3,8 +3,8 @@ use super::{GestureRuntime, RegisteredProgram};
 use crate::gesture::program::{GestureProgram, ReleaseRule, SingleProgram, TransferBounds};
 
 impl GestureRuntime {
-    // A mouse can cross the whole card in one event. Count the part beyond
-    // slop for the winning swipe without feeding another sample to the arena.
+    // The arena waits for slop before choosing a swipe. Its knee measures
+    // the full distance from mouse-down, even for a single drag event.
     #[cfg(exact_mac_swipes)]
     pub(super) fn begin_mouse_swipe(
         &mut self,
@@ -28,7 +28,7 @@ impl GestureRuntime {
             return Ok(());
         };
         if program.is_swipe() {
-            hold.began_input[0] -= self.arena.swipe_overflow(event.gesture_id);
+            hold.began_input[0] -= self.arena.initial_swipe_dx(event.gesture_id);
             event.kind = GestureEventKind::Changed;
             self.apply_arena_event(event, engine, out)?;
         }

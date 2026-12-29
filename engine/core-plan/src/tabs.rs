@@ -37,6 +37,29 @@ use exact_core_regions::template::gated::{self, Gate, Stand};
 use exact_core_regions::template::{address, Forest, Hook, Occurrence, Rendered, Sole, SoleSite};
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, StrId, Value};
 
+/// Only a literal opt-in can supply a stable scope for system customization.
+pub fn customizable_tabs(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        node_bindings(plan, &n).any(|b| {
+            b.is_prop(PropId::ToolbarPlacement)
+                && b.direct_text(plan) == Some("sidebar-adaptable customizable")
+        })
+    })
+}
+
+/// A compact destination names a sibling by its authored id.
+pub fn compact_parent(placement: &str) -> Option<&str> {
+    let id = placement.strip_prefix("compact-in(")?.strip_suffix(')')?;
+    (!id.is_empty() && !id.contains(['(', ')']) && !id.contains(char::is_whitespace)).then_some(id)
+}
+
+pub fn compact_tabs(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::ToolbarPlacement)
+            && b.direct_text(plan).and_then(compact_parent).is_some()
+    })
+}
+
 /// The region link with the tab panels: the plan's program wrapped with its panels, its
 /// render and its kept rows. A plan with no panel keeps its program, and renders and keeps
 /// rows as [`crate::KEYED_REGIONS`] does.
@@ -273,7 +296,7 @@ struct Fact {
     /// parent. `direct` when that ancestor is its parent.
     up: Option<u32>,
     direct: bool,
-    strings: [Option<String>; 5],
+    strings: [Option<Value>; 5],
     selected: bool,
     /// The site of a panel.
     site: Option<String>,
@@ -396,18 +419,19 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
     }))
 }
 
-// An id affects selection only on a panel. A dynamic role can become a panel on any turn.
+// Selection reads an id only on a panel, a back action only with a navigation
+// key, and aria-controls only on a tab or an aria-selected node.
 fn informs_tabs(p: &Plan, id: exact_plan::BindingsId) -> bool {
     let b = p.binding(id);
-    if b.kind != BindingKind::Prop {
-        return false;
+    if !b.is_prop(PropId::AccessibilityRole) {
+        return b.is_prop(PropId::NavigationKey) || b.is_prop(PropId::AccessibilitySelected);
     }
-    match READ.iter().position(|r| *r as u16 == b.id) {
-        Some(ROLE) => crate::direct(&p.code_at(b.expr), Opcode::Str)
-            .is_none_or(|s| matches!(p.str(StrId(s)), "tab" | "tablist" | "tabpanel")),
-        Some(ID) | None => false,
-        Some(_) => true,
+    let relevant = |role: &str| matches!(role, "tab" | "tablist" | "tabpanel");
+    if let Some(role) = b.direct_text(p) {
+        return relevant(role);
     }
+    crate::result_literals(p, b.expr)
+        .is_none_or(|values| values.iter().any(|v| v.as_str().is_some_and(relevant)))
 }
 
 /// Holds an unmade panel's children back; a panel made or asked for at its site is made.
@@ -468,7 +492,7 @@ impl Gate for Waiting<'_> {
             return Stand::Free;
         }
         if previous.made(path) || writes.contains_key(path) {
-            live.make(path.to_owned());
+            live.make(path);
             return Stand::Open;
         }
         self.sites.push(path.to_owned());
@@ -539,7 +563,7 @@ fn render(
                 gated::render(forest, p, scope, previous, &now, &mut gate, hook)?
             };
             if tabbed.root {
-                live.make(ROOT.to_owned());
+                live.make(ROOT);
             }
             (rows, live)
         };
@@ -549,7 +573,7 @@ fn render(
                 .siblings()
                 .is_some_and(|(parts, _)| !parts.is_empty() && (selects || !parts.is_partial()))
             {
-                live.make(ALL_MADE.to_owned());
+                live.make(ALL_MADE);
             }
             return Ok((rows, live));
         }
@@ -967,7 +991,10 @@ fn facts_of(
         let panel = tabbed.panels.binary_search(&n.declaration).is_ok();
         let filled = |hole: &&String| hole.strip_suffix("/0") == Some(n.row.key.as_str());
         let hole = holes.iter().find(filled).cloned();
-        let read = panel || entry.selected || entry.strings.iter().any(Option::is_some);
+        let read = panel
+            || entry.str(KEY).is_some()
+            || matches!(entry.str(ROLE), Some("tab" | "tablist" | "tabpanel"))
+            || entry.selected && entry.str(CONTROLS).is_some();
         let kept = hole.is_some();
         // A contextual host can keep a declared virtual list as eager keyed rows.
         let window = !kept && tabbed.windows.binary_search(&n.declaration).is_ok();
@@ -1001,7 +1028,7 @@ fn facts_of(
 struct Entry {
     /// A panel set back to waiting, whose contents the selection does not read.
     reset: bool,
-    strings: [Option<String>; 5],
+    strings: [Option<Value>; 5],
     selected: bool,
     /// The nodes it reads below it, whose nearest such ancestor it is; `direct` where it is
     /// a node's parent.
@@ -1015,14 +1042,14 @@ struct Entry {
 impl Entry {
     #[inline]
     fn str(&self, i: usize) -> Option<&str> {
-        self.strings[i].as_deref()
+        self.strings[i].as_ref().and_then(Value::as_str)
     }
     #[inline]
     fn read(&mut self, i: usize, value: Option<&Value>) {
         if i == READ.len() - 1 {
             self.selected = matches!(value, Some(Value::Bool(true)));
         } else {
-            self.strings[i] = value.and_then(Value::as_str).map(str::to_owned);
+            self.strings[i] = value.filter(|v| v.is_str()).cloned();
         }
     }
 }
@@ -1252,18 +1279,22 @@ impl Tree {
             .filter(|n| n.selected)
             .filter_map(|n| n.str(CONTROLS))
             .collect();
-        let (mut open, mut roots) = (Vec::new(), Vec::new());
+        let (mut open, mut roots) = (Vec::new(), BTreeMap::new());
         for w in (0..e.len()).filter(|&i| e[i].waiting.is_some()) {
-            let root = self.root_of(w);
-            let panels = root.map(|r| self.tab_panels(r)).unwrap_or_default();
-            let Some(root) = root.filter(|_| panels.contains(&w)) else {
+            let Some(root) = self.root_of(w) else {
                 open.push(w);
                 continue;
             };
-            if roots.contains(&root) {
+            let (panels, decided) = roots
+                .entry(root)
+                .or_insert_with(|| (self.tab_panels(root), false));
+            if !panels.contains(&w) {
+                open.push(w);
                 continue;
             }
-            roots.push(root);
+            if core::mem::replace(decided, true) {
+                continue;
+            }
             let key = e[root].str(KEY);
             let route = |&r: &usize| e[r].direct && e[r].str(KEY) == key;
             let held = (panels.iter()).any(|&p| e[p].kids.iter().any(route));

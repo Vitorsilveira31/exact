@@ -1,0 +1,10 @@
+component App:
+  state chapter = "data:text/html,<p style='font-size:25px'>Chapter selection example</p>"
+  state marked = ""
+  action mark(s: Selection):
+    marked = `${s.start}-${s.end}: ${s.text}`
+  view:
+    column padding-top=120:
+      iframe src=chapter id="chapter" sandbox="" width="100%" height=300 title="Chapter"
+      button "Mark Read" aria-controls="chapter" -exact-menu="selection" press=mark
+      text marked

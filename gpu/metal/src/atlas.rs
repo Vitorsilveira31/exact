@@ -69,6 +69,18 @@ impl MetalDevice {
         atlas: AtlasDesc,
         budget: usize,
     ) -> Result<AtlasBacking, String> {
+        self.create_texture_atlas_with_policy(handle, atlas, budget, SparsePolicy::AllowDense)
+    }
+
+    /// RequireSparse refuses dense fallback before allocating a dense texture
+    /// or waiting for an initialization command. A refusal leaves the handle free.
+    pub fn create_texture_atlas_with_policy(
+        &mut self,
+        handle: Handle<Texture>,
+        atlas: AtlasDesc,
+        budget: usize,
+        policy: SparsePolicy,
+    ) -> Result<AtlasBacking, String> {
         atlas.validate()?;
         let AtlasDesc {
             texture: desc,
@@ -85,7 +97,10 @@ impl MetalDevice {
         let sparse = self.allocate_sparse_atlas(&desc, init, budget);
         let backing = match &sparse {
             Ok((_, state)) => AtlasBacking::Sparse(state.residency.tile_size()),
-            Err(reason) => AtlasBacking::Dense(*reason),
+            Err(reason) => {
+                policy.check_dense()?;
+                AtlasBacking::Dense(*reason)
+            }
         };
         if sparse.is_err() && self.flight.len() >= IN_FLIGHT_LIMIT {
             self.wait_atlas(self.flight[0].serial)?;
@@ -150,9 +165,7 @@ impl MetalDevice {
             return Err(AtlasFallback::BudgetCoversImage);
         }
         ffi::native("create sparse atlas", || {
-            let clear = ffi::atlas_clear(&self.raw, &self.zeros, tile, desc.format, init)
-                .map_err(|_| AtlasFallback::Allocation)?;
-            ffi::sparse_atlas(&self.raw, desc, budget, tile, clear)
+            ffi::sparse_atlas(&self.raw, desc, budget, tile, &self.zeros, init)
         })
         .map_err(|_| AtlasFallback::Allocation)?
     }
@@ -253,8 +266,7 @@ impl MetalDevice {
             return Err("unknown atlas texture".into());
         };
         let atlas = t.sparse.as_mut().ok_or("texture is not a sparse atlas")?;
-        let current = &mut atlas.residency;
-        let Some(next) = current.plan(update)? else {
+        let Some(plan) = atlas.residency.changes(update)? else {
             return Ok(AtlasEnqueue::Unchanged);
         };
         if self.flight.len() >= IN_FLIGHT_LIMIT {
@@ -275,16 +287,14 @@ impl MetalDevice {
             if self.serial != 0 {
                 cmd.encodeWaitForEvent_value(ProtocolObject::from_ref(&*self.event), self.serial);
             }
-            let remove = current.resident().difference(next.resident()).copied();
-            let add = next.resident().difference(current.resident()).copied();
             // Resource-state encoders do not track texture hazards. Reuse
             // evicted pages only after unmapping, and clear only after mapping.
             let mut has_mapping_change = false;
             for (mode, delta) in [
-                (MTLSparseTextureMappingMode::Unmap, remove),
-                (MTLSparseTextureMappingMode::Map, add.clone()),
+                (MTLSparseTextureMappingMode::Unmap, plan.removed()),
+                (MTLSparseTextureMappingMode::Map, plan.added()),
             ] {
-                if delta.clone().next().is_none() {
+                if delta.is_empty() {
                     continue;
                 }
                 let encoder = cmd
@@ -293,7 +303,7 @@ impl MetalDevice {
                 if has_mapping_change {
                     encoder.waitForFence(&atlas.fence);
                 }
-                ffi::map_tiles(&encoder, &t.raw, mode, delta);
+                ffi::map_tiles(&encoder, &t.raw, mode, delta.iter().copied());
                 encoder.updateFence(&atlas.fence);
                 encoder.endEncoding();
                 has_mapping_change = true;
@@ -302,35 +312,24 @@ impl MetalDevice {
             // full-image zero would erase the initial word of the new tiles.
             let retained = discarded
                 .into_iter()
-                .flat_map(|_| current.resident().intersection(next.resident()))
+                .flat_map(|_| plan.retained())
                 .map(|&tile| (tile, &self.zeros));
             let mut clear = retained
-                .chain(add.map(|tile| (tile, &atlas.clear)))
+                .chain(plan.added().iter().map(|&tile| (tile, &atlas.clear)))
                 .peekable();
             if clear.peek().is_some() {
                 let blit = cmd.blitCommandEncoder().ok_or("atlas clear unavailable")?;
                 blit.waitForFence(&atlas.fence);
                 for (tile, buffer) in clear {
-                    let rect = next.region(tile).unwrap();
-                    let pitch =
-                        (t.desc.format.row_bytes(rect.width) as usize).next_multiple_of(256);
-                    ffi::TextureCopy {
-                        buffer,
-                        offset: 0,
-                        pitch,
-                        texture: &t.raw,
-                        rect,
-                        layer: 0,
-                        level: 0,
-                    }
-                    .encode(&blit, false);
+                    let rect = plan.region(tile).unwrap();
+                    transfer::clear_atlas_tile(&blit, buffer, &t.raw, t.desc.format, rect);
                 }
                 blit.endEncoding();
             }
             Ok(cmd)
         })??;
         // A failed submit invalidates the whole generation, including this snapshot.
-        *current = next;
+        plan.commit();
         self.submit_atlas(cmd)?;
         if let Some(i) = discarded {
             self.discarded.swap_remove(i);

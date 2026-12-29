@@ -1307,12 +1307,12 @@ It has no machine-applicable fix: its fixes are steps to complete.
 Verification coverage is incomplete. finding, error; emitted by verify.
 
 ```text
-`exact verify` reports `incomplete` and exits non-zero whenever one or more
-in-scope facts or authored properties remain `unknown`.
-Each open claim names the obligation that would decide it — such as raising
-walk depth/state bounds or narrowing unbounded state iterations. Satisfy the
-named obligations and rerun `exact verify`. A claim that is `not proven` is
-a limit of the analysis that no edit removes, and is not counted here.
+`exact verify` exits nonzero for unknown claims. Raise the walk depth or bound
+a list as the claim suggests, then rerun it. A claim marked `not proven` is a
+limit of the analysis and does not count toward incomplete coverage.
+Plain `exact test` leaves `on ios` cases unknown. Run `exact test ios` on a Mac
+with Xcode. To read a label by hand, run `exact open ios /`, `exact show ios <id>`
+and `exact close ios`.
 
 Failing input:
   --- app.contract

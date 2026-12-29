@@ -283,6 +283,7 @@ pub fn assemble(
     let bundle_name = format!("{stem}.app");
     let bundle_path = output.path().join(&bundle_name);
     let mut plist_opts = compiled.plist;
+    plist_opts.multiple_scenes = crate::plist::supports_multiple_scenes(&compiled.plan);
     plist_opts.app_accent = exact_core_link::app_accent(&compiled.plan);
     plist_opts.accent_follows_dial = exact_core_link::accent_follows_dial(&compiled.plan);
     // A prebuilt host opens the location it reads, and an app without routes has only the root.

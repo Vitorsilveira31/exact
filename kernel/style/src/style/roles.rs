@@ -274,7 +274,7 @@ pub fn references(macos: bool) -> Vec<(ColorValue, Box<str>)> {
         .filter_map(|(i, r)| {
             let name = if macos { r.macos } else { r.ios };
             let id = u8::try_from(i).ok()?;
-            (!name.is_empty()).then(|| (ColorValue::Role(id), name.into()))
+            (!name.is_empty() && name != "@fallback").then(|| (ColorValue::Role(id), name.into()))
         })
         .collect();
     if let Ok(table) = PLATFORM.lock() {
@@ -1001,7 +1001,13 @@ mod tests {
             );
             assert_eq!(ColorValue::parse_light_dark(&css), Some(tint));
         }
-        for name in ["Highlight", "CanvasText", "ButtonText"] {
+        for name in [
+            "Highlight",
+            "CanvasText",
+            "ButtonText",
+            "SelectedItem",
+            "SelectedItemText",
+        ] {
             css.clear();
             reference_css(
                 &mut css,
@@ -1189,6 +1195,7 @@ mod tests {
             ("AccentColorText", "AccentColor"),
             ("ButtonText", "ButtonFace"),
             ("HighlightText", "Highlight"),
+            ("SelectedItemText", "SelectedItem"),
             ("FieldText", "Field"),
         ];
         // Every other role is a text's colour: the labels, the links, the
@@ -1202,7 +1209,10 @@ mod tests {
                     && !name.ends_with("fill")
                     && !name.ends_with("separator")
                     && !["Canvas", "Field", "ButtonFace", "Highlight"].contains(&name)
-                    && name != "AccentColorText"
+                    && !matches!(
+                        name,
+                        "AccentColorText" | "SelectedItem" | "SelectedItemText"
+                    )
             })
             .map(|r| {
                 if is_css_system(r) {

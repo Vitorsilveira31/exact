@@ -1,12 +1,13 @@
 //! What a hidden region keeps, and when a retained visit is on screen.
 use super::*;
+use crate::routes::split;
 
 pub(super) fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Option<String> {
     let router = plan.router?;
     if !scope.flat
         || !scope.instances
-        || !crate::routes::split::pane(plan, site.0 as usize)
-        || crate::routes::split::selected(plan)
+        || !split::pane(plan, site.0 as usize)
+        || split::selected(plan)
         || (!plan.routes.iter().any(|route| route.parent.is_some())
             && !crate::active::writable(plan).contains(&router.0))
     {
@@ -29,7 +30,7 @@ pub(super) fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Opt
         (Return, 0),
     ])
     .then_some(())?;
-    let item = scope.item(depth, scope.uses_route_frames(plan))?;
+    let item = scope.item(plan, depth)?;
     Some(format!("({item}[0]===routeTop()[0])"))
 }
 
@@ -47,8 +48,9 @@ pub(crate) fn hidden(
     }
     plan.facts.covered_regions.set(true);
     census.covered.insert(id);
-    let node = plan.node(NodesId(id as u32));
-    let (codes, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
+    let site = NodesId(id as u32);
+    let node = plan.node(site);
+    let (codes, navigation) = codes(plan, Some(site), node.arm);
     let mut deps = inputs(plan, codes, scope)?;
     argument_inputs(plan, id, &mut deps);
     if plan.router.is_some() && navigation {
@@ -67,21 +69,28 @@ pub(crate) fn hidden(
         ..Default::default()
     };
     // A detail can be on top while its primary pane still reads live bindings.
-    if let Some((_, depth)) = membership.visit.filter(|_| {
-        !split && !plan.route_splits.is_empty() && crate::routes::split::active(plan, census)
-    }) {
-        let item = scope
-            .item(depth, scope.uses_route_frames(plan))
-            .ok_or("Split visit is outside its stack")?;
-        shown.push_str(&format!("||routeSplitVisible({item})"));
+    if !split && !plan.route_splits.is_empty() && split::active(plan, census) {
+        if let Some((_, depth)) = membership.visit {
+            let item = scope
+                .item(plan, depth)
+                .ok_or("Split visit is outside its stack")?;
+            shown.push_str(&format!("||routeSplitVisible({item})"));
+        } else if split::pane(plan, id) {
+            // A sliced stack can supply a visible pane without a direct visit row.
+            let key =
+                crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::NavigationKey)
+                    .ok_or("Split pane needs its navigation key")?;
+            let key = crate::expr::lower(plan, key.expr, scope)?;
+            let entry = split::visit_by_key(plan, &key, false);
+            shown.push_str(&format!("||(v=>v&&routeSplitVisible(v))({entry})"));
+        }
     }
-    let collect = |membership: &mut members::Membership| {
-        members::tree(plan, Some(NodesId(id as u32)), node.arm, scope, membership)
-            .map(|(rows, _)| format!("[{}]", rows.join(",")))
+    let members = if scoped(plan) && plan.router.is_some() {
+        let rows = members::tree(plan, Some(site), node.arm, scope, &mut membership)?;
+        Some(format!("[{}]", rows.join(",")))
+    } else {
+        None
     };
-    let mut members = (scoped(plan) && plan.router.is_some())
-        .then(|| collect(&mut membership))
-        .transpose()?;
     if membership.collection {
         plan.facts.member_collection.set(true);
     }
@@ -105,7 +114,7 @@ pub(crate) fn hidden(
     let version = if !membership.collection {
         None
     } else if !partitioned && !wide {
-        let narrow = version_inputs(plan, all, scope, Version::Membership, false)?.values;
+        let narrow = version_inputs(plan, all, scope, Version::Membership(&deps), false)?.values;
         deps.retain(|dep| !narrow.contains(dep));
         deps.extend(narrow.iter().cloned());
         let narrow = print(narrow);
@@ -118,19 +127,20 @@ pub(crate) fn hidden(
             .ok_or("Partitioned membership needs a visit")?
             .1;
         let item = scope
-            .item(depth, scope.uses_route_frames(plan))
+            .item(plan, depth)
             .ok_or("membership visit is outside its shell scope")?;
         let common = version_inputs(
             plan,
             std::mem::take(&mut membership.codes),
             scope,
-            Version::Membership,
+            Version::Membership(&deps),
             false,
         )?
         .values;
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for (name, codes) in std::mem::take(&mut membership.arms) {
-            let mut inputs = version_inputs(plan, codes, scope, Version::Membership, false)?.values;
+            let mut inputs =
+                version_inputs(plan, codes, scope, Version::Membership(&deps), false)?.values;
             inputs.retain(|dep| common.binary_search(dep).is_err());
             if !inputs.is_empty() {
                 groups.entry(inputs).or_default().push(name);
@@ -190,10 +200,6 @@ pub(crate) fn hidden(
     };
     if version.is_some() {
         plan.facts.member_version.set(true);
-    }
-    if partitioned {
-        membership.omit_empty = true;
-        members = Some(collect(&mut membership)?);
     }
     let region = if plan.facts.development {
         if scope.flat {

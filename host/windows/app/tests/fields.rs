@@ -758,3 +758,33 @@ fn a_composition_on_a_superseded_draft_does_not_start() {
     assert_eq!(window.text("a"), "loaded");
     assert_eq!(window.display.host.text("starts").unwrap(), "0");
 }
+
+#[test]
+fn a_modal_field_opens_over_inert_content_without_a_page_change() {
+    let mut window = Window::open(
+        r#"component App:
+  state value = ""
+  action type(v: string):
+    value = v
+  view:
+    column:
+      button "Open" commandfor="ask" command="show-modal" testId="open"
+      column inert=true:
+        dialog id="ask" aria-label="Ask":
+          input value=value input=type aria-label="Name" testId="name"
+          button "Done" commandfor="ask" command="close" testId="done"
+      text value testId="result"
+"#,
+    );
+    let before = window.display.host.snapshot().header.revision;
+    window.click("open");
+    assert_eq!(window.display.host.snapshot().header.revision, before);
+    window.click("name");
+    let sent = window.append("Ada");
+    window.give(sent);
+    assert_eq!(window.display.host.text("result").unwrap(), "Ada");
+    let before = window.display.host.snapshot().header.revision;
+    window.click("done");
+    assert_eq!(window.display.host.snapshot().header.revision, before);
+    assert!(window.shown().active.is_none());
+}

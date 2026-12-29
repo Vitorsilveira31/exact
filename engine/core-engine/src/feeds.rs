@@ -13,6 +13,7 @@ pub(super) struct Reading {
     /// The next ask can meet a different outcome.
     passing: bool,
     changed: bool,
+    shared: bool,
 }
 
 /// RFC 9110 15.5.9 and 15.6, and RFC 6585 4: the statuses a later request may not meet.
@@ -24,6 +25,14 @@ fn passing(reply: &Reply) -> bool {
         Reply::Failed { kind, .. } => *kind != FailureKind::Refused,
         _ => false,
     }
+}
+
+/// Whether `reply` came over HTTP/2 or 3, whose requests share a connection. A host that knows
+/// adds the protocol's ALPN name as `:protocol`, a name that no server can send (RFC 9110 5.1).
+fn shared(reply: &Reply) -> bool {
+    let over =
+        |(k, v): &(String, String)| k == ":protocol" && matches!(v.get(..2), Some("h2" | "h3"));
+    matches!(reply, Reply::Response { headers, .. } if headers.iter().any(over))
 }
 
 impl Reading {
@@ -74,7 +83,7 @@ impl Reading {
                 } else {
                     Heard::Stop
                 };
-                session.heard(target, heard);
+                session.heard(target, heard, shared(reply));
             }
             return Err(Verdict::Accepted);
         }
@@ -85,6 +94,7 @@ impl Reading {
             quiet: hearing != Hearing::Open,
             passing: passing(reply),
             changed: false,
+            shared: shared(reply),
         }))
     }
 
@@ -124,7 +134,7 @@ impl Reading {
             (false, true) => Heard::Retry,
             (false, false) => Heard::Stop,
         };
-        session.heard(self.target, heard);
+        session.heard(self.target, heard, self.shared);
     }
 }
 

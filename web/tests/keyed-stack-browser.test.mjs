@@ -33,8 +33,8 @@ beforeAll(async () => {
   root = process.env.EXACT_KEYED_STACK_OUT;
   if (!root) {
     root = await mkdtemp(join(tmpdir(), 'keyed-stack-'));
-    const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-      'keyed-stack', '--', '--ignored'], {
+    const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+      'keyed_stack::', '--', '--ignored'], {
       env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_KEYED_STACK_OUT: root },
       stdout: 'inherit', stderr: 'inherit',
     });
@@ -279,7 +279,7 @@ for (const name of Object.keys(addresses)) {
 }
 
 const seeds = [
-  ['visit-href', 'routeHref(items[1][2])', 'routeHref(missingVisit[1][2])', 'page error', /missingVisit/],
+  ['visit-href', 'routeHref(items[0][2])', 'routeHref(missingVisit[1][2])', 'page error', /missingVisit/],
   ['duplicate-site', 'node.onclick=row.press?node._door:null;',
     "(row.press&&row.attrs['data-testid']==='increment'?r.querySelector('[data-testid=increment]'):node).onclick=row.press?node._door:null;",
     'increment'],

@@ -51,10 +51,15 @@ import QuartzCore
   /// Loaded modules can decorate any projected route in the session. A full projection,
   /// subtitle refresh or Dynamic Type refresh of a styled title can repeat the callback.
   /// Dismissing search can repeat the callback when it restores a styled page.
-  /// Changes to buttons or search text alone do not trigger it.
+  /// Changes to buttons or search text alone do not notify modules.
   /// Inactive tabs wait for projection. Observer order is unspecified.
-  /// An animated push can begin before the first callback. Earlier projections are not replayed
-  /// when a module loads, including through a deferred view mount.
+  /// UIKit calls loaded modules before an animated push with a visible bar. A module
+  /// loaded later does not receive earlier projections.
+  ///
+  /// A native instance can install a bar item before the push if its factory requests
+  /// `firstFrame` and its node is a new zero-size direct child of the route. Its view
+  /// is still detached. Hidden and covered nodes are skipped. Mounted instances
+  /// receive projections for their own page, including button list rewrites.
   /// Filter controllers and apply changes idempotently. Do not retain a controller or replace its actions.
   @MainActor
   public protocol ExactNavigationItemObserver: AnyObject {
@@ -377,9 +382,18 @@ open class ExactNativeInstance {
     self.events = events
   }
 
-  open var view: ExactNativeView {
-    fatalError("ExactNativeInstance subclasses must override var view")
-  }
+  #if os(iOS)
+    open var view: ExactNativeView! { viewController?.view }
+
+    /// Supply one child controller per instance instead of overriding `view`.
+    /// Return a non-nil controller by the end of the first update and keep it
+    /// until the host removes the child before calling `destroy()`.
+    open var viewController: UIViewController? { nil }
+  #else
+    open var view: ExactNativeView {
+      fatalError("ExactNativeInstance subclasses must supply a view")
+    }
+  #endif
 
   #if os(macOS)
     /// The mounted view or its descendant to visit on Tab. Return nil to skip this instance.

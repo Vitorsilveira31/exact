@@ -239,3 +239,96 @@ fn a_photo_beside_other_boxes_holds_its_column() {
     assert_boxes(page(500.), &boxes);
     assert_edit(page(400.), &[], around(500.));
 }
+
+/// A column with a block that auto margins make as wide as its content, a grid of these columns.
+fn board(columns: usize, least: f32, tiles: Vec<Node>) -> Node {
+    let mut grid = grid(columns, 0.);
+    let track = GridTrackSize::MinMax(Box::new((
+        GridTrackSize::Length(px(least)),
+        GridTrackSize::Fr(1.),
+    )));
+    grid.grid.columns.fill(track);
+    let mut fitting = style(Display::Block);
+    (fitting.margin[1], fitting.margin[3]) = (LengthValue::Auto, LengthValue::Auto);
+    let mut around = flex(FlexDirection::Column);
+    around.size[0] = px(1000.);
+    node(around, vec![node(fitting, vec![node(grid, tiles)])])
+}
+
+/// The boxes of a [`board`] of these columns, before those of its tiles.
+fn around_tiles(width: f32, height: f32) -> Vec<[f32; 4]> {
+    vec![
+        [0., 0., 1000., height],
+        [(1000. - width) / 2., 0., width, height],
+        [0., 0., width, height],
+    ]
+}
+
+/// Every column is as wide as the widest text, wherever `order` puts it. The boxes are also Firefox's.
+#[test]
+fn the_widest_text_in_a_square_sizes_equal_columns() {
+    let ordered = |order| BoxStyle {
+        order,
+        ..tile(1., 1.)
+    };
+    for (least, side) in [(0., 200.), (250., 250.)] {
+        for orders in [[0, 0, 0], [2, -1, 2], [1, 1, 0]] {
+            let mut tiles = Vec::from(orders.map(|order| text(ordered(order))));
+            tiles.push(node(ordered(3), vec![]));
+            let mut boxes = around_tiles(3. * side, 2. * side);
+            boxes
+                .extend((0..4).map(|i| [(i % 3) as f32 * side, (i / 3) as f32 * side, side, side]));
+            assert_boxes(board(3, least, tiles), &boxes);
+        }
+    }
+}
+
+/// A square over two columns needs half of its width in each. The boxes are Chromium's.
+#[test]
+fn a_square_over_two_columns_halves_its_width_between_them() {
+    let mut over = tile(1., 1.);
+    over.grid_item.placement[0][1] = GridLine::Span(2);
+    let mut boxes = around_tiles(200., 200.);
+    boxes.push([0., 0., 200., 200.]);
+    assert_boxes(board(2, 0., vec![text(over)]), &boxes);
+}
+
+/// A text in one of two columns sets the size of a fraction, and so the other's width. The boxes are
+/// Chromium's.
+#[test]
+fn a_text_in_a_square_sizes_a_column_of_half_its_fraction() {
+    let mut page = board(2, 0., vec![text(tile(1., 1.))]);
+    page.2[0].2[0].0.grid.columns[0] = GridTrackSize::MinMax(Box::new((
+        GridTrackSize::Length(px(0.)),
+        GridTrackSize::Fr(2.),
+    )));
+    let mut boxes = around_tiles(300., 200.);
+    boxes.push([0., 0., 200., 200.]);
+    assert_boxes(page, &boxes);
+}
+
+/// What does not leave the width to the texts alone, in Chromium's boxes: a height of the grid, of
+/// its rows or between its insets, and a box beside the squares that is higher than they are.
+#[test]
+fn a_higher_row_widens_the_columns_of_squares_with_texts() {
+    let squares = || vec![text(tile(1., 1.)), text(tile(1., 1.))];
+    let [mut high, mut rows] = [(); 2].map(|()| board(2, 0., squares()));
+    high.2[0].2[0].0.size[1] = px(260.);
+    rows.2[0].2[0].0.grid.rows = vec![GridTrackSize::Length(px(260.))];
+    let beside = vec![text(tile(1., 1.)), node(of_height(260.), vec![])];
+    let mut between_insets = board(2, 0., squares()).2.remove(0).2.remove(0);
+    between_insets.0.position = Position::Absolute;
+    (between_insets.0.inset[0], between_insets.0.inset[2]) = (px(0.), px(0.));
+    let holder = BoxStyle {
+        size: [px(1000.), px(260.)],
+        ..style(Display::Block)
+    };
+    let mut boxes = around_tiles(520., 260.);
+    boxes.extend([[0., 0., 260., 260.], [260., 0., 260., 260.]]);
+    for page in [high, rows, board(2, 0., beside)] {
+        assert_boxes(page, &boxes);
+    }
+    boxes.remove(0);
+    boxes[0] = [0., 0., 1000., 260.];
+    assert_boxes(node(holder, vec![between_insets]), &boxes);
+}

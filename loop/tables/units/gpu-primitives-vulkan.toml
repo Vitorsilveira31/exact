@@ -1,0 +1,12 @@
+check = "cargo test -j 4 --manifest-path gpu/Cargo.toml -p exact-gpu-primitives -- --include-ignored"
+
+builds = "Cargo builds the compute primitives and the Vulkan executor in the standalone GPU workspace."
+exclusive = ["build-directory"]
+
+gate = false
+platform = "linux"
+
+paths = ["gpu/primitives", "gpu/device", "gpu/manifest", "gpu/bake", "gpu/vulkan", "gpu/wgpu/tests/fixtures"]
+requires = ["vulkaninfo --summary | grep -E 'deviceType *= PHYSICAL_DEVICE_TYPE_(CPU|INTEGRATED_GPU|DISCRETE_GPU)'", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']
+
+reason = "Compare the scans, compactions, reductions, radix sorts and texture tables with the processor's results on Vulkan, and hold both shader translations to one set of bindings."

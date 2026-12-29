@@ -2,6 +2,7 @@
 use super::{dev_cache, stamped_bundle_id};
 use crate::ops::release;
 use exact_apple_stamp::{
+    host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH},
     plist::declared_bundle_id,
     stamp::{assemble, StampRequest, StampedProduct, Tools},
     SdkTarget,
@@ -34,13 +35,35 @@ pub(super) fn bundle_id(app: &Path, host: &InteractiveHost) -> Option<String> {
     declared_bundle_id(&manifest).map(str::to_owned)
 }
 
+type InstalledPack = (PathBuf, Option<String>, Option<HostPartPin>);
+
 #[derive(Default)]
 pub(super) struct Modules {
+    pub(super) installed: Option<InstalledPack>,
     checkout_pack: Option<PathBuf>,
     executable: module_pack::SimulatorLink,
 }
 
 impl Modules {
+    fn installed_pack(&mut self, app: &Path) -> Result<InstalledPack> {
+        if let Some(pack) = &self.installed {
+            return Ok(pack.clone());
+        }
+        let pack = release::installed_host_pack(app, SdkTarget::Simulator, |_| {})?;
+        self.installed = Some(pack.clone());
+        Ok(pack)
+    }
+
+    pub(super) fn split_presenter(&mut self, app: &Path) -> Result<bool> {
+        let (pack, _, _) = self.installed_pack(app)?;
+        let manifest = HostPackManifest::load_metadata_only(&pack.join(HOST_MANIFEST_REL_PATH))
+            .map_err(|e| e.to_string())?;
+        Ok(manifest
+            .select_template(SdkTarget::Simulator)
+            .map_err(|e| e.to_string())?
+            .split_presenter)
+    }
+
     /// The bundle for a host that is made for the app, and its identifier.
     pub fn build(
         &mut self,
@@ -62,7 +85,7 @@ impl Modules {
     fn stamp(&mut self, app: &Path, id: &str, out: &Path) -> Result<StampedProduct> {
         let sdk = SdkTarget::Simulator;
         let (pack, commit, pin) = if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
-            release::installed_host_pack(app, sdk, |_| {})?
+            self.installed_pack(app)?
         } else {
             // One run keeps its pack. Another run may take it away after an edit of the checkout.
             let kept = self.checkout_pack.take().filter(|pack| pack.is_dir());

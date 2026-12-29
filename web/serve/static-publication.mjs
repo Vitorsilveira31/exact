@@ -12,12 +12,12 @@ const origin = ' (?:https?|wss?)://[a-zA-Z0-9.\\[\\]:-]+';
 const policyShape = head => new RegExp(
   "^script-src 'self'" + hashes + "*( blob:)?( 'wasm-unsafe-eval')?"
   + (head ? '(?:' + origin + ')*' : '')
-  + "; worker-src '(?:none|self)'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+  + "; worker-src (?:'none'|'self'(?: blob:)?|blob:); object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
   + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
   + "(?![\\s\\S])");
 
-/** Whether scripts can have `blob:` addresses. Those of pictures end `img-src`. */
-const loadsBlobs = policy => policy.split('; img-src')[0].includes(' blob:');
+/** Whether scripts can have `blob:` addresses. Workers and pictures have lists of their own. */
+const loadsBlobs = policy => policy.split('; ')[0].includes(' blob:');
 
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed']);
 const segments = path => path.slice(1).split('/');
@@ -219,6 +219,8 @@ export function staticPublication(dist) {
   }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
   const gestures = [...files.keys()].some(file => /^motion\.[0-9a-f]{12}\.wasm$/.test(file));
+  // A worker runs the module of a provider or of the app's sources, written in Rust.
+  const rust = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust)\.wasm$/.test(file));
   const shape = policyShape(!!result.head_policies);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {
@@ -227,9 +229,10 @@ export function staticPublication(dist) {
   }
   for (const [file, policy] of policies) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !shape.test(policy)
-        || policy.includes("; worker-src 'self';") !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-oauth-worker.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
+        || /; worker-src 'self'[ ;]/.test(policy) !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-oauth-worker.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
         || (worker && loadsBlobs(policy))
-        || policy.includes(" 'wasm-unsafe-eval'") !== ((!!reader || split?.client_shell === true && gestures) && !plain.has(file))) {
+        || /; worker-src [^;]*blob:;/.test(policy) !== rust
+        || policy.includes(" 'wasm-unsafe-eval'") !== (rust || (!!reader || split?.client_shell === true && gestures) && !plain.has(file))) {
       throw Error('Invalid recorded policy for ' + file);
     }
   }

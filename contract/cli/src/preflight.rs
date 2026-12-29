@@ -162,6 +162,7 @@ pub(crate) struct ModuleOperation {
 
 #[derive(Clone, Deserialize)]
 pub(crate) struct Operation {
+    #[serde(alias = "event")]
     pub(crate) name: String,
     #[serde(default)]
     grants: Vec<GrantSpec>,
@@ -336,6 +337,7 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
                     | (local::device::PACKAGE_ID, local::device::CHANGES)
                     | (local::bluetooth::PACKAGE_ID, _)
                     | (local::sensors::PACKAGE_ID, local::sensors::HINGE)
+                    | (local::login_item::PACKAGE_ID, "loginItem")
                     | (
                         local::language_model::PACKAGE_ID,
                         local::language_model::STREAM
@@ -358,6 +360,11 @@ impl ModuleRequirements {
         let refuse = |error| format!("repair the module-schema admission metadata: {error}");
         let mut metadata = Self::deserialize(value).map_err(refuse)?;
         let package = value["name"].as_str().unwrap_or_default();
+        for event in value["events"].as_array().into_iter().flatten() {
+            metadata
+                .operations
+                .push(ModuleOperation::deserialize(event).map_err(refuse)?);
+        }
         for field in ["streams", "publishedValues", "views"] {
             for (name, row) in value[field].as_object().into_iter().flatten() {
                 if admits_source(package, field, name) {

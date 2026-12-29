@@ -76,7 +76,7 @@ pub(super) fn admit(
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
             #[cfg(test)]
-            BuildAction::ListSwift(..) => origin::Target::Core,
+            BuildAction::ListSwift(..) if own.is_core() => origin::Target::Core,
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
         let (mut compiled, selected) =
@@ -87,8 +87,11 @@ pub(super) fn admit(
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
-        if origin.is_some() {
+        if let Some(origin) = &mut origin {
             own.leave_core(manifest)?;
+            // An account needs a sign-out path that clears the shared snapshots.
+            own.config.uikit.widget_values &= origin.account.is_none();
+            origin.archive.widget_values = own.config.uikit.widget_values;
         }
         let shares = !shared_host
             && selected_canvas.is_none()
@@ -165,8 +168,7 @@ pub(super) fn admit(
             )?;
         }
         let has_canvas = selected_canvas.is_some() || !app_canvas.drawers.is_empty();
-        // The archive with an app's drawers has another session (LLP 1126.000 D8).
-        own.config.uikit.widget_values &= !has_canvas;
+        own.config.uikit.widget_values &= selected_canvas.is_none();
         if let Some((_, message)) = button_metrics::target_error(&compiled.0, manifest) {
             return Err(Failure::finding(message, &fix));
         }

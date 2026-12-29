@@ -38,6 +38,8 @@ pub(crate) struct Link {
 
 /// What the output's thread runs: the player, fed through the queue.
 pub struct Callback {
+    #[cfg(feature = "music")]
+    pub(crate) music: Option<crate::Track>,
     pub(crate) player: Player,
     pub(crate) batches: Receiver<Handed>,
     pub(crate) spent: Sender<Vec<u8>>,
@@ -86,6 +88,12 @@ impl Callback {
             false => 1,
         };
         self.volume.apply(&mut self.player);
+        #[cfg(feature = "music")]
+        match self.music.as_ref().and_then(|m| m.try_lock().ok()) {
+            Some(mut track) => track.render(&mut self.player, frames * k),
+            None => self.player.render(frames * k),
+        }
+        #[cfg(not(feature = "music"))]
         self.player.render(frames * k);
         let (left, right) = self.player.output.split_at(frames * k);
         let (silent, swapped) = (self.is(Seed::Silent), self.is(Seed::Swapped));

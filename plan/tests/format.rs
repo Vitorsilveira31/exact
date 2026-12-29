@@ -311,6 +311,11 @@ fn loading_is_a_validation_pass() {
         "encoded dangling reference is refused on load"
     );
 
+    assert_eq!(
+        plan.check_code(Code { offset: 0, len: 0 }),
+        Err(CodeError::Empty)
+    );
+
     // A code body that indexes a missing slot is refused by pc and table.
     let mut bad_code = plan.clone();
     let start = bad_code.code.len() as u32;
@@ -374,6 +379,23 @@ fn loading_is_a_validation_pass() {
             ..
         })
     ));
+}
+
+#[test]
+fn command_checks_its_name_before_reading_the_argument_count() {
+    let mut plan = Plan::default();
+    plan.replace_code(vec![Opcode::Unit as u8, Opcode::Command as u8, 0, 0, 0, 0]);
+    let code = Code { offset: 0, len: 6 };
+    assert_eq!(
+        plan.check_code(code),
+        Err(CodeError::BadIndex {
+            pc: 1,
+            table: "strings",
+            index: 0,
+        })
+    );
+    plan.strings.push("open");
+    assert_eq!(plan.check_code(code), Err(CodeError::Truncated { pc: 1 }));
 }
 
 #[path = "format/mutations.rs"]
@@ -864,6 +886,21 @@ fn a_callback_body_is_entered_and_left_only_at_its_ends() {
     crossed.push(Opcode::Unit as u8);
     crossed.push(Opcode::Return as u8);
     assert_eq!(with(crossed), bad(7, 14));
+    // An earlier jump spans one body and lands inside the next.
+    let mut later = Asm::new();
+    let first = later.label();
+    let inside = later.label();
+    let last = later.label();
+    later
+        .jump(inside)
+        .each_item(Opcode::Map, first)
+        .simple(Opcode::Unit)
+        .place(first)
+        .each_item(Opcode::Filter, last)
+        .place(inside)
+        .simple(Opcode::Unit)
+        .place(last);
+    assert_eq!(with(later.finish()), bad(0, 16));
 }
 
 #[test]

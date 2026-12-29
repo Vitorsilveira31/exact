@@ -286,7 +286,7 @@ fn a_new_palette_repaints_the_scene_and_does_not_repeat_the_scheme() {
 }
 
 /// Two canvases that pass a token, a CSS pair and a role. The second is in a dark box.
-#[cfg(all(exact_native, exact_scene_admission))]
+#[cfg(all(exact_android_canvas, exact_scene_admission, exact_dynamic_colours))]
 const BOARDS: &str = r##"
 component App
   state on = false
@@ -306,7 +306,7 @@ component App
 "##;
 
 /// An app whose `app.forma` has the one token.
-#[cfg(all(exact_native, exact_scene_admission))]
+#[cfg(all(exact_android_canvas, exact_scene_admission, exact_dynamic_colours))]
 fn designed(token: &str, source: &str) -> AndroidApp {
     AndroidApp::from_bytes(&compile_with(token, source).encode()).unwrap()
 }
@@ -321,7 +321,7 @@ fn compile_with(token: &str, source: &str) -> exact_plan::Plan {
 }
 
 /// The colours in the arguments of each canvas, in the order of the page.
-#[cfg(all(exact_native, exact_scene_admission))]
+#[cfg(all(exact_native, exact_scene_admission, exact_dynamic_colours))]
 fn passed(rows: &[u8]) -> Vec<[u8; 4]> {
     let kind = [&5u32.to_le_bytes()[..], b"color", &4u32.to_le_bytes()].concat();
     let found = rows
@@ -331,7 +331,7 @@ fn passed(rows: &[u8]) -> Vec<[u8; 4]> {
 }
 
 #[test]
-#[cfg(all(exact_native, exact_scene_admission))]
+#[cfg(all(exact_android_canvas, exact_scene_admission, exact_dynamic_colours))]
 fn a_surface_gets_the_colours_of_its_place_and_each_change_once() {
     let app = designed("surface.board = light-dark(#fafafa, #102030)", BOARDS);
     let mut session = open(&app, 1, || {});
@@ -369,7 +369,7 @@ fn a_surface_gets_the_colours_of_its_place_and_each_change_once() {
 }
 
 #[test]
-#[cfg(all(exact_native, exact_scene_admission))]
+#[cfg(all(exact_android_canvas, exact_scene_admission, exact_dynamic_colours))]
 fn a_surface_gets_a_token_outside_srgb_and_the_designs_colour_for_a_role() {
     for (token, colour, light, dark) in [
         (

@@ -85,6 +85,7 @@ macro_rules! leaves {
 }
 leaves!(
     crate::StreamEvent,
+    crate::SocketCheck,
     FetchCheck,
     crate::SecretValue,
     String,
@@ -328,6 +329,7 @@ record_variants! {
         StoredSecret { name, value, span }, ExpectStoredSecret { name, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerEvents { resource, events, span },
+        AnswerSocket { prefix, events, code, span }, ExpectSocket { prefix, check, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
         Emit { target, event, payload, held, refused, span }, ReleaseEmit { name, refused, span },
@@ -637,6 +639,8 @@ impl Step {
             | Step::Fresh { span, .. }
             | Step::BeforeData { span }
             | Step::AnswerEvents { span, .. }
+            | Step::AnswerSocket { span, .. }
+            | Step::ExpectSocket { span, .. }
             | Step::AnswerFetch { span, .. }
             | Step::FailFetch { span, .. }
             | Step::AnswerCall { span, .. }

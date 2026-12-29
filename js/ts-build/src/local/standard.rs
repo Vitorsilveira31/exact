@@ -31,6 +31,7 @@ pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "local-auth",
     "local-server",
     "location",
+    "login-item",
     "media",
     "notifications",
     "oauth",

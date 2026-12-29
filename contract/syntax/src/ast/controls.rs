@@ -203,7 +203,7 @@ pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
         "image" => Some("image"),
         "button" => attrs.iter().rev().find_map(|a| match &a.value {
             Expr::Str(menu, _) if a.name == "-exact-menu" && selection_menu(menu) => {
-                Some("selection")
+                Some(if a.written { "selection" } else { "reader" })
             }
             Expr::Str(bar, _) if a.name == "toolbarPlacement" && bar == "keyboard" => {
                 Some("selection")

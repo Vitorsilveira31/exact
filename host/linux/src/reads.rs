@@ -7,6 +7,11 @@ use exact_core_engine::Capability;
 use exact_engine_api::{FailureKind, Reply, Work};
 use std::sync::{mpsc, Arc, Mutex};
 
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+pub(crate) mod pictures;
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+pub use pictures::SourcePictures;
+
 struct Read {
     url: String,
     accept: String,
@@ -24,7 +29,11 @@ enum Answer {
 }
 
 #[derive(Clone)]
-pub struct Reads(mpsc::SyncSender<Read>);
+pub struct Reads {
+    queue: mpsc::SyncSender<Read>,
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    pictures: Arc<SourcePictures>,
+}
 
 type Response = ureq::http::Response<ureq::Body>;
 
@@ -52,7 +61,7 @@ impl Reads {
     pub fn picture(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         exact_linux_api::read_url(&url)
             && self
-                .0
+                .queue
                 .try_send(Read {
                     url,
                     accept: "image/png, image/jpeg, image/webp".into(),
@@ -118,7 +127,11 @@ impl Reads {
                 })
                 .map_err(|e| e.to_string())?;
         }
-        Ok(Self(tx))
+        Ok(Self {
+            queue: tx,
+            #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+            pictures: Arc::new(SourcePictures::new(agent.clone())),
+        })
     }
 }
 
@@ -129,7 +142,14 @@ impl Http for Reads {
         self.picture(url, answer)
     }
 
+    fn pictures(&self) -> Option<&Arc<SourcePictures>> {
+        Some(&self.pictures)
+    }
+
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
+        if work.capability.picture.is_some() {
+            return self.pictures.submit(work, answer);
+        }
         let mut client = None;
         let mut accepted = None;
         let headers_valid = work.headers.iter().all(|(name, value)| {
@@ -169,6 +189,10 @@ impl Http for Reads {
 /// A session whose plan declares no reads keeps no workers.
 #[cfg(feature = "web-reads")]
 impl Http for Option<Reads> {
+    fn pictures(&self) -> Option<&Arc<SourcePictures>> {
+        self.as_ref()?.pictures()
+    }
+
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         match self {
             Some(reads) => reads.submit(work, answer),
@@ -180,6 +204,10 @@ impl Http for Option<Reads> {
 /// An embedding chooses the carrier when it opens the window.
 #[cfg(feature = "web-writes")]
 impl Http for Option<Box<dyn Http>> {
+    fn pictures(&self) -> Option<&Arc<SourcePictures>> {
+        self.as_ref()?.pictures()
+    }
+
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         match self {
             Some(http) => http.submit(work, answer),
@@ -223,7 +251,7 @@ impl Reads {
     }
 
     fn queue(&self, job: Read) {
-        if let Err(e) = self.0.try_send(job) {
+        if let Err(e) = self.queue.try_send(job) {
             let job = match e {
                 mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job) => job,
             };

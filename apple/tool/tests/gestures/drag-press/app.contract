@@ -28,7 +28,7 @@ component App:
   action press:
     presses = presses + 1
   action pressAt(e: MouseEvent):
-    presses = presses + (e.offsetX > 0 && e.detail > 0 ? 1 : 0)
+    presses = presses + (e.offsetX > 0 && e.offsetY > 0 && e.detail > 0 && e.pointerType == "touch" ? 1 : -1)
   action readTotals:
     result = `Sheet ${sheet} moves ${sheetMoves}, drawer ${drawer}, photo ${photoMoves}, pan ${panMoves}, swipes ${swipes}, presses ${presses}, agreed ${agreed ? 1 : 0}, grip ${grip}`
   view:
@@ -55,7 +55,7 @@ component App:
             box width=80 height=120 background-color="#fed7aa" gesture="swipe(left, knee=64)" swipeleft=swipe
       row gap=20:
         box width=140 height=50 background-color="#dbeafe" gesture="pan(x, slop=12, cross-slop=30); pan(y, slop=30, cross-slop=12)" panrelease=pan:
-          button "Pan" press=press width=140 height=50
+          button "Pan" appearance="none" backgroundMaterial="glass" press=pressAt width=140 height=50
         box width=140 height=50 background-color="#dbeafe" gesture="detents(translate, 0, 20)" detentrelease=slide translate=`0px ${grip}px`:
           button "Grip" press=press width=140 height=50
       box width=300 height=50 background-color="#ede9fe" gesture="swipe(left, knee=64)" swipeleft=swipe:

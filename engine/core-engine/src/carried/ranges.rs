@@ -19,7 +19,7 @@ pub(in super::super) fn shown_range_value(
 }
 
 #[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
-fn range_number(set: &dyn Set, id: PropId) -> Option<f64> {
+pub(in super::super) fn range_number(set: &dyn Set, id: PropId) -> Option<f64> {
     match set.get(id as u16)? {
         Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
         _ => number(set, id),

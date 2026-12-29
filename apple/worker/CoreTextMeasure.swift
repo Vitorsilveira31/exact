@@ -182,6 +182,7 @@ final class WorkerCoreTextMeasurer {
     _ bytes: UnsafeBufferPointer<UInt8>,
     _ offer: Float
   ) -> ExactSceneMetrics {
+    if let vertical = workerVertical(self, runs, paragraph, bytes, offer) { return vertical }
     let metrics = fullLines(runs, paragraph, bytes, offer)
     return trimWorkerMetrics(paragraph, metrics, resolveFont(paragraph.strut))
   }
@@ -533,6 +534,11 @@ func measureWorkerCoreText(
 @inline(__always) private func workerFieldBorder<T: AnyObject>(
   _: T, _ metrics: ExactSceneMetrics, _: ExactSceneMeasureParagraph
 ) -> ExactSceneMetrics { metrics }
+@inline(__always) private func workerVertical<T>(
+  _: T, _: UnsafeBufferPointer<ExactSceneMeasureRun>, _: ExactSceneMeasureParagraph,
+  _: UnsafeBufferPointer<UInt8>, _: Float
+) -> ExactSceneMetrics? { nil }
+
 @inline(__always) private func workerLabelText<T: AnyObject>(_: T, _: String, _: UInt32) -> String?
 { nil }
 @inline(__always) private func trimWorkerMetrics<P>(

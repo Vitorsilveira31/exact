@@ -2,10 +2,10 @@
 mod large;
 use super::{
     detail::Detail,
-    picture::{still, Decodes},
+    picture::{still, Codec, Decode, Decodes, File},
     web_pictures, Program,
 };
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -27,7 +27,7 @@ fn seeded_picture_alone_keeps_the_window_notifier() {
 #[test]
 fn seeded_the_apps_own_jpeg_starts_small_and_can_become_whole() {
     let photo = large::jpeg(4000, 3000);
-    let own = |cover| still(&photo, true, &Default::default(), cover).unwrap();
+    let own = |cover| still(&photo, File::Saved, &Default::default(), cover).unwrap();
     let first = own(None);
     assert_eq!(
         (first.picture.width, first.held),
@@ -87,9 +87,93 @@ fn seeded_a_photo_that_only_the_page_still_holds_asks_once_for_more() {
     assert!(detail.wants(url));
     let (send, woken) = mpsc::channel();
     let wake = Arc::new(move || send.send(()).unwrap());
-    let (mut ask, _web) =
-        web_pictures::open(Default::default(), detail.clone(), Arc::downgrade(&wake)).unwrap();
+    let (mut ask, _web) = web_pictures::open(
+        Default::default(),
+        detail.clone(),
+        None,
+        Arc::downgrade(&wake),
+    )
+    .unwrap();
     assert!(ask(url).is_none());
     woken.recv_timeout(Duration::from_secs(20)).unwrap();
     assert!(!detail.wants(url));
+}
+
+/// The decoded pictures that the page no longer needs stay only for an address that can return.
+#[test]
+fn a_picture_that_its_resource_let_go_leaves_no_pixels() {
+    use std::io::{BufRead, BufReader, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = server.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut file = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut file)
+            .encode(&[208; 16], 2, 2, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        for mut peer in server.incoming().map_while(Result::ok) {
+            let mut lines = BufReader::new(&peer).lines().map_while(Result::ok);
+            let photo = lines.next().unwrap().contains("/b ");
+            lines.take_while(|line| !line.is_empty()).for_each(drop);
+            let file = if photo {
+                b"\0\0\0\x10ftypheic\0\0\0\0"
+            } else {
+                &file[..]
+            };
+            let head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length:";
+            let _ = write!(peer, "{head} {}\r\n\r\n", file.len());
+            let _ = peer.write_all(file);
+        }
+    });
+    let source = r#"source thumb(id: string) -> Image:
+  url "http://ORIGIN/{id}"
+
+component App:
+  state open = true
+  derive shown = open ? ["a", "b"] : []
+  resource pictures = thumb(id) for id in shown
+  action leave:
+    open = false
+  view:
+    column:
+      for id, i in shown key=id:
+        image (pictures.at(i)?.src ?? "") aria-label=id width=20 height=20
+      button "Leave" press=leave testId="leave" height=8
+"#;
+    let plan = contract::compile(&source.replace("ORIGIN", &origin.to_string())).unwrap();
+    let http = display::reads::Reads::open().unwrap();
+    let (send, woken) = mpsc::channel();
+    let ready = send.clone();
+    let wake = Arc::new(move || drop(ready.send(())));
+    let decode: Decode = |_, _| {
+        let (width, height, rgba) = (2, 2, vec![208; 16]);
+        let raster = exact_linux_api::Raster {
+            width,
+            height,
+            rgba,
+        };
+        Ok((raster, width, height))
+    };
+    let (pictures, web) = web_pictures::open(
+        Codec(Arc::new(Mutex::new(decode))),
+        Detail::default(),
+        display::Http::pictures(&http).cloned(),
+        Arc::downgrade(&wake),
+    )
+    .unwrap();
+    let mut host: display::Host<(), display::reads::Reads> =
+        display::Host::boot(plan, "/", (), http, (100, 80)).unwrap();
+    host.wake_with(Box::new(move || drop(send.send(()))));
+    host.still_pictures_with(pictures);
+    let turn = |host: &mut display::Host<(), display::reads::Reads>| {
+        host.settle().unwrap();
+        host.frame().unwrap();
+    };
+    turn(&mut host);
+    while web.kept() < 2 {
+        woken.recv_timeout(Duration::from_secs(20)).unwrap();
+        turn(&mut host);
+    }
+    host.press(host.find("leave").unwrap()).unwrap();
+    turn(&mut host);
+    assert_eq!((host.pictures_held(), web.kept()), (0, 0));
 }

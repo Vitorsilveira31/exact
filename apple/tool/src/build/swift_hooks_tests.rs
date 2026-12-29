@@ -180,6 +180,8 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
     assert!(delivered.contains(
         "DeliveryHost.loadPlanAndAsset(attachedTo: view, planName: \"hello.plan\", assetName: \"app.ibc\")"
     ));
+    assert!(delivered.contains("exact_ibex_update_loads("));
+    assert!(!wired.contains("exact_ibex_update_loads("));
     assert!(delivered.contains("host.onDemoted"));
     assert!(delivered.contains("carrier.reload(plan: p, ibc: b)"));
 
@@ -255,7 +257,7 @@ fn origin_startup_resolves_delivery_before_its_start_and_hands_the_host_to_its_v
             .unwrap_or_else(|| panic!("OriginStartup.swift names {needle}"))
     };
     assert!(at("originDeliveryPlan(self)") < at("start = exact_origin_begin("));
-    assert!(at("transferOriginDelivery(self, to: host)") < at("host.open(\"exact3:///\""));
+    assert!(at("transferOriginDelivery(self, to: host)") < at("host.open("));
     assert!(source[at("func sceneDidDisconnect")..].contains("closeOriginDelivery(self)"));
 }
 

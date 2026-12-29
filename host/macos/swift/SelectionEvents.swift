@@ -15,9 +15,11 @@ import AppKit
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: node.node, generation: node.generation)
     revision += 1
-    guard postAppNativeEventWithRequest(session, target, event.rawValue, revision, record, scene)
-    else { return }
-    host.take()
+    if postAppNativeEventWithRequest(session, target, event.rawValue, revision, record, scene)
+      || !macCoreOffMain
+    {
+      host.take()
+    }
   }
 }
 
@@ -145,7 +147,7 @@ import AppKit
     var record =
       "\(offsets.location) \(NSMaxRange(offsets)) \(direction) change" + macTextName(self)
     if paragraph, let editor, range.length > 0 {
-      for rect in bounds(editor, range, host) {
+      for rect in macTextSegments(editor, range, host) {
         record += " \(rect.minX) \(rect.minY) \(rect.width) \(rect.height)"
       }
     }
@@ -156,35 +158,6 @@ import AppKit
         ? atomWords(owner, range, (value as NSString).substring(with: range)) : source
     }
     host.editorData.selections.post(host, scene, node, .selectionchange, record)
-  }
-
-  /// The boxes of the lines that show the selection.
-  private func bounds(_ editor: NSTextView, _ range: NSRange, _ host: SessionView) -> [NSRect] {
-    guard !editor.isHiddenOrHasHiddenAncestor, editor.window != nil,
-      let layout = editor.textLayoutManager, let content = layout.textContentManager,
-      let start = content.location(content.documentRange.location, offsetBy: range.location),
-      let end = content.location(start, offsetBy: range.length),
-      var span = NSTextRange(location: start, end: end)
-    else { return [] }
-    if let viewport = layout.textViewportLayoutController.viewportRange, !viewport.contains(span) {
-      guard let clip = span.intersection(viewport), !clip.isEmpty else { return [] }
-      span = clip
-    }
-    let origin = editor.textContainerOrigin
-    let visible = editor.visibleRect
-    var rects = [NSRect]()
-    layout.enumerateTextSegments(in: span, type: .selection, options: [.rangeNotRequired]) {
-      _, line, _, _ in
-      let box = line.offsetBy(dx: origin.x, dy: origin.y)
-      guard box.height > 0, visible.intersects(box.insetBy(dx: -0.5, dy: 0)) else { return true }
-      guard rects.count < 256 else {
-        rects = []
-        return false
-      }
-      rects.append(editor.convert(box, to: host))
-      return true
-    }
-    return rects
   }
 }
 

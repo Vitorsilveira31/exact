@@ -187,3 +187,127 @@ fn the_carrier_refuses_a_header_that_admission_refuses() {
         assert_eq!(shown, ["refused"; 3], "{scheme} {name}");
     }
 }
+
+/// Typing replaces the question while its request is out. The late answer stays away. The carrier
+/// keeps no record of a question, and asks one while a write is out (LLP 1231.000 D16).
+#[cfg(feature = "web-writes")]
+#[test]
+fn a_resource_reads_with_a_json_post_and_drops_a_late_answer() {
+    use std::io::Read as _;
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let at = server.local_addr().unwrap();
+    let (accepted, connections) = mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            if accepted.send(stream.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let plan = contract::compile(&format!(
+        r#"source preview(query: string) -> string:
+  url "http://{at}/preview"
+  method "POST"
+  body json
+  readonly
+source save(text: string) -> string:
+  url "http://{at}/save"
+  method "POST"
+  body json
+
+component App:
+  state draft = "first"
+  resource shown = preview(draft)
+  mutation saved as shape string
+  action keep:
+    send saved = save("kept")
+  action edit:
+    draft = "mutation rate"
+  view:
+    column:
+      text (failed(shown) ? "failed" : shown) testId="shown"
+      button "Edit" press=edit testId="edit"
+      button "Keep" press=keep testId="keep"
+"#
+    ))
+    .unwrap();
+    let record = Arc::new(Mutex::new(None));
+    struct Shared(Arc<Mutex<Option<Vec<u8>>>>);
+    impl crate::record::Record for Shared {
+        fn read(&self) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn write(&mut self, value: Vec<u8>) -> Result<(), String> {
+            *self.0.lock().unwrap() = Some(value);
+            Ok(())
+        }
+    }
+    let service = crate::sends::Service::over(Box::new(Shared(record.clone())), &plan).unwrap();
+    let carrier = service
+        .window(1, |_| (), Default::default(), || ())
+        .unwrap();
+    let mut host = Host::boot(plan, "/", (), carrier, (256, 144)).unwrap();
+    let (wake, woken) = mpsc::channel();
+    host.wake_with(Box::new(move || {
+        let _ = wake.send(());
+    }));
+    let deadline = Instant::now() + WAIT;
+    let asked = |path: &str| {
+        let stream = connections.recv_timeout(WAIT).expect("no request arrived");
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        let mut reader = BufReader::new(&stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line, format!("POST {path} HTTP/1.1\r\n"));
+        let mut length = 0;
+        loop {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+            let (name, value) = line.split_once(": ").unwrap();
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        (String::from_utf8(body).unwrap(), stream)
+    };
+    let give = |mut stream: TcpStream, answer: &str| {
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{answer}",
+            answer.len()
+        )
+        .unwrap();
+    };
+    host.frame().unwrap();
+    let (body, first) = asked("/preview");
+    assert_eq!(body, r#"{"query":"first"}"#);
+    assert!(record.lock().unwrap().is_none());
+    host.press(host.find("keep").unwrap()).unwrap();
+    host.frame().unwrap();
+    let (_, _unanswered) = asked("/save");
+    assert!(record.lock().unwrap().is_some());
+    host.press(host.find("edit").unwrap()).unwrap();
+    host.frame().unwrap();
+    let (body, second) = asked("/preview");
+    assert_eq!(body, r#"{"query":"mutation rate"}"#);
+    // A wake after this point means that the first answer arrived.
+    while woken.try_recv().is_ok() {}
+    give(first, r#""old""#);
+    woken.recv_timeout(WAIT).unwrap();
+    host.settle().unwrap();
+    host.frame().unwrap();
+    assert_ne!(host.text("shown").as_deref(), Some("old"));
+    give(second, r#""new""#);
+    while host.text("shown").as_deref() != Some("new") {
+        let left = deadline.saturating_duration_since(Instant::now());
+        (woken.recv_timeout(left)).unwrap_or_else(|_| panic!("{:?}", host.text("shown")));
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert_ne!(host.text("shown").as_deref(), Some("old"));
+    }
+}

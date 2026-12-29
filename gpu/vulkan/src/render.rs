@@ -208,8 +208,8 @@ pub(super) fn pass(
                     Command::SetBindGroupOffsets(_, _, offsets) => offsets.as_slice(),
                     _ => &[],
                 };
-                let key = (h.index, tuple);
-                if last_group.replace(key) == Some(key) {
+                let last = last_group.replace((h.index, tuple));
+                if last.is_some_and(|last| last.0 == h.index && same_offsets(last.1, tuple)) {
                     continue;
                 }
                 let group = match groups.entry(h.index) {
@@ -342,6 +342,13 @@ pub(super) fn pass(
     Ok(commands.len())
 }
 
+/// Whether two lists of dynamic offsets are equal, without comparing the bytes of empty
+/// ones. An empty list has no mapped address, and glibc's AVX-512 `memcmp` still loads from
+/// it under a mask, which takes about 100 ns; a draw compares its groups' offsets twice.
+fn same_offsets(a: &[u32], b: &[u32]) -> bool {
+    a.len() == b.len() && (a.is_empty() || a == b)
+}
+
 fn rect(x: u32, y: u32, width: u32, height: u32) -> vk::Rect2D {
     vk::Rect2D {
         offset: vk::Offset2D {
@@ -426,7 +433,7 @@ impl<'a> RenderState<'a> {
                 if self
                     .groups
                     .get(*slot)
-                    .is_none_or(|g| g.0 != h.index || g.2 != offsets)
+                    .is_none_or(|g| g.0 != h.index || !same_offsets(g.2, offsets))
                 {
                     self.groups.set(*slot, (h.index, group.set, offsets, true));
                     self.unbound_groups = true;

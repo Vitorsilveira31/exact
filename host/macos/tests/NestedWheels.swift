@@ -37,7 +37,30 @@ import AppKit
   precondition(scroll.layer?.mask == nil && scroll.fill == (0, 0) && hit(1, 1))
 }
 
+/// Moving a list lays a strip in it out again only if the strip has changed.
+@MainActor private func checkMovedStrip(in root: NSView) {
+  let list = SceneScrollView(nodeId: 40, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+  let strip = SceneScrollView(nodeId: 41, frame: NSRect(x: 0, y: 0, width: 200, height: 50))
+  root.addSubview(list)
+  defer { list.removeFromSuperview() }
+  list.flippedDoc.addSubview(strip)
+  list.updateExtent(CGSize(width: 200, height: 600))
+  strip.updateExtent(CGSize(width: 600, height: 50))
+  root.layoutSubtreeIfNeeded()
+  for y: CGFloat in [8, 16, 24] {
+    list.moveClip(to: NSPoint(x: 0, y: y))
+    precondition(!strip.needsLayout, "a strip that only moved was laid out")
+    root.layoutSubtreeIfNeeded()
+  }
+  strip.flippedDoc.setFrameSize(NSSize(width: 700, height: 50))
+  strip.needsLayout = false
+  list.moveClip(to: NSPoint(x: 0, y: 32))
+  precondition(strip.needsLayout, "a strip with other content was not laid out")
+  root.layoutSubtreeIfNeeded()
+}
+
 @MainActor private func checkNestedWheels(in root: NSView) {
+  checkMovedStrip(in: root)
   final class CountingClip: NSClipView {
     var rangeReads = 0
     override var documentRect: NSRect {

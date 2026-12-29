@@ -13,9 +13,9 @@ import UIKit
   let count = rows.withUnsafeMutableBufferPointer {
     exact_session_column_rects(session, $0.baseAddress, $0.count)
   }
-  guard count == activeCols.count, let pane = rows.first, !pane.visible, pane.width_px > 0
+  guard count >= activeCols.count, let pane = rows.first, !pane.visible, pane.width_px > 0
   else { return frames }
-  return rows.prefix(count).map { row in
+  return rows.prefix(count).filter { activeCols.contains($0.column) }.map { row in
     let width = CGFloat(row.width_px)
     var x = CGFloat(row.x_px)
     // The hidden column waits beyond the leading edge at its own width.
@@ -32,9 +32,12 @@ import UIKit
 
 /// Keep both columns in view wherever they fit, in portrait too.
 @available(iOS 26.0, *)
-@MainActor func tilePane(_ split: DetailSplit) {
-  split.preferredSplitBehavior = .tile
-  split.minimumSecondaryColumnWidth = 240
+@MainActor func tilePane(_ split: DetailSplit, _ frames: [CGRect]) {
+  // With just the middle column left, UIKit can only reopen the sidebar as an overlay.
+  // Once the engine restores its width the columns fit side by side again.
+  let hidden = split.host.map { !frames[0].intersects($0.bounds) } ?? false
+  split.preferredSplitBehavior =
+    hidden && frames[1].width < frames[0].width + 240 ? .overlay : .tile
 }
 
 @available(iOS 26.0, *)

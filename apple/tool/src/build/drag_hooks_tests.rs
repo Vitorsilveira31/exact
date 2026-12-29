@@ -38,6 +38,10 @@ fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
 #[test]
 fn draggable_link_is_opt_in() {
     for (attr, expected) in [
+        (
+            r#"draggable=true dataTransfer=DataTransfer(type="x-exact/card", data="a", effectAllowed="move")"#,
+            true,
+        ),
         ("", false),
         (
             r#"draggable=true dataTransfer=DataTransfer(text="Lake")"#,
@@ -259,5 +263,46 @@ fn rebuilding_without_drag_files_removes_the_read_table() {
         let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
         crate::build::stage_file_reads(root, &plan, &map, None).unwrap();
         assert_eq!(root.join("ExactDragReads.json").exists(), expected);
+    }
+}
+
+#[test]
+fn drag_readers_follow_the_operation_and_end_handler() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        session_archive::SessionArchive,
+        BuildAction,
+    };
+    for (fields, listener, moves, reports) in [
+        (r#"text="Peak""#, "", false, false),
+        (r#"text="Peak""#, "dragend=finish", false, true),
+        (
+            r#"type="x-exact/card", data="a", effectAllowed="move""#,
+            "",
+            true,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state result = ""
+  action finish(e: DragEvent):
+    result = e.dropEffect
+  view:
+    link href="/" draggable=true dataTransfer=DataTransfer({fields}) {listener}:
+      text result
+"#
+        ))
+        .unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        let mut hooks = SwiftHooks::default();
+        hooks.select_plan_readers(&plan, &own, false);
+        own.config.select_controls(&hooks);
+        let session = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = session.recipe("out", "aarch64-apple-ios", "rust-native", "shown");
+        for flags in [own.config.product_rustflags().join(" "), args.join(" ")] {
+            assert_eq!(flags.contains("exact_link_drags"), moves, "{fields}");
+            assert_eq!(flags.contains("exact_drag_results"), reports, "{listener}");
+        }
     }
 }

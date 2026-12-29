@@ -353,3 +353,100 @@ fn a_grid_reads_the_narrowest_content_of_an_item_with_a_keyword_limit() {
         }
     }
 }
+
+/// 0 window > 1 box, a text as wide as its one line, which its host was asked for alone. Each edit makes
+/// the width of the box depend on another width of the text, or on none, and back.
+#[test]
+fn an_edit_after_another_width_of_a_box_as_wide_as_its_one_line() {
+    use SizeKeyword::{FitContent, MaxContent, MinContent};
+    let widest = LengthValue::Keyword(MaxContent);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    for page in [
+        style(Display::Block),
+        style(Display::Flex),
+        column,
+        grid(Display::Grid, 1),
+    ] {
+        let window = |width| BoxStyle {
+            size: [px(width), px(200.)],
+            position: Position::Relative,
+            ..page.clone()
+        };
+        for position in [Position::Absolute, Position::Static] {
+            let mut fitted = sized(widest, LengthValue::Auto);
+            (fitted.position, fitted.inset[1]) = (position, px(10.));
+            let changes: [fn(&mut BoxStyle); 9] = [
+                |s| s.size[0] = LengthValue::Auto,
+                |s| s.size[0] = LengthValue::Keyword(MinContent),
+                |s| s.size[0] = LengthValue::Keyword(FitContent),
+                |s| s.size[0] = px(90.),
+                |s| s.max_size[0] = LengthValue::Percent(0.5),
+                |s| s.max_size[0] = LengthValue::Keyword(MinContent),
+                |s| s.min_size[0] = px(130.),
+                |s| s.inset[3] = px(5.),
+                |s| s.display = Display::None,
+            ];
+            let mut edits = vec![];
+            for change in changes {
+                let mut other = fitted.clone();
+                change(&mut other);
+                for width in [100., 300.] {
+                    edits.extend([Edit::Style(1, other.clone()), Edit::Text(1, -2)]);
+                    edits.push(Edit::Style(0, window(width)));
+                    edits.extend([-5, -1].map(|n| Edit::Text(1, n)));
+                    edits.extend([Edit::Style(1, fitted.clone()), Edit::Text(1, -4)]);
+                }
+            }
+            assert_fresh(node(window(100.), vec![text(fitted, -3)]), &edits);
+        }
+    }
+}
+
+/// 0 grid > 1 to 4 texts, in a column as wide as its texts on one line and another. The first column was
+/// asked for those widths alone. Each edit makes it read the longest words, or gives it other texts.
+#[test]
+fn an_edit_after_another_size_of_a_column_as_wide_as_its_texts() {
+    use GridTrackSize::{Auto, Fr, MaxContent, MinContent};
+    let both = |min, max| GridTrackSize::MinMax(Box::new((min, max)));
+    let page = |first, width| {
+        let mut s = grid(Display::Grid, 2);
+        (s.grid.columns, s.size[0]) = ([first, Auto].into(), px(width));
+        s
+    };
+    let of = |change: fn(&mut BoxStyle)| {
+        let mut s = style(Display::Block);
+        change(&mut s);
+        s
+    };
+    let items = [
+        of(|s| s.grid_item.placement[0] = [GridLine::Auto, GridLine::Span(2)]),
+        of(|s| s.grid_item.placement[0] = [GridLine::Line(2), GridLine::Auto]),
+        of(|s| s.size[0] = LengthValue::Keyword(SizeKeyword::MinContent)),
+        of(|s| s.min_size[0] = LengthValue::Keyword(SizeKeyword::MinContent)),
+        of(|s| s.position = Position::Absolute),
+        of(|s| s.display = Display::None),
+    ];
+    let columns = [
+        MinContent,
+        Auto,
+        both(MinContent, MaxContent),
+        both(MaxContent, Fr(1.)),
+        both(GridTrackSize::Length(px(20.)), MaxContent),
+    ];
+    for width in [90., 400.] {
+        let words = |n| text(style(Display::Block), n);
+        let mut edits = vec![];
+        for item in items.clone() {
+            edits.extend([Edit::Style(1, item), Edit::Text(1, -5), Edit::Text(3, -1)]);
+            edits.extend([Edit::Style(1, style(Display::Block)), Edit::Text(1, -2)]);
+        }
+        for column in columns.clone() {
+            edits.extend([Edit::Style(0, page(column, width)), Edit::Text(1, -4)]);
+            edits.push(Edit::Style(0, page(MaxContent, 250.)));
+            edits.extend([Edit::Text(3, -6), Edit::Text(3, -2)]);
+        }
+        let texts = [-3, -1, -2, -4].map(words);
+        assert_fresh(node(page(MaxContent, width), texts.into()), &edits);
+    }
+}

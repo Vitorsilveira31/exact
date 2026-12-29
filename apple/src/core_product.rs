@@ -308,6 +308,50 @@ pub(super) fn decode<const TABLES: u128>(
     Ok(input)
 }
 
+/// A worker constructs its engine asynchronously. Canvas construction also starts a drawer.
+/// Inspect the staged plan with the engine's links before either can start.
+///
+/// # Safety
+/// The two inputs are readable for their given lengths and the output can hold `capacity` bytes.
+#[cfg(exact_delivery_check)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_apple_check_update(
+    bytes: *const u8,
+    len: usize,
+    kinds: *const u8,
+    count: usize,
+    output: *mut u8,
+    capacity: usize,
+) -> usize {
+    let inspect = || -> Result<(), String> {
+        if len == 0 {
+            return Err("empty update plan".into());
+        }
+        let bytes = core::slice::from_raw_parts(bytes, len);
+        let input = decode::<INSPECTION_TABLES>(bytes, false)?;
+        let admitted = Admission::new(input, LINKS.in_column(COLUMN))?;
+        // A canvas uses the same archive for every plan. Its Swift host selects the views.
+        if count != 0 {
+            let own = core::slice::from_raw_parts(kinds, count);
+            for kind in exact_core_plan::kinds(admitted.plan(), admitted.used()) {
+                if !own
+                    .split(|&b| b == b' ')
+                    .any(|name| name == kind.as_bytes())
+                {
+                    return Err(alloc::format!(
+                        "missing {kind}. Rebuild the app with this control."
+                    ));
+                }
+            }
+        }
+        Ok(())
+    };
+    let Err(reason) = inspect() else { return 0 };
+    let len = reason.len().min(capacity);
+    core::ptr::copy_nonoverlapping(reason.as_ptr(), output, len);
+    len
+}
+
 /// Check the reader installed with this binary before accepting a staged plan.
 /// The workspace test ID and column IDs cannot contain NUL.
 ///
@@ -469,7 +513,7 @@ pub fn wall_clock(
 
 #[cfg(any(
     all(exact_wall_clock, target_vendor = "apple"),
-    all(target_os = "macos", not(exact_core_product)),
+    all(target_vendor = "apple", not(exact_core_product)),
     all(test, unix)
 ))]
 #[path = "clock_place.rs"]
@@ -510,10 +554,23 @@ fn set_bundle_version(
     delivery.build_number = read("CFBundleVersion");
 }
 
+/// Both the session and collection hosts install button metrics before the first layout.
+pub fn prepare_buttons(engine: &mut Interim) {
+    engine.set_native_button_sizing(true);
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    {
+        unsafe extern "C" {
+            fn exact_uikit_scales_small_subtitles() -> bool;
+        }
+        // Only the runtime's choice of text style crosses to the layout worker.
+        engine.set_small_subtitle_scaling(unsafe { exact_uikit_scales_small_subtitles() });
+    }
+}
+
 fn prepare_apple(engine: &mut Interim) {
     #[cfg(any(exact_wall_clock, all(test, unix)))]
     engine.set_wall_clock(wall_clock);
-    engine.set_native_button_sizing(true);
+    prepare_buttons(engine);
     #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
     engine.set_display_scale(crate::display::scale());
     // A newly constructed window is not key yet. Seed before the first open, including
@@ -543,8 +600,21 @@ pub unsafe extern "C" fn exact_session_refresh_wall_clock(raw: *mut core::ffi::c
 #[path = "bundle_version_tests.rs"]
 mod bundle_version_tests;
 
+#[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
+#[path = "tool_arguments.rs"]
+mod tool_arguments;
+
+#[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
+#[derive(Debug, PartialEq)]
+#[repr(u8)]
+pub enum ToolStatus {
+    Invalid = 0,
+    Accepted = 1,
+    MissingEntity = 2,
+}
+
 /// # Safety
-/// The session owner lends the session exclusively, a readable UTF-8 buffer and writable result and failure outputs.
+/// The session owner lends the session exclusively, a readable argument buffer and writable result and failure outputs.
 #[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_tool(
@@ -556,26 +626,33 @@ pub unsafe extern "C" fn exact_session_tool(
     len: usize,
     answer: *mut f64,
     failed: *mut bool,
-) -> bool {
+) -> ToolStatus {
+    let mut missing = false;
     let session = &mut *raw;
     let mut call = || {
-        let input = if len == 0 {
-            ""
-        } else {
-            core::str::from_utf8(core::slice::from_raw_parts(bytes, len))
-                .map_err(|_| String::from("App Intent input must be UTF-8"))?
-        };
+        if bytes.is_null() || len == 0 {
+            return Err(String::from("App Intent arguments are missing"));
+        }
+        let input = core::slice::from_raw_parts(bytes, len);
         let settle = session.settler();
         let loaded = session.engine()?;
-        let value =
-            loaded
-                .engine
-                .local_tool(action, result, (fails != u32::MAX).then_some(fails), input);
+        let value = loaded.engine.local_tool(
+            action,
+            (result != u32::MAX).then_some(result),
+            (fails != u32::MAX).then_some(fails),
+            |engine| tool_arguments::read(engine, input, &mut missing),
+        );
         settle(loaded);
         (*answer, *failed) =
             value.ok_or_else(|| String::from("App Intent could not read the tool outcome"))?;
         Ok(())
     };
     let result = call();
-    session.record(result)
+    if session.record(result) {
+        ToolStatus::Accepted
+    } else if missing {
+        ToolStatus::MissingEntity
+    } else {
+        ToolStatus::Invalid
+    }
 }

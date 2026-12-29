@@ -609,18 +609,13 @@ fn a_source_that_answers_an_image_reads_a_picture() {
 fn a_host_that_cannot_show_the_picture_of_a_source_refuses_it() {
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, PICTURE).unwrap();
-    for host in ["web", "ios", "macos"] {
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for host in ["android", "linux", "windows"] {
-        for map in [Some(&map), None] {
-            let errors = contract::check_plan_target(&plan, host, map, path).unwrap_err();
-            let refusal = format!("{errors:?}");
-            assert!(refusal.contains("source-image-target"), "{refusal}");
-            assert!(
-                refusal.contains(&format!("`{host}` cannot show")),
-                "{refusal}"
-            );
-        }
+    for map in [Some(&map), None] {
+        let errors = contract::check_plan_target(&plan, "terminal", map, path).unwrap_err();
+        let refusal = format!("{errors:?}");
+        assert!(refusal.contains("source-image-target"), "{refusal}");
+        assert!(refusal.contains("`terminal` cannot show"), "{refusal}");
     }
 }

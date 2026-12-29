@@ -45,10 +45,14 @@ private fun sensor(device: PackageManager) = listOf(
     PackageManager.FEATURE_IRIS to "iris",
 ).filter { device.hasSystemFeature(it.first) }.singleOrNull()?.second
 
-/** Runs on the main thread, and the host lets one prompt hold the screen. */
+/**
+ * Runs on the main thread, and the host lets one prompt hold the screen. The Android store keeps
+ * no name behind a presence policy yet, so `secret` is refused.
+ */
 @SuppressLint("MissingPermission")
-internal suspend fun authenticate(context: ExactModuleContext, reason: String): LocalAuthResult {
+internal suspend fun authenticate(context: ExactModuleContext, reason: String, secret: String?): LocalAuthResult {
     require(reason.isNotBlank() && reason.toByteArray().size <= 256) { "Give a reason of at most 256 bytes" }
+    require(secret == null) { "Android keeps no secret behind a presence policy yet; leave out `secret`" }
     val android = checkNotNull(context.androidContext)
     // Without a passcode the prompt cannot offer one.
     if (!secured(android)) return LocalAuthResult(method = null, status = "unavailable")

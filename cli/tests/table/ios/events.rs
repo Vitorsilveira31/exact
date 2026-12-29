@@ -411,3 +411,45 @@ fn pointer_samples_are_available_on_an_ios_or_web_pad() {
         }
     }
 }
+
+#[test]
+fn select_reports_formats_on_the_web_and_linux() {
+    let source = r#"component App:
+  state formats = ""
+  action remember(s: MarkdownSelection):
+    formats = s.formats
+  view:
+    column:
+      textarea aria-label="Draft" value="Some **bold** text." markup="markdown" select=remember
+      text formats
+"#;
+    let plain = source
+        .replace(r#" markup="markdown""#, "")
+        .replace("s: MarkdownSelection", "e: InputEvent")
+        .replace("s.formats", "e.value");
+    let check = |host: &str, source: &str| {
+        let manifest = include_bytes!("../../../../apps/hello/app.json");
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run(&format!("exact check {host}"), &files).0
+    };
+    for host in ["web", "linux"] {
+        let out = check(host, source);
+        assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
+    }
+    let out = check("linux", &plain);
+    let found = finding(&out, "handlers.select-target").expect("a plain field reports none");
+    let fix = found.expected.as_deref().unwrap();
+    assert!(fix.contains(r#"markup="markdown""#), "{found:?}");
+    for host in ["ios", "macos", "android"] {
+        let out = check(host, source);
+        let found = finding(&out, "handlers.event.select").expect(host);
+        let fix = found.expected.as_deref().unwrap();
+        assert!(fix.contains("The web"), "{host} {found:?}");
+    }
+    let refused = check("windows", source).findings;
+    let mut messages = refused.iter().map(|f| &f.message);
+    assert!(messages.any(|m| m.contains("event Select")), "{refused:?}");
+}

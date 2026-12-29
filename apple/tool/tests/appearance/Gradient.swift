@@ -237,7 +237,8 @@ extension SessionView {
     let (height, place, end) = (track("bounds.size.height"), track("position.y"), track("endPoint"))
     check(
       layers == [gradient] && height?.toValue as? CGFloat == 300
-        && place?.fromValue as? CGFloat == 50 && place?.toValue as? CGFloat == 150
+        && place?.isAdditive == true && place?.fromValue as? CGFloat == -100
+        && place?.toValue as? CGFloat == 0
         && end?.fromValue as? CGPoint == first && end?.toValue as? CGPoint == gradient.endPoint
         && [height, place, end].allSatisfy { $0?.beginTime == grow.beginTime },
       "the gradient left the clock of its box")

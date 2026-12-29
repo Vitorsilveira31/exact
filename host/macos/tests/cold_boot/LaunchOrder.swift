@@ -20,6 +20,7 @@ func CTFontDrawGlyphs(
 }
 
 // Exercises the launch order in `App.swift`.
+let macScrollerFlags: [String] = []
 let macAccessory = false
 let macAutomatic = false
 extension ExactMacAppDelegate {
@@ -178,6 +179,14 @@ func macBitmapContext(_ width: Int, _ height: Int, _ scale: CGFloat, _ space: CG
 
 @MainActor var lifecycleEvents: [String] = []
 
+@MainActor func waitsForLoginItem(_: ExactMacAppDelegate) -> Bool {
+  CommandLine.arguments.contains("--login-item")
+}
+
+@MainActor func captureLoginItemLaunch(_ app: ExactMacAppDelegate) {
+  if waitsForLoginItem(app) { lifecycleEvents.append("login") }
+}
+
 @MainActor func openingViewportCover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func exact_session_viewport_cover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func refreshNavigationInsets(_ view: SessionView) {}
@@ -196,6 +205,7 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
   paste.keyEquivalentModifierMask = [.command, .option]
 }
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
+@MainActor func finishMacStreams() {}
 @MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
   -> NSApplication.TerminateReply
 { .terminateNow }
@@ -299,7 +309,8 @@ extension ExactMacAppDelegate {
     }
     precondition(menuGlyphs.wait(timeout: .now() + 30) == .success, "missing menu glyph")
     let spotlight = args.contains("--spotlight")
-    let waits = args.contains("--waits") || spotlight
+    let login = args.contains("--login-item")
+    let waits = args.contains("--waits") || spotlight || login
     let saved = "a:7/notes?x=%20#café"
     func send(_ id: Any, type: String = CSSearchableItemActionType) -> Bool {
       let activity = NSUserActivity(activityType: type)
@@ -320,6 +331,7 @@ extension ExactMacAppDelegate {
       applicationDidFinishLaunching(
         Notification(name: NSApplication.didFinishLaunchingNotification))
     }
+    if login { precondition(lifecycleEvents.first == "login") }
     precondition(started, "delegate did not start")
     // Verify the first occurrence order: start -> layout -> draw -> show.
     // (AppKit's `displayIfNeeded` and `CATransaction.flush` can re-invoke layout/display passes.)

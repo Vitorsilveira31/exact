@@ -7,7 +7,7 @@ import {fixtureReady} from './support/browser.mjs';
 let browser,server,temp,mode='development',scanSeed=false,indexSeed=false,staleSeed=false,observerSeed=false,activationGate,activationCode;
 beforeAll(async()=>{
  temp=mkdtempSync(resolve(tmpdir(),'exact-omitted-'));
- const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','omitted','publication_fixtures'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_OMITTED_PUBLICATIONS:temp},stdout:'inherit',stderr:'inherit'});
+ const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','omitted::publication_fixtures'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_OMITTED_PUBLICATIONS:temp},stdout:'inherit',stderr:'inherit'});
  expect(await child.exited).toBe(0);
  server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async request=>{
   if(new URL(request.url).pathname==='/activation.js'){await activationGate;return new Response(activationCode,{headers:{'content-type':'text/javascript'}})}

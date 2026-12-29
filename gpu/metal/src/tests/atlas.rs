@@ -39,7 +39,7 @@ fn atlas_initializes_dense_and_new_sparse_tiles_with_exact_words() {
         );
         let h = Handle::new(2 * i as u32 + 1, 1);
         let geometry = d.atlas_tile_size(format, desc.texture.usage);
-        let backing = d.create_texture_atlas(h, desc.clone(), 1).unwrap();
+        let backing = d.create_texture_atlas(h, desc.clone(), 3).unwrap();
         if !d.raw.supportsFamily(MTLGPUFamily::Apple6) || cfg!(target_env = "sim") {
             assert_eq!(
                 backing,
@@ -54,17 +54,67 @@ fn atlas_initializes_dense_and_new_sparse_tiles_with_exact_words() {
             x: (size.width - 1) / tile.width,
             y: (size.height - 1) / tile.height,
         };
-        for (j, page) in [first, last, first].into_iter().enumerate() {
+        let retained = AtlasTile { x: 1, y: 0 };
+        // Replace two dirty tiles at capacity so the spare heap page
+        // alone cannot satisfy the update. Keep a third tile untouched.
+        let left = [first, AtlasTile { x: 0, y: 1 }];
+        let right = [last, AtlasTile { x: last.x, y: 0 }];
+        let offset = 4 * tile.width as usize;
+        let mut dirty = Frame {
+            commands: vec![],
+            bytes: vec![99; 4],
+        };
+        for page in [first, left[1], retained] {
+            dirty.commands.push(Command::WriteTexture(
+                h,
+                Rect {
+                    x: page.x * tile.width,
+                    y: page.y * tile.height,
+                    width: 1,
+                    height: 1,
+                },
+                ByteRange {
+                    offset: 0,
+                    length: 4,
+                },
+                4,
+                0,
+            ));
+        }
+        let initial = [first, left[1], retained];
+        for (j, update) in [
+            AtlasUpdate::Replace(&initial),
+            AtlasUpdate::Delta {
+                remove: &left,
+                add: &right,
+            },
+            AtlasUpdate::Replace(&initial),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             assert_eq!(
-                d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(&[page]))
-                    .unwrap(),
+                d.enqueue_atlas_tiles(h, update).unwrap(),
                 AtlasEnqueue::Queued
             );
-            let bytes = atlas_bytes(&mut d, h, 10 * i as u64 + 2 + j as u64);
-            let start = &bytes[..4];
-            let end = &bytes[bytes.len() - 4..];
-            assert_eq!(start, if page == first { word } else { 0 }.to_le_bytes());
-            assert_eq!(end, if page == last { word } else { 0 }.to_le_bytes());
+            let id = 10 * i as u64 + 2 + 3 * j as u64;
+            let bytes = atlas_bytes(&mut d, h, id);
+            let expected = if j == 0 { word.to_le_bytes() } else { [99; 4] };
+            assert_eq!(bytes[offset..offset + 4], expected);
+            for page in left.into_iter().chain(right) {
+                let mapped = right.contains(&page) == (j == 1);
+                let expected = if mapped { word } else { 0 }.to_le_bytes();
+                let pos = 4 * (page.x * tile.width + page.y * tile.height * size.width) as usize;
+                assert_eq!(bytes[pos..pos + 4], expected);
+            }
+            assert_eq!(
+                bytes[bytes.len() - 4..],
+                if j == 1 { word } else { 0 }.to_le_bytes()
+            );
+            if j == 0 {
+                commit(&mut d, id + 1, &dirty);
+                assert_eq!(atlas_pixel(&mut d, h, id + 2), [99; 4]);
+            }
         }
     }
 }
@@ -89,6 +139,13 @@ fn atlas_storage_falls_back_to_writable_dense_memory() {
         d.atlas_tile_size(atlas.texture.format, atlas.texture.usage),
         Err(AtlasFallback::UnsupportedFormat)
     );
+    let before = d.counters();
+    assert!(
+        d.create_texture_atlas_with_policy(h(), atlas.clone(), 2, SparsePolicy::RequireSparse)
+            .unwrap_err()
+            .contains("sparse backing required")
+    );
+    assert_eq!(d.counters(), before);
     assert_eq!(
         d.create_texture_atlas(h(), atlas, 2).unwrap(),
         AtlasBacking::Dense(AtlasFallback::UnsupportedFormat)
@@ -193,24 +250,22 @@ fn atlas_discard_does_not_erase_new_page_initialization() {
     let a = AtlasTile { x: 0, y: 0 };
     let b = AtlasTile { x: 1, y: 0 };
     d.set_atlas_tiles(h(), &[a]).unwrap();
-    d.submit(
-        SubmissionId(4),
-        &frame(vec![
-            CreateTextureView(h(), h()),
-            BeginRenderPass(PassDesc {
-                pass: 0,
-                colors: vec![ColorAttachment {
-                    view: h(),
-                    resolve: None,
-                    load: ColorLoad::Load,
-                    store: Store::Discard,
-                }],
-                depth: None,
-                reads: vec![],
-            }),
-            EndRenderPass,
-        ]),
-    );
+    let mut discard = frame(vec![
+        CreateTextureView(h(), h()),
+        BeginRenderPass(PassDesc {
+            pass: 0,
+            colors: vec![ColorAttachment {
+                view: h(),
+                resolve: None,
+                load: ColorLoad::Load,
+                store: Store::Discard,
+            }],
+            depth: None,
+            reads: vec![],
+        }),
+        EndRenderPass,
+    ]);
+    d.submit(SubmissionId(4), &discard);
     assert!(d.poll().iter().any(|r| r.body == ReplyBody::Committed));
     d.enqueue_atlas_tiles(h(), AtlasUpdate::Replace(&[a, b]))
         .unwrap();
@@ -218,6 +273,18 @@ fn atlas_discard_does_not_erase_new_page_initialization() {
     assert_eq!(&data[..4], &[0; 4]);
     let offset = 4 * tile.width as usize;
     assert_eq!(&data[offset..offset + 4], &word.to_le_bytes());
+
+    discard.commands.remove(0);
+    d.submit(SubmissionId(6), &discard);
+    assert!(d.poll().iter().any(|r| r.body == ReplyBody::Committed));
+    assert_eq!(
+        d.enqueue_atlas_tiles(h(), AtlasUpdate::Replace(&[a, b]))
+            .unwrap(),
+        AtlasEnqueue::Unchanged
+    );
+    let data = atlas_bytes(&mut d, h(), 7);
+    assert!(data.iter().all(|&b| b == 0));
+    assert_eq!(d.count.sparse_discard_tiles, 2);
 }
 
 #[test]

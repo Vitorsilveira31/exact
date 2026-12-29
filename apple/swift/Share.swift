@@ -1,6 +1,10 @@
 import LinkPresentation
 import UIKit
 
+@MainActor private func barPopoverSource(_ item: some UIBarButtonItem)
+  -> UIPopoverPresentationControllerSourceItem
+{ item }
+
 @MainActor func shareCommands(_: SessionView) -> AppleShareDecoder {
   AppleShareDecoder()
 }
@@ -135,7 +139,7 @@ extension AppleShareDecoder.Request {
     source: UIView?, button: UIBarButtonItem?
   ) {
     if let button {
-      popover.sourceItem = button
+      popover.sourceItem = barPopoverSource(button)
     } else if let source {
       popover.sourceItem = source
     } else {

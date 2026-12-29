@@ -1,7 +1,7 @@
 mod support;
 
 use exact_core_engine::{CoreEngine, HostInputs};
-use exact_core_route::canonical_url;
+use exact_core_route::{canonical_url, entry_url};
 use exact_engine_api::*;
 use exact_location::Reason;
 use exact_plan::Plan;
@@ -196,6 +196,91 @@ component Home
                 .unwrap_err()
                 .reason,
             Reason::Duplicate
+        );
+    }
+}
+
+/// Other sites add parameters to a web address, and the system hands it to the app as it is.
+#[test]
+fn a_web_address_opens_its_page_without_undeclared_parameters() {
+    let plan = contract::compile(
+        r#"routes nav
+  home "/"
+  item "/item/:id" ?from: string = ""
+  redirect "/old/:id" -> item
+component Home
+  derive q = searchParam(top(nav), "q")
+  view
+    text q
+"#,
+    )
+    .unwrap();
+    let mut running = engine(&plan);
+    running.open("/").unwrap();
+    for (raw, opened) in [
+        ("https://shop.example", Ok("/")),
+        (
+            "https://shop.example/a/../item/7?from=a b&utm=1",
+            Ok("/item/7?from=a%20b"),
+        ),
+        ("https:foo", Err(Reason::Syntax)),
+        (
+            "item/7?next=https://shop.example/item/7?from=mail",
+            Err(Reason::Syntax),
+        ),
+        ("https://shop.example?gclid=1", Ok("/")),
+        ("https://shop.example/item/7?utm_source=mail", Ok("/item/7")),
+        ("HTTP://shop.example:80/item/7?utm_source", Ok("/item/7")),
+        (
+            "https://shop.example/item/7?utm_source=%ZZ&q=a+b&from=mail#sec 2",
+            Ok("/item/7?from=mail&q=a%2Bb#sec%202"),
+        ),
+        (
+            "https://shop.example/old/7?utm_source=mail#top",
+            Ok("/item/7#top"),
+        ),
+        (
+            "https://shop.example/item/7?from=1&from=2",
+            Err(Reason::Duplicate),
+        ),
+        ("https://shop.example/item/7?_gl=1*a&_ga", Ok("/item/7")),
+        ("https://shop.example/item/7?_context", Err(Reason::Syntax)),
+        (
+            "https://shop.example/gone?utm_source=mail",
+            Err(Reason::UnknownRoute),
+        ),
+        // The app writes its own locations, so a wrong one shows.
+        ("/item/7?utm_source=mail", Err(Reason::UnknownParameter)),
+        (
+            "/item/7?from=https://shop.example",
+            Ok("/item/7?from=https%3A%2F%2Fshop.example"),
+        ),
+    ] {
+        let opened = opened.map(str::to_owned);
+        let reason = |result: Result<String, exact_location::Refusal>| result.map_err(|r| r.reason);
+        assert_eq!(reason(entry_url(&plan, raw)), opened, "{raw}");
+        assert_eq!(
+            reason(engine(&plan).open(raw)),
+            opened,
+            "a new process: {raw}"
+        );
+        assert_eq!(reason(running.open(raw)), opened, "a running app: {raw}");
+    }
+
+    let plan = contract::compile("component App\n  view\n    text \"x\"\n").unwrap();
+    let mut running = engine(&plan);
+    for (raw, opens) in [
+        ("https://shop.example/item/7?q=1", true),
+        ("http://shop.example", true),
+        ("HTTPS://shop.example/", true),
+        ("http:foo", false),
+        ("/item/7", false),
+        ("shop://item/7", false),
+    ] {
+        assert_eq!(
+            running.open(raw).is_ok_and(|url| url == "/"),
+            opens,
+            "{raw}"
         );
     }
 }

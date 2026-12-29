@@ -154,6 +154,11 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             .any(|b| b.is_style(exact_kernel_style::StyleId::ContentTransition)),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
+        confirm_leave: exact_core_plan::binds_column(
+            plan,
+            exact_core_plan::vocab::PropId::ConfirmLeave as u16,
+        ),
+        visit_visible: plan.covered_slot().is_some(),
         dials: plan.has_dials(),
     }
 }
@@ -305,9 +310,16 @@ fn link_product<const EMIT: bool>(
     }
     let public_account = host == AdmissionHost::AndroidCanvas && p.account_call().is_some();
     if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) {
+        base_links.native = Some(if host == AdmissionHost::AppKit {
+            &NativeTables::APPKIT_WINDOW
+        } else {
+            &NativeTables::UIKIT_WINDOW
+        });
         base_links = split_readers(base_links, false);
     } else if p.reads_split() {
         return Err(Plan::SPLIT_REMEDY.into());
+    } else if p.visits_follow_split() {
+        return Err(Plan::VISIT_SPLIT_REMEDY.into());
     } else if public_account {
         base_links = android_accounts(base_links, p);
     }
@@ -331,7 +343,7 @@ fn link_product<const EMIT: bool>(
         );
     }
     native::require_presenters(p, native_target)?;
-    let any = reach != Reach::Plan;
+    let any = matches!(reach, Reach::Expressions | Reach::Development);
     let session =
         reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
@@ -407,6 +419,12 @@ fn link_product<const EMIT: bool>(
     }
     if any || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
+    }
+    if any || has("prop.confirmLeave") {
+        out.push_str(exact_plan::code_links::CONFIRM_LEAVE);
+    }
+    if any || p.covered_slot().is_some() {
+        out.push_str(exact_plan::code_links::VISIT_VISIBLE);
     }
     if any || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);
@@ -681,19 +699,28 @@ fn link_product<const EMIT: bool>(
     let groups =
         selection && exact_core_plan::uses_selection_group(p, host == AdmissionHost::UIKit);
     let native_mask = native_mask | u8::from(groups) * plan::native_tables::PRESENTATION;
-    let native = if native_mask == 0 && !paragraphs && !groups && !sheet_headers {
-        "None".to_owned()
-    } else {
-        let mut tables =
-            format!("exact_core_plan::native_tables::NativeTables::select::<{native_mask}>()");
-        if paragraphs || groups {
-            write!(tables, ".with_selection({paragraphs}, {groups})").unwrap();
-        }
-        if sheet_headers {
-            tables.push_str(".with_sheet_headers()");
-        }
-        format!("Some(const {{ &{tables} }})")
-    };
+    let vertical = host == AdmissionHost::AppKit && (any || has("style.writing_mode"));
+    let restart = has("command.restartSession");
+    let native =
+        if !restart && !vertical && native_mask == 0 && !paragraphs && !groups && !sheet_headers {
+            "None".to_owned()
+        } else {
+            let mut tables =
+                format!("exact_core_plan::native_tables::NativeTables::select::<{native_mask}>()");
+            if restart {
+                tables.push_str(".with_session_restart()");
+            }
+            if vertical {
+                tables.push_str(".with_vertical_text()");
+            }
+            if paragraphs || groups {
+                write!(tables, ".with_selection({paragraphs}, {groups})").unwrap();
+            }
+            if sheet_headers {
+                tables.push_str(".with_sheet_headers()");
+            }
+            format!("Some(const {{ &{tables} }})")
+        };
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
     let canvas = host == AdmissionHost::AndroidCanvas;
@@ -787,7 +814,7 @@ fn link_product<const EMIT: bool>(
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
     let mut decoder = native::decoder_link(p, property_mask, reach);
-    if reach == Reach::Expressions {
+    if matches!(reach, Reach::Expressions | Reach::Updates) {
         let own = exact_core_plan::kinds(p, used).join(" ");
         write!(decoder, "{}{own:?})", exact_plan::code_links::KINDS).unwrap();
     }

@@ -51,10 +51,9 @@ pub(crate) fn narrow_progress(children: &[Node]) -> Option<Vec<Node>> {
     })
 }
 
-/// Whether iOS shows the buttons of this row as its bottom toolbar.
-pub(crate) fn bottom_toolbar(node: &Node) -> bool {
+pub(crate) fn toolbar(node: &Node, placement: &str) -> bool {
     matches!(node, Node::Element { attrs, .. } if attrs.iter().any(|a| {
-        a.name == "toolbarPlacement" && matches!(&a.value, Expr::Str(s, _) if s == "bottom")
+        a.name == "toolbarPlacement" && matches!(&a.value, Expr::Str(s, _) if s == placement)
     }))
 }
 

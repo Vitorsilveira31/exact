@@ -1049,3 +1049,40 @@ fn painting_a_row_does_not_copy_its_unchanged_child_strings() {
     let (long, _) = allocations(2048);
     assert!(long <= short + 512, "{short} to {long} in {count} rows");
 }
+
+#[test]
+fn a_group_beside_a_list_mounts_its_rows_in_their_initial_style() {
+    let p = contract::compile(r#"component App:
+  state values: number[] = []
+  action replace(rows: number[]):
+    values = rows
+  view:
+    column:
+      if values.length >= 0:
+        column:
+          list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list":
+            for i in range(40) key=i:
+              view height=24
+          column:
+            for i in values key=i:
+              column height=44 width=110:
+                text "product" height=18 width=100 testId=`row-${i}`
+"#).unwrap();
+    let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 960 * 64)).unwrap();
+    let list = s.target("list").unwrap();
+    for start in [0, 100] {
+        s.action(ActionsId(0), &[numbers(start..start + 8)])
+            .unwrap();
+        let visits = s.core().layout_counters().restyle_visits;
+        // A style applied after the mount restyles both boxes of a row again.
+        if cfg!(debug_assertions) {
+            assert!(visits <= 8 * 3, "{visits} restyles for 8 rows");
+        }
+        assert_eq!(s.target("list"), Some(list));
+        for i in start..start + 8 {
+            let row = s.target(&format!("row-{i}")).unwrap();
+            let size = s.core().layout_output(row).unwrap().rect;
+            assert_eq!((size.width, size.height), (100 * 64, 18 * 64));
+        }
+    }
+}

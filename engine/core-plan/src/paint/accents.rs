@@ -7,6 +7,8 @@ use exact_plan::Plan;
 pub enum AccentUse {
     /// `AccentColor`: the accent itself.
     Accent,
+    /// AppKit resolves the system accent where no scope supplies a pair.
+    SystemAccent,
     /// Another role that the platform draws in its tint, and the alpha of 255 it takes from it.
     Share(u8),
     /// The ink on the accent, black or white, whichever has the better contrast.

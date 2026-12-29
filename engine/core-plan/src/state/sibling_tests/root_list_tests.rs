@@ -94,7 +94,11 @@ fn scene(s: &Session) -> Vec<String> {
         (node.id, node.number, node.mount_generation) = (order[0], 0, 0);
         let parent = node.layout.as_mut().and_then(|l| l.parent.take());
         let parent = parent.map(|slot| numbers[&slot]);
-        format!("{node:?} in {parent:?} {:?}", reader.extended(id))
+        // Bit 0 of `edge_flags` flips when a button's caption changes direction. It tells one
+        // reading of a row from the next, so its value can differ between two sessions.
+        let extended = format!("{:?}", reader.extended(id).unwrap_or_default());
+        let extended = extended.replace("edge_flags: 1 }", "edge_flags: 0 }");
+        format!("{node:?} in {parent:?} {extended}")
     };
     order.iter().map(numbered).collect()
 }

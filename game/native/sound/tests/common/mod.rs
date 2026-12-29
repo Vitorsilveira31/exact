@@ -256,3 +256,21 @@ impl Time for &mut Paced {
         (**self).wait(events, wait)
     }
 }
+
+#[cfg(feature = "music")]
+pub fn track() -> exact_game_native_sound::MusicStream {
+    use exact_game_music::{encode_exm1, TrackMeta};
+    let pcm: Vec<_> = (0..2048).map(|i| (i as f32 * 0.04).sin() * 0.125).collect();
+    let bytes = encode_exm1(
+        &pcm,
+        TrackMeta {
+            sample_rate: 48_000,
+            channels: 1,
+            loop_start_frame: 17,
+            loop_end_frame: 2048,
+            frames_per_bar: 1024,
+        },
+    )
+    .unwrap();
+    exact_game_native_sound::MusicStream::new(bytes, exact_game_audio::Gain::UNITY).unwrap()
+}

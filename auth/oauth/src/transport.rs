@@ -61,7 +61,7 @@ impl TokenResponse {
 
     /// An answer that names its account at `path`. Its issuer, when it gives none, is
     /// `issuer`, whose endpoint answered.
-    fn with_subject_at(body: &[u8], path: &str, issuer: &str) -> Result<Self, AuthError> {
+    pub fn with_subject_at(body: &[u8], path: &str, issuer: &str) -> Result<Self, AuthError> {
         use serde_json::Value;
         let answer: Value = bounded(body)?;
         let subject = path
@@ -220,30 +220,32 @@ fn with_scheme(endpoint: &Url, scheme: &str) -> Result<Url, AuthError> {
         ))
 }
 
-/// The session's `form` as `request` has the service take it: its body and content type. The
-/// grant type joins the query of `endpoint` for a JSON body.
-fn encoded(
-    request: &TokenRequest,
-    endpoint: &mut Url,
-    form: &str,
-) -> Result<(String, &'static str), AuthError> {
-    let renamed = |name| match (name, &request.username_field) {
-        (Cow::Borrowed("username"), Some(field)) => Cow::Borrowed(field.as_str()),
-        (name, _) => name,
-    };
-    let fields = form_urlencoded::parse(form.as_bytes()).map(|(k, v)| (renamed(k), v));
-    match request.format {
-        BodyFormat::Form => {
-            let mut body = form_urlencoded::Serializer::new(String::new());
-            Ok((body.extend_pairs(fields).finish(), FORM))
-        }
-        BodyFormat::Json => {
-            let fields: BTreeMap<_, _> = fields.collect();
-            if let Some(grant) = fields.get("grant_type") {
-                endpoint.query_pairs_mut().append_pair("grant_type", grant);
+impl TokenRequest {
+    /// The session's `form` as `request` has the service take it: its body and content type. The
+    /// grant type joins the query of `endpoint` for a JSON body.
+    pub fn encode(
+        &self,
+        endpoint: &mut Url,
+        form: &str,
+    ) -> Result<(String, &'static str), AuthError> {
+        let renamed = |name| match (name, &self.username_field) {
+            (Cow::Borrowed("username"), Some(field)) => Cow::Borrowed(field.as_str()),
+            (name, _) => name,
+        };
+        let fields = form_urlencoded::parse(form.as_bytes()).map(|(k, v)| (renamed(k), v));
+        match self.format {
+            BodyFormat::Form => {
+                let mut body = form_urlencoded::Serializer::new(String::new());
+                Ok((body.extend_pairs(fields).finish(), FORM))
             }
-            let body = serde_json::to_string(&fields).map_err(|_| AuthError::TokenTransport)?;
-            Ok((body, "application/json"))
+            BodyFormat::Json => {
+                let fields: BTreeMap<_, _> = fields.collect();
+                if let Some(grant) = fields.get("grant_type") {
+                    endpoint.query_pairs_mut().append_pair("grant_type", grant);
+                }
+                let body = serde_json::to_string(&fields).map_err(|_| AuthError::TokenTransport)?;
+                Ok((body, "application/json"))
+            }
         }
     }
 }
@@ -266,7 +268,7 @@ fn post(
     }
     let (body, content) = match service {
         Some((request, _)) => {
-            let (body, content) = encoded(request, &mut endpoint, form)?;
+            let (body, content) = request.encode(&mut endpoint, form)?;
             (Cow::Owned(body), content)
         }
         None => (Cow::Borrowed(form), FORM),

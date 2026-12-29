@@ -86,6 +86,29 @@ Linux and Windows refuse `window` on a link, and `target` on a link into the app
 - On an iPad and on Android, the app's only window stays open. On macOS, Linux and Windows, the app ends with its last window. On Linux, `exact check` refuses `close()` in a game and in an app with live activities.
 - On macOS, `keepRunning` or a status item keeps the app running, and `close()` then hides its first window as `hideWindow()` does.
 
+### Finish work before a window closes
+
+On Linux, an action on `beforeunload` runs when a person closes the window or chooses Quit from a status item. Call `preventDefault()` to keep the window open. Call `close()` when the work is done, which does not ask again:
+
+```contract
+component App:
+  state leaving = false
+  action before:
+    leaving = true
+    preventDefault()
+  action discard:
+    close()
+  view:
+    column beforeunload=before:
+      if leaving:
+        button "Close without saving" press=discard
+```
+
+- Put the one listener on a root view outside any `if` or `for`. `exact check linux` refuses it elsewhere, and in an app with a collection, an account, reminders, live activities, live updates (`updates` with `mode` set to `live`), server regions or a game.
+- Hiding the window to a status item does not ask. If the app keeps a hidden window, the window comes back.
+- A sign-out that closes other windows does not ask them.
+- On the web, the browser [asks the person itself](../../@main/web/INTERACTIONS.md).
+
 On [iPhone Duo](https://developer.apple.com/videos/play/tech-talks/111464/), the inner display allows new windows and the outer display does not. UIKit can report multi-scene support on both displays. If it declines an `openWindow` request, the app gets no failure notice. To keep the current route when a request fails, run `exact module install scenes` in a standalone iOS app. Mark the destination `window=new` so the build enables multiple scenes.
 
 Use the [two-card example](../../@main/modules/schema/src/local/install/scenes/cards.contract) to offer a choice. Import `SceneState`, `sceneState` and `requestScene` from `"local/scenes"`. In the root component, declare `resource scenes = sceneState() as shape SceneState else empty()`. Show Compare only when `scenes.supportsMultipleWindows` is true.

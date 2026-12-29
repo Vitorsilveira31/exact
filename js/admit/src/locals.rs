@@ -1421,15 +1421,7 @@ pub fn check_actor_globals(src: &str) -> Result<(), String> {
         return Err("Cannot resolve the dataActor bundle. Check app.ts and its imports.".into());
     }
     let globals = built.semantic.scoping().root_unresolved_references();
-    for name in [
-        "fetch",
-        "WebSocket",
-        "EventSource",
-        "setTimeout",
-        "setInterval",
-        "clearTimeout",
-        "clearInterval",
-    ] {
+    for name in ["fetch", "EventSource"] {
         if globals.contains_key(name) {
             return Err(format!("dataActor cannot use the global `{name}`. Await a declared native operation instead."));
         }

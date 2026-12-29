@@ -16,13 +16,14 @@ pub(crate) struct Subtitle {
 
 /// The size of a subtitle without one of its own, and its `insets`, in points. `body` is the
 /// reader's text size.
-fn metrics(appkit: bool, control: u32, body: f32) -> (f32, [i32; 2]) {
+fn metrics(appkit: bool, control: u32, body: f32, scales: bool) -> (f32, [i32; 2]) {
     match (appkit, control) {
         (true, 1) => (9., [-8, -11]),
         (true, 2) => (10., [-4, -5]),
         (true, 4) => (10., [4, 0]),
         (true, _) => (10., [0, -4]),
-        // The subtitle of a mini or small button does not follow the reader's text size.
+        // UIKit's caption1 is one point smaller than footnote at every text size.
+        (false, 1 | 2) if scales => (points(body) - 1., [-4, -2]),
         (false, 1 | 2) => (12., [-4, -2]),
         (false, 4) => (points(body), [16, 18]),
         (false, _) => (points(body), [0, 2]),
@@ -66,7 +67,11 @@ impl CoreLayoutDriver {
         *title = first.text.trim().into();
         let mut font = font_size(second.kind, &second.style);
         let [_, control] = button.style.button_configuration();
-        let (own, insets) = metrics(cfg!(exact_host_appkit), control, font.points());
+        #[cfg(all(target_os = "ios", exact_button_subtitles))]
+        let scales = self.measurer.borrow().scales_small_subtitles;
+        #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
+        let scales = false;
+        let (own, insets) = metrics(cfg!(exact_host_appkit), control, font.points(), scales);
         // `NSFont.systemFontSize(for:)`, which the Mac host gives a title without a size.
         if cfg!(exact_host_appkit) && matches!(control, 1 | 2) && !first.style.text.font() {
             let size = if control == 1 { 9 } else { 11 };
@@ -157,6 +162,16 @@ mod tests {
         let bodies = [14., 15., 16., 17., 19., 21., 23., 28., 33., 40., 47., 53.];
         let sizes = [12., 12., 12., 13., 15., 17., 19., 23., 27., 33., 38., 44.];
         assert_eq!(bodies.map(points), sizes);
+        for control in [1, 2] {
+            assert_eq!(
+                bodies.map(|b| metrics(false, control, b, false).0),
+                [12.; 12]
+            );
+            assert_eq!(
+                bodies.map(|b| metrics(false, control, b, true).0),
+                [11., 11., 11., 12., 14., 16., 18., 22., 26., 32., 37., 43.]
+            );
+        }
     }
 
     /// Heights of an `NSButtonCell` with two lines, from mini to large, on macOS 27. Core
@@ -165,7 +180,7 @@ mod tests {
     fn stacked_mac_titles_are_as_high_as_their_cell() {
         let lines = [[11, 11], [13, 12], [16, 12], [16, 12]];
         let heights = [1, 2, 3, 4].map(|control| {
-            let (_, [_, inset]) = metrics(true, control, 17.);
+            let (_, [_, inset]) = metrics(true, control, 17., false);
             let [title, subtitle] = lines[control as usize - 1];
             title + 1 + subtitle + 12 + inset
         });

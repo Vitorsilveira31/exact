@@ -248,6 +248,11 @@ pub struct Report {
     pub pins: Vec<PinReport>,
     pub journal: Vec<JournalEntry>,
     pub refusal_details: Vec<String>,
+    /// What a development build warns of: each mistake the simulation diagnosed
+    /// ([`exact_game_core::Sim::warnings`]), and each action or axis a step set that
+    /// no tick read. A warning fails nothing and is not in [`Report::bytes`]. A
+    /// release build has none.
+    pub warnings: Vec<String>,
 }
 impl Report {
     pub fn opened(name: impl Into<String>) -> Self {
@@ -262,6 +267,7 @@ impl Report {
             pins: Vec::new(),
             journal: Vec::new(),
             refusal_details: Vec::new(),
+            warnings: Vec::new(),
         }
     }
     pub fn refused(name: impl Into<String>, why: impl Into<String>) -> Self {
@@ -283,7 +289,10 @@ impl Report {
     }
     /// Stable bytes used by repeat and cross-target checks.
     pub fn bytes(&self) -> Vec<u8> {
-        self.to_string().into_bytes()
+        let mut out = String::new();
+        self.write_verdict(&mut out)
+            .expect("a string takes every write");
+        out.into_bytes()
     }
     /// Whether the scenario opened and no line failed or was refused. A line
     /// the run could not check (a budget before the first tick, or one a
@@ -303,9 +312,7 @@ impl Report {
         self.summary.add(line.status);
         self.lines.push(line);
     }
-}
-impl fmt::Display for Report {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn write_verdict(&self, f: &mut impl fmt::Write) -> fmt::Result {
         let refused = self.outcome.refusal();
         let first = self
             .lines
@@ -347,7 +354,16 @@ impl fmt::Display for Report {
         )
     }
 }
-fn write_line(f: &mut fmt::Formatter<'_>, line: &LineReport) -> fmt::Result {
+impl fmt::Display for Report {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write_verdict(f)?;
+        for warning in &self.warnings {
+            write!(f, "\nwarning: {warning}")?;
+        }
+        Ok(())
+    }
+}
+fn write_line(f: &mut impl fmt::Write, line: &LineReport) -> fmt::Result {
     writeln!(
         f,
         "{} {:02} {} — {}",
@@ -377,7 +393,10 @@ mod tests {
     use crate::{Expect, Look, Scenario, Start, ViewStart};
     use exact_game_core::{
         math::{Pose, Vec3},
-        Camera, Entity, Game, Identity, Input, Lens, Read, Registration, ViewTick, World,
+        Camera, Entity, Game, Identity, Input, Lens, Owner, Read, Registration, ViewTick, World,
+    };
+    use exact_game_render_core::{
+        Changes, Pass, Pipeline, Producer, Records, Registrar, Renderer, Reported, Role, ViewMath,
     };
 
     struct EmptyLookGame;
@@ -424,19 +443,56 @@ mod tests {
         );
     }
 
-    #[test]
-    fn expect_look_without_renderer_hints_scenario_renderer() {
+    const FIRST: Entity = Entity {
+        index: 0,
+        generation: 0,
+    };
+
+    /// A look nothing draws, expected of the renderer given.
+    fn undrawn(renderer: fn() -> Renderer) -> Report {
         let start =
             Start::new(&(), 1, Identity::default()).view(ViewStart::new(0, 320.0, 200.0, 1.0));
-        let report = Scenario::new("missing renderer", start)
-            .expect(Expect::look(Look::entity(
-                Entity {
-                    index: 0,
-                    generation: 0,
-                },
-                0,
-            )))
-            .run::<EmptyLookGame>();
+        Scenario::new("undrawn", start)
+            .renderer(renderer)
+            .expect(Expect::look(Look::entity(FIRST, 0)))
+            .run::<EmptyLookGame>()
+    }
+
+    fn no_producer() -> Renderer {
+        Renderer::new(Default::default(), 0, 1)
+    }
+
+    struct Full;
+    impl Producer for Full {
+        fn register(&mut self, registrar: &mut Registrar<'_>) {
+            registrar.name("full");
+            registrar.report_rejections();
+            registrar.pipeline(Pipeline::new(Role::DepthOnly, "vertex", &[]));
+        }
+        fn sync(&mut self, _: &Changes<'_>, _: &mut Records<'_>) {}
+        fn draw(&self, _: Role, _: &mut Pass<'_>) {}
+        fn report(&self, _: &ViewMath, reported: &mut Reported<'_>) {
+            reported.reject(&Owner::Entity(FIRST), "budget: raise slots");
+        }
+    }
+
+    #[test]
+    fn an_expected_look_its_producer_rejected_fails_with_the_reason() {
+        let reason = "producer `full` rejected it: budget: raise slots";
+        let rejected = undrawn(|| {
+            let mut renderer = no_producer();
+            renderer.add(Full);
+            renderer
+        });
+        assert!(!rejected.passed());
+        assert!(rejected.to_string().contains(reason), "{rejected}");
+        let undrawn = undrawn(no_producer);
+        assert!(!undrawn.to_string().contains("rejected"), "{undrawn}");
+    }
+
+    #[test]
+    fn expect_look_without_renderer_hints_scenario_renderer() {
+        let report = undrawn(no_producer);
         assert!(!report.passed());
         let text = report.to_string();
         assert!(

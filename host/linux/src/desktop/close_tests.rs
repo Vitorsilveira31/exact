@@ -14,48 +14,7 @@ const PAGE: &str = r#"component App:
         text "Really?"
 "#;
 
-#[test]
-fn seeded_an_action_closes_its_window() {
-    let root = tempfile::tempdir().unwrap();
-    let plan = contract::compile(PAGE).unwrap();
-    let images = api::describe(root.path(), &plan, false).unwrap().images;
-    let (channels, mut pages) = channels(
-        LaunchUrl::default(),
-        #[cfg(feature = "commands")]
-        false,
-    );
-    let (input, pages) = (channels.input.clone(), &mut pages);
-    let work =
-        worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
-    let font = text::Font {
-        row: 20.,
-        edges: 0.,
-        slider: 0.,
-        round: true,
-        theme: None,
-    };
-    let worker = std::thread::spawn(move || work(font, channels));
-    input.send(Action::Size(540, 480)).unwrap();
-    let frame = wait_for(&input, pages, |f| target(f, "Leave").is_some());
-    input.send(Action::Presented(frame.receipt.id)).unwrap();
-    let press = |name| {
-        let press = Action::Press(target(&frame, name).unwrap());
-        input.send(press).unwrap();
-    };
-    press("Dismiss");
-    input.send(Action::Size(500, 480)).unwrap();
-    let shown = wait_for(&input, pages, |f| f.closes || f.size == (500, 480));
-    assert!(!shown.closes, "a dialog closed the window");
-    input.send(Action::Presented(shown.receipt.id)).unwrap();
-    press("Leave");
-    wait_for(&input, pages, |f| f.closes);
-    input.send(Action::End).unwrap();
-    worker.join().unwrap().unwrap();
-}
-
-#[test]
-fn seeded_an_action_closes_the_window_of_a_collection() {
-    let source = r#"type Note = { id: string, title: string }
+const COLLECTION: &str = r#"type Note = { id: string, title: string }
 collection notes: Note key id origin:
   order (id)
 component Notebook:
@@ -69,20 +28,179 @@ component Notebook:
           row height=48:
             text note.title
 "#;
+
+/// Run `check` on the worker of a window that shows `source`.
+fn page_worker(source: &str, check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages)) {
     let root = tempfile::tempdir().unwrap();
-    device(root.path(), source, LaunchUrl::default(), |input, pages| {
+    let plan = contract::compile(source).unwrap();
+    let images = api::describe(root.path(), &plan, false).unwrap().images;
+    let (channels, mut pages) = channels(
+        LaunchUrl::default(),
+        #[cfg(feature = "commands")]
+        false,
+    );
+    let input = channels.input.clone();
+    let work =
+        worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
+    let font = text::Font {
+        row: 20.,
+        edges: 0.,
+        slider: 0.,
+        round: true,
+        theme: None,
+    };
+    let worker = std::thread::spawn(move || work(font, channels));
+    input.send(Action::Size(540, 480)).unwrap();
+    check(&input, &mut pages);
+    input.send(Action::End).unwrap();
+    worker.join().unwrap().unwrap();
+}
+
+#[test]
+fn seeded_an_action_closes_its_window() {
+    page_worker(PAGE, |input, pages| {
         let frame = wait_for(input, pages, |f| target(f, "Leave").is_some());
         input.send(Action::Presented(frame.receipt.id)).unwrap();
-        let press = Action::Press(target(&frame, "Leave").unwrap());
-        input.send(press).unwrap();
+        let press = |name| {
+            let press = Action::Press(target(&frame, name).unwrap());
+            input.send(press).unwrap();
+        };
+        press("Dismiss");
+        input.send(Action::Size(500, 480)).unwrap();
+        let shown = wait_for(input, pages, |f| f.closes || f.size == (500, 480));
+        assert!(!shown.closes, "a dialog closed the window");
+        input.send(Action::Presented(shown.receipt.id)).unwrap();
+        press("Leave");
         wait_for(input, pages, |f| f.closes);
     });
 }
 
+pub(super) const GUARD: &str = r#"component App:
+  state saving = false
+  action before:
+    saving = true
+    preventDefault()
+  action finish:
+    close()
+  view:
+    column beforeunload=before:
+      button (saving ? "Finish saving" : "Idle") press=finish
+"#;
+
+#[test]
+fn seeded_before_unload_can_keep_the_window_until_an_action_closes_it() {
+    page_worker(GUARD, |input, pages| {
+        let frame = wait_for(input, pages, |f| target(f, "Idle").is_some());
+        input.send(Action::Presented(frame.receipt.id)).unwrap();
+        input.send(Action::RequestClose).unwrap();
+        let held = wait_for(input, pages, |f| {
+            f.closes || target(f, "Finish saving").is_some()
+        });
+        assert!(!held.closes);
+        input.send(Action::Presented(held.receipt.id)).unwrap();
+        input
+            .send(Action::Press(target(&held, "Finish saving").unwrap()))
+            .unwrap();
+        wait_for(input, pages, |f| f.closes);
+    });
+}
+
+#[test]
+fn seeded_before_unload_hears_the_input_that_waits_for_a_paint() {
+    let source = r#"component App:
+  state edits = 0
+  action edit:
+    edits = edits + 1
+  action before:
+    if edits != 2:
+      preventDefault()
+  view:
+    column beforeunload=before:
+      button `Edits ${edits}` press=edit
+"#;
+    page_worker(source, |input, pages| {
+        let edit = |frame: &Frame, name| {
+            let press = Action::Press(target(frame, name).unwrap());
+            input.send(press).unwrap();
+        };
+        let first = wait_for(input, pages, |f| target(f, "Edits 0").is_some());
+        input.send(Action::Presented(first.receipt.id)).unwrap();
+        edit(&first, "Edits 0");
+        // Nothing paints this frame, so the next press waits behind it.
+        let unpainted = wait_for(input, pages, |f| target(f, "Edits 1").is_some());
+        edit(&unpainted, "Edits 1");
+        input.send(Action::RequestClose).unwrap();
+        wait_for(input, pages, |f| f.closes);
+    });
+}
+
+#[test]
+fn seeded_before_unload_needs_one_listener_on_a_permanent_root() {
+    let root = tempfile::tempdir().unwrap();
+    let id = r#"{"app": {"id": "dev.exact.close", "name": "Close"}}"#;
+    std::fs::write(root.path().join("app.json"), id).unwrap();
+    let admit = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        api::describe(root.path(), &plan, false).map(drop)
+    };
+    admit(GUARD).unwrap();
+    let child = GUARD.replace(" press=finish", " press=finish beforeunload=before");
+    let nested = child.replace("column beforeunload=before:", "column:");
+    for source in [child, nested] {
+        assert_ne!(source, GUARD);
+        let refusal = admit(&source).unwrap_err();
+        assert!(refusal.contains("one beforeunload listener"), "{refusal}");
+    }
+    let path = root.path().join("app.contract");
+    let guarded = COLLECTION.replace("    column:", "    column beforeunload=leave:");
+    std::fs::write(&path, guarded).unwrap();
+    let envelope = contract::compile_path_collection_mapped(&path)
+        .unwrap()
+        .envelope;
+    let refusal = api::origin::describe(root.path(), envelope, false)
+        .err()
+        .unwrap();
+    assert!(
+        refusal.contains("collection event Beforeunload"),
+        "{refusal}"
+    );
+    #[cfg(feature = "script")]
+    {
+        let code = "export function count(text) { return text.length; }";
+        let code = exact_js_ibex_compile::compile_module("app.ts", code).unwrap();
+        let source = GUARD.replace(
+            "component App:",
+            "component App:\n  resource size = count(\"aaa\") as shape number",
+        );
+        let mut plan = contract::compile(&source).unwrap();
+        plan.app_id = "dev.exact.close".into();
+        api::script::describe(root.path(), &plan, false, code.bytes).unwrap();
+    }
+}
+
+#[test]
+fn seeded_an_action_closes_the_window_of_a_collection() {
+    let root = tempfile::tempdir().unwrap();
+    device(
+        root.path(),
+        COLLECTION,
+        LaunchUrl::default(),
+        |input, pages| {
+            let frame = wait_for(input, pages, |f| target(f, "Leave").is_some());
+            input.send(Action::Presented(frame.receipt.id)).unwrap();
+            let press = Action::Press(target(&frame, "Leave").unwrap());
+            input.send(press).unwrap();
+            wait_for(input, pages, |f| f.closes);
+        },
+    );
+}
+
 #[cfg(feature = "commands")]
-mod window_tests {
+pub(super) mod window_tests {
     use super::*;
     use crate::desktop::layers::tests::{in_app, in_window, labelled};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     fn showing(text: &str) -> Vec<Window> {
@@ -108,6 +226,228 @@ mod window_tests {
         let label = labelled(showing(page)[0].upcast_ref(), button).unwrap();
         let button = label.ancestor(Button::static_type()).unwrap();
         button.downcast::<Button>().unwrap().emit_clicked();
+    }
+
+    /// Run `hand` beside the app, which must not end before `hand` sets the flag.
+    pub(in crate::desktop) fn held(
+        name: &str,
+        source: &str,
+        hand: impl FnOnce(Rc<Cell<bool>>) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>,
+        run: impl FnOnce(api::App, exact_plan::Plan) -> Result<(), String>,
+    ) {
+        let kept = Rc::new(Cell::new(false));
+        in_app(
+            name,
+            contract::compile(source).unwrap(),
+            hand(kept.clone()),
+            |app, plan| {
+                run(app, plan)?;
+                assert!(kept.get(), "the window closed without asking its app");
+                Ok(())
+            },
+        );
+    }
+
+    /// Wait for a frame on the screen, from which on the window asks its app.
+    async fn painted(window: &Window) {
+        let clock = window.frame_clock().unwrap();
+        let (painted, mut after) = unbounded();
+        let watch = clock.connect_after_paint(move |_| drop(painted.unbounded_send(())));
+        window.queue_draw();
+        after.next().await;
+        clock.disconnect(watch);
+    }
+
+    pub(in crate::desktop) async fn use_guard(kept: Rc<Cell<bool>>) {
+        until("initial window", || showing("Idle").len() == 1).await;
+        let window = showing("Idle").remove(0);
+        painted(&window).await;
+        window.close();
+        until("the handler", || showing("Finish saving").len() == 1).await;
+        kept.set(true);
+        press("Finish saving", "Finish saving").await;
+        glib::timeout_future(Duration::from_secs(10)).await;
+        panic!("close() did not end the app");
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn seeded_before_unload_keeps_an_app_of_one_window() {
+        held(
+            "close_tests::window_tests::seeded_before_unload_keeps_an_app_of_one_window",
+            GUARD,
+            |kept| Box::pin(use_guard(kept)),
+            |app, plan| {
+                start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+            },
+        );
+    }
+
+    #[cfg(feature = "facts")]
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn seeded_before_unload_keeps_the_window_of_an_app_with_queries() {
+        held(
+            "close_tests::window_tests::seeded_before_unload_keeps_the_window_of_an_app_with_queries",
+            GUARD,
+            |kept| Box::pin(use_guard(kept)),
+            |app, plan| {
+                let catalogue = vector::decode(&app)?;
+                facts::resource_window(app, plan, LaunchUrl::default(), false, catalogue, ())
+            },
+        );
+    }
+
+    async fn use_guarded_windows(kept: Rc<Cell<bool>>) {
+        press("Page /", "Open").await;
+        until("two windows", || showing("Leave").len() == 2).await;
+        until("the note", || showing("Asked 0").len() == 2).await;
+        let note = showing("Page /note/1").remove(0);
+        painted(&note).await;
+        note.close();
+        until("the handler", || showing("Asked 1").len() == 1).await;
+        // A window that stays open still takes a request for its note.
+        press("Page /", "Open").await;
+        glib::timeout_future(Duration::from_millis(500)).await;
+        assert_eq!(
+            showing("Leave").len(),
+            2,
+            "the request opened another window"
+        );
+        press("Page /note/1", "Leave").await;
+        until("one window", || showing("Leave").len() == 1).await;
+        kept.set(true);
+        press("Page /", "Leave").await;
+        glib::timeout_future(Duration::from_secs(10)).await;
+        panic!("close() did not end the app");
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn seeded_before_unload_keeps_one_of_several_windows() {
+        let source = r#"routes nav:
+  home "/"
+  note "/note/:id"
+component App:
+  state asked = 0
+  action before:
+    asked = asked + 1
+    preventDefault()
+  action open:
+    openWindow(path("note", "1"), reuse=true)
+  action leave:
+    close()
+  view:
+    column beforeunload=before:
+      text `Page ${top(nav).url}`
+      text `Asked ${asked}`
+      button "Open" press=open
+      button "Leave" press=leave
+"#;
+        held(
+            "close_tests::window_tests::seeded_before_unload_keeps_one_of_several_windows",
+            source,
+            |kept| Box::pin(use_guarded_windows(kept)),
+            |app, plan| {
+                windows::run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+            },
+        );
+    }
+
+    /// Hand the next window to `run` after it is presented and before it has a size.
+    pub(in crate::desktop) fn next_window(run: impl FnOnce(Window) + 'static) {
+        let run = Cell::new(Some(run));
+        Window::toplevels().connect_items_changed(move |windows, at, _, added| {
+            if let Some(run) = (added > 0).then(|| run.take()).flatten() {
+                let window = windows.item(at).and_downcast::<Window>().unwrap();
+                glib::spawn_future_local(async move { run(window) });
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn seeded_a_window_that_closes_before_its_first_frame_is_not_reused() {
+        let source = r#"routes nav:
+  home "/"
+  note "/note"
+component App:
+  action before:
+    preventDefault()
+  action open:
+    openWindow(path("note"), reuse=true)
+  action leave:
+    close()
+  view:
+    column beforeunload=before:
+      text `Page ${top(nav).url}`
+      button "Open" press=open
+      button "Leave" press=leave
+"#;
+        let flags = Rc::new(RefCell::new(Vec::<Arc<AtomicBool>>::new()));
+        let (marks, closed) = (flags.clone(), Rc::new(Cell::new(false)));
+        let done = closed.clone();
+        let hand = async move {
+            until("initial window", || showing("Page /").len() == 1).await;
+            next_window(move |window| {
+                window.close();
+                assert!(marks.borrow()[1].load(Ordering::Acquire));
+                done.set(true);
+            });
+            press("Page /", "Open").await;
+            until("the close", || closed.get()).await;
+            press("Page /", "Leave").await;
+            glib::timeout_future(Duration::from_secs(10)).await;
+            panic!("close() did not end the app");
+        };
+        in_app(
+            "close_tests::window_tests::seeded_a_window_that_closes_before_its_first_frame_is_not_reused",
+            contract::compile(source).unwrap(),
+            hand,
+            |app, plan| {
+                let launch = LaunchUrl::default();
+                windows::sessions::<false, _, _, _>(app, plan, launch, false, |_, _, _, closing| {
+                    flags.borrow_mut().push(closing);
+                    |_: &exact_plan::Plan| Ok(((), ()))
+                })
+            },
+        );
+    }
+
+    /// The command ends when its input does. The app says when its first frame is on the screen.
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn seeded_the_end_of_the_development_command_does_not_ask() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let name =
+            "close_tests::window_tests::seeded_the_end_of_the_development_command_does_not_ask";
+        if std::env::var_os("EXACT_TEST_LAUNCH").is_none() {
+            let mut app = Command::new(std::env::current_exe().unwrap())
+                .arg(format!("desktop::{name}"))
+                .args(["--exact", "--ignored", "--nocapture"])
+                .env("EXACT_TEST_LAUNCH", "window")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let command = app.stdin.take();
+            let mut lines = BufReader::new(app.stdout.take().unwrap()).lines();
+            assert!(lines.any(|line| line.unwrap().ends_with("ready")));
+            drop(command);
+            lines.for_each(drop);
+            assert!(app.wait().unwrap().success());
+            return;
+        }
+        let hand = async {
+            until("the window", || showing("Idle").len() == 1).await;
+            glib::timeout_future(Duration::from_secs(10)).await;
+            panic!("the app goes on without its command");
+        };
+        let plan = contract::compile(GUARD).unwrap();
+        in_app(name, plan, hand, |app, plan| {
+            windows::run::<false, _>(app, plan, LaunchUrl::default(), true, |_| Ok(()))
+        });
     }
 
     async fn use_windows() {

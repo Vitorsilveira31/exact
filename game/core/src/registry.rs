@@ -253,6 +253,11 @@ impl<C: WrittenBy<Writer = ByGame>> seal::Sealed for C {}
 impl<C: WrittenBy<Writer = ByGame>> Writable for C {}
 
 /// What a game spawns: one [`Writable`] component, or a tuple of them.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be spawned: a part of it is in no component list a game writes",
+    note = "list each part under `saved:` in its crate's `components!`, or under `derived:` if the game rebuilds it",
+    note = "a look is written in `present`, not spawned; a tuple holds at most eight components"
+)]
 pub trait GameBundle: Bundle {}
 
 impl GameBundle for () {}
@@ -260,6 +265,11 @@ impl<C: Writable> GameBundle for C {}
 
 /// A query a game runs: terms `&C`, `Option<&C>`, and `&mut C` of a [`Writable`]
 /// `C`, or a tuple of them.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a query a game can run",
+    note = "a term is `&C`, `Option<&C>` or `&mut C`, where `C` is in its crate's `components!`",
+    note = "a query holds at most six terms"
+)]
 pub trait GameQuery: Fetch {}
 
 impl<C: Stored> GameQuery for &C {}

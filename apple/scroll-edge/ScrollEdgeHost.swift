@@ -1,6 +1,16 @@
 import ObjectiveC
 import UIKit
 
+@available(iOS 26.0, *)
+@MainActor func hasStyledScrollEdge(_ view: UIView) -> Bool {
+  guard let scroll = view as? UIScrollView else { return false }
+  func visible(_ edge: UIScrollEdgeEffect) -> Bool {
+    !edge.isHidden && edge.style != .automatic
+  }
+  return visible(scroll.topEdgeEffect) || visible(scroll.bottomEdgeEffect)
+    || visible(scroll.leftEdgeEffect) || visible(scroll.rightEdgeEffect)
+}
+
 /// Keep outgoing edges through an interactive pop. Reset authored overrides
 /// when the row retires or the host reuses a view (LLP 1172.002 E7).
 @MainActor

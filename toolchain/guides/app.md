@@ -266,31 +266,39 @@ collection yourself.
 
 ### Sign a Mac update
 
-A Mac executable runs only the host features its build linked. Build the
-candidate from source with the same `delivery.json`, then copy
-`linked_capabilities` from the candidate's bundled
-`Contents/Resources/delivery.json` into the manifest unchanged. The list
-names the features the candidate's plan selected, the digests of the
-candidate's `plan.bin` and `vectors.bin`, and `exact.module.v1.` names for
-linked native modules and [recorded `app.json`
-settings](#values-that-an-update-cannot-change). Copy every entry of the
-candidate's `Contents/Resources/delivery-assets.json` into the manifest's
-`assets`: `plan.bin`, the drawings in `vectors.bin`, and `app.ibc` if the
-app has it. The installed app loads the files of one release together.
+For a direct release on Apple silicon, [create a trust root](#create-a-trust-root)
+with `"target": "macos-arm64"` and an origin ending in `/update.json`.
+Use a separate origin directory and release keys for each native build.
+To change text and calculations later, [allow new expressions](#let-updates-use-new-expressions)
+before you ship. Keep the original `delivery.json` in the app source and
+save the shipped `.app` or its `Contents/Resources/delivery.json`.
 
-`exact push` does not take a Mac target. Review the manifest, use the
-SHA-256 of its bytes as `approved_sha256`, and pass the installed build's
-bundled `delivery.json` to `exact sign`. Publish the resulting
-`update.json` at the `origin` URL and each blob at `blobs/<sha256>` in
-the directory that contains it.
+After editing Contract or TypeScript, run these commands from the app
+directory with a CLI built from source on a Mac. Here the shipped release
+has sequence 1. Use the revision that produced the edit for `revision`.
 
-The signer refuses a manifest that lists the features of another
-`plan.bin` or `vectors.bin`. The signer, and the installed app when it fetches the
-update, refuse a manifest without the list (`capability
-host.macos.v1`) and one that names a feature the installed executable
-did not link, for example `capability host.macos.v1.tooltips`. The app
-keeps its current release. Ship a new executable instead, or remove the
-feature from the update.
+```sh
+exact push macos --against ../shipped/Acme.app --check
+exact push macos --against ../shipped/Acme.app \
+  --keys ../private/acme/release --sequence 2 --commit "$revision" --out ../origin
+```
+
+The check builds a private unsigned release. It compares the candidate's
+`linked_capabilities` with the shipped build and verifies the plan, drawings
+and any TypeScript bytecode against the candidate's asset list. To publish
+only the bytes you checked, pass the reported digest with `--expect`.
+You can omit `macos` if `app.json` lists `host.macos`.
+
+The second command repeats the check, signs the update, reserves its
+sequence and writes `blobs/<sha256>` before replacing `update.json` in
+`../origin`. Serve that directory at the configured origin. Keep old blobs
+available for downloads in progress. The app checks after its first frame
+and runs the update on the next launch, even offline. The executable and
+any helpers stay in the installed bundle.
+
+If the check names a missing feature such as `host.macos.v1.tooltips`,
+remove the change or ship a new executable. A refusal at this step leaves
+the sequence and the published update alone.
 
 The list covers the host selection and the engine's native tables. The
 installed app still checks other engine tables, such as expressions and
@@ -402,12 +410,14 @@ change one, ship a new binary.
 
 Use this workflow when a release operator has supplied all of the following.
 
-- `delivery.json` is the exact copy from the intended iOS, Android or Linux
-  build. Verify its provenance separately.
+- `delivery.json` is the exact copy from the intended iOS, Android, Mac
+  or Linux build. Verify its provenance separately.
 - `prior/update.json` contains signed recovery metadata. For a first update
   use a signed snapshot of the embedded generation.
 - `next/manifest.json` contains the proposed bundle manifest. Each generation
   has its own `blobs/<sha256>` files. Mobile manifests include `evolution.json`.
+  Mac manifests keep the shipped schema version and include `plan.bin`,
+  `vectors.bin` and any `app.ibc`.
   Linux manifests list `app.exact` alone for next launch and also include
   the build's unchanged `evolution.json` for live updates.
 

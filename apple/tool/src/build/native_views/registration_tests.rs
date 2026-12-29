@@ -473,7 +473,7 @@ fn package(app: &str) -> Packages {
 
 /// Another Xcode reads the interface of the installed SDK, not its compiled module.
 #[test]
-fn a_hinge_reader_compiles_against_an_sdk_built_for_another_app() {
+fn hinge_and_local_auth_compile_against_an_sdk_built_for_another_app() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let sdk_name = "iphonesimulator";
@@ -502,9 +502,13 @@ fn a_hinge_reader_compiles_against_an_sdk_built_for_another_app() {
         let file = format!("{name}.swiftinterface");
         fs::copy(built.join(&file), public.join(file)).unwrap();
     }
-    package("sensors/tests/page")
-        .attach_installed(&ctx(&out), &public)
-        .unwrap();
+    let auth = dir.join("auth");
+    for (app, path) in [
+        ("sensors/tests/page", &out),
+        ("local-auth/tests/unlock", &auth),
+    ] {
+        package(app).attach_installed(&ctx(path), &public).unwrap();
+    }
 }
 
 #[test]

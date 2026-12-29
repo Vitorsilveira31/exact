@@ -420,7 +420,9 @@ impl LanesRun {
         } else {
             union(border_box(size), self.overflow, LayoutPoint::default())
         };
-        let proof = p.geom.height_proof(inner[1], false, self.proved, true);
+        let stands = p.grid_axis == 1
+            || (self.state).stands_in(p.geom.basis[1], inner[1], p.shape.stack_gap);
+        let proof = p.geom.height_proof(inner[1], false, self.proved && stands);
         let frag = Fragment {
             node: p.node,
             size,

@@ -19,7 +19,7 @@ let output, temp;
 beforeAll(async () => {
   output = process.env.EXACT_COLD_SCROLL_OUTPUT ?? (temp = mkdtempSync(join(tmpdir(), 'cold-scroll-')));
   if (!temp) return;
-  const publish = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'delivery-cold-scroll'], {
+  const publish = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'delivery_cold_scroll::'], {
     env:{...process.env, CARGO_INCREMENTAL:'0', EXACT_COLD_SCROLL_OUTPUT:output},
     stdout:'inherit', stderr:'inherit',
   });

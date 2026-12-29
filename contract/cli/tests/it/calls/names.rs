@@ -2,6 +2,23 @@
 use super::*;
 
 #[test]
+fn restart_session_binds_an_action_but_refuses_an_ambiguous_call() {
+    let src = r#"component App:
+  state n = 0
+  action restartSession:
+    n = n + 1
+  view:
+    button press=restartSession testId="again":
+      text n.toString() testId="count"
+"#;
+    let mut app = boot(src);
+    press(&mut app, "again");
+    assert_eq!(text_of(&app, "count"), "1");
+    let e = refused(&src.replace("  view:", "  action again:\n    restartSession()\n  view:"));
+    assert_eq!(e.id, "syntax-call-ambiguous", "{e}");
+}
+
+#[test]
 fn a_call_naming_a_host_command_and_an_action_is_refused_even_in_its_wrapper() {
     // Caltrain's old `setScheme` wrapper: no self-wrapper exemption (LLP 1089 D1).
     let src = r#"component App
@@ -69,6 +86,8 @@ component Viewer
     button press=swiped(true) testId="swipe"
       text "x"
 "#;
+    let restart = refused(&prop.replace("close", "restartSession"));
+    assert_eq!(restart.id, "syntax-call-ambiguous", "{restart}");
     let e = refused(prop);
     assert_eq!(e.id, "syntax-call-ambiguous", "{e}");
     assert_eq!(
@@ -98,6 +117,8 @@ component Row:
     button press=go testId="go":
       text "go"
 "#;
+    let restart = refused(&inject.replace("reload", "restartSession"));
+    assert_eq!(restart.id, "syntax-call-ambiguous", "{restart}");
     let e = refused(inject);
     assert_eq!(e.id, "syntax-call-ambiguous", "{e}");
     assert!(e.message.contains("injected action `Row.reload`"), "{e}");

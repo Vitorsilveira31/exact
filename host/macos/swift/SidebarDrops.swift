@@ -38,7 +38,7 @@ extension MacTabSidebar {
 extension MacTabList {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    registerForDraggedTypes([.string, .html, .fileURL])
+    registerForDraggedTypes(macDragTypes([.string, .html, .fileURL]))
   }
 
   override func draggingExited(_ sender: (any NSDraggingInfo)?) {

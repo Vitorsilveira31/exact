@@ -6,6 +6,7 @@ final class Observe: XCTestCase {
     for taps in [
       ["Panel"], ["Alert on home", "Again"], ["Menu", "Camera"],
       ["Sheet", "Alert on sheet", "Again"],
+      ["Full", "Alert on full", "Again"], ["Full", "Menu on full", "Camera"],
     ] {
       app.launch()
       for tap in taps {

@@ -79,6 +79,11 @@ final class SurfaceKeys: NSObject, UIGestureRecognizerDelegate {
     if presses.contains(where: { $0.key?.keyCode == held?.code }) { release() }
   }
 
+  /// Runs while the view still has the focus.
+  func leaving() {
+    if let session, let view { leaveFocus(session, view) }
+  }
+
   func release() {
     held?.timer.invalidate()
     held = nil
@@ -99,12 +104,15 @@ extension UIKey {
   }
 }
 
+@inline(__always) private func leaveFocus<T>(_: T, _: UIView) {}
+
 class KeyBox: PlatformBox, KeySurface {
   private(set) lazy var keys = SurfaceKeys(self)
 
   override var canBecomeFirstResponder: Bool { keys.enabled }
 
   override func resignFirstResponder() -> Bool {
+    keys.leaving()
     keys.release()
     return super.resignFirstResponder()
   }

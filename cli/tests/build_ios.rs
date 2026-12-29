@@ -439,9 +439,9 @@ fn seeded_clipboard_link_requires_the_grant_and_a_supported_plan() {
         assert_eq!(result["grants"], serde_json::json!(["clipboard.write"]));
     }
     let modules = app.path().join("modules");
-    fs::create_dir(&modules).unwrap();
+    fs::create_dir_all(modules.join("undeclared")).unwrap();
     assert_eq!(plan("simulator")["module_link"], false);
-    fs::remove_dir(modules).unwrap();
+    fs::remove_dir_all(modules).unwrap();
     let manifest = app.path().join("app.json");
     let mut settings: serde_json::Value =
         serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
@@ -750,3 +750,48 @@ mod icons;
 mod signing;
 #[path = "build_ios/standalone.rs"]
 mod standalone;
+
+#[test]
+#[cfg(not(windows))]
+fn only_a_successful_stamp_warns_about_a_missing_split_presenter() {
+    let app = TempDir::new().unwrap();
+    let pack = TempDir::new().unwrap();
+    make_app(app.path());
+    make_host_pack(pack.path(), SdkTarget::Device);
+    let path = pack.path().join(HOST_MANIFEST_REL_PATH);
+    let mut manifest: HostPackManifest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest.hosts[0].split_presenter = false;
+    fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let split = include_str!("fixtures/split.contract");
+    for (plan, reader) in [(true, false), (false, true), (false, false)] {
+        let source = if reader {
+            split.replace(
+                r#"text "Detail""#,
+                r#"text `${splitCollapsed(nav, "home")}`"#,
+            )
+        } else {
+            split.to_owned()
+        };
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let output = Command::new(exact_bin())
+            .current_dir(app.path())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .args([
+                "build",
+                "ios",
+                "--json",
+                if plan { "--plan" } else { "--unsigned" },
+                "--host-pack",
+            ])
+            .arg(pack.path())
+            .output()
+            .unwrap();
+        let log = String::from_utf8(output.stderr).unwrap();
+        let result = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.success(), !reader, "{result} {log}");
+        if reader {
+            assert!(result.contains("splitCollapsed"), "{result}");
+        }
+        assert_eq!(log.contains("pack-dev-device"), !plan && !reader, "{log}");
+    }
+}

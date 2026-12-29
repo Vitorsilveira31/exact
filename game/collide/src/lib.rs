@@ -356,6 +356,8 @@ pub enum Seed {
     /// A heightfield's audit counts its samples in 64 bits, which the whole
     /// `i32` plane overflows.
     SamplesNarrowed,
+    /// A search for the first hit ends at the first box that gives one.
+    FirstBoxWins,
 }
 
 #[inline]

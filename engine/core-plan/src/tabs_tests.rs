@@ -82,6 +82,38 @@ fn a_boot_renders_once_for_each_panel_it_makes_and_once_more() {
     }
 }
 
+/// A root makes one of the panels its tablist names, and every panel it does not name,
+/// before or after that choice. The control that selects a panel need not be a tab.
+#[test]
+fn a_panel_no_tab_names_opens_beside_the_one_its_root_chooses() {
+    let source = r#"component App
+  view
+    main navigationKey="none" navigationBack="back" position="relative" width=240 height=480
+      row role="tablist"
+        button height=24 role="tab" aria-controls="panel-a" aria-label="A"
+        button height=24 role="tab" aria-controls="panel-b" aria-selected=true aria-label="B"
+      column position="relative"
+        if true
+          column position="static" role="tabpanel" id="loose-first"
+            view height=12 testId="body-first"
+          column position="static" role="tabpanel" id="panel-a"
+            view navigationKey="none" height=12 testId="body-a"
+          column position="static" role="tabpanel" id="panel-b"
+            view navigationKey="none" height=12 testId="body-b"
+          column position="static" role="tabpanel" id="loose-last"
+            view height=12 testId="body-last"
+"#;
+    let shortcut = source.replace(" aria-selected=true", "").replace(
+        "        if true\n",
+        "        if true\n          button height=24 aria-controls=\"panel-b\" aria-selected=true aria-label=\"Go\"\n",
+    );
+    for source in [source, &shortcut] {
+        let s = panel_windows(&contract::compile(source).unwrap());
+        let open = ["first", "a", "b", "last"].map(|n| s.target(&format!("body-{n}")).is_some());
+        assert_eq!(open, [true, false, true, true], "{source}");
+    }
+}
+
 /// The public region links hold the whole admission table: a session that is given
 /// them beside the dynamic loader's boots a panel whose arm declares a row with no unit.
 #[test]
@@ -741,13 +773,31 @@ fn opening_a_panel_by_scroll_publishes_the_same_journal_as_an_action() {
     }
 }
 
+#[test]
+fn copying_tab_properties_keeps_inline_and_shared_text_without_allocating() {
+    use super::{Entry, Value, CONTROLS, ROLE};
+
+    let role = Value::str("tab");
+    let target = Value::str("inventory-by-category");
+    let mut copy = Entry::default();
+    let allocations = state::work_tests::allocations(|| {
+        let mut row = Entry::default();
+        row.read(ROLE, Some(&role));
+        row.read(CONTROLS, Some(&target));
+        copy.strings = row.strings.clone();
+    });
+    assert_eq!(copy.str(ROLE), role.as_str());
+    assert_eq!(copy.str(CONTROLS), target.as_str());
+    assert_eq!(allocations, 0);
+}
+
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn a_tab_fact_has_no_window_path_storage() {
     use super::{Fact, Facts};
 
-    // The five property strings and the two panel and keyed-region sites.
-    assert_eq!(std::mem::size_of::<Fact>(), 184);
+    // The five property values and the two panel and keyed-region sites.
+    assert_eq!(std::mem::size_of::<Fact>(), 144);
     assert_eq!(
         std::mem::size_of::<Facts>(),
         std::mem::size_of::<(Vec<Fact>, Vec<u32>, Vec<String>)>(),

@@ -119,7 +119,10 @@ impl ViewFunctions {
         handler: &exact_plan::HandlersRow,
         body: String,
     ) -> Result<String, String> {
-        if !scope.flat || body.len() <= 64 {
+        // A page without regions has no outer row to capture.
+        let root =
+            plan.regions.is_empty() && plan.router.is_none() && scope.component_def.is_none();
+        if body.len() <= 64 || !(scope.flat || root) {
             return Ok(body);
         }
         let action = plan.action(handler.action);
@@ -131,15 +134,13 @@ impl ViewFunctions {
             uses
         });
         let count = uses.get(&action.body).copied().unwrap_or(0);
-        if count < 2 && body.len() < crate::chunk_api::HOIST_THRESHOLD_BYTES {
+        if count < 2 && (!scope.flat || body.len() < crate::chunk_api::HOIST_THRESHOLD_BYTES) {
             return Ok(body);
         }
-        let mut locals = environment(plan, scope);
-        locals.extend((0..action.params.len).map(|i| format!("p{i}")));
-        let mut names = vec!["e", "k", "$ids", crate::window_mode::argument(plan)];
-        names.extend(locals.iter().map(String::as_str));
-        let params = crate::chunk_api::missing_session_helpers(&body, &names)?.join(",");
-        Ok(format!("{}({params});", self.declare(&params, &body)))
+        let names = action_names(plan, scope, action);
+        let required: Vec<_> = names.iter().map(String::as_str).collect();
+        let (params, args, body) = crate::chunk_api::action_call(&body, &required)?;
+        Ok(format!("{}({args});", self.declare(&params, &body)))
     }
 
     pub fn callback(
@@ -224,6 +225,30 @@ impl ViewFunctions {
     }
 }
 
+/// The lexical inputs an action would lose if moved out of the view.
+pub(crate) fn action_inputs(
+    plan: &Plan,
+    scope: &crate::expr::Scope,
+    action: &exact_plan::ActionsRow,
+    js: &str,
+) -> Result<Vec<String>, String> {
+    let names = action_names(plan, scope, action);
+    let required: Vec<_> = names.iter().map(String::as_str).collect();
+    crate::chunk_api::missing_session_helpers(js, &required)
+}
+
+fn action_names(
+    plan: &Plan,
+    scope: &crate::expr::Scope,
+    action: &exact_plan::ActionsRow,
+) -> Vec<String> {
+    let mut locals = environment(plan, scope);
+    locals.extend((0..action.params.len).map(|i| format!("p{i}")));
+    let prefix = ["e", "k", "$ids", crate::window_mode::argument(plan)];
+    locals.extend(prefix.map(str::to_owned));
+    locals
+}
+
 pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String> {
     if let Some((def, _, len, _)) = scope.component_def {
         let mut env = Vec::new();
@@ -246,8 +271,6 @@ pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String
         Vec::new()
     } else if !crate::routes::joined(plan) {
         scope.values(plan)
-    } else if crate::expr::indexed(plan) {
-        vec!["items".into(), "indices".into()]
     } else {
         vec!["items".into()]
     }

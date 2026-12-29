@@ -19,7 +19,9 @@ pub(super) fn support<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>
             continue;
         }
         if (duplicate_layout && key == "style-binding.duplicate-computed")
-            || (host != AndroidCanvas && key == "command.stopPropagation" && code::non_key_stop(p))
+            || (host != AndroidCanvas
+                && key == "command.stopPropagation"
+                && code::non_key_stop(p, links.windows_events()))
             || code::conditional_wheel_veto(p, host, key)
             || !links.supports::<DATA, SELECT>(key, lookup, p.router.is_some(), control_host)
         {
@@ -46,7 +48,7 @@ pub(super) fn code_counts<'a, const DATA: bool, const SELECT: u32>(
 ) -> (KeyTable<usize>, Vec<usize>) {
     let code_counts =
         census::count::<DATA, SELECT>(p, links, host, scan, (pooled, code_at), site, &mut record);
-    events::inspect::<SELECT>(p, links, &mut record);
+    events::inspect::<SELECT>(p, links, host, &mut record);
     crate::admission_support::check_derives(p, scan, code_at, &mut record);
     let (order, _) = code::derive_order::<DATA, SELECT>(p, false).unwrap_or_else(|reason| {
         record(reason, 1);

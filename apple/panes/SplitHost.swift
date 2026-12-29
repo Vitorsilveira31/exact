@@ -243,12 +243,14 @@ final class SplitHost {
   private func place(
     _ view: SessionView, _ outlet: UInt32, _ activeCols: [UInt32], _ frames: [CGRect]
   ) {
-    if let primary = view.navigation[outlet], let secondary = nav(outlet: outlet, column: 1),
-      shareSplitColumns(primary, secondary, activeCols == [0, 1] ? frames : [])
-    {
-      return
+    var shared = 0
+    if let primary = view.navigation[outlet], let secondary = nav(outlet: outlet, column: 1) {
+      let pair = frames.count > 2 ? Array(frames.prefix(2)) : frames
+      if shareSplitColumns(primary, secondary, activeCols.starts(with: [0, 1]) ? pair : []) {
+        shared = 2
+      }
     }
-    for (col, frame) in zip(activeCols, frames) {
+    for (col, frame) in zip(activeCols, frames).dropFirst(shared) {
       guard let nav = nav(outlet: outlet, column: col, in: view) else { continue }
       let host = columnNavs[key(outlet, col)]?.host ?? columnContainer(nav)
       if host.view.frame != frame {

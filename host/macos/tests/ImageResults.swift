@@ -1,3 +1,5 @@
+let macCoreOffMain = false
+
 enum SceneNativeEvent: UInt32 { case load, imageerror }
 enum SceneTable { case imagesource }
 

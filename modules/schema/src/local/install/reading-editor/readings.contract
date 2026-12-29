@@ -1,0 +1,15 @@
+use reading-editor from "local/reading-editor"
+use ReadingDocument, Reading from "local/reading-editor"
+
+component Editor:
+  state doc = ReadingDocument(text="🌱生の声を生かす", readings=[
+    Reading(start=2, end=3, reading="なま"),
+    Reading(start=6, end=7, reading="い"),
+  ], revision=0)
+  action edit(value: ReadingDocument):
+    doc = value
+  view:
+    column:
+      reading-editor(document=doc, changed=edit, width="100%", height=180)
+      text doc.text
+      text doc.readings.length.toString()

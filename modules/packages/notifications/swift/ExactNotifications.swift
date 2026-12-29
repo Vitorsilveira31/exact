@@ -102,11 +102,13 @@ public struct ExactLocalReminder: Sendable, Equatable {
 public struct ExactNotificationTap: Sendable, Equatable {
   public let notificationId: String
   public let actionId: String
+  public let reply: String?
   public let tapUrl: String?
 
-  public init(notificationId: String, actionId: String, tapUrl: String?) {
+  public init(notificationId: String, actionId: String, tapUrl: String?, reply: String? = nil) {
     self.notificationId = notificationId
     self.actionId = actionId
+    self.reply = reply
     self.tapUrl = tapUrl
   }
 }
@@ -267,7 +269,7 @@ public final class ExactNotificationsDelegateProxy: @unchecked Sendable {
     lock.withLock { onTap = nil }
   }
 
-  func handle(identifier fullId: String, actionId: String, rawUrl: String?) {
+  func handle(identifier fullId: String, actionId: String, rawUrl: String?, reply: String?) {
     let localId = String(fullId.dropFirst(prefix.count))
     let validatedUrl = rawUrl.flatMap {
       try? exactValidateNotificationTapUrl(
@@ -278,7 +280,8 @@ public final class ExactNotificationsDelegateProxy: @unchecked Sendable {
     }
     let handler = lock.withLock { onTap }
     handler?(
-      ExactNotificationTap(notificationId: localId, actionId: actionId, tapUrl: validatedUrl)
+      ExactNotificationTap(
+        notificationId: localId, actionId: actionId, tapUrl: validatedUrl, reply: reply)
     )
   }
 }
@@ -364,12 +367,14 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
   }
 
   /// Hands a response to the session whose prefix `identifier` carries; false when none does.
-  func deliverTap(identifier: String, actionId: String, userInfo: [AnyHashable: Any]) -> Bool {
+  func deliverTap(
+    identifier: String, actionId: String, userInfo: [AnyHashable: Any], reply: String? = nil
+  ) -> Bool {
     guard let proxy = route(for: identifier) else { return false }
     proxy.handle(
       identifier: identifier,
       actionId: actionId,
-      rawUrl: userInfo["exact.tapUrl"] as? String
+      rawUrl: userInfo["exact.tapUrl"] as? String, reply: reply
     )
     return true
   }
@@ -409,7 +414,9 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     withCompletionHandler completionHandler: @escaping @Sendable () -> Void
   ) {
     let request = response.notification.request
-    if remoteRequest(request) || response.exactReminderPath != nil,
+    if remoteRequest(request) || response.exactReminderPath != nil
+      || (request.identifier.hasPrefix(exactReminderPrefix)
+        && route(for: request.identifier) == nil),
       let reminderDelegate,
       reminderDelegate.responds(
         to: #selector(Self.userNotificationCenter(_:didReceive:withCompletionHandler:)))
@@ -419,7 +426,8 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     } else if deliverTap(
       identifier: request.identifier,
       actionId: response.actionIdentifier,
-      userInfo: request.content.userInfo
+      userInfo: request.content.userInfo,
+      reply: (response as? UNTextInputNotificationResponse)?.userText
     ) || request.identifier.hasPrefix(exactReminderPrefix) {
       completionHandler()
     } else if let prior,
@@ -526,6 +534,23 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     context: CallContext,
     claimed: UInt64? = nil
   ) async throws {
+    try await post(reminder, context: context, claimed: claimed, prepare: nil)
+  }
+
+  var hasTapHandler: Bool { lock.withLock { delegateProxy != nil } }
+
+  func checkPost(_ request: String, call: UInt64, context: CallContext) throws {
+    try lock.withLock {
+      guard !destroyed, router.pending[request]?.contains(call) == true else {
+        throw ModuleCallError.cancelled(requestId: context.requestId)
+      }
+    }
+  }
+
+  func post(
+    _ reminder: ExactLocalReminder, context: CallContext, claimed: UInt64?,
+    prepare: ((any ExactNotificationCenter, String, UInt64) async throws -> String)?
+  ) async throws {
     guard context.sessionId == sessionId, context.generation == generation else {
       throw ModuleCallError.staleLease(leaseId: context.requestId)
     }
@@ -552,10 +577,13 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       return (center, claimed ?? claim(ids))
     }
     defer { if claimed == nil { release(ids, call) } }
-    try await beginPost(ids.added, call: call, context: context)
+    try await acquire(ids.added, request: ids.added, call: call, context: context)
     defer { postSettled(ids.added) }
 
     let content = UNMutableNotificationContent()
+    if let prepare {
+      content.categoryIdentifier = try await prepare(targetCenter, ids.added, call)
+    }
     content.title = reminder.title
     content.body = reminder.body
     content.sound = .default
@@ -579,17 +607,25 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     }
   }
 
-  /// Wait only for an add already at the center. Its cleanup must finish before another
-  /// add with the same identifier can land. A permission prompt never holds this place.
-  private func beginPost(_ id: String, call: UInt64, context: CallContext) async throws {
+  // Request identifiers all start with "exact.".
+  var categoryLock: String { "categories" }
+
+  func releaseCategories() {
+    let waiting = lock.withLock { router.posting.removeValue(forKey: categoryLock) ?? [] }
+    for waiter in waiting { waiter.resume() }
+  }
+
+  func acquire(
+    _ id: String, request: String, call: UInt64, context: CallContext
+  ) async throws {
     while true {
       let ready = try lock.withLock {
-        guard !destroyed, router.pending[id]?.contains(call) == true else {
+        guard !destroyed, router.pending[request]?.contains(call) == true else {
           throw ModuleCallError.cancelled(requestId: context.requestId)
         }
         guard router.posting[id] == nil else { return false }
         router.posting[id] = []
-        postsInFlight += 1
+        if id == request { postsInFlight += 1 }
         return true
       }
       if ready { return }

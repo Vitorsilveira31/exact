@@ -345,6 +345,21 @@ mod tests {
         assert!(!text.contains("centroid"), "{text}");
     }
 
+    #[test]
+    fn a_forced_early_depth_test_reaches_the_text() {
+        let forced = |attribute: &str| {
+            let source = format!(
+                "@fragment {attribute} fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {{
+                    if (p.x < 8.0) {{ discard; }}
+                    return vec4f(1.0);
+                }}"
+            );
+            translate_dxil(&source).unwrap()[0].contains("[earlydepthstencil]")
+        };
+        assert!(forced("@early_depth_test(force)"));
+        assert!(!forced(""));
+    }
+
     const SAMPLED: &str = "@group(1) @binding(3) var t: texture_2d<f32>;
         @group(1) @binding(5) var s: sampler;
         @group(0) @binding(0) var<uniform> u: vec4f;

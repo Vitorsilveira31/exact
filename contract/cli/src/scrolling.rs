@@ -7,16 +7,19 @@ use exact_plan::Plan;
 /// The engine and presenter selected by a named target check.
 pub fn target_links(host: &str, plan: &Plan) -> (Links, AdmissionHost) {
     const IMAGES: Links = exact_core_link::dynamic_images(StyleColumn::Web);
-    const WEB: StyleUnit = *IMAGES.styles.unwrap();
+    const MAC: Links = exact_core_link::apple_development(true, true);
+    const STYLES: StyleUnit = *MAC.styles.unwrap();
     let links = match host {
         "ios" => exact_core_link::ios_target(),
         // The shared Mac host reads the web column, but has no scroll timelines.
         "macos" => Links {
             styles: Some(&StyleUnit {
-                parse: |p, b, v| (WEB.parse)(p, b, v).filter(|d| !exact_core_link::follows_view(d)),
-                ..WEB
+                parse: |p, b, v| {
+                    (STYLES.parse)(p, b, v).filter(|d| !exact_core_link::follows_view(d))
+                },
+                ..STYLES
             }),
-            ..IMAGES
+            ..MAC
         },
         "android" => exact_core_link::android_target(),
         _ => IMAGES,

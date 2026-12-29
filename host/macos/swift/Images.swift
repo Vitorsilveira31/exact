@@ -769,6 +769,11 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var source = "", axLabel = ""
   private var kind: UInt32 = 0, fit: UInt32 = 0, imageGeneration: UInt32 = 0
   private var natural = CGSize.zero
+  var photoSource: String { source }
+  var photoSize: CGSize {
+    guard natural.width > 0, natural.height > 0 else { return bounds.size }
+    return fittedSize(natural, in: bounds.size, fit: fit)
+  }
   /// The fit that the displayed bitmap of an SVG was drawn for.
   private var vectorFit: UInt32?
   private(set) var currentImage: CGImage? {
@@ -797,6 +802,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   var imageEdges: UInt32 = 0 { didSet { if oldValue != imageEdges { remountEdges() } } }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
     updateDisplayScale()
     if imageEdges != 0 && (window == nil || backdrop == nil) { remountEdges() }
   }
@@ -806,6 +812,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   }
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
     updateDisplayScale()
   }
   override func viewDidEndLiveResize() {

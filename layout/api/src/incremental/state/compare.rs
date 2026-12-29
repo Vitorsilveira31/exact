@@ -40,7 +40,7 @@ impl LayoutJob {
             return Ok(0);
         };
         if obs.parent().is_none()
-            || obs.missed != crate::incremental::Missed::Nothing
+            || !obs.missed.nothing_but_height()
             || !self.asked_by_accepted_layout(node, obs, false)
         {
             return Ok(0);

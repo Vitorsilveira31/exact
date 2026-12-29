@@ -1,6 +1,6 @@
 //! The module of `exact module install process`, beside a double of the interface that its build
 //! generates. `exact-linux` builds and loads the real one.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 use implementation::Provider;
 use std::{
     collections::VecDeque,
@@ -9,7 +9,7 @@ use std::{
     path::Path,
     process::Command,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc, Arc,
     },
     thread,
@@ -240,6 +240,16 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// Whether the process runs. One that has ended and waits for its parent does not.
+#[cfg(target_os = "macos")]
+fn runs(id: &str) -> bool {
+    let status = Command::new("/bin/ps")
+        .args(["-o", "state=", "-p", id])
+        .output()
+        .unwrap();
+    !status.stdout.is_empty() && !status.stdout.starts_with(b"Z")
+}
+
+#[cfg(target_os = "linux")]
 fn runs(id: &str) -> bool {
     let row = fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
     row.rsplit_once(") ")
@@ -313,7 +323,8 @@ fn a_command_answers_with_its_outputs_and_code_and_no_shell_reads_its_arguments(
     let script = "echo \"$1\"; pwd; echo wrong >&2; exit 3";
     let args = asks("sh", &["-c", script, "sh", "$HOME; exit 9"], None);
     let answer = run(&mut provider, args).unwrap();
-    assert_eq!(answer.stdout, "$HOME; exit 9\n/tmp\n");
+    let cwd = fs::canonicalize("/tmp").unwrap();
+    assert_eq!(answer.stdout, format!("$HOME; exit 9\n{}\n", cwd.display()));
     assert_eq!((answer.code, answer.stderr.as_str()), (3., "wrong\n"));
 
     let answer = run(&mut provider, asks("/usr/bin/env", &[], None)).unwrap();
@@ -534,17 +545,18 @@ fn a_line_of_the_greatest_length_is_one_line() {
     assert_eq!(lengths, [65_536, 65_536, 65_536, 1, 0, 3, 1]);
 }
 
-/// Set in a second process of this test, whose threads all get a signal.
-const SIGNALLED: &str = "EXACT_PROCESS_SIGNALLED";
-
+#[cfg(target_os = "linux")]
 unsafe extern "C" {
     fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
     fn siginterrupt(number: i32, flag: i32) -> i32;
     fn tgkill(process: i32, thread: i32, number: i32) -> i32;
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_signal_to_the_app_does_not_end_the_reading() {
+    use std::sync::atomic::AtomicUsize;
+    const SIGNALLED: &str = "EXACT_PROCESS_SIGNALLED";
     if env::var_os(SIGNALLED).is_none() {
         let mut test = Command::new(env::current_exe().unwrap());
         test.args(["--exact", "a_signal_to_the_app_does_not_end_the_reading"]);
@@ -708,8 +720,13 @@ fn the_login_shell_gives_its_environment_once_or_the_minimal_one_stands_in() {
     let refusal = run(&mut provider, asks("sh", &[], Some("host"))).unwrap_err();
     assert!(refusal.contains("\"minimal\" or \"login\""), "{refusal}");
 
-    // `exact-linux` asks a shell that does not answer in time.
-    env::set_var("SHELL", shell(root, "useless", "echo Welcome"));
+    let slow = if cfg!(target_os = "macos") {
+        "exec sleep 60"
+    } else {
+        "echo Welcome"
+    };
+    env::set_var("SHELL", shell(root, "useless", slow));
+    let began = Instant::now();
     let mut provider = Provider::default();
     let page = Page::open(&mut provider, asks("echo", &["on"], Some("login")));
     let lines = page.rest();
@@ -720,4 +737,7 @@ fn the_login_shell_gives_its_environment_once_or_the_minimal_one_stands_in() {
         (3., "exit", "0"),
     ];
     assert_eq!(lines, expected);
+    if cfg!(target_os = "macos") {
+        assert!((Duration::from_secs(5)..LIMIT).contains(&began.elapsed()));
+    }
 }

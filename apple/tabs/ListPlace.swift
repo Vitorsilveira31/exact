@@ -2,7 +2,7 @@ import UIKit
 
 /// Puts the tab controller into the nearest view that holds both the tab list and the pages, right
 /// after the list, so that what comes later or has a higher rank covers the pages. The controller
-/// fills `target`. Returns false if a view on the way from there would cut or scroll it.
+/// shares its ancestors’ clips and scroll offsets.
 @MainActor func placeAtList(
   _ tbc: UITabBarController, _ bar: UInt32, _ outlet: UInt32, in target: UIView,
   on session: SessionView
@@ -22,7 +22,7 @@ import UIKit
     // A box around the list alone does not fade or clip the pages.
     list = id
   }
-  guard let parent = session.placement(list)?.0, canPlaceTabs(in: parent, over: target)
+  guard let parent = session.placement(list)?.0, parent.isDescendant(of: target)
   else { return false }
   let view: UIView = tbc.view
   view.layer.zPosition = session.mountedRank(list, scene)
@@ -33,7 +33,7 @@ import UIKit
   if view.superview === parent, layers.dropFirst(index + 1).first === view.layer { return true }
   let owner = tbc.parent == nil ? session.hostViewController() : nil
   owner?.addChild(tbc)
-  view.frame = parent.convert(target.bounds, from: target)
+  view.frame = tabFrame(target.bounds, from: target, in: parent).frame
   let below = parent.subviews.last { sibling in
     sibling !== view && layers.firstIndex(of: sibling.layer).map { $0 <= index } == true
   }

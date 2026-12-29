@@ -229,7 +229,8 @@ fn on_gtk<T: Send + 'static>(run: impl Fn(&Window) -> T + Send + 'static) -> T {
             let _ = tx.send(run(&window));
         }
     });
-    rx.recv().unwrap()
+    rx.recv_timeout(Duration::from_secs(20))
+        .expect("the app has ended")
 }
 
 fn find(from: &impl IsA<Widget>, wanted: impl Fn(&Widget) -> bool) -> Option<Widget> {
@@ -503,6 +504,179 @@ fn seeded_a_status_item_keeps_the_app_without_its_window() {
         }
     };
     with_panel(operate, run);
+}
+
+fn quit_guarded(context: &glib::MainContext) {
+    let mut panel = Panel::new(context);
+    panel.open();
+    panel.put_away();
+    panel.window(false);
+    panel.click("Quit");
+    // The app needs an answer, so its window comes back.
+    panel.window(true);
+    panel.until("the handler", |_| on_gtk(|w| says(w, "Asked 1")));
+    // The next close request hides the window again.
+    on_gtk(|w| w.close());
+    panel.window(false);
+    panel.click("Show");
+    panel.window(true);
+    panel.rest();
+    assert!(on_gtk(|w| says(w, "Asked 1")), "hiding asked the app");
+    press("Leave");
+}
+
+#[test]
+#[ignore = "requires a GTK display and a session bus"]
+fn seeded_quit_in_a_status_item_asks_before_unload() {
+    let source = r#"component App:
+  state asked = 0
+  action before:
+    asked = asked + 1
+    preventDefault()
+  action show:
+    focus()
+  action away:
+    hideWindow()
+  action leave:
+    close()
+  view:
+    column beforeunload=before:
+      button -exact-menu="status" aria-label="Sessions" popovertarget="tools":
+        image "symbol:star-fill" width=16 height=16
+      column id="tools" popover="auto" role="menu":
+        button "Show" press=show popovertarget="tools" popovertargetaction="hide"
+      text `Asked ${asked}`
+      button "Hide" press=away
+      button "Leave" press=leave
+"#;
+    let plan = contract::compile(source).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let app = api::describe(root.path(), &plan, false).unwrap();
+    with_panel(quit_guarded, || {
+        windows::run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(())).unwrap();
+    });
+}
+
+/// Run an app that writes to the clipboard, so that it builds its own presenter with one window.
+#[cfg(feature = "clipboard")]
+fn with_one_window(ready: impl FnOnce(), operate: impl FnOnce(&mut Panel) + Send + 'static) {
+    let source = r#"component App:
+  state asked = 0
+  action before:
+    asked = asked + 1
+    preventDefault()
+  action copy:
+    copyText("draft")
+  action leave:
+    close()
+  view:
+    column beforeunload=before:
+      button "Copy" press=copy -exact-menu="status"
+      text `Asked ${asked}`
+      button "Leave" press=leave
+"#;
+    let mut plan = contract::compile(source).unwrap();
+    plan.app_id = "dev.exact.tray".into();
+    let root = tempfile::tempdir().unwrap();
+    let id = r#"{"app": {"id": "dev.exact.tray", "name": "Tray"}}"#;
+    std::fs::write(root.path().join("app.json"), id).unwrap();
+    let app = api::providers::describe(root.path(), &plan, false, [0; 32]).unwrap();
+    let (release, _) =
+        exact_module_schema::local::linux_providers(root.path(), &plan, b"", |_| None).unwrap();
+    let release = serde_json::to_vec(&release).unwrap();
+    let (ended, end) = mpsc::channel();
+    let operate = move |context: &glib::MainContext| {
+        let mut panel = Panel::new(context);
+        operate(&mut panel);
+        panel.until("the end of the app", |_| end.try_recv().is_ok());
+    };
+    with_panel(operate, || {
+        ready();
+        let linked = start::Linked {
+            release: &release,
+            packages: vec![],
+            factories: &[],
+        };
+        start::show_providers(app, plan, linked, start::Launch::default()).unwrap();
+        ended.send(()).unwrap();
+    });
+}
+
+#[cfg(feature = "clipboard")]
+#[test]
+#[ignore = "requires a GTK display and a session bus"]
+fn seeded_quit_asks_an_app_that_has_its_own_presenter() {
+    let operate = |panel: &mut Panel| {
+        panel.open();
+        panel.rest();
+        panel.click("Quit");
+        panel.until("the handler", |_| on_gtk(|w| says(w, "Asked 1")));
+        press("Leave");
+    };
+    with_one_window(|| (), operate);
+}
+
+#[cfg(feature = "clipboard")]
+#[test]
+#[ignore = "requires a GTK display and a session bus"]
+fn seeded_quit_closes_the_one_window_before_its_first_frame() {
+    // The first layout tells the worker the size. Its frame then finds the window hidden.
+    let hide = |window: Window| {
+        let clock = window.frame_clock().unwrap();
+        let hidden = window.downgrade();
+        clock.connect_after_paint(move |_| hidden.upgrade().unwrap().set_visible(false));
+    };
+    let operate = |panel: &mut Panel| {
+        panel.open();
+        panel.click("Quit");
+    };
+    with_one_window(|| close_tests::window_tests::next_window(hide), operate);
+}
+
+#[cfg(feature = "origin")]
+#[test]
+#[ignore = "requires a GTK display and a session bus"]
+fn seeded_quit_closes_a_guarded_window_that_has_no_size_yet() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state asked = 0
+  action before:
+    asked = asked + 1
+    preventDefault()
+  action open:
+    openWindow(path("home"), reuse=false)
+  action leave:
+    close()
+  view:
+    column beforeunload=before:
+      button -exact-menu="status" aria-label="Sessions" popovertarget="tools":
+        image "symbol:star-fill" width=16 height=16
+      column id="tools" popover="auto" role="menu":
+        button "Open" press=open popovertarget="tools" popovertargetaction="hide"
+      text `Asked ${asked}`
+      button "Leave" press=leave
+"#;
+    let plan = contract::compile(source).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let app = api::describe(root.path(), &plan, false).unwrap();
+    let operate = |context: &glib::MainContext| {
+        let mut panel = Panel::new(context);
+        panel.open();
+        // A hidden window gets no size.
+        on_gtk(|_| close_tests::window_tests::next_window(|window| window.set_visible(false)));
+        let windows = |n| move |_: &Panel| on_gtk(|_| Window::list_toplevels().len()) == n;
+        panel.click("Open");
+        panel.until("a second window", windows(2));
+        panel.rest();
+        panel.click("Quit");
+        panel.until("one window", windows(1));
+        panel.until("the handler", |_| on_gtk(|w| says(w, "Asked 1")));
+        press("Leave");
+    };
+    with_panel(operate, || {
+        windows::run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(())).unwrap();
+    });
 }
 
 #[test]

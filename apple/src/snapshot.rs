@@ -2,7 +2,7 @@
 use super::*;
 #[cfg(exact_core_no_std)]
 use alloc::collections::BTreeSet;
-use core::cell::{Cell, UnsafeCell};
+use core::cell::{Cell, OnceCell, UnsafeCell};
 use exact_scene::{Authored, Entry, Font, Node, Role, Side, Snapshot, Table, Text};
 #[cfg(not(exact_core_no_std))]
 use std::collections::BTreeSet;
@@ -13,12 +13,13 @@ pub struct Held {
     stack: UnsafeCell<Vec<u32>>,
     order: UnsafeCell<Vec<u32>>,
     order_ready: Cell<bool>,
+    inert: OnceCell<Box<[Cell<Option<(u32, bool)>>; 8]>>,
     all: UnsafeCell<Vec<u32>>,
     all_ready: Cell<bool>,
     modal_nodes: BTreeSet<u32>,
     entries: Vec<Entry>,
     name: String,
-    error: String,
+    error: Box<str>,
 }
 /// # Safety
 /// A nonnull consumer must remain live and unchanged during the borrow.
@@ -41,6 +42,7 @@ pub unsafe extern "C" fn exact_snapshot_set_modal_panel(
     let h = &mut *raw.cast::<Held>();
     let changed = h.scene.set_modal_panel(node, modal);
     if changed {
+        h.clear_inert();
         h.order_ready.set(false);
     }
     changed
@@ -144,6 +146,37 @@ impl Held {
         ] {
             assert!(buf.capacity() <= 128);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_inert_cache(&self) -> bool {
+        self.inert.get().is_some()
+    }
+
+    fn clear_inert(&mut self) {
+        if let Some(slots) = self.inert.get_mut() {
+            **slots = Default::default();
+        }
+    }
+
+    // Repeated rows share a parent, and controls within different rows often
+    // share a grandparent. Beyond those two levels use the iterative scene walk.
+    fn inert_ancestor(&self, node: u32, parent: bool) -> bool {
+        let slots = self.inert.get_or_init(Box::default);
+        let slot = &slots[node as usize % slots.len()];
+        if let Some((id, value)) = slot.get() {
+            if id == node {
+                return value;
+            }
+        }
+        let value = if parent {
+            self.scene
+                .inert_with_parent(node, |id| self.inert_ancestor(id, false))
+        } else {
+            self.scene.inert(node)
+        };
+        slot.set(Some((node, value)));
+        value
     }
 
     fn sync_applied(&mut self, r: &Revision) {
@@ -251,7 +284,7 @@ pub unsafe extern "C" fn exact_snapshot_apply(raw: *mut c_void, revision: *const
     let h = &mut *raw.cast::<Held>();
     let r = &*revision.cast::<Revision>();
     if let Err(e) = uikit_presentation(r) {
-        h.error = e;
+        h.error = e.into();
         return false;
     }
     match h.scene.apply(r) {
@@ -260,13 +293,14 @@ pub unsafe extern "C" fn exact_snapshot_apply(raw: *mut c_void, revision: *const
             if cfg!(exact_text_root) {
                 return true;
             }
+            h.clear_inert();
             h.order_ready.set(false);
             h.all_ready.set(false);
             h.sync_applied(r);
             true
         }
         Err(e) => {
-            h.error = format!("{e}; request a whole snapshot with Engine::refuse");
+            h.error = format!("{e}; request a whole snapshot with Engine::refuse").into();
             false
         }
     }
@@ -343,7 +377,9 @@ pub unsafe extern "C" fn exact_snapshot_role(raw: *const c_void, node: u32) -> u
 /// Consumer is live.
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_inert(raw: *const c_void, node: u32) -> bool {
-    (*raw.cast::<Held>()).scene.inert(node)
+    let h = &*raw.cast::<Held>();
+    h.scene
+        .inert_with_parent(node, |parent| h.inert_ancestor(parent, true))
 }
 
 /// # Safety
@@ -913,7 +949,8 @@ impl Held {
         match self.scene.advance_drawing(revision) {
             Ok(()) => true,
             Err(error) => {
-                self.error = format!("{error}; request a whole snapshot with Engine::refuse");
+                self.error =
+                    format!("{error}; request a whole snapshot with Engine::refuse").into();
                 false
             }
         }

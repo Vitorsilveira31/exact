@@ -84,6 +84,20 @@ pub(crate) fn step(s: &mut Session<impl crate::ViewStorage>) -> Result<(), Refus
 }
 
 impl<V: crate::ViewStorage> Session<V> {
+    pub(super) fn step_arrival(&mut self) -> Result<(), Refusal> {
+        if self
+            .renderer
+            .as_ref()
+            .expect("checked ready")
+            .uploading_images()
+        {
+            self.clock.stop();
+            return Ok(());
+        }
+        let step = self.arrive.as_ref().expect("waiting for shelf").0;
+        step(self)
+    }
+
     /// Shelves the catalogue of a world's pictures (`make` first): `add` adds the
     /// producers that draw them from the shelf, and `arrive` writes a step of
     /// records into them. Refused: a catalogue the reader refuses, by its code.
@@ -166,8 +180,8 @@ impl<V: crate::ViewStorage> Session<V> {
         }
     }
 
-    /// Whether every record of `start` has arrived and the device holds it, or
-    /// none was asked for ([`shelved`](Self::shelved) tells which).
+    /// Whether the device has received all required immutable uploads and
+    /// every record of `start`. A game without a shelf can still need uploads.
     pub fn arrived(&self) -> bool {
         !self.arriving
     }
@@ -193,7 +207,13 @@ impl<V: crate::ViewStorage> Session<V> {
                     bytes: vec![],
                 });
             }
-            Ok(renderer.upload())
+            let frame = renderer.upload();
+            if s.arriving && s.arrive.is_none() && !renderer.uploading_images() {
+                s.arriving = false;
+                s.nudged = true;
+                s.sync(0);
+            }
+            Ok(frame)
         })
     }
 

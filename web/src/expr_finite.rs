@@ -16,6 +16,8 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) struct StyleFacts {
     const_derives: OnceCell<Vec<Cell<Option<bool>>>>,
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
+    reached: Cell<OnceCell<std::sync::Arc<crate::active::Reached>>>,
+    writes: Cell<crate::plan::NumberChecks>,
 }
 
 /// A colour that can read a string from a row or state.
@@ -70,9 +72,10 @@ impl Entry {
         }
     }
 
-    pub(super) fn project(&self, plan: &Plan, id: u32) -> Self {
-        let mut field = entry(format!("{}[{id}]", self.js), false);
-        field.projection = Some((self.js.clone(), id));
+    pub(super) fn project(self, plan: &Plan, id: u32) -> Self {
+        let js = [self.js.as_str(), "[", &id.to_string(), "]"].concat();
+        let mut field = entry(js, false);
+        field.projection = Some((self.js, id));
         field.style_type = match self.style_type {
             Some(StyleType::Record(ty)) => plan
                 .field_type(ty, id as usize)
@@ -120,7 +123,16 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     // Read the subject in its outer scope. Its helpers belong only to the
     // real emission, and repeated reads of an outer row share this probe.
     let mut probe = plan.unselected();
+    // Every unselected probe sees the same slots and writes. A nested
+    // subject can scan separately. Keep route-specific page checks apart.
+    probe.facts.reached = plan.facts.styles.reached.take();
+    probe.facts.finite_writes = plan.facts.styles.writes.take();
     probe.facts.styles.clone_from(&plan.facts.styles);
+    #[cfg(test)]
+    probe
+        .facts
+        .publication_work
+        .clone_from(&plan.facts.publication_work);
     probe.facts.derive_cache.set(plan.facts.derive_cache.get());
     let mut outer = scope.clone().probe();
     outer.shift += depth as u32 + 1;
@@ -129,6 +141,8 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     let ty = lower_checked(&probe, code, &outer, None, &mut false, None)
         .ok()
         .and_then(|v| v.selected_type());
+    plan.facts.styles.reached.set(probe.facts.reached);
+    plan.facts.styles.writes.set(probe.facts.finite_writes);
     cache.borrow_mut().insert(region, ty);
     ty
 }
@@ -290,6 +304,14 @@ fn numeric_css(
 ) -> Checked<String> {
     use exact_kernel_style::StyleId::*;
     let prop = crate::projection::styles::css_name(id);
+    if id == LineClamp {
+        // Native hosts admit the same counts: a u32, where zero sets no limit.
+        let count = checked_in(plan, value, &value.js, "line-clamp", "||v!==v>>>0");
+        let none = map(&Value::Number(0.0))?;
+        let one = map(&Value::Number(1.0))?;
+        let (before, after) = one.split_once('1').ok_or("line-clamp count")?;
+        return Ok(format!("((v)=>v?{before}\"+v+\"{after}:{none})({count})"));
+    }
     let checked =
         |js: &str, signed| checked_in(plan, value, js, prop, if signed { "" } else { "||v<0" });
     let (mut css, end) = if gutter {
@@ -511,6 +533,11 @@ pub(super) fn finite_lower(
         unfolded_cache: HashMap<(u32, u32), Entry>,
     }
 
+    // Literal sharing marks are removed before publication.
+    fn printed_len(js: &str) -> usize {
+        js.len() - js.matches('\0').count()
+    }
+
     fn visit<'a>(
         value: &Entry,
         dimension: bool,
@@ -523,7 +550,8 @@ pub(super) fn finite_lower(
             let cond_key = condition.key();
             if let Some(taken) = condition.taken {
                 let chosen = visit(if taken { yes } else { no }, dimension, path, cx, map)?;
-                cx.scope.spend(condition.printed_len() + chosen.len())?;
+                cx.scope
+                    .spend(condition.printed_len() + printed_len(&chosen))?;
                 return Ok(condition.select(&chosen, &chosen));
             }
             if dimension {
@@ -542,7 +570,7 @@ pub(super) fn finite_lower(
             }
             // A cached derive can still double the result at each join.
             cx.scope
-                .spend(condition.printed_len() + yes.len() + no.len())?;
+                .spend(condition.printed_len() + printed_len(&yes) + printed_len(&no))?;
             Ok(condition.select(&yes, &no))
         } else if let Some(value) = &value.value {
             map(value)
@@ -608,6 +636,15 @@ pub(super) fn finite_lower(
                 "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {row}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
             ))
+        } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
+            // The item is one of the list's, so its CSS is one of theirs.
+            let mut arms = String::new();
+            for item in items.iter() {
+                let key = super::literal(item).ok_or("choose between literal values")?;
+                arms.push_str(&format!("if(v==={key})return {};", map(item)?));
+            }
+            cx.scope.spend(arms.len())?;
+            Ok(format!("(v=>{{{arms}}})({})", value.js))
         } else {
             Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
         }
@@ -619,6 +656,7 @@ pub(super) fn finite_lower(
     #[cfg(not(test))]
     let use_lazy = true;
     scope.lazy_conditions = use_lazy;
+    scope.pending_derives = (use_lazy && plan.facts.derive_cache.get()).then(Default::default);
     let mut traps = false;
     let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
     let mut cx = VisitCx {
@@ -628,9 +666,9 @@ pub(super) fn finite_lower(
         traps: &mut traps,
         unfolded_cache: HashMap::new(),
     };
-    if scope.string_choices {
+    let js = if scope.string_choices {
         let mut checked = BTreeMap::<String, String>::new();
-        let js = visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
+        visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
             let Some(text) = value.as_str() else {
                 return map(value);
             };
@@ -640,12 +678,14 @@ pub(super) fn finite_lower(
             let css = map(value)?;
             checked.insert(text.into(), css.clone());
             Ok(css)
-        })?;
-        Ok((js, traps))
+        })?
     } else {
-        let js = visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?;
-        Ok((js, traps))
+        visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?
+    };
+    if let Some(pending) = scope.pending_derives {
+        crate::derive::define_used(plan, pending, &js)?;
     }
+    Ok((js, traps))
 }
 
 /// Helper for `LoadDerive` under `scope.lazy_conditions`: returns a lazy `Entry` that calls

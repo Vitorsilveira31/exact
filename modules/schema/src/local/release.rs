@@ -411,7 +411,9 @@ fn selected_release(
             });
         }
         let pkg = id.to_string();
-        let library = if rust::selected(&unit.schema, target) {
+        let web =
+            target == Target::Web && rust::web::imported(&app.join("modules").join(slug(id)?))?;
+        let library = if web || rust::selected(&unit.schema, target) {
             rust::inputs(&app.join("modules").join(slug(id)?))?
         } else {
             BTreeSet::new()

@@ -31,7 +31,7 @@ function publishSite(name, text, record = false, relativeOut = false, deferred =
   const manifest = JSON.parse(readFileSync(join(fixture, 'app.json')));
   writeFileSync(join(app, 'app.json'), JSON.stringify({...manifest, ...settings}));
   const out = join(work, name + '-site');
-  const run = Bun.spawnSync([publisher, 'route_loading_publication', '--ignored', '--exact', '--nocapture'], {
+  const run = Bun.spawnSync([publisher, 'cold_entries::route_loading_publication', '--ignored', '--exact', '--nocapture'], {
     cwd: relativeOut ? work : root, env: {...process.env,
       EXACT_ROUTE_LOADING_BUILD: JSON.stringify([app, relativeOut ? name + '-site' : out, false, deferred]),
       ...(record && {EXACT_ROUTE_LOADING_ENVELOPE: '1'})},
@@ -47,12 +47,12 @@ function publishSite(name, text, record = false, relativeOut = false, deferred =
 }
 
 beforeAll(async () => {
-  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'cold-entries', '--no-run', '--message-format=json'], {
+  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'all', '--no-run', '--message-format=json'], {
     cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0'}, stdout: 'pipe', stderr: 'inherit',
   });
   const messages = (await new Response(build.stdout).text()).trim().split('\n').map(line => JSON.parse(line));
   assert.equal(await build.exited, 0);
-  publisher = messages.find(m => m.target?.name === 'cold-entries' && m.executable)?.executable;
+  publisher = messages.find(m => m.target?.name === 'all' && m.executable)?.executable;
   work = realpathSync(mkdtempSync(join(root, 'target/strict-policy-')));
   site = publishSite('app', contract, true);
 }, 300000);

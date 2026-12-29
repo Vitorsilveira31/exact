@@ -19,7 +19,9 @@ private func withOptional<R>(
   return withUnsafePointer(to: insets, body)
 }
 
-@inline(__always) private func geometryPage<T: UIView>(_: T, _: UInt32) -> UIView? { nil }
+@inline(__always) private func tabPresentation<T: UIView>(_: T, _: UInt32) -> UInt16 { 0 }
+@inline(__always) func geometryPage<T: UIView>(_: T, _: UInt32) -> UIView? { nil }
+@inline(__always) private func accessoryEnvironment<T: UIView>(_: T, _: UInt32) -> UInt16 { 0 }
 @inline(__always) private func sizeClasses<T: UIView>(_: T, _: UInt32) -> UInt16 { 0 }
 @inline(__always) private func arrangementState<T: UIView>(_: T, _: UInt32) -> UInt8 { 0 }
 @inline(__always) private func barGuideInsets<T: UIView>(_: T) -> ExactSafeAreaInsets? { nil }
@@ -41,10 +43,13 @@ private func withOptional<R>(
     // A box without a view of its own still has a place in its pane.
     let arrangement = fields & 64 == 0 ? 0 : UInt16(arrangementState(host, id.node))
     let classes = fields & 256 == 0 ? 0 : sizeClasses(host, id.node)
+    let accessory = fields & 512 == 0 ? 0 : accessoryEnvironment(host, id.node)
+    let tabs = fields & 1024 == 0 ? 0 : tabPresentation(host, id.node)
+    let placement = arrangement | classes | accessory | tabs
     let page = fields & 128 == 0 ? nil : geometryPage(host, id.node)
     guard let view = host.views[id.node] ?? page, view.window != nil else {
       if exact_session_update_view_geometry(
-        session, revision, id, nil, nil, nil, arrangement | classes) > 0
+        session, revision, id, nil, nil, nil, placement) > 0
       {
         changed = true
       }
@@ -58,7 +63,7 @@ private func withOptional<R>(
     let result = withOptional(guide) { guide in
       withOptional(bar) {
         exact_session_update_view_geometry(
-          session, revision, id, &regions, guide, $0, arrangement | classes)
+          session, revision, id, &regions, guide, $0, placement)
       }
     }
     if result > 0 {

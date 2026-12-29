@@ -159,6 +159,10 @@ pub(super) fn script(
     scope.turns = literal_build;
     scope.ordered = literal_build;
     let mut js = String::new();
+    // A scalar route can only change text. Its buttons can still move on resize.
+    if handlers.len() > 1 {
+        js.extend(crate::press_keys::split(plan));
+    }
     let mut urls = Vec::new();
     for view in visible {
         let site = runner.view_site(view).unwrap();

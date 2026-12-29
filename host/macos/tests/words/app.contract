@@ -19,8 +19,9 @@ component App:
   state blurred = false
   state locked = false
   state oneLevel = false
+  state removed = ""
   derive words = [Word(id="fern", reading="fern", meaning="a plant", reads=10, last="Yesterday", stamp=1732924800, level=1), Word(id="rook", reading="rook", meaning="a bird", reads=2, last="Today", stamp=1733011200, level=1), Word(id="今日", reading=reading, meaning="today", reads=20, last="Monday", stamp=1732492800, level=2)]
-  derive found = oneLevel ? words.filter(w => w.level == 1) : words
+  derive found = oneLevel ? words.filter(w => w.level == 1 && w.id != removed) : words
   derive counts = descending ? sortBy(found, w => w.reads, "desc") : sortBy(found, w => w.reads)
   derive dates = descending ? sortBy(found, w => w.stamp, "desc") : sortBy(found, w => w.stamp)
   derive shown = sortKey == "reads" ? counts : sortKey == "last" ? dates : found
@@ -34,6 +35,8 @@ component App:
     blurred = true
   action select(key: string, meaning: string):
     selections = selections + 1
+    if oneLevel && removed == "":
+      removed = key
     current = key
     detail = meaning
   action lock:

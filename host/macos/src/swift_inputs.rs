@@ -99,6 +99,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     if let Some(account) = &s.account {
         account.appkit_sources(&mut sources);
     }
+    let live = |selected: bool| s.live_reads && selected;
     for (enabled, path) in [
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
@@ -142,6 +143,12 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.vector_dashes, "apple/vectors/swift/VectorDashes.swift"),
         (s.vector_loops, "apple/vectors/swift/VectorLoops.swift"),
         (s.transport, "apple/transport/Carrier.swift"),
+        (s.live_reads, "apple/transport/ReplyProtocol.swift"),
+        (live(s.transport), "apple/transport/CarrierProtocol.swift"),
+        (
+            live(s.account.is_some()),
+            "apple/account-origin/swift/AccountOriginProtocol.swift",
+        ),
         (
             !s.archive_plan.event_streams.is_empty(),
             exact_apple_tool::build::streams::SOURCE,
@@ -150,6 +157,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             exact_apple_tool::build::streams::sockets(&s.archive_plan.event_streams),
             exact_apple_tool::build::streams::SOCKET_SOURCE,
         ),
+        (s.archive_plan.app_socket, "apple/streams/ActorSocket.swift"),
     ] {
         if enabled {
             sources.push(ws.join(path));

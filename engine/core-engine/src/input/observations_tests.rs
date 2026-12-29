@@ -306,3 +306,36 @@ fn a_text_tells_when_words_are_cut_and_when_all_show_again() {
     assert_eq!(report(&mut h), 1);
     assert_eq!(label(&mut h), "false,true,false,");
 }
+
+#[cfg(any(exact_host_appkit, target_os = "ios"))]
+#[test]
+fn tightening_can_clear_only_a_reported_cut() {
+    let mut site = Site::new(2, 3);
+    let kind = EventKind::Truncationchange;
+    assert_eq!(arguments(kind, site, "0"), None);
+    site.truncation = 1;
+    assert_eq!(arguments(kind, site, "0"), None);
+    site.truncation = 2;
+    assert_eq!(arguments(kind, site, "1"), None);
+    let mut h = mounted(
+        r#"component App:
+  state answer = ""
+  action check(cut: bool):
+    answer = `${answer}${cut},`
+  view:
+    column:
+      text "Wednesday" testId="day" width=50 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" -exact-allows-tightening=true truncationchange=check
+      text answer testId="result"
+"#,
+    );
+    for value in ["0", "", "0"] {
+        let day = target(&mut h, "day");
+        assert_eq!(h.scene.row::<Site>(day.node).unwrap().0.truncation, 2);
+        assert_eq!(
+            post(&mut h, day, NativeEvent::Truncation, value),
+            Verdict::Accepted
+        );
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+    }
+    assert_eq!(label(&mut h), "false,true,false,");
+}

@@ -27,7 +27,9 @@ extension ExactMacAppDelegate {
     }
     func check(_ name: String, in window: NSWindow, of host: SessionView) {
       until("\(name) in the toolbar") { item(name, in: window, of: host)?.isVisible == true }
-      let button = item(name, in: window, of: host)!.view as! NSButton
+      guard let button = item(name, in: window, of: host)?.view as? NSButton else {
+        fatalError("missing Share anchor for \(name)")
+      }
       precondition(button.window === window && button.toolTip == button.accessibilityLabel())
       button.performClick(nil)
       let picker = picked(host, name)
@@ -42,6 +44,14 @@ extension ExactMacAppDelegate {
       return menu.items[0].isEnabled
     }
     until("reader") { find("icon-reader", in: host) != nil }
+    guard let sync = item("sync", in: first, of: host),
+      let control = sync.view as? MacToolbarMenuButton, sync.label == "Sync",
+      control.accessibilityLabel() == "Sync article",
+      control.accessibilityValue() as? String == "Syncing"
+    else {
+      fatalError("unexpected Sync command \(String(describing: item("sync", in: first, of: host)))")
+    }
+    check("window-share", in: first, of: host)
     check("words-reader", in: first, of: host)
     check("icon-reader", in: first, of: host)
 

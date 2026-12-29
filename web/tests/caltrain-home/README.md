@@ -7,7 +7,7 @@ rustup component add llvm-tools
 CARGO_INCREMENTAL=0 cargo build --locked -p exact-web-bake
 export EXACT_WEB_BAKE="$PWD/target/debug/exact-web-bake"
 export EXACT_CALTRAIN_SITE=$(mktemp -d)
-CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test caltrain-home -- --include-ignored
+CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test all caltrain_home:: -- --include-ignored
 bun test web/tests/caltrain-home/*.test.mjs
 bun web/tests/caltrain-home/mobile.mjs
 ```

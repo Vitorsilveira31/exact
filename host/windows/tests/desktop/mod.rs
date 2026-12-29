@@ -16,6 +16,8 @@ use windows_sys::{
     },
 };
 
+#[cfg(feature = "global-shortcuts")]
+mod alone;
 #[cfg(all(feature = "reads", feature = "fields"))]
 mod feed;
 #[cfg(feature = "files")]
@@ -37,6 +39,7 @@ mod presented;
 #[cfg(any(
     feature = "player",
     feature = "files",
+    feature = "global-shortcuts",
     all(feature = "reads", feature = "fields"),
     not(feature = "warp")
 ))]

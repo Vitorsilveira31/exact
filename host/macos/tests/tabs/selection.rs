@@ -184,3 +184,56 @@ component App:
         assert_eq!(links.contains("class MacTabSidebar"), linked, "{placement}");
     }
 }
+
+#[test]
+fn only_a_tab_reader_moves_a_sidebar_list_off_the_worker() {
+    let cfg = MacosAppConfig::defaults_for("tabs");
+    let source = concat!(
+        include_str!("sidebar/app.contract"),
+        r#"
+      list virtualized=true width=320 height=80:
+        for i in range(30) key=i:
+          row height=40:
+            text `Entry ${i}`
+"#
+    );
+    let reader = source.replace(
+        "component Sidebar:",
+        r#"type Bars = { tabBarPlacement: string? }
+component Sidebar:
+  resource bars = exactGeometry("panel-library") as shape Bars"#,
+    );
+    for (source, reads) in [(source, false), (reader.as_str(), true)] {
+        let plan = contract::compile(source).unwrap();
+        let selected = select_for_plan(&plan, &cfg, true);
+        assert!(selected.tab_sidebar && selected.virtual_lists);
+        assert_eq!(selected.tab_presentation, reads);
+        assert_eq!(selected.worker_engine, !reads);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("func sampleTabPresentation("), reads);
+        for entry in ["next_view_geometry", "update_view_geometry"] {
+            assert_eq!(header.contains(entry), reads, "{entry}");
+            assert_eq!(
+                swift.contains(&format!("let exact_session_{entry} =")),
+                reads,
+                "{entry}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_section_disclosures_link_the_indicator() {
+    let cfg = MacosAppConfig::defaults_for("disclosure");
+    let button = r#"button "More" press=flip aria-expanded=more"#;
+    let list = format!("list listStyle=\"inset-grouped\":\n      section:\n        header:\n          {button}\n        if more:\n          text \"Body\"");
+    for (view, section) in [(button, false), (list.as_str(), true)] {
+        let source = format!("component App:\n  state more = true\n  action flip:\n    more = !more\n  view:\n    {view}");
+        let plan = contract::compile(&source).unwrap();
+        let mut selected = select_for_plan(&plan, &cfg, true);
+        let indicator = "class SectionIndicator:";
+        assert_eq!(emit_links(&selected).1.contains(indicator), section);
+        selected.disclosures = false;
+        assert!(!emit_links(&selected).1.contains(indicator));
+    }
+}

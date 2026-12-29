@@ -1,7 +1,7 @@
 //! Queries over the world's colliders: each asks the spatial index for the
 //! colliders whose boxes its volume touches, and tests each exactly.
 
-use crate::pair::{cast, check_ray, overlaps, swept, Found};
+use crate::pair::{cast, check_ray, overlaps, search, Found};
 use crate::placed::{place, Placed, Shape};
 use crate::refusal;
 use crate::source::{Answer, Asking, Source};
@@ -193,6 +193,8 @@ pub(crate) struct Scratch {
     rays: Vec<RayRequest>,
     boxes: Vec<InBox>,
     pub(crate) found: Vec<Vec<Entity>>,
+    /// One request's candidates ([`Colliders::nearing`]).
+    near: Vec<(f64, Entity)>,
     pub(crate) sort: SortScratch,
     /// Each request the index was asked while a check records them, for one
     /// that tells this crate's allocations from the index's.
@@ -231,6 +233,9 @@ impl Scratch {
 /// of all of them. A batch answers each request as the request alone would be,
 /// into the result of the same place, and asks the index for all its requests'
 /// candidates at once, so each cell is looked up once however many reach it.
+///
+/// A search for a first hit tests its candidates in the order the mover comes to
+/// their boxes, and ends at the first box farther along than the best hit.
 ///
 /// The forms that answer into a caller's lists (`_each`) clear each list and
 /// fill it, so a list kept from tick to tick stops allocating once it has grown;
@@ -363,8 +368,80 @@ impl<'a> Colliders<'a> {
         Hit::of(e, &f.touch())
     }
 
-    /// Calls `hit` with each hit of each ray, by the ray's place.
-    fn ray_hits(&self, rays: &[Ray], hit: &mut dyn FnMut(usize, Hit)) {
+    /// Puts `found` into `near`; for the `nearest` hit, only those whose box the
+    /// mover's comes to as it moves, with how far along, nearest first. No
+    /// contact is short of there: at one the shapes are within the search's
+    /// tolerance, which `pad` covers many times over with the index's rounding
+    /// of its boxes' corners.
+    fn nearing(
+        &self,
+        nearest: bool,
+        (lo, hi): (W, W),
+        motion: W,
+        found: &[Entity],
+        near: &mut Vec<(f64, Entity)>,
+        sort: &mut SortScratch,
+    ) {
+        near.clear();
+        if !nearest {
+            return near.extend(found.iter().map(|&e| (0.0, e)));
+        }
+        let (length, dir) = (motion.length(), motion.unit().unwrap_or(W::ZERO));
+        let reach = lo.most().max(hi.most()) + motion.most();
+        near.extend(found.iter().filter_map(|&e| {
+            let Some(to) = self.view.bounds(e) else {
+                return Some((0.0, e));
+            };
+            let (least, most) = (W::of(to.min), W::of(to.max));
+            let pad = (reach + least.most().max(most.most())) * (1.0 / 2_097_152.0);
+            let (mut enter, mut exit) = (0.0f64, length);
+            for i in 0..3 {
+                let from = least.at(i) - hi.at(i) - pad;
+                let past = most.at(i) - lo.at(i) + pad;
+                let d = dir.at(i);
+                if d == 0.0 {
+                    if from > 0.0 || past < 0.0 {
+                        return None;
+                    }
+                    continue;
+                }
+                let (a, b) = (from / d, past / d);
+                enter = enter.max(a.min(b));
+                exit = exit.min(a.max(b));
+            }
+            (enter <= exit).then_some((enter, e))
+        }));
+        let order: fn(&(f64, Entity), &(f64, Entity)) -> Ordering = |a, b| a.0.total_cmp(&b.0);
+        shared_sort_by_with(near, sort, order);
+    }
+
+    /// Tests `near` in its order by `found`, and calls `hit` with each hit, up to
+    /// the distance `hit` last answered: past it no hit is asked for.
+    #[inline]
+    fn test(
+        &self,
+        near: &[(f64, Entity)],
+        filter: &Filter,
+        found: impl Fn(&Placed, f64) -> Option<Found>,
+        mut hit: impl FnMut(Hit) -> f64,
+    ) {
+        let mut limit = f64::INFINITY;
+        for &(enter, e) in near {
+            if enter > limit {
+                break;
+            }
+            let Some(b) = self.candidate(e, filter, false) else {
+                continue;
+            };
+            if let Some(f) = found(&b, limit) {
+                limit = hit(self.found_hit(e, f));
+            }
+        }
+    }
+
+    /// Calls `hit` with each hit of each ray, by the ray's place, but for those
+    /// past the distance `hit` last answered for the ray.
+    fn ray_hits(&self, rays: &[Ray], nearest: bool, hit: &mut dyn FnMut(usize, Hit) -> f64) {
         let mut scratch = self.scratch.borrow_mut();
         let s = &mut *scratch;
         s.dirs.clear();
@@ -381,18 +458,25 @@ impl<'a> Colliders<'a> {
         s.note(true);
         self.found(&s.rays, &mut s.found);
         for (r, q) in rays.iter().enumerate() {
-            for &e in &s.found[r] {
-                let Some(b) = self.candidate(e, &q.filter, false) else {
-                    continue;
-                };
-                if let Some(f) = cast(q.origin, s.dirs[r], q.max, &b, self.steps) {
-                    hit(r, self.found_hit(e, f));
-                }
-            }
+            let (at, motion) = (W::of(q.origin), s.dirs[r] * f64::from(q.max));
+            self.nearing(
+                nearest,
+                (at, at),
+                motion,
+                &s.found[r],
+                &mut s.near,
+                &mut s.sort,
+            );
+            self.test(
+                &s.near,
+                &q.filter,
+                |b, limit| cast(q.origin, s.dirs[r], q.max, b, self.steps, limit),
+                |h| hit(r, h),
+            );
             if let Some(answer) = self.answer {
                 let ray = Asking::Ray(q.origin, (s.dirs[r] * f64::from(q.max)).narrow());
                 answer(self.sources, &q.filter, ray, self.seeds(), &mut |h| {
-                    hit(r, h)
+                    hit(r, h);
                 });
             }
         }
@@ -409,7 +493,7 @@ impl<'a> Colliders<'a> {
     pub fn raycast_each(&self, rays: &[Ray], out: &mut [Option<Hit>]) {
         batch(rays.len(), out.len());
         out.fill(None);
-        self.ray_hits(rays, &mut |r, h| first(&mut out[r], h));
+        self.ray_hits(rays, true, &mut |r, h| first(&mut out[r], h, self.seeds()));
     }
 
     /// Every collider the ray enters within its greatest distance.
@@ -432,7 +516,7 @@ impl<'a> Colliders<'a> {
     pub fn raycast_all_each(&self, rays: &[Ray], out: &mut [Vec<Hit>]) {
         batch(rays.len(), out.len());
         out.iter_mut().for_each(Vec::clear);
-        self.ray_hits(rays, &mut |r, h| out[r].push(h));
+        self.ray_hits(rays, false, &mut |r, h| every(&mut out[r], h));
         self.sort_hits(out);
     }
 
@@ -540,8 +624,8 @@ impl<'a> Colliders<'a> {
         }
     }
 
-    /// Calls `hit` with each hit of each cast, by the cast's place.
-    fn sweep_hits(&self, casts: &[Cast], hit: &mut dyn FnMut(usize, Hit)) {
+    /// Calls `hit` with each hit of each cast, as [`Colliders::ray_hits`] does.
+    fn sweep_hits(&self, casts: &[Cast], nearest: bool, hit: &mut dyn FnMut(usize, Hit) -> f64) {
         let mut scratch = self.scratch.borrow_mut();
         let s = &mut *scratch;
         s.shapes.clear();
@@ -558,18 +642,25 @@ impl<'a> Colliders<'a> {
         s.note(false);
         self.found(&s.boxes, &mut s.found);
         for (r, c) in casts.iter().enumerate() {
-            for &e in &s.found[r] {
-                let Some(b) = self.candidate(e, &c.filter, false) else {
-                    continue;
-                };
-                if let Some(f) = swept(&s.shapes[r], s.motions[r], &b, self.steps) {
-                    hit(r, self.found_hit(e, f));
-                }
-            }
+            let (shape, motion) = (&s.shapes[r], s.motions[r]);
+            self.nearing(
+                nearest,
+                shape.bounds(),
+                motion,
+                &s.found[r],
+                &mut s.near,
+                &mut s.sort,
+            );
+            self.test(
+                &s.near,
+                &c.filter,
+                |b, limit| search(shape, motion, b, self.steps, limit),
+                |h| hit(r, h),
+            );
             if let Some(answer) = self.answer {
                 let asked = Asking::Sweep(&s.shapes[r], c.motion);
                 answer(self.sources, &c.filter, asked, self.seeds(), &mut |h| {
-                    hit(r, h)
+                    hit(r, h);
                 });
             }
         }
@@ -586,7 +677,7 @@ impl<'a> Colliders<'a> {
     pub fn sweep_each(&self, casts: &[Cast], out: &mut [Option<Hit>]) {
         batch(casts.len(), out.len());
         out.fill(None);
-        self.sweep_hits(casts, &mut |r, h| first(&mut out[r], h));
+        self.sweep_hits(casts, true, &mut |r, h| first(&mut out[r], h, self.seeds()));
     }
 
     /// Every collider the shape touches as it moves along its motion, each where
@@ -602,7 +693,7 @@ impl<'a> Colliders<'a> {
     pub fn sweep_all_each(&self, casts: &[Cast], out: &mut [Vec<Hit>]) {
         batch(casts.len(), out.len());
         out.iter_mut().for_each(Vec::clear);
-        self.sweep_hits(casts, &mut |r, h| out[r].push(h));
+        self.sweep_hits(casts, false, &mut |r, h| every(&mut out[r], h));
         self.sort_hits(out);
     }
 }
@@ -615,11 +706,25 @@ fn batch(requests: usize, results: usize) {
     }
 }
 
-/// Keeps the first of two hits in their order.
-fn first(best: &mut Option<Hit>, h: Hit) {
-    if best.is_none_or(|b| h.order(&b).is_lt()) {
-        *best = Some(h);
+/// Keeps the first of two hits in their order, and answers how far a hit that
+/// comes before it can be: a distance is the `f32` at or below the one found, so
+/// one past the next `f32` is after it, whatever its entity.
+fn first(best: &mut Option<Hit>, h: Hit, seeds: u32) -> f64 {
+    let kept = match *best {
+        Some(b) if !h.order(&b).is_lt() => b,
+        _ => h,
+    };
+    *best = Some(kept);
+    match has(seeds, Seed::FirstBoxWins) {
+        true => 0.0,
+        false => f64::from(kept.distance.next_up()),
     }
+}
+
+/// Keeps every hit, however far.
+fn every(all: &mut Vec<Hit>, h: Hit) -> f64 {
+    all.push(h);
+    f64::INFINITY
 }
 
 /// A request's shape, placed, refused by name when it cannot be.

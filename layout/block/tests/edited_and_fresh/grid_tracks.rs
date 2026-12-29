@@ -1,4 +1,5 @@
 //! The rows and columns of a grid share its free space again when the content of one changes.
+use super::wrapping_columns::NARROW;
 use super::*;
 
 /// Two columns, whose rows share what a height of 60 leaves.
@@ -556,6 +557,100 @@ fn a_grid_of_ratios_with_a_width_keeps_its_layout_at_its_content_height() {
     for (ratios, plain) in work(true).iter().zip(work(false)) {
         for (ratio, plain) in ratios.iter().zip(plain) {
             assert!(*ratio <= plain + plain / 4 + 1, "{ratio} {plain}");
+        }
+    }
+}
+
+/// A board of squares in a block that auto margins make as wide as its content.
+fn fitting_board(tile: impl Fn(i32) -> BoxStyle, texts: &[i32]) -> Node {
+    let mut fitting = style(Display::Block);
+    (fitting.margin[1], fitting.margin[3]) = (LengthValue::Auto, LengthValue::Auto);
+    let texts = (0..).zip(texts).map(|(i, &n)| text(tile(i), n)).collect();
+    let board = node(grid(Display::Grid, 4), texts);
+    node(column(), vec![node(fitting, vec![board])])
+}
+
+/// The board asks each text for its size without a wrap, and none for its longest word. In columns
+/// as wide as the widest text no other text wraps. `justify-self` moves no square, since each is as
+/// wide as its column.
+#[test]
+fn a_board_of_squares_asks_no_text_for_its_longest_word() {
+    let tile = |i| {
+        let mut square = tile(AspectRatio::new(1., 1.));
+        square.order = i % 3 - 1;
+        if i % 2 == 1 {
+            square.grid_item.justify_self = GridAlignment::Standard(AlignSelf::End);
+        }
+        square
+    };
+    let page = fitting_board(tile, &[-1, -2, -3, -4, -1, -2, -3]);
+    let space = in_width(1000);
+    let before = MEASURED.get();
+    turns(&space, &page, &[], Lay::Fresh);
+    assert_eq!(MEASURED.get() - before, 0);
+    let edits = [(5, -6), (5, -2), (6, -3), (9, 5), (9, -1)].map(|(i, n)| Edit::Text(i, n));
+    assert_fresh_in(space, page, &edits);
+}
+
+/// A `1fr` column is at least as wide as the longest word in its squares, so four of them overflow a
+/// narrower page. Those that start at 0 share its width. Both as in Chromium and Firefox.
+#[test]
+fn a_long_word_in_a_square_widens_only_columns_that_start_at_their_content() {
+    let word = wrapping_columns::ONE_WORD[0];
+    for (column, width) in [(GridTrackSize::Fr(1.), 640), (flexible(), 400)] {
+        let mut page = fitting_board(|_| tile(AspectRatio::new(1., 1.)), &[word; 4]);
+        page.2[0].2[0].0.grid.columns.fill(column);
+        let boxes = turns(&in_width(400), &page, &[], Lay::Fresh).0.remove(0);
+        assert_eq!(boxes[2].2.width, units(width));
+        assert_fresh_in(
+            in_width(400),
+            page,
+            &[Edit::Text(3, 1), Edit::Text(3, word)],
+        );
+    }
+}
+
+/// A text in an absolute square widens no column, in Chromium too.
+#[test]
+fn an_absolute_square_widens_no_column() {
+    let tile = |i| BoxStyle {
+        position: [Position::Static, Position::Absolute][i as usize],
+        ..tile(AspectRatio::new(1., 1.))
+    };
+    let mut page = fitting_board(tile, &[-1, -3]);
+    page.2[0].2[0].0.position = Position::Relative;
+    let boxes = turns(&in_width(1000), &page, &[], Lay::Fresh).0.remove(0);
+    assert_eq!(boxes[2].2.width, units(4 * 40));
+    assert_fresh_in(
+        in_width(1000),
+        page,
+        &[Edit::Text(4, -5), Edit::Text(3, -2)],
+    );
+}
+
+/// A square is at least as high as its text, and its column as wide as that, 16px in Chromium. Not
+/// where it clips the text, or where its row does not stretch it. A maximum height of the grid
+/// changes no width.
+#[test]
+fn a_text_higher_than_wide_widens_the_columns_of_squares() {
+    use AlignSelf::{Auto, Center, End, Start, Stretch};
+    let forms = |clips: bool| [Auto, Stretch, Center, Start, End].map(|align| (clips, align));
+    for (clips, align_self) in forms(false).into_iter().chain(forms(true)) {
+        let mut square = tile(AspectRatio::new(1., 1.));
+        square.align_self = align_self;
+        if clips {
+            square.overflow = [Overflow::Hidden; 2];
+        }
+        let is_wider = !clips && matches!(align_self, Auto | Stretch);
+        for most in [None, Some(5.), Some(12.), Some(29.)] {
+            for count in [1, 5] {
+                let mut page = fitting_board(|_| square.clone(), &[NARROW; 5][..count]);
+                page.2[0].2[0].0.max_size[1] = most.map_or(LengthValue::Auto, px);
+                let boxes = turns(&in_width(320), &page, &[], Lay::Fresh).0.remove(0);
+                let width = units(if is_wider { 64 } else { 40 });
+                assert_eq!(boxes[2].2.width, width, "{align_self:?} {clips} {most:?}");
+                assert_fresh(page, &[Edit::Text(3, 1), Edit::Text(3, NARROW)]);
+            }
         }
     }
 }

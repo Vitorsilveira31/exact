@@ -16,7 +16,7 @@ async function capture(seed = '') {
   const counts = {}, output = () => bytes;
   const crypto = { subtle: { async digest(_, frame) { digested = frame; return new Uint8Array(32); } } };
   const run = new Function('counts', 'output', 'recordedFrame', 'crypto', `
-    const wasm = { output_arena_len: () => 64 }, pointer = 0;
+    const wasm = { output_arena_len: () => 64, output_staged: () => 0 }, pointer = 0;
     const BRIDGE = false; let submission = 0n, growAfterSubmit = false;
     let held = true, suspended = false, recovering = false, repaint = false, losses = 0;
     const away = false, attend = () => {}, current = () => {}, submitFrame = () => {}, drain = async () => true, invoke = () => {};

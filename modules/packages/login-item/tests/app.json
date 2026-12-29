@@ -1,0 +1,4 @@
+{
+  "app": { "id": "dev.exact.login", "name": "Login" },
+  "packages": ["@exact/login-item"]
+}

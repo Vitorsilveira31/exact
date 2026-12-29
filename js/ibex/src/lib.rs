@@ -23,13 +23,15 @@
 pub mod actor;
 mod artifact;
 use artifact::{check_profile, verified_module, VerifiedModule};
-pub use artifact::{fetch_grants, grants_plain_http, secret_grants, verify_ibc_bytes};
+pub use artifact::{
+    fetch_grants, grants_plain_http, secret_grants, socket_grants, verify_ibc_bytes,
+};
 pub mod capsec;
 pub mod capsec_carriers;
 mod capsec_disclosure;
 pub mod capsec_secrets;
 pub mod carrier;
-pub use actor::{ActorState, IbexActorRuntime, ScheduledTimer};
+pub use actor::{ActorState, IbexActorRuntime};
 pub use capsec::{
     BudgetDebit, BudgetLease, CapSecResolver, CapSecSession, DenialReason, DenialRecord,
     DenialSink, RevocationReport,

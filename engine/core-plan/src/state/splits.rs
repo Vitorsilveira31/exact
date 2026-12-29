@@ -261,9 +261,23 @@ impl SavedPane {
     }
 }
 
-/// The presentation and the column width that each mounted page requests, by its visit.
+#[cfg(exact_confirm_leave)]
+#[derive(Clone, Default)]
+pub(super) struct Departure {
+    pub(super) visits: Vec<u64>,
+    pub(super) withheld: bool,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Requests {
+    #[cfg(exact_confirm_leave)]
+    pub(super) departure: Option<Box<Departure>>,
+    pub(super) panes: Option<PaneRequests>,
+}
+
+/// The presentation and the column width that each mounted page requests, by its visit.
+#[derive(Clone, Default)]
+pub(super) struct PaneRequests {
     by_visit: BTreeMap<u64, PaneRequest>,
     /// Whether `by_visit` has changed since the host's entries were projected from it.
     changed: Cell<bool>,
@@ -272,7 +286,7 @@ pub(super) struct Requests {
 #[derive(Clone, Default)]
 pub(super) struct PaneStyleState {
     pub(super) saved: BTreeMap<SlotId, SavedPane>,
-    /// Present only when the plan has pages that request their presentation or their column.
+    /// Allocated for page presentation, split width or departure requests.
     pub(super) requests: Option<Box<Requests>>,
     pub(super) modal_bounds: BTreeMap<u32, (i32, i32)>,
     /// Whether the router holds more than one visit, so that a page can cover another.
@@ -281,6 +295,9 @@ pub(super) struct PaneStyleState {
     width: WidthClass,
     /// The pages that then stand in the flow. When one unmounts, the page below it is on top.
     tops: Vec<SlotId>,
+    /// Where the outlet of a split was last laid out, and its width.
+    #[cfg(exact_visit_visible)]
+    outlet: Option<(u32, u32)>,
 }
 
 /// Whether a binding of `navigationSplit` can ask for the width of a column.
@@ -313,7 +330,7 @@ impl PaneStyleState {
     fn plain(&self, plan: &Plan) -> bool {
         plan.route_splits.is_empty()
             && self.modal_bounds.is_empty()
-            && self.requests.is_none()
+            && self.requests.as_ref().is_none_or(|r| r.panes.is_none())
             && self.saved.values().all(|pane| pane.bounds.is_none())
     }
 
@@ -343,7 +360,27 @@ fn hide_panes<'v>(
 }
 
 impl State {
-    fn hide_panes(
+    pub(super) fn pane_requests(&self) -> Option<&PaneRequests> {
+        self.split_saved_styles.requests.as_ref()?.panes.as_ref()
+    }
+
+    #[cfg(exact_visit_visible)]
+    pub(super) fn outlet(&self) -> Option<(u32, u32)> {
+        self.split_saved_styles.outlet
+    }
+
+    /// The declared splits, with the widths that mounted visits ask for.
+    pub(super) fn split_panes<'a>(
+        &'a self,
+        routes: &'a exact_core_eval::routes::Routes,
+    ) -> SplitPanes<'a> {
+        SplitPanes {
+            specs: routes.splits(),
+            requests: self.pane_requests().map(|requests| &requests.by_visit),
+        }
+    }
+
+    pub(super) fn hide_panes(
         &self,
         plan: &Plan,
         geom: ViewportGeometry,
@@ -376,7 +413,30 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         if self.slot(slot) == Some(&hidden) {
             return None;
         }
-        Some(self.write_slot(slot, hidden, now).map(|()| slot))
+        Some(self.write_slot(slot, hidden, now, false).map(|()| slot))
+    }
+
+    /// Dirty visits a proposed user move would remove.
+    #[cfg(exact_confirm_leave)]
+    pub fn departing_visits(&self) -> &[u64] {
+        self.departure().map_or(&[], |d| &d.visits)
+    }
+
+    /// Only the turn that proposed the move skips publication.
+    #[cfg(exact_confirm_leave)]
+    pub fn move_withheld(&self) -> bool {
+        self.departure().is_some_and(|d| d.withheld)
+    }
+
+    #[cfg(exact_confirm_leave)]
+    fn departure(&self) -> Option<&Departure> {
+        self.state
+            .as_ref()?
+            .split_saved_styles
+            .requests
+            .as_ref()?
+            .departure
+            .as_deref()
     }
 
     pub fn presentation_request(&self, visit: u64) -> Option<StackPresentation> {
@@ -388,10 +448,13 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         &'a self,
         routes: &'a exact_core_eval::routes::Routes,
     ) -> SplitPanes<'a> {
-        SplitPanes {
-            specs: routes.splits(),
-            requests: self.requests().map(|requests| &requests.by_visit),
-        }
+        let specs = routes.splits();
+        let bare = SplitPanes {
+            specs,
+            requests: None,
+        };
+        let state = self.state.as_ref();
+        state.map_or(bare, |state| state.split_panes(routes))
     }
 
     /// Whether a turn has changed the presentation or the column width that a mounted page
@@ -407,9 +470,8 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         }
     }
 
-    fn requests(&self) -> Option<&Requests> {
-        let state = self.state.as_ref()?;
-        state.split_saved_styles.requests.as_deref()
+    fn requests(&self) -> Option<&PaneRequests> {
+        self.state.as_ref()?.pane_requests()
     }
 
     fn ignored_edges(&self, slot: SlotId) -> u8 {
@@ -494,6 +556,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         resize_content: bool,
         binding: (Option<bool>, Option<SlotId>),
         dialog: bool,
+        fit_height: bool,
     ) -> Result<bool, exact_core::CoreVerdict> {
         let Some(state) = self.state.as_ref() else {
             return Ok(false);
@@ -508,7 +571,8 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         // as a constraint would lock that measurement to the last selected stop.
         let page_fit = modal_route.is_some_and(|route| detents(&self.plan, route).next().is_none())
             && page_fits(&self.plan, self.node_site(slot).map(|id| id.0));
-        let intrinsic_height = page_fit
+        let intrinsic_height = fit_height
+            || page_fit
             || owner.is_some()
                 && modal_route
                     .is_some_and(|route| route_uses_fit_content_detent(&self.plan, route))
@@ -838,7 +902,7 @@ pub(super) fn stage_columns(
     let needs_pane_styles = !plan.route_splits.is_empty()
         || staged_router.is_some()
         || state.split_saved_styles.stack_changed(turn, state.split_geometry)
-        || (state.split_saved_styles.requests.is_some()
+        || (state.split_saved_styles.requests.as_ref().is_some_and(|r| r.panes.is_some())
             && turn.pane_requests_changed(crate::vocab::PropId::NavigationPresentation as u16))
         || ((has_demands || state.split_saved_styles.any_saved_pane_overwritten(turn))
             && (!state.split_saved_styles.modal_bounds.is_empty()
@@ -880,7 +944,7 @@ pub(super) fn route_columns(
     if plain && router_override.is_none() && !changed {
         return Ok(());
     }
-    let requests = &mut state.split_saved_styles.requests;
+    let mut requests = state.split_saved_styles.requests.as_mut().and_then(|r| r.panes.as_mut());
     let Some((table, _)) = &state.routes else {
         return Ok(());
     };
@@ -908,7 +972,7 @@ pub(super) fn route_columns(
         PropId::NavigationSplit as u16,
         PropId::NavigationPresentation as u16,
     );
-    if let Some(requests) = requests {
+    if let Some(requests) = requests.as_mut() {
         let mut next = BTreeMap::new();
         for &(slot, visit) in &sites.keyed {
             let presentation = sites.presentations.get(&slot).and_then(|text| {
@@ -1052,6 +1116,10 @@ pub(super) fn route_columns(
                     outlet_w = w;
                 }
             }
+        }
+        #[cfg(exact_visit_visible)]
+        {
+            state.split_saved_styles.outlet = Some((outlet_x, outlet_w));
         }
         let rtl = turn.is_rtl(primary_outlet);
         let active = active_split_layout(

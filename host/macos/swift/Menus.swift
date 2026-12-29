@@ -782,6 +782,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
     guard postAppNativeEventWithRequest(session, shown, 18, ticket, value, snapshot) else {
       context = nil
+      if !macCoreOffMain { host.take() }
       return false
     }
     if context != nil { host.pendingContextMenu = (request, nil) }

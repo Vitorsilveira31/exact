@@ -1,0 +1,30 @@
+prepare = '''
+set -e
+(cd apps/sentry && bun install --frozen-lockfile)
+cargo build --locked -p exact-cli -p exact-js-ts-build -p contract --bin exact --bin exact-ts-build --bin contract
+'''
+check = '''
+set -e
+built=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
+tools=$(mktemp -d)
+trap 'rm -rf "$tools"' EXIT
+mkdir "$tools/bin"
+ln -s "$PWD/apps/sentry/node_modules" "$tools/node_modules"
+ln -s "$tools/node_modules/.bin/esbuild" "$tools/bin/esbuild"
+ln -s "$tools/node_modules/.bin/tsc" "$tools/bin/tsc"
+ln -s "$built/exact-ts-build" "$tools/bin/exact-ts-build"
+PATH="$built:$PATH" EXACT_TS_TOOLS_DIR="$tools" bun test apps/sentry/tests apps/live-video/receiver.test.mjs
+'''
+
+builds = "The preparation builds the command line, the Contract compiler and the TypeScript builder that the Sentry sample's tests run."
+exclusive = ["build-directory"]
+
+gate = false
+platform = "linux"
+hourly_seconds = 20.0
+
+requires = ["command -v bun"]
+
+paths = ["apps/sentry", "apps/live-video/receiver.mjs", "apps/live-video/receiver.test.mjs", "js/ts-build", "contract", "diag"]
+
+reason = "The Sentry sample's reporter sends errors, breadcrumbs, spans, profiles and feedback once and without private values, and its symbols name the authored lines. The live video sample's receiver takes input from its paired viewer alone."

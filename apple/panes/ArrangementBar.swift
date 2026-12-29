@@ -32,18 +32,22 @@ struct ArrangementSettings: Decodable {
 
   /// `restoration` holds the item's own setting while the page replaces it.
   @available(iOS 27.0, *)
-  @MainActor func apply(to item: UINavigationItem, restoration: inout Int?) {
+  @MainActor func apply(
+    to item: UINavigationItem, restoration: inout Int?, inheriting route: UIBarMinimization? = nil
+  ) {
     var bar = item.navigationBarMinimization
     let words = minimization?.split(separator: " ") ?? []
     switch words.first {
     case "never": bar.minimizationBehavior = .never
     case "on-scroll-down": bar.minimizationBehavior = .onScrollDown
     case "on-scroll-up": bar.minimizationBehavior = .onScrollUp
+    case nil: bar.minimizationBehavior = route?.minimizationBehavior ?? .automatic
     default: bar.minimizationBehavior = .automatic
     }
     switch adjustment {
     case "enabled": bar.safeAreaAdjustment = .enabled
     case "disabled": bar.safeAreaAdjustment = .disabled
+    case nil: bar.safeAreaAdjustment = route?.safeAreaAdjustment ?? .automatic
     default: bar.safeAreaAdjustment = .automatic
     }
     if words.contains("at-scroll-edge") {
@@ -86,7 +90,7 @@ final class ArrangementBar {
       }
     }
     if next.minimization != settings?.minimization || next.adjustment != settings?.adjustment {
-      next.apply(to: item, restoration: &restoration)
+      next.apply(to: item, restoration: &restoration, inheriting: original?.1)
     }
     let scroll: UIScrollView?
     switch next.scroll {

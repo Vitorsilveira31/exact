@@ -342,13 +342,19 @@ impl Renderer {
         self.epoch += 1;
     }
 
-    /// The frame that writes rows of the layers asked for and draws nothing: what
-    /// does not exist yet is made first, then rows up to the bound, in the order
-    /// asked, as a drawn frame writes them. Empty when no row waits. A host
-    /// submits it in order with the frames it draws.
+    /// Makes missing resources and writes rows without drawing. Large immutable
+    /// images go first, then queued layers in request order up to the layer
+    /// bound. Submit each frame in order. Empty when no work waits.
     pub fn upload(&mut self) -> Frame {
-        let mut w = Writer::default();
-        if self.writing() {
+        let images = self.uploading_images();
+        let mut w = if images {
+            self.writer(crate::gpu::IMAGE_BYTES)
+        } else {
+            Writer::default()
+        };
+        if images {
+            self.gpu.write_images(&mut self.slots, &mut w);
+        } else if self.writing() {
             let prepare = match self.post {
                 Some((_, hooks)) => hooks.prepare_upload,
                 None => self.plain.expect("add the renderer's post producer").upload,
@@ -358,6 +364,7 @@ impl Renderer {
                 write(self, &mut w);
             }
         }
+        self.counters.frame_bytes += w.written;
         Frame {
             commands: w.commands,
             bytes: w.bytes,
@@ -373,9 +380,19 @@ impl Renderer {
         );
     }
 
-    /// Whether rows of layers are asked for and not yet in a frame.
+    /// Whether the host must submit another [`Self::upload`] before drawing.
+    /// Immutable images over 2 MiB in total share a 2 MiB budget per upload.
+    /// Smaller sets go with the first frame.
+    pub fn uploading_images(&self) -> bool {
+        self.gpu
+            .images
+            .as_ref()
+            .is_some_and(|at| at.slot < self.slots.len())
+    }
+
+    /// Whether an immutable upload, layer write or asset update is waiting.
     pub fn writing(&self) -> bool {
-        self.gpu.external || !self.gpu.writes.is_empty()
+        self.uploading_images() || self.gpu.external || !self.gpu.writes.is_empty()
     }
 
     /// The writes the queue of layer writes has room for, for a check that it does

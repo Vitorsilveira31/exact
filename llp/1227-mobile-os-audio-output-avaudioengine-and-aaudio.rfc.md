@@ -20,6 +20,7 @@
 
 ### D1. Zero-dependency `AudioPull` seam (`game/host`) and real-time `AudioRenderNode` (`game/player`)
 
+- With the player's `music` feature, `AudioRenderNode::set_music` installs a checked EXM1 stream under the mixer lock. The node keeps its cursor when configuration replaces the player. The callback refills one preallocated block from the compressed bytes, with no file access or allocation.
 - Add `game/host/src/audio.rs` (`#![forbid(unsafe_code)]`, 0 new deps) exporting:
   - Pause bit constants `PAUSE_WORLD = 1`, `PAUSE_HIDDEN = 2`, `PAUSE_INTERRUPTED = 4`, `PAUSE_OS_AUDIO = 8`.
   - `AudioPull`: real-time-safe pull interface (`configure(sample_rate_hz)`, `active_sample_rate()`, `set_pause_bit(bit, paused)`, `render_interleaved_realtime(out, sample_rate_hz) -> u32`, `render_planar_realtime(left, right, sample_rate_hz) -> u32`).

@@ -98,6 +98,25 @@ fn foliage_validates_zero_to_three_cascades_and_draws_golden_wheat() {
         }
     }
 
+    let full = wheat(pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap());
+    let device = pollster::block_on(WgpuDevice::new(Capabilities::SHADER_F16));
+    if matches!(&device, Err(e) if e.contains("unavailable capability ShaderF16")) {
+        eprintln!("NOT RUN: adapter lacks ShaderF16");
+        return;
+    }
+    let half = wheat(device.unwrap());
+    assert_eq!(full.len(), half.len());
+    let delta = full
+        .iter()
+        .zip(half)
+        .map(|(x, y)| x.abs_diff(y))
+        .max()
+        .unwrap();
+    eprintln!("maximum channel difference {delta}");
+    assert!(delta <= 2);
+}
+
+fn wheat(mut device: WgpuDevice) -> Vec<u8> {
     let mut sim = Sim::new::<FoliageScene<40_000>>((), 1, Identity::default()).unwrap();
     let mut view = View::new(
         ViewId(0),
@@ -112,7 +131,7 @@ fn foliage_validates_zero_to_three_cascades_and_draws_golden_wheat() {
     solids.shape(exact_game_3d::Shape::cuboid(Vec3::splat(0.5)));
     solids.material(exact_game_3d::Material::new([0.8; 3]));
     solids.shadows(Shadows::new().cascades(3).size(256).distance(80.0));
-    let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
+    let mut renderer = Renderer::new(device.capabilities(), 1, 1);
     renderer.add(solids);
     renderer.add(FoliageFieldProducer::new(3));
     renderer.add(post!(lit; builtins));
@@ -149,7 +168,6 @@ fn foliage_validates_zero_to_three_cascades_and_draws_golden_wheat() {
         texture: Handle::new(0, 1),
         into: 1,
     });
-    let mut device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
     device.submit(SubmissionId(1), &frame);
     let mut bytes = Vec::new();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -179,6 +197,7 @@ fn foliage_validates_zero_to_three_cascades_and_draws_golden_wheat() {
         golden_pixels > 40,
         "expected warm golden wheat stalks in left foreground, found only {golden_pixels} golden pixels"
     );
+    bytes
 }
 
 #[test]

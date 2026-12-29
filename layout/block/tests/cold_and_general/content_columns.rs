@@ -247,3 +247,75 @@ fn a_share_that_rounds_below_its_item_keeps_that_width() {
         }
     }
 }
+
+/// Items go into the columns by `order`, and each column is as wide as the items that it then has.
+/// That costs about as much as the same items in that order in the document. The boxes are
+/// Chromium's and Firefox's.
+#[test]
+fn an_order_decides_which_items_size_a_column() {
+    let item = |order, width, start, span| {
+        let mut s = style(Display::Block);
+        s.order = order;
+        s.grid_item.placement[0] = [start, span];
+        let mut content = style(Display::Block);
+        content.size = [px(width), px(10.)];
+        node(s, vec![node(content, vec![])])
+    };
+    let auto = GridLine::Auto;
+    let page = |items: Vec<Node>| {
+        let mut fitting = style(Display::Block);
+        (fitting.margin[1], fitting.margin[3]) = (LengthValue::Auto, LengthValue::Auto);
+        let mut grid = style(Display::Grid);
+        grid.grid.columns = vec![GridTrackSize::Auto; 2];
+        let mut around = style(Display::Flex);
+        around.flex_direction = FlexDirection::Column;
+        node(around, vec![node(fitting, vec![node(grid, items)])])
+    };
+    // The items in the order of the document, and the places they take by `order`.
+    type Item = (i32, f32, GridLine, GridLine);
+    let check =
+        |items: [Item; 4], places: [usize; 4], width: f32, height: f32, at: [[f32; 3]; 4]| {
+            let ordered = page(items.map(|(o, w, a, b)| item(o, w, a, b)).into());
+            let sorted = places.map(|i| items[i]);
+            let sorted = page(sorted.map(|(_, w, a, b)| item(0, w, a, b)).into());
+            let mut boxes = vec![[0., 0., 320., height]];
+            boxes.push([(320. - width) / 2., 0., width, height]);
+            boxes.push([0., 0., width, height]);
+            for i in places {
+                let [x, y, column] = at[i];
+                boxes.extend([[x, y, column, 10.], [0., 0., items[i].1, 10.]]);
+            }
+            let work = [&ordered, &sorted].map(|page| solve_and_charge(page, u32::MAX).1);
+            assert_boxes(ordered, &boxes);
+            assert_boxes(sorted, &boxes);
+            assert!(work[0] <= work[1] + work[1] / 10, "{work:?}");
+        };
+    let swapped = [
+        [30., 10., 90.],
+        [30., 0., 90.],
+        [0., 10., 30.],
+        [0., 0., 30.],
+    ];
+    for start in [auto, GridLine::Line(2)] {
+        let items = [
+            (2, 90., auto, auto),
+            (1, 50., start, auto),
+            (1, 20., auto, auto),
+            (-1, 30., auto, auto),
+        ];
+        check(items, [3, 1, 2, 0], 120., 20., swapped);
+    }
+    let over_both = [
+        (1, 20., auto, auto),
+        (0, 50., auto, auto),
+        (-1, 200., auto, GridLine::Span(2)),
+        (0, 30., auto, auto),
+    ];
+    let at = [
+        [0., 20., 110.],
+        [0., 10., 110.],
+        [0., 0., 200.],
+        [110., 10., 90.],
+    ];
+    check(over_both, [2, 1, 3, 0], 200., 30., at);
+}

@@ -379,9 +379,45 @@ impl Shape {
     }
 }
 
-/// A value as the module sees it, in serde_json's form (native callers).
+/// A value as the module sees it, by its declared shape (LLP 1027 D2), in
+/// serde_json's form. Keys are sorted, and a repeated key keeps its last value.
 pub fn to_json(v: &Value, shape: &Shape) -> Result<serde_json::Value, String> {
-    json::encode(v, shape).map(Into::into)
+    Ok(match (shape.without_default(), v) {
+        (Shape::Number, Value::Number(n)) => {
+            if !n.is_finite() {
+                return Err("a non-finite number".into());
+            }
+            (*n).into()
+        }
+        (Shape::Bool, Value::Bool(b)) => (*b).into(),
+        (Shape::String, s @ exact_plan::str_value!()) => s.text().into(),
+        (Shape::Unit, Value::Unit) | (Shape::Option(_), Value::Option(None)) => {
+            serde_json::Value::Null
+        }
+        (Shape::Option(inner), Value::Option(Some(v))) => to_json(v, inner)?,
+        (Shape::List(inner), Value::List(items)) => items
+            .iter()
+            .map(|i| to_json(i, inner))
+            .collect::<Result<Vec<_>, _>>()?
+            .into(),
+        (Shape::Record(fields), Value::Record(values)) => {
+            if fields.len() != values.len() {
+                return Err(format!(
+                    "a record with {} fields where the shape has {}",
+                    values.len(),
+                    fields.len()
+                ));
+            }
+            let mut members = serde_json::Map::with_capacity(fields.len());
+            for ((name, shape), value) in fields.iter().zip(values.iter()) {
+                members.insert(name.clone(), to_json(value, shape)?);
+            }
+            // Another crate can enable serde_json's preserve_order.
+            members.sort_keys();
+            members.into()
+        }
+        _ => return Err("a value outside its declared shape".into()),
+    })
 }
 
 /// The row of an activity's send that a host reads: the ticket, operation, state type and

@@ -1,0 +1,103 @@
+{
+  "enums": {},
+  "kind": "module-schema",
+  "name": "@exact/login-item",
+  "operations": [
+    {
+      "activation": true,
+      "answers": "bool",
+      "grants": [],
+      "name": "openLoginItemSettings",
+      "options": {},
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "core"
+    },
+    {
+      "activation": true,
+      "answers": "LoginItem",
+      "grants": [],
+      "name": "setLoginItem",
+      "options": {
+        "enabled": {
+          "optional": false,
+          "type": "bool",
+          "wire": {
+            "kind": "bool"
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "LoginItem"
+      },
+      "slice": "core"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "LoginItem": {
+      "enabled": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "launchedAtLogin": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "status": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "macos": [
+          "swift/LoginItem.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_login_item"
+    }
+  },
+  "streams": {
+    "loginItem": {
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 16
+      },
+      "doc": "",
+      "grants": [],
+      "item": {
+        "kind": "named",
+        "name": "LoginItem"
+      },
+      "name": "loginItem",
+      "slice": "core"
+    }
+  },
+  "targetRefusals": {
+    "android": "Use @exact/login-item on macOS 13 or later. Omit the login setting on this host.",
+    "ios": "Use @exact/login-item on macOS 13 or later. Omit the login setting on this host.",
+    "linux": "Use @exact/login-item on macOS 13 or later. Omit the login setting on this host.",
+    "tvos": "Use @exact/login-item on macOS 13 or later. Omit the login setting on this host.",
+    "web": "Use @exact/login-item on macOS 13 or later. Omit the login setting on this host.",
+    "windows": "Use @exact/login-item on macOS 13 or later. Omit the login setting on this host."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

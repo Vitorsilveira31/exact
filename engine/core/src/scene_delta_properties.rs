@@ -875,6 +875,23 @@ pub struct Typography {
 }
 
 impl Turn<'_> {
+    /// Read the committed pages before a turn replaces their bindings.
+    pub fn flagged_pages(&self, column: u16, mut visit: impl FnMut(u64)) {
+        self.session
+            .scene
+            .reader
+            .for_each_pane(&mut |node: &super::TextNode| {
+                if node.properties.flag(column) == Some(true) {
+                    if let Some(Ok(id)) = node
+                        .properties
+                        .with_string(StringProperty::NavigationKey, str::parse)
+                    {
+                        visit(id);
+                    }
+                }
+            });
+    }
+
     /// Collect mounted and in-turn staged split-pane sites (`NavigationKey` panes,
     /// `navigationSplit="placeholder"` boxes, and `NavigationBack` outlets) before
     /// `flush_layout()` so per-column width constraints apply in one layout turn

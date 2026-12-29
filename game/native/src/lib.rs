@@ -15,9 +15,9 @@
 
 #[cfg(all(
     not(feature = "wgpu"),
-    not(any(target_os = "macos", target_os = "linux"))
+    not(any(target_os = "macos", target_os = "linux", target_os = "windows"))
 ))]
-compile_error!("the native host needs a screen: enable its wgpu feature, or build for macOS or Linux, where a native screen serves");
+compile_error!("the native host needs a screen: enable its wgpu feature, or build for macOS, Linux or Windows, where a native screen serves");
 
 #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu"))]
 mod chosen;
@@ -33,7 +33,7 @@ mod shelf;
 #[cfg(all(unix, any(test, feature = "save-on-signals")))]
 mod signals;
 mod start;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod vulkan;
 mod window;
 mod world;
@@ -351,7 +351,7 @@ pub fn run_with_overlay<E: Executor, G: Game<Args: Send>>(
 }
 
 /// Runs a game with a main-thread UI overlay on the platform's direct GPU screen
-/// (Metal on macOS, Vulkan on Linux, or wgpu where enabled).
+/// (Metal on macOS, Vulkan on Linux and in a Windows build without wgpu, or wgpu where enabled).
 pub fn run_overlay<G: Game<Args: Send>>(
     options: Options<G>,
     overlay: Box<dyn Overlay>,
@@ -360,7 +360,7 @@ pub fn run_overlay<G: Game<Args: Send>>(
     {
         metal::run_with_overlay(options, overlay)
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(target_os = "windows", not(feature = "wgpu"))))]
     {
         vulkan::run_with_overlay(options, overlay)
     }

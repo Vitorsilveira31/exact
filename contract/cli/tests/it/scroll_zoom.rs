@@ -11,7 +11,7 @@ fn hosts_without_a_zoom_refuse_it_and_say_what_works() {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let saved = contract::check_plan_target(&plan, host, None, path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "web" | "android") {
+        if matches!(host, "web" | "android" | "ios" | "macos") {
             built.unwrap();
             saved.unwrap();
             checked.unwrap();
@@ -19,14 +19,10 @@ fn hosts_without_a_zoom_refuse_it_and_say_what_works() {
         }
         let refusal = &checked.err().unwrap()[0];
         assert_eq!(refusal.span.line, 3);
-        let works = match host {
-            "ios" => "photo-transform",
-            _ => "a larger `width` and `height`",
-        };
         for part in [
             &*format!("`{host}` does not zoom a `scroll` yet"),
             "Remove `-exact-max-zoom`",
-            works,
+            "increase the photo’s `width` and `height`",
         ] {
             assert!(refusal.message.contains(part), "{refusal}");
         }

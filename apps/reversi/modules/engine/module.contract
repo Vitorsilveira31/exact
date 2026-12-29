@@ -1,0 +1,7 @@
+enum Level = "easy" | "medium" | "hard"
+enum Turn = "you" | "engine" | "over"
+type Game = { board: string, turn: Turn, last: number, depth: number, positions: number }
+
+module:
+  async place(board: string, square: number) -> Game
+  async reply(board: string, level: Level) -> Game

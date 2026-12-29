@@ -443,7 +443,7 @@ impl Loader<'_, '_> {
         }) {
             return Err(vec![locate(member, super::name_error(
                 "contract-module-kind",
-                format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` and `present` operations."),
+                format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` operations."),
                 span,
             ))]);
         }
@@ -584,6 +584,7 @@ fn secret_refusal(
     lines: &[String],
     reserved: &exact_js_admit::secrets::Reservations,
     host: Option<&str>,
+    collection: bool,
 ) -> Option<crate::CompileError> {
     use exact_js_admit::secrets::{self, Forwarded, Links};
     // `exact:secrets` is module 0, and the file at `i` is module `i + 1`.
@@ -656,10 +657,9 @@ fn secret_refusal(
         ));
     }
     let host = host?;
-    // An app that keeps a secret is linked with the platform store, which applies no presence
-    // policy yet, so a grant that asks for one is refused (LLP 1172.009.000 D5).
     if matches!(host, "ios" | "macos" | "android") {
-        let message = secrets::unapplied_policy(host, &kept)?;
+        let store = secrets::secret_store(host, collection);
+        let message = secrets::unapplied_policy(store, &kept)?;
         return Some(refuse("contract-module-target-unsupported", message, site));
     }
     let message =
@@ -736,6 +736,9 @@ fn imported(
                 refusal = passkey_names(program, host);
             }
         });
+        if let Some(grants) = grants.as_mut().filter(|_| file == module) {
+            grants.exports.clone_from(&own.names);
+        }
         if let Some((message, at)) = refusal {
             let mut error = super::name_error(
                 "contract-module-target-unsupported",
@@ -798,7 +801,13 @@ fn imported(
     }
     if walked.iter().any(|w| w.direct.is_some()) {
         let host = target.or(loader.cx.page_target.as_deref());
-        if let Some(error) = secret_refusal(module, &walked, &secret_lines, &reserved, host) {
+        let collection = loader
+            .units
+            .iter()
+            .any(|u| !u.file.collections().is_empty());
+        if let Some(error) =
+            secret_refusal(module, &walked, &secret_lines, &reserved, host, collection)
+        {
             return Err(vec![error]);
         }
     }

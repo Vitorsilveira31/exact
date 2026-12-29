@@ -1,6 +1,6 @@
 //! Images that an edit gives a ratio, or takes it from, before they load. Such an image has no
 //! content width, but with a ratio it fills the width it is given.
-use super::images::{drawing, loaded, UNLOADED};
+use super::images::{drawing, loaded, video, UNLOADED};
 use super::*;
 
 const AUTO: LengthValue = LengthValue::Auto;
@@ -136,4 +136,67 @@ fn an_image_that_appears_with_a_ratio_or_gets_one_from_its_source_fills_its_widt
             }
         }
     }
+}
+
+/// It can begin to fill its width, and stop again, while its content width stays as it is.
+#[test]
+fn an_image_that_is_shown_or_gets_another_source_changes_the_boxes_around_it() {
+    let least = |ratio| {
+        let mut image = open(ratio);
+        image.min_size[0] = px(40.);
+        image
+    };
+    let hidden = |style: &BoxStyle| BoxStyle {
+        display: Display::None,
+        ..style.clone()
+    };
+    let sources = [UNLOADED, loaded(5, 4), drawing(4, 3), video(4, 2)];
+    let styles = [open(None), open(wide()), least(None), least(wide())];
+    let beside = [words(3), node(sized(px(30.), AUTO), vec![])];
+    for style in &styles {
+        for (source, beside) in sources
+            .iter()
+            .flat_map(|&s| beside.each_ref().map(|b| (s, b)))
+        {
+            for (tree, inner) in
+                around(|| vec![Node(hidden(style), source, vec![]), beside.clone()])
+            {
+                let i = inner + 1;
+                let edits = [
+                    Edit::Style(i, style.clone()),
+                    Edit::Style(i, hidden(style)),
+                    Edit::Style(i, style.clone()),
+                    Edit::Text(i, drawing(4, 3)),
+                    Edit::Text(i, loaded(4, 3)),
+                    Edit::Text(i, video(4, 2)),
+                    Edit::Text(i, drawing(4, 3)),
+                    Edit::Text(i, UNLOADED),
+                ];
+                assert_fresh(tree, &edits);
+            }
+        }
+    }
+}
+
+/// Its new source changes nothing outside its card, whatever stands beside that.
+#[test]
+fn an_image_of_given_width_that_gets_another_source_stays_in_the_box_around_it() {
+    let charges = [2, 40].map(|beside| {
+        let card = BoxStyle {
+            size: [px(100.); 2],
+            ..style(Display::Block)
+        };
+        let image = image(sized(px(50.), AUTO), None);
+        let card = node(card, vec![Node(image, drawing(4, 3), vec![]), words(4)]);
+        let mut items = vec![node(flex(FlexDirection::Row), vec![card])];
+        items.extend((0..beside).map(|_| words(3)));
+        let edits = [
+            Edit::Text(3, drawing(5, 3)),
+            Edit::Text(3, drawing(4, 3)),
+            Edit::Text(3, drawing(5, 3)),
+        ];
+        assert_fresh(node(column(), items), &edits)
+    });
+    let [short, long] = charges.map(|ways| ways.map(|edits| edits[1..].to_vec()));
+    assert_eq!(short, long);
 }

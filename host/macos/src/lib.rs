@@ -37,8 +37,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Minimum macOS deployment target when `app.json` omits `host.macos.minimumOS`.
+/// Default macOS deployment target when `app.json` omits `host.macos.minimumOS`.
 pub const DEFAULT_MIN_OS: &str = "14.0";
+const MINIMUM_OS_HELP: &str =
+    "The Mac host requires macOS 14.0 or later. Set host.macos.minimumOS to a version string such as \"14.0\" or omit the key.";
 
 /// Default window geometry when `app.json` omits `host.macos.window`.
 pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
@@ -293,12 +295,14 @@ impl MacosAppConfig {
             (field("id"), &mut config.bundle_id),
             (field("version"), &mut config.version),
             (build_number, &mut config.build_number),
-            (&macos["minimumOS"], &mut config.minimum_os),
             (&value["lang"], &mut config.lang),
         ] {
             if let Some(text) = source.as_str().filter(|s| !s.trim().is_empty()) {
                 *target = text.to_owned();
             }
+        }
+        if let Some(version) = macos.get("minimumOS") {
+            config.minimum_os = version.as_str().ok_or(MINIMUM_OS_HELP)?.to_owned();
         }
         if let Some(number) = build_number.as_u64() {
             config.build_number = number.to_string();
@@ -471,7 +475,19 @@ impl MacosAppConfig {
         check_mac_containers(&manifest.json, &self.bundle_id)
     }
 
+    fn deployment_target(&self) -> Result<[u32; 3], String> {
+        let mut version = [0; 3];
+        for (i, part) in self.minimum_os.split('.').enumerate() {
+            reject_if!(!part.bytes().all(|c| c.is_ascii_digit()) => "{MINIMUM_OS_HELP}");
+            let slot = version.get_mut(i).ok_or(MINIMUM_OS_HELP)?;
+            *slot = part.parse().map_err(|_| MINIMUM_OS_HELP)?;
+        }
+        reject_if!(version[0] < 14 => "{MINIMUM_OS_HELP}");
+        Ok(version)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
+        self.deployment_target()?;
         reject_if!(self.name.trim().is_empty() =>
             "app name must be nonempty; set `name` in app.json");
         let valid = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');

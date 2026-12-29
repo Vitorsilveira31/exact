@@ -64,3 +64,42 @@ fn a_drag_source_outlives_the_timer_of_a_press() {
         wait(10);
     }
 }
+
+#[test]
+#[ignore = "requires Xvfb with xdotool and no window manager"]
+fn escape_cancels_a_drag_before_the_page_can_prevent_it() {
+    use layers::tests::{in_window, labelled, Hand};
+    let source = include_str!("../../trials/gtk/transfer.contract")
+        .replace(
+            "  view:",
+            "  action key(k: string):\n    trail = trail + k\n    preventDefault()\n  view:",
+        )
+        .replace("column width", "column keydown=key width");
+    let name = "drag::tests::escape_cancels_a_drag_before_the_page_can_prevent_it";
+    in_window(name, contract::compile(&source).unwrap(), async {
+        let hand = Hand::opened("Peak").await;
+        let label = labelled(hand.0.upcast_ref(), "Peak").unwrap();
+        let [x, y, w, h] = layers::bounds(&label, &hand.0).unwrap();
+        let (dx, dy) = hand.0.surface_transform();
+        let x = x + w / 2 + dx as i32;
+        let y = (y + h / 2 + dy as i32).to_string();
+        hand.run(&["mousemove", "--window", "%1", &x.to_string(), &y])
+            .await;
+        hand.run(&["mousedown", "1"]).await;
+        for i in 0..30 {
+            let next = x + if i % 2 == 0 { 30 } else { 10 };
+            hand.run(&["mousemove", "--window", "%1", &next.to_string(), &y])
+                .await;
+            if labelled(hand.0.upcast_ref(), "Events S").is_some() {
+                break;
+            }
+        }
+        hand.shows("Events S").await;
+        hand.key("Escape").await;
+        hand.shows("Events SE").await;
+        hand.run(&["mouseup", "1"]).await;
+        hand.key("Escape").await;
+        hand.shows("Events SEEscape").await;
+        hand.0.close();
+    });
+}

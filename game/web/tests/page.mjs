@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { NIGHTLY, selectGame, serve } from '../build.mjs';
+import { decodePng } from '../../../tools/browser/png.mjs';
 import { heldDraw } from './held.mjs';
 import { Steps } from './steps.mjs';
 import { Owner } from '../../scripts/check-owner.mjs';
@@ -34,13 +35,11 @@ export async function checkRequestedGame(seeds) {
 }
 
 /**
- * A game's browser check, driven from its description: each profile (`--toolchain development`,
- * `nightly` or `stable`; all selected profiles by default) is built with `--check` into a directory of its
- * own (with `--seed <name>`, seeded), served, and handed to `check(browser, origin, profile)`
- * in a browser of its own; `agree(results)` then holds the profiles to one another. It prints
- * one verdict, with `summary(results)`, and exits nonzero on any failure.
+ * Run optional setup once before building the selected profiles. Each profile gets its
+ * own browser and the same setup result as the last argument to `check`. After all
+ * profiles pass, `agree` compares their results and `summary` supplies the verdict details.
  */
-export async function checkPage(name, { check, profiles = Object.keys(BUILDS), toolchain, build = pageBuild, agree = () => {}, summary = () => ({}) }) {
+export async function checkPage(name, { check, prepare, profiles = Object.keys(BUILDS), toolchain, build = pageBuild, agree = () => {}, summary = () => ({}) }) {
   const { chromium: choose } = await import('../../../tools/browser/launch.mjs');
   const argv = process.argv, option = flag => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : '');
   const owner = new Owner(), seed = option('--seed'), only = toolchain ?? option('--toolchain'), steps = new Steps('', owner), started = performance.now();
@@ -50,12 +49,13 @@ export async function checkPage(name, { check, profiles = Object.keys(BUILDS), t
     const directory = await ownedDirectory(owner, game.own ? undefined : resolve(game.dist, 'run-')).ready;
     const selected = choose({ needs: ['gpu'] });
     assert(!selected.unavailable, selected.unavailable);
+    const prepared = await prepare?.(steps, owner);
     const server = await ownedServer(owner, () => serve(0, directory)).ready;
     const origin = `http://127.0.0.1:${server.port}`, results = {};
     for (const profile of only ? [only] : profiles) {
       await steps.build(build(name, profile, seed), directory);
       const browser = await steps.launch(selected.executable, profile);
-      results[profile] = await steps.group(`${profile}.check`, () => check(browser, origin, profile, directory, owner));
+      results[profile] = await steps.group(`${profile}.check`, () => check(browser, origin, profile, directory, owner, prepared));
       await steps.close(profile);
     }
     agree(results);
@@ -65,15 +65,23 @@ export async function checkPage(name, { check, profiles = Object.keys(BUILDS), t
   process.exit(result.status);
 }
 
-/** The RGBA of a region of a page's canvas as the browser shows it, from a screenshot of the element: what was presented, not what was encoded. */
+export async function captureCanvas(page) {
+  return decodePng(await page.locator('canvas').screenshot());
+}
+
+/** Read the canvas as presented, with transparent black beyond its edges. */
 export async function canvasPixels(page, box) {
-  const png = await page.locator('canvas').screenshot();
-  return page.evaluate(async ({ encoded, box }) => {
-    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], { type: 'image/png' }));
-    const canvas = new OffscreenCanvas(image.width, image.height), context = canvas.getContext('2d');
-    context.drawImage(image, 0, 0);
-    return { width: image.width, height: image.height, pixels: Array.from(context.getImageData(box.x, box.y, box.width, box.height).data) };
-  }, { encoded: png.toString('base64'), box });
+  return region(await captureCanvas(page), box);
+}
+
+function region({ width, height, data }, box) {
+  const pixels = new Uint8Array(box.width * box.height * 4);
+  const left = Math.max(0, box.x), right = Math.min(width, box.x + box.width);
+  for (let y = Math.max(0, box.y); left < right && y < Math.min(height, box.y + box.height); y++) {
+    pixels.set(data.subarray(4 * (y * width + left), 4 * (y * width + right)),
+      4 * ((y - box.y) * box.width + left - box.x));
+  }
+  return { width, height, pixels };
 }
 
 /**
@@ -82,9 +90,13 @@ export async function canvasPixels(page, box) {
  * `tolerance` of `rgb` in each channel. A frame encoded and never copied to the canvas fails here,
  * where its digest and the world's hash do not.
  */
-export async function assertPresented(page, picture, { box, rgb, tolerance = 24, share = 0.5 }, label) {
+export async function assertPresented(page, picture, sample, label) {
+  return assertRegion(await captureCanvas(page), picture, sample, label);
+}
+
+export function assertRegion(image, picture, { box, rgb, tolerance = 24, share = 0.5 }, label) {
   assert(picture.report.rectangles?.length > 0 && picture.report.colours?.length > 0, `${label}: the drawn report names nothing drawn`);
-  const { width, height, pixels } = await canvasPixels(page, box), count = pixels.length / 4;
+  const { width, height, pixels } = region(image, box), count = pixels.length / 4;
   let near = 0;
   for (let i = 0; i < count; i++) if (rgb.every((c, k) => Math.abs(pixels[4 * i + k] - c) <= tolerance)) near++;
   assert(near >= share * count, `${label}: ${near} of ${count} pixels of the canvas (${width} by ${height}) at ${JSON.stringify(box)} are within ${tolerance} of rgb(${rgb}), under ${share} of them; the frame drawn is not what the canvas shows`);

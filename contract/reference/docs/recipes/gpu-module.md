@@ -609,8 +609,9 @@ that `device` makes everything again.
 - `exact check android` checks the manifest and canvas names. The build links the surface crate
   and checks the names and types of the arguments against `ARGS`.
 - The build needs `spirv-val` of SPIRV-Tools 2025.1 or later on the `PATH`, or its path in
-  `EXACT_SPIRV_VAL`. On a Mac, `brew install spirv-tools` installs it. The one in the NDK is older, and
-  accepts some invalid shaders.
+  `EXACT_SPIRV_VAL`. On a Mac, `brew install spirv-tools` installs it, and `exact setup` in the app's
+  folder says whether the build will find it. The one in the NDK is older, and accepts some invalid
+  shaders.
 
 ## When the build refuses
 

@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Stage</title>
+<canvas tabindex="0" style="width:960px;height:540px"></canvas>
+<script type="module">
+import { open } from './host.mjs';
+window.game = open(document.querySelector('canvas'), { onError: message => { document.title = message; } });
+</script></html>

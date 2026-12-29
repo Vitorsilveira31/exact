@@ -330,7 +330,7 @@ test('a check page is its description\'s page, with a store only where the descr
     // Seeds: a check page given a store its description does not declare, or one that drops the store it declares.
     assert.throws(() => own(name, { ...ordinary, store: ordinary.store ? undefined : { save: 'whole-save', settings: 'player-settings', persist: true } }));
     if (!ordinary.check?.instrument) {
-      await assert.rejects(selectGame(['--game', name, '--check', '--store']), /--store needs --check and an instrumented game/);
+      await assert.rejects(selectGame(['--game', name, '--check', '--store']), /--store needs --check or --probes and an instrumented game/);
       continue;
     }
     const kept = await selectGame(['--game', name, '--check', '--store']);
@@ -347,7 +347,7 @@ test('a check page is its description\'s page, with a store only where the descr
     for (const field of ['entry', 'dist', 'record', 'ceiling', 'store']) {
       assert.throws(() => accepts({ ...kept, [field]: ordinary[field] }));
     }
-    await assert.rejects(selectGame(['--game', name, '--store']), /--store needs --check and an instrumented game/);
+    await assert.rejects(selectGame(['--game', name, '--store']), /--store needs --check or --probes and an instrumented game/);
   }
 });
 

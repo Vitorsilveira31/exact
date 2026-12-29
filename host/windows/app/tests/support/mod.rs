@@ -78,8 +78,7 @@ fn packed(root: &Path, app: App, plan: Plan) -> (Plan, Standard) {
     (plan, page)
 }
 
-/// Open a page with text painted by DirectWrite, as a window does. It reads the pointer in
-/// whole layout pixels.
+/// Open a page with text painted by DirectWrite, as a window does.
 #[cfg(windows)]
 pub fn painted(source: &str, dpi: u32) -> Display<Standard> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-images");

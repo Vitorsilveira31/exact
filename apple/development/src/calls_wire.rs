@@ -15,6 +15,8 @@ pub struct AppCalls {
 #[serde(rename_all = "snake_case")]
 pub enum AppCallRequest {
     Take,
+    /// Read the app's data source again, then take what that released.
+    Reread,
     Deliver {
         capability: CapabilityInfo,
         reply: Reply,

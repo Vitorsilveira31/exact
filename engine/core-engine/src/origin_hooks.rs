@@ -238,13 +238,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,
+        current: u32,
         release: exact_engine_api::MouseRelease,
     ) -> Value {
         let [x, y] = release.client.map(f64::from);
-        let offset = Self::release_offset(view, session, node, release);
+        let target_offset = Self::release_offset(view, session, node, release);
+        // The painted border belongs to the target. An ancestor has its own padding box.
+        let offset = if current == node {
+            target_offset
+        } else {
+            Self::release_offset(
+                view,
+                session,
+                current,
+                exact_engine_api::MouseRelease {
+                    border: None,
+                    ..release
+                },
+            )
+        };
         let record =
             exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset);
-        Self::press_facts(view, session, node, release.modifiers, Some(offset), record)
+        Self::press_facts(
+            view,
+            session,
+            node,
+            release.modifiers,
+            Some(target_offset),
+            record,
+        )
     }
 
     /// Adds the fields that this app reads to the record of a press with a pointer. `at` is
@@ -370,48 +392,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let ([x, y], [w, h], [cw, ch]) = (offset, content, client);
         Some([x, y, w, h, cw, ch])
-    }
-
-    /// How far a scroller's content has travelled across and down.
-    pub(crate) fn travel(
-        session: &Session<DATA, SELECT>,
-        numbers: &exact_core::scene_names::NodeNumbers,
-        id: exact_core::SlotId,
-    ) -> [f64; 2] {
-        #[allow(unused_mut)]
-        let mut travelled = Self::travel_along(session, numbers, id);
-        #[cfg(not(exact_core_product))]
-        if let Some(style) = session.core().computed_style(id) {
-            travelled[usize::from(style.horizontal_scroll())] += numbers.crossed(id);
-        }
-        travelled
-    }
-
-    fn travel_along(
-        session: &Session<DATA, SELECT>,
-        numbers: &exact_core::scene_names::NodeNumbers,
-        id: exact_core::SlotId,
-    ) -> [f64; 2] {
-        if let Some((at, _)) = session.observed_window_position(id) {
-            return if session.lists_across(id) {
-                [at, 0.]
-            } else {
-                [0., at]
-            };
-        }
-        let offset = numbers.scroll_offset(id);
-        let core = session.core();
-        let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
-            return [0., offset];
-        };
-        if !Self::scrolls_across(&style, &port) {
-            [0., offset]
-        } else if style.scrolls_left() {
-            // The children lie to the right of the left edge that a host scrolls from.
-            [port.horizontal_maximum - offset, 0.]
-        } else {
-            [offset, 0.]
-        }
     }
 
     /// Enable account mode on the open session and return its 32-hex-digit header seal.

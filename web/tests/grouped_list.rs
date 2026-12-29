@@ -1340,3 +1340,27 @@ component App:
 {view}"#
     )
 }
+
+#[test]
+fn separator_selectors_follow_static_border_groups() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app(temp.path());
+    let partial = edges(0).replace("inset-grouped", "plain");
+    let full = partial.replace("border-top-style=\"none\"", "border-style=\"solid\"");
+    for (name, source, dev) in [
+        ("partial", &partial, false),
+        ("full", &full, false),
+        ("development", &full, true),
+    ] {
+        let out = temp.path().join(name);
+        let result = publish(&app, &out, source, dev);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let page = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(!page.contains(r#"[style*="border-width:"]"#), "{name}");
+        assert_eq!(
+            page.contains(r#"[style*="border-style:"]"#),
+            name == "full",
+            "{name}"
+        );
+    }
+}

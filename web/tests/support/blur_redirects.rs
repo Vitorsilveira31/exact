@@ -496,10 +496,12 @@ pub(super) fn publish_redirects(source: &str, redirect: &str) {
         let suspended =
             replace_fixture(&suspended, "blurred = blurred + 1", "blurred = 1 / divisor");
         publish(&format!("blur-change-{layout}-release"), &suspended, false);
+        // A page without a heading publishes no code that could restore focus to one.
         let focus = replace_fixture(
             first,
-            "focus=receive autofocus",
-            "focus=pushDetail autofocus",
+            "        input focus=receive autofocus",
+            r#"        text "Caption" role="heading" aria-level=2 testId="caption"
+        input focus=pushDetail autofocus"#,
         );
         publish(&format!("blur-focus-{layout}-release"), &focus, false);
         let replace = replace_fixture(&focus, "focus=pushDetail", "focus=replaceDetail");

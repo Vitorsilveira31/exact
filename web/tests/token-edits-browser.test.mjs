@@ -17,7 +17,7 @@ let coldRequests = 0;
 beforeAll(async () => {
   temp = process.env.EXACT_TOKEN_EDIT_SITE ?? mkdtempSync(resolve(tmpdir(), 'exact-token-edits-'));
   if (!process.env.EXACT_TOKEN_EDIT_SITE) {
-    const child = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'token_edits'], {
+    const child = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'token_edits::'], {
       env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_TOKEN_EDIT_PUBLICATIONS: temp },
       stdout: 'inherit',
       stderr: 'inherit',

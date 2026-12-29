@@ -286,6 +286,8 @@ pub struct TerminalNodeMeta {
     pub sticky: bool,
     pub has_key: bool,
     pub has_submit: bool,
+    #[cfg(feature = "contact-input")]
+    pub has_select: bool,
     /// The authored `tabindex`.
     pub tab_index: Option<i64>,
     pub retain_focus: bool,
@@ -422,6 +424,50 @@ impl MarkdownText {
     pub fn pieces(&self) -> Vec<exact_markdown::Piece> {
         carried::markdown_pieces(&self.source, self.transform)
     }
+
+    /// The runs in a text of this face, as [`measure_points`](crate::viewport) measures them.
+    pub fn runs(&self, face: ParagraphFacts) -> impl Iterator<Item = MarkdownRun> + '_ {
+        let mut end = None;
+        self.pieces().into_iter().map(move |piece| {
+            // Only the marks of a style stand between two runs of one link.
+            let marks = |(from, to): (u32, u32)| {
+                let source = self.source.encode_utf16().take(to as usize);
+                let mut between = source.skip(from as usize);
+                between.all(|c| c != u16::from(b']') && c != u16::from(b'<'))
+            };
+            let start = piece.source.filter(|_| !piece.href.is_empty());
+            let continues = end.zip(start.map(|range| range.start)).is_some_and(marks);
+            end = piece.source.map(|range| range.end);
+            let (size, weight, family, slant) =
+                carried::piece_face(&piece, (face.size, face.weight, face.family, 0));
+            MarkdownRun {
+                face: ParagraphFacts {
+                    size,
+                    weight,
+                    family,
+                    ..face
+                },
+                italic: slant != 0,
+                strike: piece.strike,
+                link: Some(piece.href).filter(|href| carried::web_link(href)),
+                continues,
+                text: piece.text,
+            }
+        })
+    }
+}
+
+/// A run of a Markdown text for a host with platform fonts.
+#[cfg(feature = "markdown-pieces")]
+pub struct MarkdownRun {
+    pub text: String,
+    pub face: ParagraphFacts,
+    pub italic: bool,
+    pub strike: bool,
+    /// The HTTP or HTTPS address that the run opens.
+    pub link: Option<String>,
+    /// Whether no link ends or starts between the run before it and this one.
+    pub continues: bool,
 }
 
 /// Only Windows paints native button captions from the companion (LLP 1258.003).

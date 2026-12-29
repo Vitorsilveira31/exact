@@ -353,6 +353,10 @@ fn seeded_the_smallest_program_names_its_page_and_takes_a_press() -> Result<()> 
     packaged(env!("CARGO_BIN_EXE_exact-windows-plain"), PAGE, check)
 }
 
+#[cfg(feature = "modules")]
+#[path = "support/capture.rs"]
+mod capture;
+
 #[cfg(feature = "standard")]
 #[path = "support/scroll.rs"]
 mod scroll;
@@ -1159,7 +1163,8 @@ fn seeded_only_the_process_in_front_is_in_the_foreground() {
 }
 
 /// `exact build windows` compiles the app's own `windows/lib.rs` into its program. The page
-/// shows what the provider read from Windows, and closes while a call is running.
+/// shows what the provider read from Windows, and closes while a call is running. `--verify`
+/// checks the DLL of a second module.
 #[cfg(feature = "modules")]
 #[test]
 #[ignore = "compiles a program with the exact.exe beside this test's programs"]
@@ -1196,11 +1201,20 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
     let id = format!("test.exact.meter{}", std::process::id());
     let manifest = std::fs::read_to_string(root.join("app.json")).unwrap();
     let manifest = manifest.replace("test.exact.meter", &id);
-    std::fs::write(root.join("app.json"), manifest).unwrap();
+    // A second module has its provider in a DLL.
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["packages"] = serde_json::json!(["local/meter", "local/pulse"]);
+    manifest["link"] = serde_json::json!(["local/pulse"]);
+    std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::create_dir_all(root.join("modules/pulse/rust")).unwrap();
+    for (file, text) in PULSE {
+        std::fs::write(root.join("modules/pulse").join(file), text).unwrap();
+    }
     let build = || exact(root, "build windows");
     let (built, said) = build();
     assert!(built, "{said}");
     let program = root.join("target/exact-windows/build/Meter/Meter.exe");
+    verified(&program, "exact_module_pulse.dll");
     operated(&program, &id, check)?;
 
     // A provider can read no other file into its program.
@@ -1228,6 +1242,74 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
     operated(&program, &id, shortcut)
 }
 
+/// A module whose Rust provider the build compiles into `exact_module_pulse.dll`.
+#[cfg(feature = "modules")]
+const PULSE: [(&str, &str); 4] = [
+    ("module.contract", "module:\n  async pulse() -> string\n"),
+    (
+        "rust/lib.rs",
+        r#"use super::api::{Context, Operations, PulseArgs};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn pulse(&mut self, _: &Context, _: PulseArgs) -> Result<String, String> {
+        Ok("Beating".into())
+    }
+}
+"#,
+    ),
+    (
+        "rust/Cargo.toml",
+        r#"[package]
+name = "pulse"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "lib.rs"
+
+[workspace]
+"#,
+    ),
+    (
+        "rust/Cargo.lock",
+        r#"version = 4
+
+[[package]]
+name = "pulse"
+version = "0.1.0"
+"#,
+    ),
+];
+
+/// `--verify` accepts the `library` of the build, and names a missing or changed one.
+#[cfg(feature = "modules")]
+fn verified(program: &Path, library: &str) {
+    let verify = || {
+        let ran = std::process::Command::new(program)
+            .arg("--verify")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        (ran.status.code(), said)
+    };
+    let file = program.with_file_name(library);
+    let bytes = std::fs::read(&file).unwrap();
+    assert_eq!(verify(), (Some(0), String::new()));
+    std::fs::remove_file(&file).unwrap();
+    let (code, said) = verify();
+    assert!(code == Some(1) && said.contains(library), "{said}");
+    let mut changed = bytes.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(&file, changed).unwrap();
+    let (code, said) = verify();
+    assert!(code == Some(1) && said.contains(library), "{said}");
+    std::fs::write(&file, bytes).unwrap();
+    assert_eq!(verify(), (Some(0), String::new()));
+}
+
 /// Run the `exact.exe` beside this test's programs in `folder`.
 #[cfg(feature = "modules")]
 fn exact(folder: &Path, arguments: &str) -> (bool, String) {
@@ -1239,6 +1321,19 @@ fn exact(folder: &Path, arguments: &str) -> (bool, String) {
         .unwrap_or_else(|e| panic!("{}: {e}", cli.display()));
     let said = String::from_utf8_lossy(&ran.stdout) + String::from_utf8_lossy(&ran.stderr);
     (ran.status.success(), said.into_owned())
+}
+
+#[cfg(feature = "modules")]
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        if from.is_dir() {
+            copy(&from, &to);
+        } else {
+            std::fs::copy(from, to).unwrap();
+        }
+    }
 }
 
 /// Windows sends a registered chord to the thread that asked for it. The keyboard belongs to the
@@ -1262,126 +1357,6 @@ unsafe fn chord(window: &Window) {
         more = Thread32Next(list, &mut thread);
     }
     CloseHandle(HANDLE(list)).unwrap();
-}
-
-/// The page of the guide shows the stills and names the pixel that is pressed, and says so when a
-/// capture is refused.
-/// A stand-in draws the displays, so the test takes no picture of a real one.
-#[cfg(feature = "modules")]
-#[test]
-#[ignore = "compiles a program with the exact.exe beside this test's programs"]
-fn seeded_a_pressed_pixel_of_a_still_is_the_pixel_of_the_display() -> Result<()> {
-    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
-        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let window = Window::open(desktop, program)?;
-        let folder = kept(&id()).join("modules/screen-capture");
-        let files = || {
-            let list = std::fs::read_dir(&folder).into_iter().flatten().flatten();
-            let mut names: Vec<_> = list.map(|f| f.file_name().into_string().unwrap()).collect();
-            names.sort();
-            names
-        };
-        window.shows("Press Done. Then press Ctrl+Shift+F9 at any time.");
-        window.press("Done")?;
-        window.wait_visible(false);
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("left by a power cut.png"), "").unwrap();
-        chord(&window);
-        window.wait_visible(true);
-        window.shows("Pointer -60, 40");
-        window.shows("2 shown");
-        assert_eq!(files(), ["1-0.png", "1-1.png"]);
-        for (name, left, top, size) in [
-            ("1-0.png", 0, 0, (200, 160)),
-            ("1-1.png", -120, -20, (120, 90)),
-        ] {
-            let file = std::fs::File::open(folder.join(name)).unwrap();
-            let mut png = png::Decoder::new(std::io::BufReader::new(file))
-                .read_info()
-                .unwrap();
-            assert_eq!(png.info().size(), size, "{name}");
-            let mut row = 0;
-            while let Some(pixels) = png.next_row().unwrap() {
-                for (x, pixel) in pixels
-                    .data()
-                    .chunks(pixels.data().len() / size.0 as usize)
-                    .enumerate()
-                {
-                    let (x, y) = (x as i32 + left + 120, row + top + 20);
-                    let color = (x << 16 | y << 4).to_be_bytes();
-                    assert_eq!(pixel[..3], color[1..], "{name} {x} {y}");
-                }
-                row += 1;
-            }
-        }
-
-        // The overlay is as wide as all displays, and the drawn ones are 320 pixels wide.
-        let scale = f64::from(GetSystemMetrics(SM_CXVIRTUALSCREEN)) / 320.;
-        for (x, y) in [(150, 30), (-100, 25)] {
-            let at = |n: i32| ((f64::from(n) + 0.5) * scale) as isize;
-            let point = LPARAM(at(y + 20) << 16 | at(x + 120));
-            PostMessageW(Some(window.hwnd), WM_LBUTTONDOWN, WPARAM(1), point)?;
-            PostMessageW(Some(window.hwnd), WM_LBUTTONUP, WPARAM(0), point)?;
-            window.shows(&format!("Pixel {x}, {y}"));
-        }
-
-        // The last stills would look like new ones after a refusal.
-        window.press("Done")?;
-        window.wait_visible(false);
-        chord(&window);
-        window.wait_visible(true);
-        window.shows("Windows gave no picture");
-        assert!(window.find("Pointer -60, 40").is_none());
-        assert!(files().is_empty(), "the last stills are still there");
-
-        window.press("Done")?;
-        window.wait_visible(false);
-        chord(&window);
-        window.wait_visible(true);
-        window.shows("4 shown");
-        assert_eq!(files(), ["2-0.png", "2-1.png"]);
-        TerminateProcess(*window.process.0, 0)?;
-        ended(&window.process)?;
-        until("the files to go", || files().is_empty().then_some(()));
-        Ok(())
-    }
-    fn id() -> String {
-        format!("test.exact.capture{}", std::process::id())
-    }
-    let folder = tempfile::tempdir().unwrap();
-    let root = folder.path();
-    let manifest = serde_json::json!({
-        "app": { "id": id(), "name": "Capture" },
-        "grants": ["device.global-shortcuts", "device.screen-capture"],
-        "host": { "windows": { "window": { "kind": "overlay", "keepRunning": true } } },
-    });
-    std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    for module in ["global-shortcuts", "screen-capture"] {
-        let (installed, said) = exact(root, &format!("module install {module}"));
-        assert!(installed, "{said}");
-    }
-    let provider = root.join("modules/screen-capture/windows/lib.rs");
-    let source = std::fs::read_to_string(&provider).unwrap();
-    let (source, _) = source.split_once("unsafe fn take(").unwrap();
-    let source = source.replace("unsafe fn displays(", "unsafe fn connected(");
-    let double = include_str!("fixtures/capture_double.rs");
-    std::fs::write(&provider, source + double).unwrap();
-    let page = include_str!("fixtures/capture.contract")
-        .replace(
-            "  action leave:",
-            "  action count:\n    loaded = loaded + 1\n  action leave:",
-        )
-        .replace("  resource keys", "  state loaded = 0\n  resource keys")
-        .replace("alt=\"A display\"", "alt=\"A display\" load=count")
-        .replace(
-            "text picked",
-            "text picked\n            text `${loaded} shown`",
-        );
-    std::fs::write(root.join("app.contract"), page).unwrap();
-    let (built, said) = exact(root, "build windows");
-    assert!(built, "{said}");
-    let program = root.join("target/exact-windows/build/Capture/Capture.exe");
-    operated(&program, &id(), check)
 }
 
 #[cfg(feature = "modules")]
@@ -1421,17 +1396,4 @@ unsafe fn shortcut(desktop: &HSTRING, program: &Path) -> Result<()> {
     window.shows("Respelled 1, true");
     TerminateProcess(*window.process.0, 0)?;
     ended(&window.process)
-}
-
-#[cfg(feature = "modules")]
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let (from, to) = (entry.path(), to.join(entry.file_name()));
-        if from.is_dir() {
-            copy(&from, &to);
-        } else {
-            std::fs::copy(from, to).unwrap();
-        }
-    }
 }

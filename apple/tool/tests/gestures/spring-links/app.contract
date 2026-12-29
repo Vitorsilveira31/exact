@@ -5,6 +5,12 @@ routes nav:
   tiles "/tiles"
 component App:
   state value = "Landmark"
+  state result = ""
+  action finish(e: DragEvent):
+    result = result + "/" + e.dropEffect
+  action move(e: DragEvent):
+    members = members.concat(e.items.map((it) => it.data))
+    result = result + e.dropEffect
   state received = ""
   state count = 0
   state phases = ""
@@ -71,6 +77,12 @@ component App:
                 text `Card phases ${phases}`
                 link href="/picker" aria-label="Choose" height=48:
                   text "Choose"
+                row gap=12:
+                  link href="/detail" draggable=true dataTransfer=DataTransfer(type="x-exact/card", data="47", effectAllowed="move") dragend=finish aria-label="Private" flex=1 height=60:
+                    text "Private card"
+                  view drop=move dropAccept="x-exact/card" dropReject=members flex=1 height=60:
+                    text "Deck" height=60
+                text `Moved ${members.join(",")}${result}`
         if e.name == "picker":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto":
             header:

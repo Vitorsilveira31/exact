@@ -225,6 +225,46 @@ fn a_dropped_click_after_a_probe_group_is_not_a_missed_repeat() {
 
 #[cfg(all(exact_host_appkit, exact_native))]
 #[test]
+fn a_refused_timer_does_not_count_a_committed_press_as_dropped() {
+    let plan = contract::compile(
+        r#"component App
+  state divisor = 1
+  state sent = false
+  action fail
+    divisor = 1 / (divisor - divisor)
+  task alarm mount
+    after(5000, fail)
+  action send
+    sent = true
+  view
+    button (sent ? "Sent" : "Send") press=send
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 14, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let frame = wait_revision(s, &wake);
+        settle_ack(s);
+        let session = &*s.cast::<WorkerSession>();
+        let arm = session.meta.0.lock().unwrap().armed_deadline.unwrap();
+        session.clock.lock().unwrap().last_ms = arm.time.at_ms;
+        let button = node(&frame, exact_scene::flag::PRESSABLE);
+        let target = Target::new(frame.header.revision, button.node, button.generation);
+        let shown = visible(s).shown.unwrap();
+        assert_eq!(exact_worker_take_dropped_presses(s, true), 0);
+        assert!(exact_worker_press(s, &target, &shown, ptr::null_mut()));
+        settle_ack(s);
+        assert_eq!(exact_worker_take_dropped_presses(s, false), 0);
+        let update = take_unsettled(s, &wake);
+        assert!(revision_texts(&update).contains(&"Sent".to_owned()));
+    }
+}
+
+#[cfg(all(exact_host_appkit, exact_native))]
+#[test]
 fn a_probe_counts_a_back_press_refused_by_the_history_policy() {
     let plan = contract::compile(
         r#"routes nav:
@@ -269,6 +309,7 @@ fn seeded_dialog_worker_drains_updates_without_inspecting_replacements() {
         _: u32,
         _: u32,
         _: u32,
+        _: *const f64,
     ) {
         unsafe {
             let drain = &mut *ctx.cast::<Drain>();
@@ -324,6 +365,7 @@ fn range_commands_keep_one_displayed_revision_across_worker_turns() {
         _: u32,
         _: u32,
         _: u32,
+        _: *const f64,
     ) {
         if kind == 65 && mode <= 3 {
             unsafe { *ctx.cast::<usize>() += 1 };
@@ -415,6 +457,7 @@ fn command_only_edits_settle_before_their_window_updates() {
         _: u32,
         _: u32,
         _: u32,
+        _: *const f64,
     ) {
         unsafe { (*ctx.cast::<Vec<(u32, u32)>>()).push((kind, arg)) };
     }

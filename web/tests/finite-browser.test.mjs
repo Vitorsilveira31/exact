@@ -13,7 +13,7 @@ test('finite style leaves follow state and keyed rows in Chrome, with a swapped-
  let browser,server;
  try{
   const output=resolve(temp,'page.html');
-  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','finite_values','--','--include-ignored'],{env:{...process.env,EXACT_FINITE_PAGE:output},stdout:'inherit',stderr:'inherit'});
+  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','finite_values::','--','--include-ignored'],{env:{...process.env,EXACT_FINITE_PAGE:output},stdout:'inherit',stderr:'inherit'});
   expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');
   let html=original;
@@ -41,7 +41,7 @@ test('finite and keyed aria-controls resolve to their elements, with an unresolv
  const temp=mkdtempSync(resolve(tmpdir(),'exact-controls-'));let browser,server;
  try{
   const output=resolve(temp,'page.html');
-  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','dynamic_controls','--','--include-ignored'],{env:{...process.env,EXACT_CONTROLS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','dynamic_controls::','--','--include-ignored'],{env:{...process.env,EXACT_CONTROLS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');let html=original;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){if(new URL(request.url).pathname==='/rows')return Response.json([{id:1},{id:2}]);return new Response(html.replaceAll('https://controls.example',`http://127.0.0.1:${server.port}`),{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();const {sessionId}=await browser.page('about:blank');const send=(m,p={})=>browser.cdp.send(m,p,sessionId);
@@ -63,8 +63,8 @@ test('activation inputs match the runner through refresh and retirement over nat
  const temp=mkdtempSync(resolve(tmpdir(),'exact-initializers-'));let browser,server;
  try{
   const output=resolve(temp,'page.html'),expectedPath=resolve(temp,'expected.json');
-  for(const [target,filter]of [['state_inputs',null],['source_state','initializer_activation']]){
-   const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test',target,...(filter?[filter]:[]),'--','--include-ignored'],{env:{...process.env,EXACT_INITIALIZERS_PAGE:output,EXACT_INITIALIZERS_EXPECTED:expectedPath},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  for(const filter of ['state_inputs::','source_state::initializer_activation']){
+   const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all',filter,'--','--include-ignored'],{env:{...process.env,EXACT_INITIALIZERS_PAGE:output,EXACT_INITIALIZERS_EXPECTED:expectedPath},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   }
   const html=readFileSync(output,'utf8'),expected=JSON.parse(readFileSync(expectedPath,'utf8'));let requests=0;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){if(new URL(request.url).pathname==='/rows'){requests++;return Response.json([{id:1,title:requests===1?'A':'C'},{id:2,title:'B'}]);}return new Response(html.replaceAll('https://initializers.example',`http://127.0.0.1:${server.port}`),{headers:{'Content-Type':'text/html'}});}});
@@ -86,7 +86,7 @@ test('activation inputs match the runner through refresh and retirement over nat
 test('font markers and percentage offsets match literal browser CSS, with value seeds',async()=>{
  const temp=mkdtempSync(resolve(tmpdir(),'exact-projections-'));let browser,server;
  try{
-  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','value_projections'],{env:{...process.env,EXACT_PROJECTIONS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','value_projections::'],{env:{...process.env,EXACT_PROJECTIONS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');let html=original;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(){return new Response(html,{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();const {sessionId}=await browser.page('about:blank');const send=(m,p={})=>browser.cdp.send(m,p,sessionId);
@@ -105,7 +105,7 @@ test('font markers and percentage offsets match literal browser CSS, with value 
 test('dialog effects use the native method after acceptance and the native close command',async()=>{
  const temp=mkdtempSync(resolve(tmpdir(),'exact-commands-'));let browser,server;
  try{
-  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','dialog_commands','--','--include-ignored'],{env:{...process.env,EXACT_COMMANDS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','dialog_commands::','--','--include-ignored'],{env:{...process.env,EXACT_COMMANDS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');let html=original;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(){return new Response(html,{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();const {sessionId}=await browser.page('about:blank');const send=(m,p={})=>browser.cdp.send(m,p,sessionId);
@@ -129,7 +129,7 @@ test('routed item resources reconcile their arguments once before requests',asyn
  const temp=mkdtempSync(resolve(tmpdir(),'exact-routed-items-'));let browser,server;
  try{
   const output=resolve(temp,'page.html'),releaseOutput=resolve(temp,'release.html');
-  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','routed_items','--','--include-ignored'],{env:{...process.env,EXACT_ROUTED_ITEMS_PAGE:output,EXACT_ROUTED_ITEMS_RELEASE_PAGE:releaseOutput},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','routed_items::','--','--include-ignored'],{env:{...process.env,EXACT_ROUTED_ITEMS_PAGE:output,EXACT_ROUTED_ITEMS_RELEASE_PAGE:releaseOutput},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8'),release=readFileSync(releaseOutput,'utf8');let html,requests=[],replies=[];
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){const url=new URL(request.url);if(url.pathname==='/info'){requests.push(url.pathname);return new Promise(resolve=>replies.push(()=>resolve(Response.json({value:'Info'}))));}if(url.pathname.startsWith('/read/')){requests.push(url.pathname);const value=url.pathname.endsWith('/a')?'A':requests.length>3?'B2':'B';return new Promise(resolve=>replies.push(()=>resolve(Response.json({value}))));}return new Response(html.replaceAll('https://routed-items.example',`http://127.0.0.1:${server.port}`),{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();let targetId,sessionId;
@@ -171,7 +171,7 @@ test('routed item resources reconcile their arguments once before requests',asyn
    await fixtureReady({evaluate},'routed item refresh',`${nodeText('answers')}==='B2'`);
    expect(requests).toEqual(['/info','/read/a','/read/b','/read/b']);
 
-   const bound='items[1][0]';expect(document.split(bound).length-1).toBe(1);
+   const bound='items[2][0]';expect(document.split(bound).length-1).toBe(1);
    await load(mode+' wrong-binding',document.replace(bound,'items[0][0]'),development);
    if(development)expect(await evaluate(open)).toEqual({Ok:'/'});
    await reply(3);
@@ -204,7 +204,7 @@ test('routed item resources reconcile their arguments once before requests',asyn
 test('navigation-only shells pass native input to the selected visit',async()=>{
  const temp=mkdtempSync(resolve(tmpdir(),'exact-shell-'));let browser,server;
  try{
-  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','routed_items','navigation_only_shell','--','--include-ignored'],{env:{...process.env,EXACT_SHELL_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','routed_items::navigation_only_shell','--','--include-ignored'],{env:{...process.env,EXACT_SHELL_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');let html=original;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(){return new Response(html,{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();
@@ -247,7 +247,7 @@ test('navigation-only shells pass native input to the selected visit',async()=>{
 test('a list defaults to native vertical overflow and scrolls through the platform',async()=>{
  const temp=mkdtempSync(resolve(tmpdir(),'exact-list-'));let browser,server;
  try{
-  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','routed_items','list_default','--','--include-ignored'],{env:{...process.env,EXACT_LIST_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','routed_items::list_default','--','--include-ignored'],{env:{...process.env,EXACT_LIST_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');let html=original;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){if(new URL(request.url).pathname==='/rows')return Response.json(Array.from({length:8},(_,i)=>({id:String(i)})));return new Response(html.replaceAll('https://list-default.example',`http://127.0.0.1:${server.port}`),{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();const {sessionId}=await browser.page('about:blank');const send=(m,p={})=>browser.cdp.send(m,p,sessionId);

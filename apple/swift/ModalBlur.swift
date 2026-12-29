@@ -3,7 +3,7 @@ import UIKit
 @inline(__always) func modalFields(_: SessionView) -> ModalFields { .init() }
 
 struct ModalFields {
-  private var pending: ArraySlice<(UInt32, UInt32)>?
+  private(set) var pending: ArraySlice<(UInt32, UInt32)>?
   private(set) var placed = false
 
   @MainActor mutating func beforeModal(
@@ -23,10 +23,5 @@ struct ModalFields {
     pending = commands[(end + 1)...]
     _ = host.applyFieldCommands(owner, commands[...end])
     return alive()
-  }
-
-  @MainActor func finish(_ host: SessionView, _ owner: UnsafeMutableRawPointer) -> Bool? {
-    guard let pending else { return nil }
-    return host.applyFieldCommands(owner, pending) || placed
   }
 }

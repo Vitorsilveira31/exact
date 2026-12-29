@@ -669,30 +669,39 @@ impl Tapped {
     }
 }
 
-pub(in super::super) fn click(button: &Button) -> Option<gtk4::GestureClick> {
+pub(in super::super) fn click(button: &impl IsA<Widget>) -> Option<gtk4::GestureClick> {
     button
         .observe_controllers()
         .iter::<glib::Object>()
         .find_map(|controller| controller.ok()?.downcast().ok())
 }
 
-// Read the button's own gesture while it emits clicked. A keyboard or
-// accessibility activation has no current release, even after a cancelled drag.
-pub(super) fn button_release(button: &Button) -> Result<impl Fn() -> Option<MouseRelease>, String> {
-    use gdk::EventType;
-    let gesture = click(button).ok_or("button has no click gesture")?;
-    let count = Rc::new(Cell::new(1));
-    let presses = count.clone();
-    let tapped = RefCell::<Tapped>::default();
-    gesture.connect_pressed(move |gesture, n, _, _| {
+pub(in super::super) fn button_release(
+    button: &impl IsA<Widget>,
+    c: &Control,
+) -> Result<Option<impl Fn() -> Option<MouseRelease>>, String> {
+    c.meta
+        .mouse_press
+        .then(|| release_reader(button.upcast_ref()))
+        .transpose()
+}
+
+#[derive(Default)]
+pub(in super::super) struct Clicks {
+    taps: RefCell<Tapped>,
+    detail: Cell<u32>,
+}
+
+impl Clicks {
+    pub fn pressed(&self, gesture: &gtk4::GestureClick, n: i32) {
         let touch = gesture
             .current_event()
-            .is_some_and(|e| e.event_type() == EventType::TouchBegin);
-        presses.set(tapped.borrow_mut().count(n, touch));
-    });
-    let gesture = gesture.downgrade();
-    Ok(move || {
-        let gesture = gesture.upgrade()?;
+            .is_some_and(|e| e.event_type() == gdk::EventType::TouchBegin);
+        self.detail.set(self.taps.borrow_mut().count(n, touch));
+    }
+
+    pub fn release(&self, gesture: &gtk4::GestureClick, widget: &Widget) -> Option<MouseRelease> {
+        use gdk::EventType;
         let event = gesture.current_event()?;
         if !matches!(
             event.event_type(),
@@ -700,7 +709,20 @@ pub(super) fn button_release(button: &Button) -> Result<impl Fn() -> Option<Mous
         ) {
             return None;
         }
-        place(&gesture.widget()?, &event, count.get())
+        place(widget, &event, self.detail.get().max(1))
+    }
+}
+
+// A keyboard or accessibility activation has no current release, even after a cancelled drag.
+fn release_reader(button: &Widget) -> Result<impl Fn() -> Option<MouseRelease>, String> {
+    let gesture = click(button).ok_or("button has no click gesture")?;
+    let clicks = Rc::<Clicks>::default();
+    let presses = clicks.clone();
+    gesture.connect_pressed(move |gesture, n, _, _| presses.pressed(gesture, n));
+    let gesture = gesture.downgrade();
+    Ok(move || {
+        let gesture = gesture.upgrade()?;
+        clicks.release(&gesture, &gesture.widget()?)
     })
 }
 
@@ -726,7 +748,6 @@ pub(in super::super) fn place(
     event: &gdk::Event,
     detail: u32,
 ) -> Option<MouseRelease> {
-    use gdk::ModifierType as M;
     let (x, y) = event.position()?;
     let window = widget.native().and_downcast::<Window>()?;
     let (dx, dy) = window.surface_transform();
@@ -734,17 +755,22 @@ pub(in super::super) fn place(
     let client = window.compute_point(&viewport(&window)?, &point)?;
     let local = window.compute_point(widget, &point)?;
     let bounds = widget.compute_bounds(widget)?;
-    let mask = event.modifier_state();
-    let held = crate::Held {
-        shift: mask.contains(M::SHIFT_MASK),
-        control: mask.contains(M::CONTROL_MASK),
-        alt: mask.contains(M::ALT_MASK),
-        meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
-    };
+    let held = held(event);
     let border = [local.x() - bounds.x(), local.y() - bounds.y()];
     let mut release = held.release([client.x(), client.y()], Some(border), detail);
     release.modifiers |= pointer(event) << 4 | locks(event);
     Some(release)
+}
+
+pub(in super::super) fn held(event: &gdk::Event) -> crate::Held {
+    use gdk::ModifierType as M;
+    let mask = event.modifier_state();
+    crate::Held {
+        shift: mask.contains(M::SHIFT_MASK),
+        control: mask.contains(M::CONTROL_MASK),
+        alt: mask.contains(M::ALT_MASK),
+        meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
+    }
 }
 
 fn pointer(event: &gdk::Event) -> u8 {

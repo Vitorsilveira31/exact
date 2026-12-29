@@ -50,6 +50,13 @@ const APP: &str = r##"component App:
 const SYSTEM: [u32; 2] = [0x0088ffff, 0x0091ffff];
 /// AppKit draws a link and a selection in system colours of their own, not in the tint.
 const APPKIT: bool = cfg!(exact_host_appkit);
+fn background(role: u32, pair: [u32; 2]) -> [u32; 2] {
+    if APPKIT && !cfg!(feature = "uniform") {
+        [role << 8, 0]
+    } else {
+        pair
+    }
+}
 
 fn open(app: &str) -> (CoreEngine, Snapshot) {
     open_plan(contract::compile(app).unwrap())
@@ -133,9 +140,16 @@ fn check(engine: &mut CoreEngine, scene: &Snapshot, accent: [u32; 2], ink: [u32;
     let tint = if APPKIT { SYSTEM } else { accent };
     assert_eq!(text(engine, scene, "link"), tint);
     assert_eq!(text(engine, scene, "ink"), ink);
-    assert_eq!(fill(engine, scene, "fill"), accent);
+    assert_eq!(
+        fill(engine, scene, "fill"),
+        if accent == SYSTEM {
+            background(7, SYSTEM)
+        } else {
+            accent
+        }
+    );
     let share = tint.map(|c| c & !255 | 51);
-    assert_eq!(fill(engine, scene, "wash"), share);
+    assert_eq!(fill(engine, scene, "wash"), background(5, share));
     let edge = paint(engine, scene, "edge");
     for side in [
         [edge.top_light, edge.top_dark],
@@ -153,7 +167,7 @@ fn check(engine: &mut CoreEngine, scene: &Snapshot, accent: [u32; 2], ink: [u32;
     for id in ["outside", "auto"] {
         assert_eq!(text(engine, scene, id), SYSTEM, "{id}");
     }
-    assert_eq!(fill(engine, scene, "outside-fill"), SYSTEM);
+    assert_eq!(fill(engine, scene, "outside-fill"), background(7, SYSTEM));
 }
 
 #[test]
@@ -194,9 +208,9 @@ fn a_role_outside_every_accent_keeps_its_own_pair() {
         assert_eq!(text(&mut engine, &scene, id), SYSTEM, "{id}");
     }
     assert_eq!(text(&mut engine, &scene, "ink"), [0xffffffff; 2]);
-    assert_eq!(fill(&mut engine, &scene, "fill"), SYSTEM);
+    assert_eq!(fill(&mut engine, &scene, "fill"), background(7, SYSTEM));
     let share = SYSTEM.map(|c| c & !255 | 51);
-    assert_eq!(fill(&mut engine, &scene, "wash"), share);
+    assert_eq!(fill(&mut engine, &scene, "wash"), background(5, share));
 }
 
 #[test]
@@ -243,7 +257,12 @@ fn only_the_mode_that_selects_a_role_tracks_the_tint() {
         }
         assert_eq!(text(&mut engine, &scene, "direct"), accent, "{action}");
         assert_eq!(text(&mut engine, &scene, "text"), expected, "{action}");
-        assert_eq!(fill(&mut engine, &scene, "fill"), expected, "{action}");
+        let panel = if expected == SYSTEM {
+            background(7, SYSTEM)
+        } else {
+            expected
+        };
+        assert_eq!(fill(&mut engine, &scene, "fill"), panel, "{action}");
     }
 }
 
@@ -557,4 +576,59 @@ fn clearing_the_root_accent_restores_the_current_hue() {
         press(&mut engine, &mut scene, "270");
         assert_eq!(text(&mut engine, &scene, "text"), hued(270.), "{reset}");
     }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn appkit_pair_consumers_keep_both_backgrounds() {
+    let (mut engine, scene) = open(
+        r#"component App:
+  view:
+    column:
+      scroll testId="scroll" background-color="-exact-system-green" height=50:
+        text "Row"
+      text:
+        text "Read"
+        text "More" testId="pill" background-color="-exact-system-green"
+      list height=120:
+        section:
+          header position="sticky" top=0 testId="header" background-color="-exact-system-green":
+            text "Section"
+          text "Item"
+"#,
+    );
+    let pairs = ["scroll", "pill", "header"].map(|id| fill(&mut engine, &scene, id));
+    assert_eq!(pairs, [[0x34c759ff, 0x30d158ff]; 3]);
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn appkit_text_sharing_a_drawing_colour_keeps_its_ink() {
+    let (mut engine, scene) = open(
+        r#"component App:
+  state on = true
+  view:
+    column:
+      text "Green" testId="name" color=(on ? "-exact-system-green" : "AccentColor")
+      svg width=20 height=20 testId="drawing" color=(on ? "-exact-system-green" : "AccentColor"):
+        rect width=20 height=20 fill="currentColor"
+"#,
+    );
+    assert_eq!(text(&mut engine, &scene, "name"), [0x34c759ff, 0x30d158ff]);
+    #[cfg(exact_vectors)]
+    {
+        let drawing = node(&mut engine, "drawing");
+        let row = scene.row::<exact_scene::VectorPaint>(drawing).unwrap().0;
+        assert_eq!((row.current, row.light), (2, 34));
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn unscoped_appkit_background_with_a_sibling_scope() {
+    let (mut engine, scene) = open(APP);
+    assert_eq!(
+        fill(&mut engine, &scene, "outside-fill"),
+        background(7, SYSTEM)
+    );
 }

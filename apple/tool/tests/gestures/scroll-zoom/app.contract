@@ -1,0 +1,13 @@
+component App:
+  state photo = "symbol:settings"
+  action change:
+    photo = "symbol:star"
+  view:
+    column padding-top=90:
+      scroll width=300 height=200 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory":
+        row width=600 height=200:
+          scroll width=300 height=200 scroll-snap-align="start" -exact-max-zoom=4:
+            image photo width="100%" height="100%" object-fit="contain" alt="Label" testId="label"
+          scroll width=300 height=200 scroll-snap-align="start" -exact-max-zoom=4 touch-action="manipulation":
+            image "symbol:settings" width=120 height=80 alt="Small" testId="small"
+      button "Change" press=change height=60

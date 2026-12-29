@@ -3,13 +3,17 @@
 routes nav:
   library "/" split width=320 minWidth=600:
     article "/article"
+    journal "/journal" split width=180 minWidth=960:
+      notes "/journal/notes"
 
 component App:
   state chosen = -1
   state away = false
   action open(row: number):
     chosen = row
-    nav = push(nav, "/article")
+    nav = push(nav, (row == 4 ? "/journal" : "/article"))
+  action notes:
+    nav = push(nav, "/journal/notes")
   action follow(url: string):
     nav = go(nav, url)
   action show:
@@ -29,10 +33,17 @@ component App:
             scroll flex=1 min-height=0:
               for row in range(60) key=row:
                 button `Row ${row}` press=open(row) height=48
+        elif e.name == "journal":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              text "Journal" role="heading"
+            button "Notes" press=notes height=44
         else:
           column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column":
             header:
               text "Article" role="heading"
+            if e.name == "notes":
+              text `Notes for ${chosen}` height=44
             row gap=20:
               text (paneHidden(nav, "library") ? "Library hidden" : "Library shown") height=40
               text (splitCollapsed(nav, "library") ? "One column" : "Two columns") height=40
@@ -41,4 +52,4 @@ component App:
               button "Away" press=turn height=40
             scroll flex=1 min-height=0:
               for row in range(60) key=row:
-                text `Line ${row}` height=48
+                text (e.name == "article" ? `Line ${row}` : `Note ${row}`) height=48

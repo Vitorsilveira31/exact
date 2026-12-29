@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "associated_domains_tests.rs"]
+mod associated_domains_tests;
+
 type Select = fn(&Path, &CollectionPlan) -> std::result::Result<Option<Account>, String>;
 
 /// The admitted collection of the app at `dir`, when its plan declares one.
@@ -252,27 +255,12 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             contract::format_compile_errors(&errors).into()
         });
         let origin = compiled.unwrap().1.unwrap();
-        let archive = delivery::AccountArchive {
-            catalogue: "rust",
-            archive: origin.archive,
-            origin: &origin,
-            button_hints: false,
-            access_options: false,
-            list_rotors: false,
-            accessibility_actions: false,
-            access_focus: false,
-            access_disabled: false,
-            press_detail: false,
-            pointer_events: false,
-            pointer_samples: false,
-            context_events: false,
-            apple_backdrop: false,
-            popover_side: false,
-            popover_anchor: false,
-            background_layers: false,
-            live_options: false,
-            search_tokens: false,
-        };
+        let archive = origin_product::account_archive(
+            "rust",
+            origin.archive,
+            &origin,
+            &swift_hooks::SwiftHooks::default(),
+        );
         let target = catalogue::target(true);
         let (_, dev) =
             delivery::archive_command(target, "account-origin", Some(archive), true).unwrap();
@@ -596,6 +584,7 @@ fn an_account_product_links_its_own_archive_in_place_of_the_sign_in_archive() {
             completion: false,
             commands: true,
             autofocus: true,
+            number: false,
             next: false,
             prompt_return: false,
             image_queue_probe: false,
@@ -959,6 +948,37 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
     )
     .unwrap();
     assert!(super::selected(app.path()).unwrap().is_some());
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &app.path().join("app.contract"),
+        origin::Target::Standalone(app.path(), false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let account = origin.as_ref().unwrap();
+    assert!(account.account_sources);
+    for json in [None, Some(Vec::new())] {
+        let hooks = swift_hooks::SwiftHooks {
+            delivery: delivery::hooks(&json, &origin, None),
+            ..Default::default()
+        };
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("exact_ibex_update_loads("), json.is_some());
+        let archive = origin_product::account_archive("rust", account.archive, account, &hooks);
+        let (_, args) = delivery::archive_command(
+            catalogue::target(false),
+            "account-origin",
+            Some(archive),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_update_script")),
+            json.is_some()
+        );
+    }
     fs::remove_file(app.path().join("app.ts")).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
@@ -984,6 +1004,30 @@ export async function welcome() { return {subject: await read("totp.entries") ==
             .map_err(|why| why.to_string())
     };
     assert!(resolve(source).unwrap());
+    // The bundler resolves .cjs to .cts even when the Contract import walk misses it.
+    fs::write(
+        app.path().join("vault.cts"),
+        r#"export { read } from "exact:secrets";"#,
+    )
+    .unwrap();
+    let indirect = source.replace("exact:secrets", "./vault.cjs");
+    assert!(resolve(&indirect).unwrap());
+    for entry in [source, &indirect] {
+        let protected = resolve(&entry.replace(
+            "secret.keep totp.entries",
+            "secret.keep totp.entries biometry-current-set",
+        ))
+        .unwrap_err();
+        for word in [
+            "iOS",
+            "collection",
+            "biometry-current-set",
+            "totp.entries",
+            "secret.keep",
+        ] {
+            assert!(protected.contains(word), "{protected}");
+        }
+    }
     let denied =
         resolve(&source.replace("secret.keep totp.entries", "secret.keep other")).unwrap_err();
     assert!(denied.contains("totp.entries"), "{denied}");
@@ -1108,97 +1152,6 @@ fn account_sharing_and_copy_use_the_current_mount() {
     super::super::sharing::emit(None, commands, &mut vec![], &mut String::new(), &mut swift);
     assert!(swift.contains("= exact_account_view_acknowledge_host_commands"));
     assert!(swift.contains("= exact_account_view_take_host_commands"));
-}
-
-#[test]
-fn associated_domains_resident_refusal_names_a_supported_link() {
-    let out = tempfile::tempdir().unwrap();
-    let dir = out.path();
-    let link = "exact build ios --sdk simulator";
-    for (field, value, view, command) in [
-        (
-            "keychainGroups",
-            "org.example.signin",
-            r#"text "Test""#,
-            link,
-        ),
-        (
-            "associatedDomains",
-            "applinks:example.org",
-            r#"text "Test""#,
-            link,
-        ),
-        (
-            "appGroups",
-            "group.org.example.shared",
-            r#"text "Test""#,
-            link,
-        ),
-        ("mailClient", "mailto", r#"text "Test""#, link),
-        (
-            "associatedDomains",
-            "applinks:example.org",
-            r#"video "assets/tour.mp4" aria-label="Tour""#,
-            "exact-apple-tool build simulator --app ./app.contract development core",
-        ),
-    ] {
-        let mut manifest = serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
-            "host":{"ios":{(field):[value]}}});
-        if field == "mailClient" {
-            manifest["host"]["ios"] = serde_json::json!({"mailClient":true,"urlSchemes":[value]});
-        }
-        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-        fs::write(
-            dir.join("app.contract"),
-            format!("component Test:\n  view:\n    {view}\n"),
-        )
-        .unwrap();
-        let refusal = resident::Resident::preflight("domains", dir).unwrap_err();
-        assert!(refusal.to_string().contains(field), "{refusal}");
-        assert!(refusal.to_string().contains(command), "{view}: {refusal}");
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn associated_domains_reach_the_simulator_and_device_signers() {
-    use exact_apple_stamp::SdkTarget::{Device, Simulator};
-    use serde_json::json;
-
-    let out = tempfile::tempdir().unwrap();
-    let dir = out.path();
-    let manifest = json!({"app":{"id":"org.example.test","name":"Test"},
-        "host":{"ios":{"associatedDomains":["applinks:example.org","webcredentials:example.org"]}}});
-    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-    let app = contract::Manifest::read(dir).unwrap();
-    let packages = native_views::local::Packages::default();
-    let grants = |sdk, dev| packages.ios_entitlements(&app, "org.example.test", sdk, dev, false);
-    let simulator = grants(Simulator, true);
-    let mut args = Vec::new();
-    let sections =
-        swift_link::entitle_simulator(&mut args, &out.path().join("Test.app"), true, &simulator)
-            .unwrap();
-    let inputs = json!({
-        "manifest": app.json,
-        "link": args,
-        "simulator": simulator.plist(false),
-        "device": grants(Device, true),
-        "release": grants(Device, false).plist(false),
-    });
-    // Captured, because its test lines would otherwise split those of the tests beside this one.
-    let checked = std::process::Command::new("/usr/bin/python3")
-        .arg("-IB")
-        .arg(root().join("cli/tests/build_ios/development.py"))
-        .arg("domains")
-        .arg(inputs.to_string())
-        .output()
-        .unwrap();
-    sections.remove().unwrap();
-    assert!(
-        checked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&checked.stderr)
-    );
 }
 
 #[test]
@@ -1461,4 +1414,51 @@ fn account_archive_folders_distinguish_stream_rows_and_readers_on_both_hosts() {
             .len()
     });
     assert_eq!(distinct, [choices.len(); 2], "{paths:?}");
+}
+
+#[test]
+fn password_products_select_a_native_sheet_and_no_callback_scheme() {
+    let app = account_app(true);
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["auth"] = serde_json::from_str(include_str!(
+        "../../../../contract/tests/fixtures/account/password-auth.json"
+    ))
+    .unwrap();
+    manifest["auth"]["tokenRequest"] = serde_json::json!({
+        "format":"json", "usernameField":"email", "subjectField":"user.id", "headers":{"apikey":"public-key"}
+    });
+    fs::write(&path, manifest.to_string()).unwrap();
+    let plan = collection(app.path()).unwrap();
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &app.path().join("app.contract"),
+        origin::Target::Standalone(app.path(), false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let mut args = Vec::new();
+    link(&mut args, true, origin.as_ref(), true).unwrap();
+    assert_eq!(args, ["-framework", "Security"]);
+    for (ios, field) in [
+        (true, "isSecureTextEntry = true"),
+        (false, "NSSecureTextField"),
+    ] {
+        let account = select_for(app.path(), &plan, ios).unwrap().unwrap();
+        assert_eq!(account.callback_scheme(), None);
+        let (line, grant) = account.record.split_once('\n').unwrap();
+        assert_eq!(grant, "auth.access_token");
+        let json = line.strip_prefix("password ").unwrap();
+        let config: exact_auth_oauth::AuthConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.grant, exact_auth_oauth::Grant::Password);
+        assert_eq!(
+            serde_json::to_value(config.token_request).unwrap(),
+            manifest["auth"]["tokenRequest"]
+        );
+        let swift = hooks(&account.record, false, &mut String::new(), ios);
+        assert!(swift.contains(field));
+        assert!(!swift.contains("startAuthSignIn("));
+    }
 }

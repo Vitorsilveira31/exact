@@ -23,8 +23,15 @@ pub(crate) fn state_paint(
     // keyboard focus above hover, then press above both.
     let declaration = css.trim_end_matches(';');
     let selector = state_selector(plan, site, property, selector);
+    // A shared control can expand to hundreds of selectors. Reject an idle control
+    // before matching its number. Keep relational selectors behind the number.
+    let (press, state) = if selector == ":active" {
+        (selector, "")
+    } else {
+        ("", selector)
+    };
     format!(
-        r#"[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"#
+        r#"{press}[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){state}{{{declaration}!important}}"#
     )
 }
 
@@ -150,6 +157,16 @@ fn can_disable(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRo
     has_prop(plan, site, PropId::Disabled) || grouped()
 }
 
+// The plan orders looks by node, then state (LLP 1121 D8).
+fn looks_at(plan: &exact_plan::Plan, site: usize) -> impl Iterator<Item = &exact_plan::LooksRow> {
+    let first = plan
+        .looks
+        .partition_point(|look| (look.node.0 as usize) < site);
+    plan.looks[first..]
+        .iter()
+        .take_while(move |look| look.node.0 as usize == site)
+}
+
 /// Whether every button that can be disabled takes this look, with no hover or focus look beside
 /// it, so that one default serves them all. An embedded view can stand beside buttons of the page
 /// around it, and a block menu disables buttons of its own.
@@ -158,8 +175,7 @@ pub(super) fn dims_alike(plan: &crate::plan::Plan, census: &crate::census::Censu
         crate::expr::dataset::block_handles(plan, site) == Ok(true)
             || can_disable(plan, site, &node)
                 && super::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "button")
-                && (!dims_disabled(plan, site, &node)
-                    || plan.looks.iter().any(|look| look.node.0 as usize == site))
+                && (!dims_disabled(plan, site, &node) || looks_at(plan, site).next().is_some())
     };
     *plan.facts.dims_alike.get_or_init(|| {
         census.fragment.is_none() && census.embed.is_none() && !plan.view_nodes().any(own_look)
@@ -239,6 +255,9 @@ pub(crate) fn control_paint(
         }
         Ok(None)
     };
+    // Keep each closing animation and each owner named by a child's selector addressable.
+    let mut separate: std::collections::BTreeSet<_> =
+        census.control_paint.keys().copied().collect();
     // Of the elements that name one child, the nearest wins, so its rules are last.
     let mut looks: Vec<_> = plan.looks.iter().zip(plan.look_owners()).collect();
     looks.sort_by_key(|(look, _)| (look.node.0, std::cmp::Reverse(look.up()), look.held()));
@@ -258,6 +277,7 @@ pub(crate) fn control_paint(
         let owner = Some(owner).filter(|_| look.up() != 0);
         if let Some(owner) = owner {
             // The rules find it by its number, which this entry has it print.
+            separate.insert(owner.0 as usize);
             census.control_paint.entry(owner.0 as usize).or_default();
         }
         // After a tap, a touch screen leaves `:hover` on the control until the next one.
@@ -277,20 +297,22 @@ pub(crate) fn control_paint(
         if dims_disabled(plan, site, &node) && !dims_alike(plan, census) {
             let rule = census.control_paint.entry(site).or_default();
             rule.push_str(&format!(
-                r#"[data-exact-control="{site}"]:disabled{{opacity:.45}}"#
+                r#":disabled[data-exact-control="{site}"]{{opacity:.45}}"#
             ));
         }
         let mut slop = std::collections::BTreeMap::new();
         // Ease a press as iOS does. `:where` lets the element's own `transition` win.
         let mut eased: Vec<String> = Vec::new();
         let ease = |eased: &mut Vec<String>, property: StyleId| {
+            if !matches!(property, StyleId::Scale | StyleId::Opacity) {
+                return;
+            }
             let row = format!("{} .12s ease-out", css_name(property));
-            if matches!(property, StyleId::Scale | StyleId::Opacity) && !eased.contains(&row) {
+            if !eased.contains(&row) {
                 eased.push(row);
             }
         };
-        let looks = plan.looks.iter().filter(|l| l.node.0 as usize == site);
-        for id in looks
+        for id in looks_at(plan, site)
             .filter(|l| l.held() == 3)
             .flat_map(|l| l.bindings.iter())
         {
@@ -324,7 +346,8 @@ pub(crate) fn control_paint(
                         continue;
                     }
                     if crate::bindings::styles::live_choice(plan, &b) {
-                        // The live template selects a rule for each mounted instance.
+                        // The live template adds rules to this site after admission.
+                        separate.insert(site);
                         continue;
                     }
                     b.id = property as u16;
@@ -373,5 +396,19 @@ pub(crate) fn control_paint(
             ));
         }
     }
+    // A shared number lets the browser match one selector even for a long list of controls.
+    let mut first = std::collections::BTreeMap::new();
+    census.control_paint.retain(|&site, rules| {
+        if separate.contains(&site) {
+            return true;
+        }
+        let owner = format!(r#"[data-exact-control="{site}"]"#);
+        let number = *first.entry(rules.replace(&owner, "&")).or_insert(site);
+        if site == number {
+            return true;
+        }
+        census.control_aliases.insert(site, number);
+        false
+    });
     Ok(())
 }

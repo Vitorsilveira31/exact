@@ -151,7 +151,7 @@ fn seeded_mixed_package_cannot_launch() {
     assert_eq!(info.id, copy.id);
     assert_eq!(plan.encode(), restored.encode());
     let mut obsolete = bytes.clone();
-    let marker = b"gtk4-v20";
+    let marker = b"gtk4-v21";
     let at = obsolete
         .windows(marker.len())
         .position(|chunk| chunk == marker)
@@ -239,7 +239,10 @@ fn seeded_desktop_controls_survive_packaging() {
         "tier2-text",
     ] {
         let (dir, plan) = app(name);
-        if let Err(e) = describe(&dir, &plan, false).and_then(|a| decode(&encode(&a, &plan)?)) {
+        if let Err(e) = describe(&dir, &plan, false)
+            .map_err(String::from)
+            .and_then(|a| decode(&encode(&a, &plan)?))
+        {
             failures.push(format!("{name}: {e}"));
         }
     }
@@ -1123,14 +1126,14 @@ fn seeded_submission_selects_a_separate_presenter() {
         &file,
         source.replace(
             "url \"http://127.0.0.1:43189/api/items\"",
-            "url \"http://127.0.0.1:43189/api/items\"\n  method \"POST\"",
+            "url \"http://127.0.0.1:43189/api/items\"\n  method \"PATCH\"",
         ),
     )
     .unwrap();
     let resource = contract::compile_path(&file).unwrap();
     assert!(describe(&root, &resource, false)
         .unwrap_err()
-        .contains("read-only GraphQL"));
+        .contains("send it from an action"));
     for replacement in [
         "method \"DELETE\"",
         "method \"PATCH\"\n  header \"X-Custom\" \"one\"",
@@ -1230,5 +1233,86 @@ fn linux_delivers_the_hovered_fragment_and_clears_its_box_on_leave() {
         host.hover(chip, bounds).unwrap();
         host.frame().unwrap();
         assert_eq!(host.text("bottom").as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn visible_keys_in_linux_presenters() {
+    use exact_linux_api::{delivery, live, origin, script};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
+    std::fs::copy(notes.join("app.json"), dir.join("app.json")).unwrap();
+    let file = dir.join("app.contract");
+    let types = "type Port = { visibleKeys: string[] }\ntype Seen = { scroll: Port? }\n";
+    let read = "  resource seen = exactGeometry(\"words\", threshold=0.5) as shape Seen\n";
+    let plan = |extra: &str| {
+        let source = format!(
+            r#"{types}type Clock = {{ epochAtZero: number }}
+type Release = {{ version: string }}
+component App:
+{read}{extra}
+  view:
+    list id="words" virtualized=true height=80 estimated-item-height=40:
+      for w in ["one", "two"] key=w:
+        text w
+"#
+        );
+        std::fs::write(&file, source).unwrap();
+        contract::compile_path(&file).unwrap()
+    };
+    let plain = plan("");
+    describe(dir, &plain, false).unwrap();
+    let query = plan("  resource answer = countLetters(\"abc\") as shape number");
+    let code = exact_js_ibex_compile::compile_module(
+        "app.ts",
+        include_str!("../../../apps/web-fixture/data/app.ts"),
+    )
+    .unwrap();
+    let clock = plan("  resource now = exactTime() as shape Clock");
+    let version = plan("  resource release = exactDelivery() as shape Release");
+    let local = types.to_owned()
+        + &std::fs::read_to_string(notes.join("app.contract"))
+            .unwrap()
+            .replace(
+                "component Notebook:\n",
+                &format!("component Notebook:\n{read}"),
+            )
+            .replace("list virtualized=", "list id=\"words\" virtualized=");
+    std::fs::write(&file, local).unwrap();
+    let envelope = contract::compile_path_collection_mapped(&file)
+        .unwrap()
+        .envelope;
+    let results = [
+        script::describe(dir, &query, false, code.bytes).map(drop),
+        live::describe(dir, &query, false, "sample").map(drop),
+        delivery::product(dir, &clock, false, None).map(drop),
+        delivery::product(dir, &version, false, None).map(drop),
+        origin::describe(dir, envelope, false).map(drop),
+    ];
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+}
+
+#[test]
+fn linux_names_unsupported_geometry() {
+    let dir = tempfile::tempdir().unwrap();
+    for shape in ["scroll: Port?, available: bool", "frame: Rect?"] {
+        let source = format!(
+            r#"type Rect = {{ x: number }}
+type Port = {{ visibleKeys: string[] }}
+type Seen = {{ {shape} }}
+type Window = {{ width: number }}
+component App:
+  resource seen = exactGeometry("words") as shape Seen
+  resource viewport = exactViewport() as shape Window
+  view:
+    list id="words" virtualized=true height=80 estimated-item-height=40:
+      for w in ["one", "two"] key=w:
+        text w
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let why = describe(dir.path(), &plan, false).unwrap_err().to_string();
+        assert!(why.contains("exactGeometry"), "{why}");
     }
 }

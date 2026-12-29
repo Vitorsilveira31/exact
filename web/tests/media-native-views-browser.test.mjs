@@ -119,7 +119,7 @@ export function create(tag, el, propsJson, emit) {
   const label = el.appendChild(document.createElement('span'));
   label.textContent = props.city + '@' + props.level;
   const handle = { label, emit, destroyed: false };
-  globalThis.__lastHandle = handle;
+  if (props.city === 'sf') globalThis.__sfHandle = handle;
   emit(7, null); // load
   el.onclick = () => emit(8, 'pin:' + el.textContent); // message
   return handle;
@@ -192,6 +192,7 @@ component App
       text \`loads:\${loads}|msg:\${msg}|zoom:\${zoom}\` testId="state"
       button "Inspect" press=inspect testId="inspect"
       text (failed(info) ? "Refused" : platform) testId="platform"
+      demo-map city="ny" level=10 width=120 height=60 testId="preview"
       if shown
         demo-map city="sf" level=zoom load=onLoad message=onMsg width=240 height=120 testId="map"
 `,
@@ -801,7 +802,8 @@ for (const engine of ['firefox', ...(process.platform === 'darwin' ? ['webkit'] 
 test('web app-owned native view mounts, updates props, emits events, destroys cleanly, and drops stale events', async () => {
   await openUrl(
     `http://127.0.0.1:${server.port}/native/`,
-    `document.querySelector('[data-testid="map"]')?.textContent === 'sf@10'`,
+    `document.querySelector('[data-testid="map"]')?.textContent === 'sf@10' &&
+     document.querySelector('[data-testid="preview"]')?.textContent === 'ny@10'`,
   );
 
   // Initial load event delivered into Contract state.
@@ -813,6 +815,25 @@ test('web app-owned native view mounts, updates props, emits events, destroys cl
   const tag = await evaluate(`document.querySelector('[data-testid="map"]').localName`);
   expect(tag).toBe('demo-map');
 
+  // The preview has no Contract events, so it shares the button's click path.
+  await evaluate(`{
+    window.clickAccess = [];
+    const click = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'onclick');
+    for (const id of ['state', 'zoom', 'map', 'preview']) {
+      const node = document.querySelector('[data-testid="' + id + '"]');
+      Object.defineProperty(node, 'onclick', {
+        get() {
+          if (node.localName === 'demo-map') clickAccess.push('read ' + id);
+          return click.get.call(this);
+        },
+        set(value) {
+          clickAccess.push('write ' + id);
+          click.set.call(this, value);
+        },
+      });
+    }
+  }`);
+
   // Reactive prop update triggers setProps without recreating instance.
   await evaluate(`document.querySelector('[data-testid="zoom"]').click();`);
   await fixtureReady(
@@ -820,6 +841,8 @@ test('web app-owned native view mounts, updates props, emits events, destroys cl
     'native setProps applied',
     `document.querySelector('[data-testid="map"]').textContent === 'sf@11'`,
   );
+
+  expect(await evaluate('clickAccess')).toEqual([]);
 
   // Click custom element -> emits message event into Contract state.
   await evaluate(`document.querySelector('[data-testid="map"]').click();`);
@@ -829,19 +852,30 @@ test('web app-owned native view mounts, updates props, emits events, destroys cl
     `document.querySelector('[data-testid="state"]').textContent === 'loads:1|msg:pin:sf@11|zoom:11'`,
   );
 
-  // Unmount via conditional region -> calls destroy() once and drops post-destroy late event!
-  await evaluate(`document.querySelector('[data-testid="toggle"]').click();`);
+  // A deeper descendant must not start another walk of the same host subtree.
+  await evaluate(`{
+    const label = document.querySelector('[data-testid="map"]').firstElementChild;
+    const nested = label.appendChild(document.createElement('span'));
+    const children = Object.getOwnPropertyDescriptor(Element.prototype, 'children').get;
+    window.visits = [0, 0];
+    [label, nested].forEach((node, i) => Object.defineProperty(node, 'children', {
+      get() { visits[i]++; return children.call(this); },
+    }));
+    document.querySelector('[data-testid="toggle"]').click();
+  }`);
   await fixtureReady({ evaluate }, 'native unmounted', `!document.querySelector('[data-testid="map"]')`);
   await new Promise((r) => setTimeout(r, 80));
 
   const afterUnmount = await evaluate(`({
     state: document.querySelector('[data-testid="state"]').textContent,
     log: globalThis.__nativeLog,
-    destroyed: globalThis.__lastHandle?.destroyed,
+    destroyed: globalThis.__sfHandle?.destroyed,
+    visits,
   })`);
   expect(afterUnmount.destroyed).toBe(true);
+  expect(afterUnmount.visits[1]).toBe(afterUnmount.visits[0]);
   expect(afterUnmount.state).toBe('loads:1|msg:pin:sf@11|zoom:11');
-  expect(afterUnmount.log.map((e) => e[0])).toEqual(['create', 'setProps', 'destroy']);
+  expect(afterUnmount.log.map((e) => e[0])).toEqual(['create', 'create', 'setProps', 'destroy']);
 }, 60000);
 
 test('metro overlays update beneath a retained price button', async () => {

@@ -71,8 +71,12 @@ struct FocusScene {
   func fieldInert(_ id: UInt32) -> Bool { blocked }
 }
 @MainActor protocol TextInputView: UIView, UITextInput {
+  var textInputText: String { get }
   var textInputHost: SessionView? { get }
   var textInputIsEnabled: Bool { get }
+}
+extension UITextField {
+  var textInputText: String { text ?? "" }
 }
 @MainActor final class SearchEvents {
   var disabledObservation: NSKeyValueObservation?
@@ -302,6 +306,15 @@ struct KeyboardResizeMain {
       check(session.calls == ["focus", "blur"], "command-only order and local dismissal")
       session.applyFieldCommands(owner, accepted)
       check(session.calls == ["focus", "blur", "focus"], "focus newly acknowledged editor")
+      session.calls.removeAll()
+      // A modal may already have consumed a prefix of the acknowledged commands.
+      let batch: [(UInt32, UInt32)] = [(3, 8), (3, 0), (2, 7), (3, 0)]
+      var blur: UInt32?
+      let explicit = session.finishFieldCommands(owner, accepted, pending: batch[1...], blur: &blur)
+      check(explicit && blur == 0 && session.calls == ["blur", "focus"],
+        "only the final blur waits for the frame")
+      if let blur { session.applyFocusCommand(3, blur) }
+      check(session.calls == ["blur", "focus", "blur"], "final blur lost command order")
       session.calls.removeAll()
       session.applyFieldCommands(UnsafeMutableRawPointer(bitPattern: 2)!, nil)
       session.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 8))

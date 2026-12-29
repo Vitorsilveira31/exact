@@ -7,13 +7,25 @@ use exact_apple_stamp::{
 
 /// The files of one extension: what Swift compiles, and what the bundle holds.
 #[derive(Debug, Default, PartialEq)]
-struct Files {
-    swift: Vec<PathBuf>,
-    catalogs: Vec<PathBuf>,
+pub struct Files {
+    pub swift: Vec<PathBuf>,
+    pub catalogs: Vec<PathBuf>,
     copied: Vec<PathBuf>,
 }
 
 impl Files {
+    pub fn copy_resources(&self, extension: &Path) -> Result<()> {
+        for path in &self.copied {
+            let to = extension.join(path.file_name().ok_or("a resource without a name")?);
+            if path.is_dir() {
+                images::copy_assets(path, &to)?;
+            } else {
+                fs::copy(path, to)?;
+            }
+        }
+        Ok(())
+    }
+
     // Check inside resource folders too, but pass each one whole to actool or the copy step.
     fn read(&mut self, folder: &Path, resource: bool) -> Result<()> {
         let mut entries = fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -116,6 +128,10 @@ fn files(app: &Path, manifest: &contract::Manifest) -> Result<Option<Files>> {
             )));
         }
     }
+    sources(app, name, "ios").map(Some)
+}
+
+pub(in crate::build) fn sources(app: &Path, name: &str, host: &str) -> Result<Files> {
     let folder = join_confined(app, name).map_err(|e| Failure::check(e.message))?;
     let mut files = Files::default();
     if folder.is_dir() {
@@ -133,10 +149,10 @@ fn files(app: &Path, manifest: &contract::Manifest) -> Result<Option<Files>> {
     }
     if files.swift.is_empty() {
         return Err(Failure::check(format!(
-            "host.ios.widgetBundle names `{name}`, which holds no Swift file. Name the folder beside app.json that holds the extension's `@main` WidgetBundle."
+            "host.{host}.widgetBundle names `{name}`, which holds no Swift file. Name the folder beside app.json that holds the extension's `@main` WidgetBundle."
         )));
     }
-    Ok(Some(files))
+    Ok(files)
 }
 
 pub(crate) fn check(app: &Path, manifest: &contract::Manifest) -> Result<()> {
@@ -151,17 +167,9 @@ pub(super) fn package(
 ) -> Result<bool> {
     let_or_return!(Some(files) = files(ctx.app_dir, ctx.manifest)? => Ok(false));
     let extension = ctx.bundle.join(EXTENSION);
-    let point = json!({"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"});
-    let info = publication::extension_info(opts, NAME, "widgets", point);
+    let info = extension_info(opts, ctx.options.simulator);
     publication::prepare_extension(&extension, &info)?;
-    for path in &files.copied {
-        let to = extension.join(path.file_name().ok_or("a resource without a name")?);
-        if path.is_dir() {
-            images::copy_assets(path, &to)?;
-        } else {
-            fs::copy(path, to)?;
-        }
-    }
+    files.copy_resources(&extension)?;
     catalogs(ctx, opts, &files.catalogs, &extension)?;
 
     let mut args = strings(&["--sdk", ctx.sdk_name]);

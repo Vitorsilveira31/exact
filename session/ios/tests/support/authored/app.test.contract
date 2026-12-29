@@ -1,0 +1,11 @@
+test "Edit the title after scrolling" on ios
+  at "/"
+  expect text "title" == "Title"
+  tap "list" drag 0 -80 over 300
+  tap "clear"
+  expect text "draft" == ""
+  type "draft" "Changed"
+  expect text "title" == "Changed"
+
+test "A new case starts with the original title"
+  expect text "title" == "Title"

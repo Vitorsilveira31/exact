@@ -47,7 +47,7 @@ macro_rules! layout_kinds {
 
         impl LayoutKind {
             /// Every kind a plan or a wire can mount, in wire order.
-            pub const ALL: [Self; 38] = [$(Self::$kind,)* $(Self::$control,)* Self::VirtualRow];
+            pub const ALL: [Self; 39] = [$(Self::$kind,)* $(Self::$control,)* Self::VirtualRow];
 
             pub fn is_form_control(self) -> bool {
                 matches!(self, $(Self::$control)|*)
@@ -171,5 +171,7 @@ layout_kinds! {
         DateTimeLocal => 7,
         Stepper => 8,
         Color => 9,
+        /// The calendar of a date input with `multiple`, where a host measures the button of one day.
+        Dates => 5,
     }
 }

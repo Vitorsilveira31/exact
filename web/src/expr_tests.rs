@@ -18,6 +18,8 @@ use std::{collections::BTreeMap, path::Path};
 pub(crate) mod days;
 mod grapheme_tests;
 mod helper_tests;
+#[path = "expr_list_tests.rs"]
+mod lists;
 mod locale_tests;
 #[path = "expr_math_tests.rs"]
 mod math;
@@ -186,11 +188,12 @@ component Lengths
   state flag = false
   derive part0 = flag ? \" + 1px\" : \" + 0px\"
   derive part1 = flag ? \" + 2px\" : \" + 0px\"
+  derive part2 = !flag ? \" + 0px\" : \" + 3px\"
   action toggle
     flag = !flag
   view
     column
-      box width=`calc(10px${part0}${part1})`
+      box width=`calc(10px${part0}${part1}${part2})`
       button press=toggle
         text \"Toggle\"
 ";
@@ -217,8 +220,9 @@ component Lengths
         2,
         "expected 2 reachable width alternatives, got {values:?}"
     );
-    assert!(js.contains("calc(10px + 1px + 2px)"), "{js}");
-    assert!(js.contains("calc(10px + 0px + 0px)"), "{js}");
+    assert!(js.contains("calc(10px + 1px + 2px + 3px)"), "{js}");
+    assert!(js.contains("calc(10px + 0px + 0px + 0px)"), "{js}");
+    assert!(plan.facts.derive_functions.borrow().is_empty());
 }
 
 #[test]
@@ -263,6 +267,8 @@ fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
         clean_js.contains("d7(") || clean_js.contains("d6("),
         "expected cached derive call in condition JS: {clean_js}"
     );
+    let root = if clean_js.contains("d7(") { 7 } else { 6 };
+    assert!((0..=root).all(|id| plan.facts.derive_functions.borrow().contains_key(&id)));
     // W1 seed: restoring eager inlining blows past the 4,096 B cap.
     plan.facts.inline_finite_conditions_seed.set(true);
     let (seeded_js, _) = super::expr::finite(&plan, code, &scope, &mut |v| {
@@ -1197,21 +1203,46 @@ for (const s of ["峰&😀!", "'''", '&&<']) {
 }
 
 #[test]
+fn nested_arms_can_replace_an_outer_local_and_operand() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+
+    let mut plan = PlanBuilder::new(0, 0);
+    let mut b = Asm::new();
+    let (other, inner, end) = (b.label(), b.label(), b.label());
+    b.number(9.).bind_local();
+    b.number(1.).bind_local();
+    b.number(8.).number(7.);
+    b.bool(true).jump_if_false(other);
+    b.number(0.).jump(end).place(other);
+    b.bool(false).jump_if_false(inner);
+    b.op(Opcode::Pop, &[]).number(6.);
+    b.drop_local().number(2.).bind_local();
+    b.number(0.).jump(end).place(inner);
+    b.op(Opcode::Pop, &[]).number(5.);
+    b.drop_local().number(3.).bind_local().number(0.);
+    b.place(end).op(Opcode::Pop, &[]);
+    b.load_local(0).load_local(1).list(4);
+    let code = plan.code(b);
+    let js = crate::expr::expr(&crate::plan::Plan::new(plan.plan()), code).unwrap();
+    assert_eq!(js, "[8,(true?7:(false?6:5)),9,(true?1:(false?2:3))]");
+}
+
+#[test]
 fn short_circuit_reads_do_not_own_their_arguments_initializer() {
     let plan = contract::compile(
-        r#"fn visible(a: bool, b: bool) -> bool = a || !(a || b)
+        r#"fn visible(a: bool, b: bool) -> bool = (a || b) && (b || !(b || a))
 component App:
   state count = 1
   state blocked = false
-  derive shown = visible(count > 0, blocked)
+  derive shown = visible(blocked, count > 0)
   view:
     text (shown ? "Yes" : "No")
 "#,
     )
     .unwrap();
     let js = super::expr::expr(&crate::plan::Plan::new(&plan), plan.derives[0].body).unwrap();
-    assert_eq!(js.matches("l0)=>").count(), 1, "{js}");
-    assert!(!js.contains("const l0"), "{js}");
+    assert_eq!(js.matches("l1)=>").count(), 1, "{js}");
+    assert!(!js.contains("const l1"), "{js}");
 }
 
 #[test]
@@ -1321,118 +1352,6 @@ fn seeded_fixed_buttons_share_only_a_root_press_on_the_rendered_page() {
     }
     let short = build(&source.replace("range(64)", "range(2)")).unwrap();
     assert!(!short.contains("function _boot("));
-}
-
-#[test]
-fn seeded_mapped_range_builds_only_the_result() {
-    let source = include_str!("../tests/workloads/sheet.contract");
-    let page = build(source).unwrap();
-    let helper = page
-        .split_once("const $range=")
-        .unwrap()
-        .1
-        .split_once("};")
-        .unwrap()
-        .0;
-    let (_, small) = page.split_once("((p0)=>{").unwrap();
-    let (load, _) = small.split_once("(p0);})(10)").unwrap();
-    assert!(page.contains(&format!("((p0)=>{{{load}(p0);}})(1000)")));
-    let rows = page
-        .split_once(&format!("function {load}(p0){{"))
-        .unwrap()
-        .1
-        .split_once("}function ")
-        .unwrap()
-        .0;
-    let script = r#"
-let extra = 0;
-function counted(n, f) {
-    if (!f) extra++;
-    return $range(n, f);
-}
-function check(make, n) {
-    extra = 0;
-    const rows = make(n);
-    if (rows.length !== n) throw Error('length');
-    for (let r = 0; r < n; r++) {
-        const [cells] = rows[r];
-        if (cells.length !== 100) throw Error('columns');
-        for (let c = 0; c < 100; c++) if (cells[c] !== r * 100 + c) throw Error('value');
-    }
-    if (extra) throw Error('intermediate ranges ' + extra);
-}
-function refuses(run, message) {
-    try { run(); } catch (e) { if (e.message === message) return; throw e; }
-    throw Error('accepted ' + message);
-}
-for (const n of [8, 64]) {
-    refuses(() => check(size => counted(size).map(r =>
-        [counted(100).map(c => r * 100 + c)]), n), 'intermediate ranges ' + (1 + n));
-    check(sheet, n);
-}
-check(sheet, 0);
-if ($range(3).join() !== '0,1,2') throw Error('plain range');
-let visits = [];
-function visit(v, i) {
-    if (i !== v) throw Error('index');
-    visits.push(i);
-    if (i === 3) throw Error('stop');
-}
-for (const n of [-1, .5, NaN, Infinity]) refuses(() => $range(n, visit), 'RangeCount');
-refuses(() => $range(8, visit), 'stop');
-if (visits.join() !== '0,1,2,3') throw Error('order');
-"#;
-    let rows = rows.replace("$range(", "counted(");
-    let limit = exact_plan::bytecode::MAX_LIST_STEPS;
-    let probe = format!(
-        r#"
-const $rangeLimit={limit},$range={helper}}};
-function sheet(p0) {{
-    let s0;
-    const write=(id,v)=>{{if(id!==0)throw Error('slot');s0=v;}},finite=v=>v,$finite=finite;
-    {rows}
-    return s0;
-}}
-{script}"#
-    );
-    crate::tests::run_js(&probe);
-}
-
-#[test]
-fn seeded_mapped_range_keeps_limits_and_intervening_filters() {
-    use super::expr::{Helper, Helpers};
-    let limited = Helpers::default()
-        .with(Helper::Range)
-        .with(Helper::RangeLimit);
-    let mapped = Helpers::default().with_mapped_range();
-    let probe = r#"
-function check(build) {
-    let visits = 0;
-    try {
-        build($rangeLimit + 1, () => ++visits);
-    } catch (e) {
-        if (e.message === 'IterationLimit' && visits === 0) return true;
-        throw e;
-    }
-    return false;
-}
-if (!check($range)) throw Error('lost iteration limit');
-if (check((n, f) => [f(0, 0)])) throw Error('accepted a skipped check');
-if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
-"#;
-    for helpers in [limited.union(mapped), mapped.union(limited)] {
-        let source = helpers
-            .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
-            .unwrap();
-        crate::tests::run_js(&format!("{source}{probe}"));
-    }
-    let sheet = include_str!("../tests/workloads/sheet.contract");
-    let filtered =
-        build(&sheet.replace("range(size).map", "range(size).filter(x => x > 1).map")).unwrap();
-    assert!(filtered.contains("$range(p0)"));
-    assert!(filtered.contains(".filter("));
-    assert!(!filtered.contains("$range(p0,"));
-    assert!(filtered.contains(").map("));
 }
 
 #[test]

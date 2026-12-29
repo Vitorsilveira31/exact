@@ -7,7 +7,7 @@ use exact_game_host::{
     Format, Frame, FrameClock, HostTime, Input, Made, Refusal, ViewFacts, WallTime,
 };
 use exact_game_hosted::HostedWorld;
-use exact_game_render_core::{Renderer, Row, Selection, ShaderKeys, TableBuilder};
+use exact_game_render_core::{half_precision, Renderer, Row, Selection, ShaderKeys, TableBuilder};
 use exact_gpu_bake::{
     bake_game, check_compute_entry, check_render_entries, reflect_wgsl, shader_key,
     GameShaderLedger, GameTarget, ShaderRequest, SpirvValidator,
@@ -22,6 +22,7 @@ use exact_gpu_manifest::{
     vertex_layouts_digest, MetalMathMode, MetalTarget, BUFFER_LIMIT, MANIFEST_VERSION,
     SAMPLER_LIMIT, TEXTURE_LIMIT,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -79,6 +80,10 @@ impl TargetKind {
             Self::Vulkan | Self::MetalMacOs | Self::MetalIos => Capabilities::BASE_INSTANCE,
             Self::Platform(platform) => platform.capabilities(),
         }
+    }
+
+    fn half_variants(self) -> bool {
+        matches!(self, Self::Vulkan | Self::MetalMacOs | Self::MetalIos)
     }
 
     /// Target swapchain/drawable pixel format for this backend.
@@ -194,7 +199,9 @@ impl CapturedModule {
     }
 }
 
-/// Complete captured selection table and module/layout closure for one world and target.
+/// Complete selection table, shader modules and layouts for one world.
+/// Standalone captures include both precisions. [`bake_captured`] and
+/// [`verify_bundle_with_captured`] select the forms for their target.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapturedShaders {
     pub table: ShaderKeys,
@@ -202,6 +209,41 @@ pub struct CapturedShaders {
 }
 
 impl CapturedShaders {
+    fn fallbacks(&self) -> BTreeMap<ShaderKey, ShaderKey> {
+        if !self
+            .modules
+            .iter()
+            .any(|m| m.wgsl.starts_with("enable f16;"))
+        {
+            return BTreeMap::new();
+        }
+        self.table
+            .0
+            .iter()
+            .filter_map(|(selection, full)| {
+                let half = self.table.0.get(&selection.half())?;
+                Some((half.key, full.key))
+            })
+            .collect()
+    }
+
+    // Standalone captures can be baked for several targets.
+    fn for_target(&self, target: TargetKind) -> Cow<'_, Self> {
+        if !target.half_variants() {
+            let omitted = self.fallbacks();
+            if !omitted.is_empty() {
+                let mut portable = self.clone();
+                portable
+                    .table
+                    .0
+                    .retain(|_, row| !omitted.contains_key(&row.key));
+                portable.modules.retain(|m| !omitted.contains_key(&m.key));
+                return Cow::Owned(portable);
+            }
+        }
+        Cow::Borrowed(self)
+    }
+
     /// Expected `(ShaderKey, vertex_layouts_hash)` closure derived from the capture.
     pub fn expected_pairs(&self) -> BTreeSet<(ShaderKey, [u8; 32])> {
         let mut pairs = BTreeSet::new();
@@ -335,13 +377,44 @@ pub fn add_compute_keys(
     Ok(())
 }
 
+/// The half form to bake beside `source`. Every target checks the rules of the
+/// alias. A target without variants, or a shader that never uses it, bakes one form.
+fn shading(name: &str, source: &str, variants: bool) -> Result<Option<String>, String> {
+    let half = half_precision(source);
+    let used = exact_gpu_bake::check_shading(source, half.as_deref())
+        .map_err(|why| format!("shader `{name}`: {why}"))?;
+    Ok(half.filter(|_| variants && used))
+}
+
+fn add_half(
+    builder: &mut TableBuilder,
+    selection: &Selection,
+    source: &str,
+    variants: bool,
+) -> Result<(), String> {
+    if let Some(half) = shading(&selection.name, source, variants)? {
+        let row = Row::new(exact_gpu_manifest::shader_text_key(&half), &half);
+        builder.insert(selection.half(), row, &selection.name)?;
+    }
+    Ok(())
+}
+
 /// Merge explicit non-producer render shader declarations into an `EXGSKEY1`
 /// selection table, verifying vertex-stage reflection and non-empty vertex
-/// layout closures (`LLP 1233.000` D1.5).
+/// layout closures (`LLP 1233.000` D1.5). Include both keys for an optional shader.
 pub fn add_render_keys(
     table: &mut ShaderKeys,
     world: &str,
     decls: &[RenderShaderDecl],
+) -> Result<(), String> {
+    render_keys(table, world, decls, true)
+}
+
+fn render_keys(
+    table: &mut ShaderKeys,
+    world: &str,
+    decls: &[RenderShaderDecl],
+    variants: bool,
 ) -> Result<(), String> {
     let mut builder = TableBuilder::default();
     builder
@@ -370,6 +443,7 @@ pub fn add_render_keys(
             name: decl.name.clone(),
             words: decl.words.clone(),
         };
+        add_half(&mut builder, &selection, &decl.wgsl, variants)?;
         builder.insert(selection, Row::new(key, &decl.wgsl), &decl.name)?;
     }
     *table = builder.table();
@@ -406,13 +480,26 @@ pub fn expected_table_with_assets(
     if let Some(err) = key_error.into_inner() {
         return Err(format!("{name}: shader key derivation failed: {err}"));
     }
+    let mut builder = TableBuilder::default();
+    builder.merge(&table, name).map_err(|e| e.join("; "))?;
+    for (selection, shader) in renderer.selections().into_iter().zip(renderer.shaders()) {
+        if let Some(selection) = selection {
+            add_half(
+                &mut builder,
+                &selection,
+                &shader.text,
+                target.half_variants(),
+            )?;
+        }
+    }
+    table = builder.table();
     if let Some(compute_fn) = spec.compute_shaders {
         let decls = compute_fn(caps);
         add_compute_keys(&mut table, name, &decls)?;
     }
     if let Some(render_fn) = spec.render_shaders {
         let decls = render_fn(caps);
-        add_render_keys(&mut table, name, &decls)?;
+        render_keys(&mut table, name, &decls, target.half_variants())?;
     }
     if table.0.is_empty() {
         return Err(format!(
@@ -514,7 +601,11 @@ impl ShaderCapture {
         target: TargetKind,
     ) -> Result<BakeReport, String> {
         let table = renderer.shader_table(exact_gpu_manifest::shader_text_key)?;
-        bake_for_target(world, self.finalize(world, table)?, target)
+        bake_for_target(
+            world,
+            self.finalize(world, table, target.half_variants())?,
+            target,
+        )
     }
 
     fn add_declared_compute(
@@ -559,12 +650,45 @@ impl ShaderCapture {
         Ok(())
     }
 
-    fn finalize(self, world: &str, table: ShaderKeys) -> Result<CapturedShaders, String> {
+    fn finalize(
+        mut self,
+        world: &str,
+        table: ShaderKeys,
+        variants: bool,
+    ) -> Result<CapturedShaders, String> {
         if self.modules.is_empty() {
             return Err(format!(
                 "{world}: world emitted zero shader modules during bake capture"
             ));
         }
+        let mut builder = TableBuilder::default();
+        builder.merge(&table, world).map_err(|e| e.join("; "))?;
+        for i in 0..self.modules.len() {
+            let module = &self.modules[i].0;
+            if !module.wgsl.contains("f16") && !module.wgsl.contains("alias shading = f32;") {
+                continue;
+            }
+            let mut selections = table
+                .0
+                .iter()
+                .filter(|(_, row)| row.key == module.key)
+                .map(|(s, _)| s)
+                .peekable();
+            let name = selections.peek().map_or(world, |s| s.name.as_str());
+            let Some(half) = shading(name, &module.wgsl, variants)? else {
+                continue;
+            };
+            let layouts = module.layouts.clone();
+            let row = Row::new(exact_gpu_manifest::shader_text_key(&half), &half);
+            for selection in selections {
+                builder.insert(selection.half(), row, &selection.name)?;
+            }
+            let idx = self.module(&half, |e| format!("{world}: half precision: {e}"))?;
+            for layout in layouts {
+                self.modules[idx].0.record_layout(&layout);
+            }
+        }
+        let table = builder.table();
         let expected_keys: BTreeSet<ShaderKey> = table.0.values().map(|row| row.key).collect();
         let mut captured_with_layouts = BTreeSet::new();
         for (module, _) in &self.modules {
@@ -609,7 +733,7 @@ pub fn capture_from_frames(
     for frame in frames {
         acc.scan_frame(world, frame)?;
     }
-    acc.finalize(world, table)
+    acc.finalize(world, table, true)
 }
 
 /// Capture standalone non-producer render shader declarations into a canonical
@@ -622,7 +746,7 @@ pub fn capture_render_decls(
     add_render_keys(&mut table, world, decls)?;
     let mut acc = ShaderCapture::default();
     acc.add_declared_render(world, decls)?;
-    acc.finalize(world, table)
+    acc.finalize(world, table, true)
 }
 
 /// Capture every shader module and vertex layout emitted by `spec` under
@@ -705,7 +829,7 @@ pub fn capture_shaders_with_assets(
         let decls = render_fn(target.capabilities());
         acc.add_declared_render(spec.name, &decls)?;
     }
-    acc.finalize(spec.name, table)
+    acc.finalize(spec.name, table, target.half_variants())
 }
 
 /// Bake a complete `EXGSKEY1` + native manifest bundle from pre-captured shaders.
@@ -715,6 +839,7 @@ pub fn bake_captured(
     target: TargetKind,
     game_target: &GameTarget,
 ) -> Result<BakeReport, String> {
+    let captured = captured.for_target(target);
     let mut requests = Vec::new();
     for module in &captured.modules {
         let source_sha256 = sha256(module.wgsl.as_bytes());
@@ -731,7 +856,20 @@ pub fn bake_captured(
     }
     let layout_count = requests.len();
     let ledger: GameShaderLedger<'_> = [(world, requests)].into();
-    let manifest = bake_game(&ledger, world, game_target)?;
+    let mut manifest = bake_game(&ledger, world, game_target)?;
+    if let GameTarget::Vulkan(validator) = game_target {
+        let fallbacks = captured.fallbacks();
+        if !fallbacks.is_empty() {
+            let mut modules = decode_vulkan_manifest(&manifest)?;
+            for module in &mut modules {
+                if let Some(&key) = fallbacks.get(&module.reflection.key) {
+                    module.record_fallback(key)?;
+                    validator.validate_module(&module.modules[0])?;
+                }
+            }
+            manifest = exact_gpu_manifest::encode_vulkan_manifest(&modules)?;
+        }
+    }
     let manifest_sha256 = sha256(&manifest);
     let manifest_len = manifest.len();
     let mut bundle = captured.table.encode();
@@ -877,13 +1015,14 @@ pub fn verify_bundle_with_captured(
 ) -> Result<VerifyReport, String> {
     let (keys, manifest) = ShaderKeys::decode(bundle)
         .map_err(|e| format!("{world}: decode EXGSKEY1 shader key table failed: {e}"))?;
+    let expected = expected.for_target(target);
     if keys != expected.table {
         return Err(format!(
             "{world}: EXGSKEY1 shader key table disagrees with source-derived expected table; rebake the bundle"
         ));
     }
     let (shader_count, layout_count) =
-        verify_manifest_for_keys(world, &keys, manifest, Some(expected), target, validator)?;
+        verify_manifest_for_keys(world, &keys, manifest, Some(&expected), target, validator)?;
     Ok(VerifyReport {
         world: world.to_string(),
         target,

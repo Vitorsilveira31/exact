@@ -303,7 +303,7 @@ fn staging_again_reuses_the_local_address() {
             &Instances::default(),
             &writes,
             &Context::default(),
-            "/item".into(),
+            "/item",
             None,
             0,
             || Ok::<_, ()>(BTreeMap::from([(4, 1), (6, 2)])),
@@ -319,7 +319,7 @@ fn staging_again_reuses_the_local_address() {
             &instances,
             &writes,
             &Context::default(),
-            "/item".into(),
+            "/item",
             None,
             0,
             || Err("reinitialized a retained frame"),
@@ -423,4 +423,39 @@ fn scene_names_walk_rename_and_navigation_preserve_exact_semantics() {
     assert_eq!(names.find("shared"), Some(routes[0].0));
     names.rename(routes[0].0, None).unwrap();
     assert_eq!(names.find("shared"), Some(routes[1].0));
+}
+
+#[test]
+fn revisiting_nested_siblings_only_allocates_the_retained_children() {
+    let mut parts = Box::new(Siblings::<u32>::default());
+    let mut reads = BTreeSet::new();
+    let paths = [("/0", "/0/0"), ("/1", "/1/0"), ("/2", "/2/0")];
+    for (i, (parent, child)) in paths.into_iter().enumerate() {
+        for (index, path) in [(i, parent), (0, child)] {
+            assert!(parts
+                .begin(index, path, &mut reads, (i, i, 0), 10, false, |_| true)
+                .is_none());
+        }
+        for index in [0, i] {
+            parts.finish(index, &mut reads, (i + 1, i + 1, 0), false);
+        }
+    }
+    let subs = Subscriptions::new(reads, Some(parts));
+    let mut parts = subs.candidate(&BTreeSet::new(), &BTreeMap::new());
+    let mut reads = BTreeSet::new();
+    for (i, (parent, child)) in paths.into_iter().enumerate() {
+        let (_, count, _, _) = allocations::measure(|| {
+            assert!(parts
+                .begin(i, parent, &mut reads, (i, i, 0), 10, false, |_| false)
+                .is_none());
+            assert_eq!(
+                parts.begin(0, child, &mut reads, (i, i, 0), 10, false, |_| true),
+                Some(1)
+            );
+            parts.finish(i, &mut reads, (i + 1, i + 1, 0), false);
+        });
+        if i > 0 {
+            assert!(count <= 1, "{count} allocations after the first parent");
+        }
+    }
 }

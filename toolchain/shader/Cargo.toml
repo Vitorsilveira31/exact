@@ -8,6 +8,9 @@ publish = false
 [lib]
 test = false
 
+[features]
+vulkan = ["exact-gpu-bake/vulkan"]
+
 [dependencies]
 exact-core-eval = { path = "../../engine/core-eval" }
 exact-filesystem = { path = "../../filesystem" }

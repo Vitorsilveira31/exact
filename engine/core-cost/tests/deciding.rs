@@ -12,7 +12,8 @@
 mod resident;
 
 use exact_core_cost::drive::{
-    agree, by_kind, cheapest, consecutive, rows_op_with, total, Consecutive, Op, Options,
+    agree, by_kind, cheapest, consecutive, rows_op_with, sample_total, total, Consecutive, Op,
+    Options,
 };
 use exact_core_cost::judge::EDIT;
 use exact_core_cost::*;
@@ -42,17 +43,7 @@ fn release() {
 /// the total of the engine's work, which leaves the host's application out.
 fn cell(v: &[Sample]) -> Value {
     let p = cheapest(v);
-    let mut totals: Vec<u64> = v
-        .iter()
-        .map(|s| {
-            let phases: Vec<_> = s
-                .phases
-                .iter()
-                .map(|(n, c)| (n.clone(), exact_core_cost::drive::instructions(c)))
-                .collect();
-            total(&phases)
-        })
-        .collect();
+    let mut totals: Vec<u64> = v.iter().map(sample_total).collect();
     totals.sort_unstable();
     json!({"total": total(&p), "median": totals[totals.len() / 2], "kinds": by_kind(&p),
         "phases": p, "revision_bytes": v[0].bytes, "changed_nodes": v[0].changed,
@@ -296,7 +287,7 @@ impl Read {
             bytes: v[0].body_bytes,
         }
     }
-    fn mean(v: &[Sample]) -> Self {
+    fn mean(v: &[&Sample]) -> Self {
         let n = v.len() as f64;
         let mut r = Read::default();
         for s in v {
@@ -305,7 +296,7 @@ impl Read {
                 .iter()
                 .map(|(n, c)| (n.clone(), exact_core_cost::drive::instructions(c)))
                 .collect();
-            r.total += total(&p) as f64 / n;
+            r.total += sample_total(s) as f64 / n;
             r.action += by_kind(&p)["input"].as_u64().unwrap_or(0) as f64 / n;
             r.bytes += s.body_bytes;
         }
@@ -441,11 +432,20 @@ fn notes_within_their_bounds() {
     assert!(failures.is_empty(), "{} bounds fail", failures.len());
 }
 
+/// Each turn as the run that took it cheapest read it. The runs take the same turns on fresh
+/// engines, so what a turn does in every run stays in its reading, such as work that earlier
+/// turns deferred, and what the machine adds to one run does not.
+fn cheapest_turns<T>(runs: &[Vec<T>], total: impl Fn(&&T) -> u64) -> Vec<&T> {
+    let turn = |k: usize| runs.iter().map(|run| &run[k]).min_by_key(&total);
+    (0..runs[0].len()).map(|k| turn(k).unwrap()).collect()
+}
+
 /// Each Notes operation taken 200 times in a row on one engine at 10, 1,000 and 10,000
 /// notes (a cold open 20 times, each on a fresh engine), each followed by a shown read, on
-/// the core as its product links it and with every link, after two warm-up runs. The first,
-/// second and last turns keep their frames, taken outside every bracket, and are compared
-/// between the two. Each operation's means are held to its bounds and its law.
+/// the core as its product links it and with every link, in three runs whose
+/// [`cheapest_turns`] count. The first, second and last turns of the last run keep their
+/// frames, taken outside every bracket, and are compared between the two. Each operation's
+/// means are held to its bounds and its law.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn notes_consecutive_turns_within_their_bounds() {
@@ -469,25 +469,18 @@ fn notes_consecutive_turns_within_their_bounds() {
             let mut line = json!({"n": n, "op": turn.name(), "turns": times});
             let mut both: Vec<Vec<Sample>> = vec![];
             for (name, linked) in [("core-dynamic", false), ("core", true)] {
-                for _ in 0..WARMUPS {
-                    run(linked, &|_| false);
-                }
-                let v = run(linked, &keep);
-                let totals: Vec<u64> = v
-                    .iter()
-                    .map(|s| {
-                        let p: Vec<_> = s
-                            .phases
-                            .iter()
-                            .map(|(n, c)| (n.clone(), exact_core_cost::drive::instructions(c)))
-                            .collect();
-                        total(&p)
-                    })
-                    .collect();
+                let mut runs: Vec<_> = (0..WARMUPS).map(|_| run(linked, &|_| false)).collect();
+                runs.push(run(linked, &keep));
+                let v = cheapest_turns(&runs, |s| sample_total(s));
+                let totals: Vec<u64> = v.iter().map(|s| sample_total(s)).collect();
                 let worst = *totals.iter().max().unwrap();
-                line[name] = json!({"mean": Read::mean(&v).total, "worst": worst,
+                let read = Read::mean(&v);
+                line[name] = json!({"mean": read.total, "worst": worst,
                     "worst_at": totals.iter().position(|&w| w == worst), "least": totals.iter().min()});
-                both.push(v);
+                if linked {
+                    reads.entry(turn.name()).or_default().insert(n, read);
+                }
+                both.push(runs.pop().unwrap());
             }
             for k in (0..times).filter(|&k| keep(k)) {
                 match agree(&both[0][k], &both[1][k]) {
@@ -495,8 +488,6 @@ fn notes_consecutive_turns_within_their_bounds() {
                     other => failures.push(format!("{} at {n}, turn {k}: {other:?}", turn.name())),
                 }
             }
-            let read = Read::mean(&both[1]);
-            reads.entry(turn.name()).or_default().insert(n, read);
             println!("WHOLE-CONSECUTIVE {line}");
         }
     }
@@ -520,8 +511,8 @@ fn notes_consecutive_turns_within_their_bounds() {
 /// typed into Notes and 200 one-row replies, each with the shown press that follows
 /// it, at 10, 1,000 and 10,000 rows on the core as its product links it. A shown input's
 /// acceptance reads the shown snapshot, so each turn pays for what the publications before
-/// it deferred. Each run is read after two warm-up runs. The mean and the worst turn are
-/// reported beside each other, and the mean is held to its bound.
+/// it deferred. Three runs are read by their [`cheapest_turns`]. The mean and the worst turn
+/// are reported beside each other, and the mean is held to its bound.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn consecutive_turns_within_their_bounds() {
@@ -542,10 +533,9 @@ fn consecutive_turns_within_their_bounds() {
                 Consecutive::Type => consecutive(product::notes::core(&notes), n, kind, TIMES),
                 _ => consecutive(product::rows::core(&rows), n, kind, TIMES),
             };
-            for _ in 0..WARMUPS {
-                run();
-            }
-            let v = run();
+            let runs: Vec<_> = (0..=WARMUPS).map(|_| run()).collect();
+            let v = cheapest_turns(&runs, |&&total| total);
+            let v: Vec<u64> = v.into_iter().copied().collect();
             let mean = v.iter().sum::<u64>() as f64 / v.len() as f64;
             let worst = *v.iter().max().unwrap();
             let at = v.iter().position(|&w| w == worst).unwrap();
@@ -653,4 +643,16 @@ fn readings_that_miss_a_law_or_a_bound_are_refused() {
     assert_eq!(failures([110., 112., 115.]), 0);
     assert_eq!(failures([110., 112., 143.]), 1);
     assert_eq!(failures([110., 112., 210.]), 2);
+}
+
+/// Seed: a turn that costs more in every run keeps its cost, and one that another process
+/// made dearer in a single run does not.
+#[test]
+fn a_deferred_cost_counts_and_the_machines_does_not() {
+    let runs = [vec![10, 90, 11], vec![70, 91, 10], vec![11, 95, 10]];
+    let least: Vec<u64> = cheapest_turns(&runs, |&&n| n)
+        .into_iter()
+        .copied()
+        .collect();
+    assert_eq!(least, [10, 90, 10]);
 }

@@ -231,7 +231,7 @@ pub use self::list as sky_list;
 const SKY_WGSL: &str = include_str!("sky.wgsl");
 /// Deterministic shader-source version pinned to `fnv1a(VolumetricSky::shader_source()) as u32`
 /// by normal-build unit tests (`LLP 1233.000` D1.4).
-pub(crate) const SKY_SHADER_VERSION: u32 = 0xfa6d_ffd4;
+pub(crate) const SKY_SHADER_VERSION: u32 = 0xe836_5466;
 
 /// Direct far-plane HDR sky and supercell cloud producer.
 ///

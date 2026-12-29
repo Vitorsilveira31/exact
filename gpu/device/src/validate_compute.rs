@@ -7,6 +7,16 @@ use std::sync::Arc;
 pub(crate) const MAX_WORKGROUPS_PER_DIM: u32 = 65_535;
 
 impl BindingKind {
+    pub fn is_image_atomic(self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return matches!(
+            self,
+            Self::StorageTextureAtomicR32Uint | Self::StorageTextureAtomicR64Uint
+        );
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     pub fn storage_format(self) -> Option<Format> {
         match self {
             BindingKind::StorageTexture3dWriteRgba16Float

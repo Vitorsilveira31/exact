@@ -49,8 +49,8 @@ pub(crate) fn capture_point(
 pub(crate) fn bounce_point(
     ba: &Body,
     bz: &Body,
-    va: &mut BodyVel,
-    vz: &mut BodyVel,
+    va: &mut Vel,
+    vz: &mut Vel,
     arms: [V; 2],
     n: V,
     rest: f32,
@@ -76,10 +76,36 @@ pub(crate) fn effective(a: &Body, b: &Body, [ra, rb]: [V; 2], m: V, n: V) -> f32
         + rb.cross(m).dot(mul_vec(b.inertia, rb.cross(n)))
 }
 
+/// A body's velocities, which the workers of a batched walk share: within a batch none
+/// reads a body another writes, and a relaxed load or store is an ordinary one.
+#[derive(Default)]
+pub(crate) struct BodyVel([std::sync::atomic::AtomicU32; 6]);
 #[derive(Clone, Copy, Default)]
-pub(crate) struct BodyVel {
+pub(crate) struct Vel {
     pub v: V,
     pub spin: V,
+}
+impl BodyVel {
+    #[cfg(test)]
+    pub fn of(v: Vel) -> Self {
+        let out = Self::default();
+        out.set(v);
+        out
+    }
+    #[inline(always)]
+    pub fn get(&self) -> Vel {
+        let f = |i: usize| f32::from_bits(self.0[i].load(std::sync::atomic::Ordering::Relaxed));
+        Vel {
+            v: V::new(f(0), f(1), f(2)),
+            spin: V::new(f(3), f(4), f(5)),
+        }
+    }
+    #[inline(always)]
+    pub fn set(&self, Vel { v, spin }: Vel) {
+        for (a, f) in self.0.iter().zip([v.x, v.y, v.z, spin.x, spin.y, spin.z]) {
+            a.store(f.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -88,6 +114,20 @@ pub(crate) struct BodyPose {
     pub rot: Quat,
 }
 
+/// Runs a row's pass over its bodies `ids`. A body with no inverse mass, static or
+/// kinematic, keeps its velocity whatever the impulse, so rows that share only such a
+/// body need no order (LLP 1188 D3).
+#[inline]
+fn pass<R>(b: &mut [Body], ids: [usize; 2], run: impl FnOnce(&mut [Body]) -> R) -> R {
+    let held = ids.map(|i| (b[i].mass.inv_mass == 0.).then(|| (b[i].v, b[i].spin)));
+    let out = run(b);
+    for (i, held) in ids.into_iter().zip(held) {
+        if let Some(held) = held {
+            (b[i].v, b[i].spin) = held;
+        }
+    }
+    out
+}
 /// Apply the linear impulse `p` and the angular responses `w` to the two bodies.
 #[inline]
 fn push(a: &mut Body, z: &mut Body, p: V, w: [V; 2]) {
@@ -296,6 +336,9 @@ impl Row {
         }
     }
     pub(super) fn warm(&mut self, rp: &RowPoints, b: &mut [Body]) {
+        pass(b, self.ids, |b| self.warm_ends(rp, b));
+    }
+    fn warm_ends(&mut self, rp: &RowPoints, b: &mut [Body]) {
         let [a, z] = b.get_disjoint_mut(self.ids).expect("distinct endpoints");
         for start in (0..self.count).step_by(2) {
             let mut sum = V::ZERO;
@@ -321,6 +364,17 @@ impl Row {
     }
     #[inline(never)]
     pub(super) fn solve_inner(
+        &mut self,
+        rp: &mut RowPoints,
+        b: &mut [Body],
+        c: PhysicsConfig,
+        h: f32,
+        relax: bool,
+    ) -> u64 {
+        pass(b, self.ids, |b| self.solve_ends(rp, b, c, h, relax))
+    }
+    #[inline(always)]
+    fn solve_ends(
         &mut self,
         rp: &mut RowPoints,
         b: &mut [Body],
@@ -473,12 +527,15 @@ impl Row {
         if self.joint.is_some() {
             return;
         }
+        pass(b, self.ids, |b| self.bounce_ends(rp, b, c));
+    }
+    fn bounce_ends(&self, rp: &mut RowPoints, b: &mut [Body], c: PhysicsConfig) {
         let [a, z] = b.get_disjoint_mut(self.ids).expect("distinct endpoints");
-        let mut va = BodyVel {
+        let mut va = Vel {
             v: a.v,
             spin: a.spin,
         };
-        let mut vz = BodyVel {
+        let mut vz = Vel {
             v: z.v,
             spin: z.spin,
         };
@@ -524,6 +581,9 @@ impl Roll {
     /// impulse the row holds now, so a pass that unloads the row takes back
     /// what the row no longer bears.
     pub(super) fn resist(&mut self, row: &Row, b: &mut [Body]) {
+        pass(b, row.ids, |b| self.resist_ends(row, b));
+    }
+    fn resist_ends(&mut self, row: &Row, b: &mut [Body]) {
         let [a, z] = b.get_disjoint_mut(row.ids).expect("distinct endpoints");
         let n = row.n;
         let spin = z.spin - a.spin;

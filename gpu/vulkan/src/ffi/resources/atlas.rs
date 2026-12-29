@@ -6,17 +6,6 @@ use exact_gpu_device::{AtlasFallback, Size, TextureDesc};
 type AtlasAllocation = std::result::Result<(Image, Size), AtlasFallback>;
 
 impl Context {
-    pub(super) fn sparse<T>(self: &Rc<Self>, pages: T) -> Result<Box<Sparse<T>>> {
-        Ok(Box::new(Sparse {
-            pages: RefCell::new(pages),
-            unmapped: self.binary()?,
-            bound: self.binary()?,
-            prior: (self.semaphore == vk::Semaphore::null())
-                .then(|| self.binary())
-                .transpose()?,
-        }))
-    }
-
     pub(crate) fn sparse_atlas_image(
         self: &Rc<Self>,
         desc: &TextureDesc,
@@ -79,12 +68,34 @@ impl Context {
             return Ok(Err(AtlasFallback::UnsupportedLayout));
         }
         // SAFETY: The enabled sparse features and image limits cover this descriptor.
-        // Both queries use the new image before any memory is bound.
-        let (handle, mut needs, requirements) = unsafe {
+        // Maintenance4 reports the padded address range before creation. Older
+        // drivers report only a bound for the format, which can exceed the whole
+        // address space, so whole tiles decide whether the image fits.
+        let (handle, mut needs, requirements, reservation) = unsafe {
+            let reservation = if let Some(query) = self.extensions.sparse_image {
+                let mut out = vk::MemoryRequirements2::default();
+                query(
+                    self.raw.handle(),
+                    &vk::DeviceImageMemoryRequirements::default().create_info(&info),
+                    &mut out,
+                );
+                self.sparse_space.reserve(out.memory_requirements.size)
+            } else {
+                let tile = u64::from(tile.width) * u64::from(tile.height);
+                let least = count * tile * u64::from(desc.format.bytes_per_pixel());
+                self.sparse_space
+                    .reserve_between(least, limits.max_resource_size)
+            };
+            let Some(reservation) = reservation else {
+                return Ok(Err(AtlasFallback::Allocation));
+            };
             let handle = Owned::new(self.raw.create_image(&info, None)?, self);
             let needs = self.raw.get_image_memory_requirements(handle.raw);
             let requirements = self.raw.get_image_sparse_memory_requirements(handle.raw);
-            (handle, needs, requirements)
+            (handle, needs, requirements, reservation)
+        };
+        let Some(reserved) = reservation.hold(handle, needs.size) else {
+            return Ok(Err(AtlasFallback::Allocation));
         };
         let Some(pages) = Pages::new(
             desc.size,
@@ -107,13 +118,14 @@ impl Context {
             AllocationScheme::GpuAllocatorManaged,
         )?;
         let tile = pages.state.tile_size();
+        let (handle, pages) = reserved.with_pages(pages)?;
         Ok(Ok((
             Image {
                 handle,
                 backing: Backing::Own(Rc::new(memory)),
                 shareable: None,
                 reused: false,
-                pages: Some(self.sparse(pages)?),
+                pages: Some(pages),
             },
             tile,
         )))
@@ -122,21 +134,16 @@ impl Context {
     pub(crate) fn bind_image_pages(
         &self,
         image: &Image,
-        old: &Pages,
-        next: &Pages,
+        remove: &mut [vk::SparseImageMemoryBind],
+        add: &mut [vk::SparseImageMemoryBind],
         prior: u64,
     ) -> Result<Option<vk::Semaphore>> {
         let sync = image.pages.as_ref().unwrap();
         let allocation = image.owned_memory().allocation.as_ref().unwrap();
-        let mut remove = old.binds_except(next);
-        let mut add = next.binds_except(old);
-        for bind in &mut remove {
-            bind.memory_offset = 0;
-        }
         if !add.is_empty() {
             // SAFETY: The image retains this allocation until its last bind and use retire.
             let memory = unsafe { allocation.memory() };
-            for bind in &mut add {
+            for bind in add.iter_mut() {
                 bind.memory = memory;
                 bind.memory_offset += allocation.offset();
             }
@@ -146,8 +153,8 @@ impl Context {
                 .image(image.raw())
                 .binds(slice)
         };
-        let removals = [binds(&remove)];
-        let additions = [binds(&add)];
+        let removals = [binds(remove)];
+        let additions = [binds(add)];
         self.submit_sparse_binds(
             sync,
             prior,

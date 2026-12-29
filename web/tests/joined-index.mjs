@@ -4,7 +4,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const [original, shifted, reply, probe] = process.argv.slice(2);
 const handler = probe === 'handler';
-const anchor = handler ? '})(indices[0]);' : 'String(indices[1])';
+const anchor = handler ? '})(items[1]);' : 'String(items[1])';
 const browser = await suiteBrowser('chromium');
 
 async function read(directory) {

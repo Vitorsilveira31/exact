@@ -896,13 +896,16 @@ impl Host<'_> {
         let deadline = Instant::now() + BOUND;
         loop {
             let seen = self.signal.count();
+            let before = self.quiet();
             self.door.pump();
             self.present();
-            if self.door.settled() {
+            if before.is_some() && before == self.quiet() {
                 return;
             }
-            let until = self.door.deadline().map_or(deadline, |at| at.min(deadline));
-            self.signal.after(seen, until, deadline);
+            if !self.door.settled() {
+                let until = self.door.deadline().map_or(deadline, |at| at.min(deadline));
+                self.signal.after(seen, until, deadline);
+            }
         }
     }
 

@@ -8,9 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "photos")]
 mod copied;
 #[cfg(feature = "photos")]
-pub use copied::copied_png;
+pub use copied::{copied_png, copied_raster};
 
 const MIB: usize = 1024 * 1024;
+
+/// What the address of a picture that a source answered starts with (LLP 1162.003 D3).
+pub const SOURCE_PICTURE: &str = "picture:";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

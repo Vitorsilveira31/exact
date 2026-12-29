@@ -95,12 +95,12 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
     if !crate::plan::has_prop(plan.bindings.iter(), PropId::RetainFocus) {
         return false;
     }
+    let mut selection = plan.unselected();
+    selection.facts.route_arms = (*plan.facts.route_arms).clone().into();
     plan.nodes.iter().enumerate().any(|(site, node)| {
         let Some(binding) = props::binding(plan, site, PropId::RetainFocus) else {
             return false;
         };
-        let mut selection = plan.unselected();
-        selection.facts.route_arms = (*plan.facts.route_arms).clone().into();
         let scope = crate::expr::Scope::at_arm(&selection, node.arm);
         crate::focus::reachable(&selection, site)
             && crate::expr::constant(&selection, binding.expr, &scope)

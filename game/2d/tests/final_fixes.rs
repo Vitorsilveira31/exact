@@ -55,7 +55,7 @@ fn awkward_set() -> GlyphSet {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn number_pixels_are_link_independent(fault: Option<Fault2d>) -> Check {
-    use common::gpu::{attach, draw, open};
+    use common::gpu::{attach, draw, open, submit};
     let mut pictures = Vec::new();
     for (run, mut producer) in [
         Sprites::without_atlas().numbers(),
@@ -75,6 +75,9 @@ fn number_pixels_are_link_independent(fault: Option<Fault2d>) -> Check {
         attach(&mut device, 0, [256, 256])?;
         let mut sim = Sim::new::<NumberPixels>((), 1, Identity::default()).unwrap();
         let mut renderer = new_renderer(producer, run as u64 + 1);
+        while renderer.uploading_images() {
+            submit(&mut device, &renderer.upload())?;
+        }
         let mut view = view(256, 256, 1.0);
         renderer.advance(&mut sim, &mut [&mut view], 0, &Settings::default());
         pictures.push(draw(

@@ -23,7 +23,8 @@ fn links_whole_apps() -> bool {
 #[derive(Debug)]
 pub struct InteractivePreview {
     pub host: InteractiveHost,
-    pub omits_split: bool,
+    pub uses_split: bool,
+    pub reads_split: bool,
 }
 
 pub struct Resident;
@@ -86,10 +87,13 @@ impl Resident {
             }
             host => host?,
         };
-        // Both templates fix the window hooks before stamping (LLP 1212.000 D2).
-        let omits_split =
+        let uses_split =
             !plan.route_splits.is_empty() && !matches!(host, InteractiveHost::Standalone(_));
-        Ok(InteractivePreview { host, omits_split })
+        Ok(InteractivePreview {
+            host,
+            uses_split,
+            reads_split: plan.reads_split(),
+        })
     }
     fn prebuilt_host(
         app: &Path,
@@ -98,6 +102,8 @@ impl Resident {
         map: &contract::SourceMap,
     ) -> Result<InteractiveHost> {
         check_manifest(manifest)?;
+        reject_if!(links_whole_apps() && manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
+            Failure::check("watch.sync needs the phone app’s WatchConnectivity delegate. Run exact dev ios from an Exact checkout on a Mac."));
         reject_if!(exact_core_plan::has_app_sources(plan) && queries::package(app, manifest).is_some() =>
             Failure::check("Live queries from rust.module.package need the app’s Rust crate. Run from an Exact checkout on a Mac."));
         let host = match check_swift(app, manifest, plan, map) {
@@ -131,11 +137,27 @@ impl Resident {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         }) =>
             "open ios: invalid app.id; repair ASCII labels in app.json".into());
-        let (plan, map) = origin::compile(
-            &app.join("app.contract"),
-            origin::Target::Resident,
-            |errors| contract::format_compile_errors(&errors).into(),
-        )?;
+        let entry = app.join("app.contract");
+        let (plan, map) = origin::compile(&entry, origin::Target::Resident, |errors| {
+            let findings = errors
+                .into_iter()
+                .map(|error| {
+                    let mut finding = crate::failure::check_failed(
+                        format!("[{}] {}", error.id, error.message),
+                        &["exact", "check", "ios"],
+                    );
+                    let file = error.file.as_deref().unwrap_or(&entry);
+                    if let Ok(text) = fs::read_to_string(file) {
+                        finding.range = contract::edits::diagnostic_ranges(
+                            file.display().to_string(),
+                            &text,
+                        )(error.span);
+                    }
+                    finding
+                })
+                .collect();
+            Failure::Admission(findings)
+        })?;
         Ok((manifest, plan, map))
     }
     /// Whether the app draws a canvas, and what its host cannot do.
@@ -235,7 +257,11 @@ fn check_engine(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) 
     })?;
     return_if!(admission.missing.is_empty() => Ok(()));
     let refusal = |key: &String| {
-        let message = format!("The iOS development host cannot run `{key}`.");
+        let message = if key == "command.restartSession" {
+            "The prebuilt iOS development host cannot run `restartSession` because its listener stays attached to the original view.".to_owned()
+        } else {
+            format!("The iOS development host cannot run `{key}`.")
+        };
         let build = ["exact", "build", "ios", "--sdk", "simulator"];
         let mut finding = Diagnostic::new(crate::failure::CHECK_FAILED, message)
             .lost("The app does not run in this host.")
@@ -566,7 +592,7 @@ fn inspect(
         classify::unlinked_video_picture(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
-        classify::unlinked_split_reader(plan),
+        classify::unlinked_split_reader(plan).filter(|_| !canvas.drawers.is_empty()),
         classify::unlinked_pane_choice(plan),
         classify::unlinked_reader(plan),
     ];

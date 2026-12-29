@@ -14,6 +14,7 @@ exact-gpu-device = { path = "../gpu/device" }
 exact-painted = { path = "../painted" }
 exact-scene = { path = "../scene" }
 exact-vector = { path = "../vector" }
+memmap2 = "0.9"
 
 [dev-dependencies]
 exact-layout = { path = "../layout/api" }

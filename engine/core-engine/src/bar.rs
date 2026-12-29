@@ -35,19 +35,30 @@ fn button_role(columns: Option<&dyn exact_core::scene_delta::columns::Set>) -> u
 }
 
 fn bar_flags(columns: Option<&dyn exact_core::scene_delta::columns::Set>) -> u32 {
-    let role = button_role(columns) << 13;
-    if !cfg!(any(not(exact_core_product), exact_bar_axis)) {
-        return role;
-    }
-    let axis = match columns.and_then(|c| c.get(PropId::BarAxis as u16)) {
-        Some(Value::Str(s)) => s.with_str(|word| match word {
-            "horizontal-only" => 1,
-            "vertical-preferred" => 2,
+    let mut flags = button_role(columns) << 13;
+    let pair =
+        |key: PropId, first: &str, second: &str| match columns.and_then(|c| c.get(key as u16)) {
+            Some(Value::Str(s)) => s.with_str(|word| {
+                if word == first {
+                    1u32
+                } else if word == second {
+                    2
+                } else {
+                    0
+                }
+            }),
             _ => 0,
-        }),
-        _ => 0,
-    };
-    role | (axis << 18)
+        };
+    if cfg!(any(not(exact_core_product), exact_bar_axis)) {
+        flags |= pair(PropId::BarAxis, "horizontal-only", "vertical-preferred") << 18;
+    }
+    if cfg!(any(not(exact_core_product), exact_bar_priority)) {
+        flags |= pair(PropId::VisibilityPriority, "low", "high") << 21;
+    }
+    if cfg!(any(not(exact_core_product), exact_bar_placement)) {
+        flags |= pair(PropId::ToolbarPlacement, "pinned-trailing", "overflow") << 23;
+    }
+    flags
 }
 
 #[cfg_attr(not(exact_native), allow(dead_code))]
@@ -71,22 +82,19 @@ pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, S
         .string(StringProperty::Href)
         .is_some_and(|s| !s.with_str(str::is_empty));
     let bar = owned(StringProperty::NavigationBar)?;
-    let disabled = props_read
-        .carried()
-        .is_some_and(|c| matches!(c.get(PropId::Disabled as u16), Some(Value::Bool(true))));
-    let has_popover = props_read
-        .carried()
-        .is_some_and(|c| c.get(PropId::Popover as u16).is_some());
-    let opens = props_read.carried().is_some_and(|c| {
-        matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
-            || matches!(c.get(PropId::Commandfor as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
-    });
+    let columns = props_read.carried();
+    let columns = columns.as_deref();
+    let column = |id: PropId| columns?.get(id as u16);
+    let disabled = matches!(column(PropId::Disabled), Some(Value::Bool(true)));
+    let has_popover = column(PropId::Popover).is_some();
+    let opens = matches!(column(PropId::Popovertarget), Some(Value::Str(s)) if !s.with_str(str::is_empty))
+        || matches!(column(PropId::Commandfor), Some(Value::Str(s)) if !s.with_str(str::is_empty));
     let node_type = if site.hidden {
         NodeType::View
     } else {
         NodeType::from_wire(site.node_type).expect("admitted node kind")
     };
-    let search_control = search_control(props_read.carried().as_deref());
+    let search_control = search_control(columns);
     let facts = fact::from_attrs(fact::BarAttrs {
         node_type: Some(node_type),
         role: role.as_deref(),
@@ -97,7 +105,7 @@ pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, S
         has_popover,
         id: None,
         navigation_bar: bar.as_deref(),
-        display_none: row.layout.is_some_and(|l| l.display == Display::None),
+        display_none: site.hidden || row.layout.is_some_and(|l| l.display == Display::None),
         authored_appearance_none: row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
         disabled,
         press: site.press,
@@ -111,7 +119,7 @@ pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, S
         disabled,
         node_type,
         search_control,
-        scopes_on_entry: scopes_on_entry(props_read.carried().as_deref()),
-        bar_flags: bar_flags(props_read.carried().as_deref()),
+        scopes_on_entry: scopes_on_entry(columns),
+        bar_flags: bar_flags(columns),
     })
 }

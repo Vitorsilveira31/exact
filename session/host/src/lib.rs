@@ -213,6 +213,9 @@ pub enum Record {
     Drag {
         test_id: String,
         by: f64,
+        /// An authored gesture names an axis. Interactive scroll follows the view's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        horizontal: Option<bool>,
         duration_ms: u32,
     },
     FinishDrag,

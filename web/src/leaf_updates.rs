@@ -54,8 +54,7 @@ pub(crate) fn row_covers_value(
         return Ok(false);
     }
     let value = crate::derive::inputs(plan, binding.expr, scope)?;
-    let row = crate::bindings::node_inputs(plan, site).collect();
-    Ok(!value.is_empty() && value == crate::bindings::inputs(plan, row, scope)?)
+    Ok(!value.is_empty() && value == crate::bindings::row_plan(plan, site.0 as usize, scope)?.deps)
 }
 
 pub(crate) fn flat_controls(plan: &Plan) -> bool {

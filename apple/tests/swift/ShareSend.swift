@@ -1,24 +1,14 @@
 import CryptoKit
 import Foundation
 
-typealias ShareAnswer = (status: UInt16, body: Data)
-let shareLimit = 64 << 10
-
-struct ShareDeadline {
-  func budget() -> UInt32? { 1000 }
-}
-
-let info: [String: Any] = [
-  "ExactShareOrigins": [
+let sender = SealedRequest(
+  origins: [
     "https://league.example:443", "http://localhost:8080", "https://scores.example:443",
     "https://other.example:443",
   ],
-  "ExactShareSecrets": ["session", "empty", "split", "absent", "auth.access_token"],
-  "ExactShareSession": ["auth.access_token", "auth.slot.0123456789abcdef."],
-  "ExactShareSecretService": "com.example.app/exact.secrets",
-]
-
-func value(_ key: String) -> Any? { info[key] }
+  secrets: ["session", "empty", "split", "absent", "auth.access_token"],
+  session: ["auth.access_token", "auth.slot.0123456789abcdef."],
+  service: "com.example.app/exact.secrets")
 
 /// The records of Exact's sign-in, which each check sets.
 nonisolated(unsafe) var records: [String: String] = [:]
@@ -45,10 +35,10 @@ func keychain(_ query: [CFString: Any], _ found: inout CFTypeRef?) -> OSStatus {
 }
 
 @main
-class Controller {
+struct Check {
   static func main() {
     func read(_ lines: String...) -> URLRequest? {
-      request(Data(lines.joined(separator: "\n").utf8))
+      sender.request(Data(lines.joined(separator: "\n").utf8))
     }
     let sent = read(
       "https://league.example/scores?week=1", "authorization", "Bearer {secret:session}", "x-two",
@@ -126,7 +116,7 @@ class Controller {
     }
     records = ["auth.session": ended]
     let named = ["https://league.example/", "authorization", "{secret:auth.access_token}", "", ""]
-    precondition(request(Data(named.joined(separator: "\n").utf8)) == nil, "signed out")
+    precondition(sender.request(Data(named.joined(separator: "\n").utf8)) == nil, "signed out")
 
     let pair = #""pair":["https://league.example/api","b","https://Scores.example/v1"],"# + kept
     precondition(bearer(pair, token: "one\ntwo") == "Bearer one")

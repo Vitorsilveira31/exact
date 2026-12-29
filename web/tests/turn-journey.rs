@@ -14,7 +14,7 @@ fn delivery_publications() {
 }
 
 #[test]
-fn delivery_startup_publications() {
+fn startup_publications() {
     let output = "EXACT_DELIVERY_STARTUP_OUTPUT";
     let source = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract");
     let component = "component App:\n";

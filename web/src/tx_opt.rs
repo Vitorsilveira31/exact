@@ -497,6 +497,28 @@ pub(crate) fn door_address(plan: &Plan, deferred: bool) -> String {
     }
 }
 
+fn tab_entries(plan: &Plan) -> String {
+    crate::resource::comma(
+        crate::routes::stacks(plan)
+            .enumerate()
+            .map(|(i, (_, r))| format!("{}:{i}", crate::resource::quote(plan.str(r.name)))),
+    )
+}
+
+/// Small tab tables cost less to print than to reconstruct at startup.
+pub(crate) fn tab_index(plan: &Plan, mut source: String) -> String {
+    if let Some(index) = source
+        .lines()
+        .find(|line| line.starts_with("const routeTabIndex="))
+    {
+        let table = format!("const routeTabIndex={{{}}};", tab_entries(plan));
+        if table.len() < index.len() {
+            source = source.replacen(index, &table, 1);
+        }
+    }
+    source
+}
+
 /// Emit the minimal inline cold route-session core (~1.1 KB raw / ~530 B br) that preserves
 /// startup history restoration, `routeScope`, `routeTop()`, and cold `routeCommit()` while
 /// deferring `routeURL`, `routeMove`, `route-scroll`, and `route-focus` to `regions/nav-<hash>.js`.
@@ -511,15 +533,15 @@ pub(crate) fn cold_nav_core(plan: &Plan, full_session: &str) -> Result<String, S
     let paint = pick(plan.facts.route_blur.get(), "routePaint();");
     let expanded = crate::routes::expanded(plan);
     let tabs_helpers = if expanded {
-        let idx_entries: Vec<_> = crate::routes::stacks(plan)
-            .enumerate()
-            .map(|(i, (_, r))| format!("{}:{i}", crate::resource::quote(plan.str(r.name))))
-            .collect();
+        let lookup = include_str!("route-session.js")
+            .lines()
+            .find(|line| line.starts_with("const routeTab=") && line.ends_with(';'))
+            .ok_or("defer_nav: expected a complete routeTab declaration")?;
         format!(
             "const routeTabIndex={{{}}};\
-const routeTab=(t,k)=>{{const i=routeTabIndex[k];return i!==undefined&&t[i]?.[0]===k?t[i]:t.find(x=>x[0]===k);}};\
+{lookup}\
 function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return routeTab(this.tabs,this.tab)?.[1]||[];}},set(x){{routeTab(this.tabs,this.tab)[1]=x;}},enumerable:true}},0:{{get(){{return this.tab;}}}},1:{{get(){{return this.tabs;}}}},2:{{get(){{return this.next;}}}}}});}}",
-            idx_entries.join(",")
+            tab_entries(plan)
         )
     } else {
         String::new()

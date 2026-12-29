@@ -1,0 +1,12 @@
+check = "bun test game/dev/tests/api.test.mjs"
+measured_ms = 58
+budget_ms = 200
+readings_ms = [58, 52, 53, 52, 54]
+
+builds = "The script runs outside Cargo, and the shell command retains build ownership."
+exclusive = ["build-directory"]
+gate = true
+
+paths = ["game/dev/api.mjs", "game/dev/tests/api.test.mjs"]
+
+reason = "`./game api <name>` prints a public item's declaration and text from an engine's source, in each shape the crates export items by, and names what is near a name it does not find (LLP 1183.001 A11)."

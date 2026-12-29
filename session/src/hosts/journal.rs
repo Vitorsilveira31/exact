@@ -94,19 +94,22 @@ impl Sent {
     }
 }
 
-/// Authored browser tests keep the checkpoint digest without retaining a replay log.
+/// Authored tests on a host keep the checkpoint digest without retaining a replay log.
 pub(crate) struct TestJournal {
     count: u64,
     digest: u64,
 }
 impl TestJournal {
-    pub fn new(settings: &serde_json::Value) -> Self {
+    pub fn new(host: &str, settings: &serde_json::Value) -> Self {
         Self {
             count: 0,
-            digest: crate::digest_fmt(crate::digest(0, b"web"), format_args!("{settings}")),
+            digest: crate::digest_fmt(
+                crate::digest(0, host.as_bytes()),
+                format_args!("{settings}"),
+            ),
         }
     }
-    pub fn send(&mut self, browser: &mut dyn exact_session_host::Host, record: Record) -> Answer {
+    pub fn send(&mut self, host: &mut dyn exact_session_host::Host, record: Record) -> Answer {
         if !matches!(
             record,
             Record::Open(_)
@@ -115,12 +118,12 @@ impl TestJournal {
                 | Record::Enter(_)
                 | Record::Back
         ) {
-            return browser.send(record);
+            return host.send(record);
         }
         let JournalReceipt {
             answer,
             disposition,
-        } = browser.send_journaled(record.clone());
+        } = host.send_journaled(record.clone());
         let sent = match disposition {
             JournalDisposition::Keep if answer.result.as_ref().is_ok_and(|r| r.admits_event()) => {
                 Sent::Record(record)

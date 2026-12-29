@@ -68,8 +68,8 @@ beforeAll(async () => {
       });
     },
   });
-  const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-    'authored_data', 'publish_browser_fixtures', '--', '--ignored'], {
+  const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'authored_data::publish_browser_fixtures', '--', '--ignored'], {
     env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_AUTHORED_DATA_OUT: root,
       EXACT_AUTHORED_DATA_ORIGIN: server.url.origin },
     stdout: 'inherit', stderr: 'inherit',

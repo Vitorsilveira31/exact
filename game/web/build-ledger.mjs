@@ -12,7 +12,7 @@ export function demangle(names) {
 }
 
 /** Removes custom sections, including names, from the delivered module. */
-export function stripNames(bytes) {
+export function stripNames(bytes, codeStart) {
   let at = 8;
   const chunks = [bytes.subarray(0, at)];
   while (at < bytes.length) {
@@ -23,6 +23,7 @@ export function stripNames(bytes) {
       length += (byte & 127) * 2 ** shift;
       shift += 7;
     } while (byte & 128);
+    if (id === 10) codeStart?.(at);
     at += length;
     assert(at <= bytes.length, 'wasm section length');
     if (id !== 0) chunks.push(bytes.subarray(begin, at));

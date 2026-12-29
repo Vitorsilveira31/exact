@@ -33,7 +33,7 @@ export async function hiddenStart(inFlight, seed = false, { choose = chromium, t
   const waiting = new Promise(resolve => { reached = resolve; });
   let host = hostSource.replace('PAGE_KEYS_SETUP', 'const keys = {};');
   if (seed) host = host.replace("if (document.hidden || workerOptions.hidden) await request('suspend', { value: document.hidden });", '');
-  host = 'const LOOKS = false, FRAME_RATE = false, SOUND = false, ASSETS = false, MARKS = false, BRIDGE = false, EMBED = false, GAMEPAD = false;\n' + host;
+  host = 'const LOOKS = false, FRAME_RATE = false, SOUND = false, ASSETS = false, MARKS = false, BRIDGE = false, EMBED = false, GAMEPAD = false, MULTI_TOUCH = false, OS_TEXT = false;\n' + host;
   const owner = new Owner();
   const result = await owner.run(async () => {
     const server = await ownedServer(owner, () => Bun.serve({ port: 0, fetch: async request => {
@@ -47,7 +47,7 @@ export async function hiddenStart(inFlight, seed = false, { choose = chromium, t
     } })).ready;
     acquired({ port: server.port });
     const selected = choose({ needs: ['gpu'] }); assert(!selected.unavailable, selected.unavailable);
-    const raw = await rawBrowser(owner, selected.executable, { temporary, name: 'hidden-start', args: ['--enable-unsafe-webgpu'], acquired: value => acquired({ port: server.port, ...value }) });
+    const raw = await rawBrowser(owner, selected.executable, { temporary, name: 'hidden-start', args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader'], acquired: value => acquired({ port: server.port, ...value }) });
     const send = raw.send;
     try {
       const other = await send('Target.createTarget', { url: 'about:blank' });

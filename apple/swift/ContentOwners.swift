@@ -109,6 +109,8 @@ extension OwnerReport {
     {
       host.scheduleOwnerReport(content)
     }
+    // A keyboard or a window that changes during Back leaves this page to its own queued report.
+    if host.awaitsBar(content, report) { continue }
     report.deliver(content) { _ in changed = true }
   }
   return measureContentPanes(host) || changed
@@ -121,12 +123,23 @@ extension OwnerReport {
 }
 
 @MainActor func flushOwnerLayout(_ host: SessionView, _ revision: Revision) -> Bool {
+  var replacement = false
   for entry in revision.entries {
-    guard let page = host.controllers[entry.visit], host.isPushing(page),
+    guard let page = host.controllers[entry.visit],
       let content = page.viewIfLoaded as? SceneContent
     else { continue }
-    OwnerReport.forContent(content).deliver(content)
+    if host.isPushing(page) {
+      OwnerReport.forContent(content).deliver(content)
+    } else if !replacement, entry.modal_group == 0, host.snapshot?.header.whole == 0,
+      let nav = page.navigationController, nav.topViewController === page,
+      nav.transitionCoordinator == nil, content.window != nil
+    {
+      let report = OwnerReport.forContent(content)
+      replacement = report.pending && report.lastLayout == nil
+    }
   }
+  // Publishing can acknowledge this revision. Deliver every push before measuring the new page.
+  if replacement { host.publishLayout() }
   return host.pendingPushOwner != nil
 }
 
@@ -156,9 +169,23 @@ extension SessionView {
       return report.deliver(content, withParent: true)
     }
     report.mount = mount
-    report.schedule(on: self, for: content, layout: layout) { [weak content] in
+    let settled = layout && !awaitsBar(content, report)
+    report.schedule(on: self, for: content, layout: settled) { [weak content] in
       if let content { report.deliver(content) }
     }
+  }
+
+  // UIKit lays out a page that Back returns before its navigation bar has the height it has on that
+  // page. The size is right in this layout, and the insets only in the next one.
+  fileprivate func awaitsBar(_ content: SceneContent, _ report: OwnerReport) -> Bool {
+    guard let last = report.lastLayout, last.0 == content.bounds.size,
+      last.1 != content.safeAreaInsets,
+      let page = content.next as? UIViewController, let nav = page.navigationController,
+      nav.topViewController === page, let transition = nav.transitionCoordinator,
+      transition.viewController(forKey: .to) === page,
+      let leaving = transition.viewController(forKey: .from)
+    else { return false }
+    return !nav.viewControllers.contains(leaving)
   }
 
   func reportContentOwner(

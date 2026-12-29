@@ -61,7 +61,22 @@ fn compiled_app(port: u16, local: bool) -> contract::CompiledCollection {
 }
 
 fn compiled_source(port: u16, source: String) -> contract::CompiledCollection {
+    compile_with_strings(port, source, &[])
+}
+
+pub fn compile_with_strings(
+    port: u16,
+    source: String,
+    tables: &[(&str, &str)],
+) -> contract::CompiledCollection {
     let dir = tempfile::tempdir().unwrap();
+    if !tables.is_empty() {
+        let strings = dir.path().join("strings");
+        std::fs::create_dir(&strings).unwrap();
+        for (tag, text) in tables {
+            std::fs::write(strings.join(format!("{tag}.json")), text).unwrap();
+        }
+    }
     let manifest = root().join("apps/notes/release/app.json");
     let manifest = std::fs::read_to_string(manifest).unwrap();
     let manifest = manifest.replace("127.0.0.1:8787", &format!("127.0.0.1:{port}"));
@@ -154,7 +169,10 @@ impl World {
     }
 
     fn compiled(local: bool, access_ttl: Option<Duration>) -> Self {
-        let first = idp(0, access_ttl);
+        Self::with_provider(local, idp(0, access_ttl))
+    }
+
+    pub fn with_provider(local: bool, first: TestIdp) -> Self {
         let port = first.issuer().rsplit(':').next().unwrap().parse().unwrap();
         Self {
             port,
@@ -453,9 +471,19 @@ fn agent() -> ureq::Agent {
 
 impl Carrier for Loopback {
     fn authorize(&self, url: &str, callback: &str, done: SheetDone) {
-        assert_eq!(callback, "com.exact.notebookauth:/oauth");
         self.sheets.fetch_add(1, SeqCst);
         let pick = self.pick.lock().unwrap().clone();
+        if callback.is_empty() {
+            assert!(url.ends_with("/oauth/token"));
+            if pick.is_empty() {
+                return done(SheetEnd::Cancelled, String::new());
+            }
+            return done(
+                SheetEnd::Callback,
+                format!("{pick}\0{}", exact_auth_test_idp::PASSWORD),
+            );
+        }
+        assert_eq!(callback, "com.exact.notebookauth:/oauth");
         let url = format!("{url}&account={pick}");
         std::thread::spawn(move || {
             if pick.is_empty() {

@@ -122,7 +122,7 @@ fn check(n: u32) {
 
 #[test]
 fn sorted_arrival_agrees_with_per_key_publication() {
-    check(128);
+    check(if cfg!(miri) { 32 } else { 128 });
 }
 
 #[test]
@@ -182,7 +182,8 @@ fn contracting_departures_preserves_this_epochs_arrivals() {
 
 #[test]
 fn arrival_storage_follows_the_surviving_keys() {
-    for n in [128, 1024] {
+    let sizes: &[u32] = if cfg!(miri) { &[64] } else { &[128, 1024] };
+    for &n in sizes {
         for keep_scratch in [false, true] {
             let mut map = PreparedMap::default();
             for key in 0..n {

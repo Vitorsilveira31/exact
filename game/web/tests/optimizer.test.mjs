@@ -192,3 +192,29 @@ test('compiler link checks refuse forbidden duplicates the optimizer merges', as
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('grouped bodies keep their imports, names, calls and exported results', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'game-group-'));
+  const path = join(dir, 'module.wasm');
+  const source = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0,
+    ...section(1, [1, 96, 0, 1, 127]),
+    ...section(2, [1, ...string('env'), ...string('input'), 0, 0]),
+    ...section(3, [2, 0, 0]),
+    ...section(7, [2, ...string('constant'), 0, 1, ...string('read'), 0, 2]),
+    ...section(10, [2, 4, 0, 65, 42, 11, 4, 0, 16, 0, 11]),
+    ...section(0, [...string('name'), ...section(1, [2, 1, ...string('a_constant'), 2, ...string('z_input')])]),
+  ]);
+  try {
+    await writeFile(path, source);
+    const check = async bytes => {
+      const { instance } = await WebAssembly.instantiate(stripNames(bytes), { env: { input: () => 7 } });
+      assert.equal(instance.exports.constant(), 42);
+      assert.equal(instance.exports.read(), 7);
+      assert.deepEqual(ledger(bytes).functions.map(f => f.name), ['z_input', 'a_constant']);
+    };
+    await check(await optimizeWasm(path, false, { group: true }));
+    await assert.rejects(check(await optimizeWasm(path, false)), /a_constant/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

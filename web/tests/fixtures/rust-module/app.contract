@@ -1,0 +1,11 @@
+use find from "local/index"
+
+component App:
+  state query = "b"
+  resource found = find(query=query) as shape string
+  action pick(value: string):
+    query = value
+  view:
+    column:
+      text found testId="found"
+      button "Cherry" press=pick("ch")

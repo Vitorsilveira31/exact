@@ -46,5 +46,46 @@ final class Observe: XCTestCase {
     check("no painted box")
     app.buttons["card"].tap()
     check("a painted box")
+
+    let second = app.tabBars.buttons["Second"]
+    func tabPoint() -> XCUICoordinate {
+      let frame = second.frame
+      return app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: frame.midX, dy: frame.midY))
+    }
+    let oldTab = tabPoint()
+    app.buttons["Page"].tap()
+    app.buttons["clip"].tap()
+    XCTAssertLessThan(second.frame.maxY, app.frame.maxY - 110)
+    oldTab.tap()
+    saw("first", "page", "outside the clip")
+    drawer.tap()
+    saw("first", "drawer", "clipped")
+    second.tap()
+    saw("second", "drawer", "clipped")
+    app.tabBars.buttons["First"].tap()
+
+    let covered = tabPoint()
+    app.buttons["Edit"].tap()
+    let summary = app.buttons["Add note"]
+    XCTAssertTrue(summary.waitForExistence(timeout: 5))
+    XCTAssertFalse(second.exists && second.isHittable)
+    covered.tap()
+    summary.tap()
+    let field = app.textViews.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("Draft")
+    XCTAssertEqual(field.value as? String, "Draft")
+    summary.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(field.exists)
+    summary.tap()
+    XCTAssertEqual(field.value as? String, "Draft")
+    app.buttons["Dismiss"].tap()
+    XCTAssertTrue(summary.waitForNonExistence(timeout: 5))
+    saw("first", "drawer", "under the sheet")
+    second.tap()
+    saw("second", "drawer", "after dismissal")
   }
 }

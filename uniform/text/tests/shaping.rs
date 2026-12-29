@@ -114,7 +114,7 @@ fn seeded_text_in_another_weight_is_refused() {
 #[test]
 fn digits_have_one_width_where_the_text_asks_for_it() {
     let mut shaper = BundledShaper::default();
-    let backup = shaper.fallback("Ω", &FontStyle::default(), Lang(0))[0].1;
+    let backup = shaper.fallback("ệ", &FontStyle::default(), Lang(0))[0].1;
     let mut widths = |font, features| {
         let request = ShapeRequest {
             paragraph: "0123456789",
@@ -183,7 +183,7 @@ fn a_line_is_as_tall_as_in_a_browser() {
         let font = shaper.fallback(text, &style, Lang(0))[0].1;
         (font, shaper.metrics(font))
     };
-    let ((plain, own), (backup, stands_in)) = (line("Lodz"), line("Łódź"));
+    let ((plain, own), (backup, stands_in)) = (line("Viet"), line("Việt"));
     assert_ne!(plain, backup);
     assert_eq!(own, stands_in);
 }
@@ -268,7 +268,7 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
         parts.collect::<Vec<_>>()
     };
     let backup = Face::of(
-        BundledShaper::default().fallback("Ω", &style, Lang(0))[0]
+        BundledShaper::default().fallback("ệ", &style, Lang(0))[0]
             .1
             .0,
     );
@@ -277,16 +277,19 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
         let own = parts.iter().map(|(text, face)| (text.to_string(), *face));
         own.collect::<Vec<_>>()
     };
-    assert_eq!(parts("all “plain”", &style), row(&[("all “plain”", ours)]));
+    assert_eq!(
+        parts("all “plain” Łódź", &style),
+        row(&[("all “plain” Łódź", ours)])
+    );
     // A word is in one font, with the space after it.
     assert_eq!(
-        parts("to Łódź, by 日本ō", &style),
+        parts("to Việt, by 日本ệ", &style),
         row(&[
             ("to ", ours),
-            ("Łódź, ", backup),
+            ("Việt, ", backup),
             ("by ", ours),
             ("日本", theirs),
-            ("ō", backup)
+            ("ệ", backup)
         ])
     );
     // Spaces and joiners stay with what is before them, and a character that is to look like an
@@ -305,10 +308,10 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
         font: FontId::generic(4, false),
         ..styled(400, 20.)
     };
-    let (extra, bold) = (parts("a", &title)[0].1, parts("Ω", &styled(600, 20.))[0].1);
+    let (extra, bold) = (parts("a", &title)[0].1, parts("ệ", &styled(600, 20.))[0].1);
     assert_eq!(
-        parts("to Łódź 日", &title),
-        row(&[("to ", extra), ("Łódź ", bold), ("日", theirs)])
+        parts("to Việt 日", &title),
+        row(&[("to ", extra), ("Việt ", bold), ("日", theirs)])
     );
     assert_ne!(extra, parts("a", &style)[0].1);
     let mono = FontStyle {
@@ -324,10 +327,10 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
     let slanted = parts("a", &italic)[0].1;
     assert_eq!(slanted.platform(), None);
     assert_eq!(
-        parts("to Łódź, “by” 日", &italic),
+        parts("to Việt, “by” 日", &italic),
         row(&[
             ("to ", slanted),
-            ("Łódź, ", theirs),
+            ("Việt, ", theirs),
             ("“by” ", slanted),
             ("日", theirs)
         ])

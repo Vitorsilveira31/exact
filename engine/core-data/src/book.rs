@@ -608,7 +608,7 @@ book! {
     }
 
     #[cfg(exact_live_reads)]
-    fn feed_heard(&mut self, index: usize, heard: feeds::Heard<'_>, now: f64) {
+    fn feed_heard(&mut self, index: usize, heard: feeds::Heard<'_>, shared: bool, now: f64) {
         if matches!(heard, feeds::Heard::Answer(..)) {
             let origin = |i: usize| self.resources[i].fetch.as_ref().map(|(row, _)| row.origin);
             (self.feeds).answered(index, |i| origin(i) == origin(index), now);
@@ -616,7 +616,7 @@ book! {
         // Settling the reply can close the resource or ask it something else.
         let held = &self.resources[index].held;
         if held.asked.is_some() && held.active.is_none() {
-            self.feeds.heard(index, heard, now);
+            self.feeds.heard(index, heard, shared, now);
         }
     }
 

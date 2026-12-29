@@ -9,6 +9,8 @@ pub(crate) enum Between {
     },
     Resize(Op, Option<Arrival>),
     ResetPresentation,
+    /// The data source woke, and its mounted resources were read again.
+    Reread,
 }
 
 pub(crate) enum SourceEdit {
@@ -20,14 +22,14 @@ impl Between {
     pub(crate) fn call(&self) -> Option<&Op> {
         match self {
             Self::Call { op, .. } | Self::Resize(op, _) => Some(op),
-            Self::ResetPresentation => None,
+            Self::ResetPresentation | Self::Reread => None,
         }
     }
 
     pub(super) fn edit(&self) -> Option<&str> {
         match self {
             Self::Call { edit, .. } => edit.as_deref(),
-            Self::Resize(..) | Self::ResetPresentation => None,
+            Self::Resize(..) | Self::ResetPresentation | Self::Reread => None,
         }
     }
 }

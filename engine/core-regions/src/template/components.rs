@@ -335,7 +335,7 @@ impl Forest {
                 previous,
                 writes,
                 caller.context,
-                path.clone(),
+                &path,
                 frame.carrier_region,
                 id,
                 def.props.start,

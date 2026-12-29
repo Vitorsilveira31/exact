@@ -53,6 +53,23 @@ pub(in super::super) fn field(
     if let Some(read) = linked.and_then(|rows| rows.field) {
         read(&source.properties, ty, &mut row)?;
     }
+    #[cfg(all(target_os = "ios", any(not(exact_core_product), exact_number_field)))]
+    if ty == "number" {
+        let props = source.properties.carried();
+        let set = props.as_deref();
+        if set
+            .and_then(|s| crate::carried::column_text(s, PropId::InputMode))
+            .is_none()
+        {
+            row.keyboard = field_keyboard("decimal")?;
+            if set
+                .and_then(|s| crate::carried::range_number(s, PropId::Min))
+                .is_none_or(|min| min < 0.)
+            {
+                row.editor_events |= 64;
+            }
+        }
+    }
     let placeholder = source
         .properties
         .owned(StringProperty::Placeholder)

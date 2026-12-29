@@ -1,4 +1,4 @@
-//! Plan state observation: persisted-value JSON encoding, state-schema SHA-256
+//! Plan state observation: persisted-value encoding, state-schema SHA-256
 //! digests, and bounded positional-record decoding (`std`-only leaf crate).
 //!
 //! Kept outside `#![no_std]` `exact-plan` so `sha2` and `std` can never unify
@@ -15,7 +15,7 @@ use std::rc::Rc;
 mod widgets;
 pub use widgets::{placed_answer, restore_choices, save_widget_value};
 
-/// The most a persisted value's text may hold.
+/// The most a persisted value may hold, in bytes.
 pub const PERSIST_LIMIT: usize = 256 * 1024;
 
 /// The deepest a Contract type may nest.
@@ -107,6 +107,24 @@ pub fn record_shape(plan: &Plan, ty: TypesId) -> Option<String> {
     let mut shape = String::new();
     write(plan, ty, &mut shape);
     shape.contains('{').then_some(shape)
+}
+
+fn windows_shape(plan: &Plan, ty: TypesId) -> String {
+    record_shape(plan, ty).map(|s| s + "\n").unwrap_or_default()
+}
+
+/// Windows counts these bytes against the limit before adding the file digest (LLP 1271.004 D1).
+pub fn windows_bytes(plan: &Plan, ty: TypesId, value: &Value) -> Vec<u8> {
+    let mut writer = exact_plan::bytes::Writer::default();
+    writer.bytes(windows_shape(plan, ty).as_bytes());
+    value.encode(&mut writer);
+    writer.into_vec()
+}
+
+/// The engine checks the decoded value against the slot's current type.
+pub fn restore_windows(plan: &Plan, ty: TypesId, bytes: &[u8]) -> Option<Value> {
+    let body = bytes.strip_prefix(windows_shape(plan, ty).as_bytes())?;
+    Value::from_bytes(body).ok()
 }
 
 /// What comes before a kept value that holds a record. A `]` ends it.

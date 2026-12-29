@@ -23,7 +23,8 @@ impl LaunchUrl {
         self.path = other.path;
     }
 
-    fn at(path: &str) -> Self {
+    /// Open at a path and query of the app, which are checked when the app opens.
+    pub fn at(path: &str) -> Self {
         Self {
             path: Some(path.to_owned()),
             ..Self::default()
@@ -202,8 +203,22 @@ fn protocol(provider: api::Provider) -> String {
     let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
     let clock = cfg!(feature = "wall-clock").then_some(api::CLOCK);
     let context = cfg!(feature = "context-menus").then_some(api::CONTEXT);
+    #[cfg(feature = "query-secrets")]
+    let secrets = Some(api::live::SECRETS);
+    #[cfg(not(feature = "query-secrets"))]
+    let secrets = None::<&str>;
+    #[cfg(feature = "query-files")]
+    let files = Some(api::live::FILES);
+    #[cfg(not(feature = "query-files"))]
+    let files = None::<&str>;
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
-    let linked: String = parts.chain(streams).chain(sockets).chain(clock).collect();
+    let linked: String = parts
+        .chain(streams)
+        .chain(sockets)
+        .chain(clock)
+        .chain(secrets)
+        .chain(files)
+        .collect();
     format!("{}{linked}", provider.protocol())
 }
 

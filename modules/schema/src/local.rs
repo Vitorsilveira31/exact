@@ -89,6 +89,8 @@ pub mod app_icon;
 pub mod calls;
 #[path = "../../packages/dictionary/src/schema.rs"]
 pub mod dictionary;
+#[path = "../../packages/login-item/src/schema.rs"]
+pub mod login_item;
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
 #[path = "../../packages/pencil/src/schema.rs"]
@@ -287,6 +289,30 @@ pub fn programs(manifest: &Value) -> impl Iterator<Item = &str> {
         .flat_map(str::split_whitespace)
 }
 
+pub(crate) fn runs_programs(schema: &ModuleSchema) -> bool {
+    schema
+        .slices
+        .iter()
+        .flat_map(|slice| &slice.grants)
+        .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN))
+}
+
+pub(crate) fn check_program_arguments(schema: &ModuleSchema) -> Result<(), String> {
+    let id = &schema.package_id;
+    let operations = schema.operations.iter().map(|op| (&op.name, &op.args));
+    let streams = schema.streams.iter().map(|st| (&st.name, &st.args));
+    for (name, args) in operations.chain(streams) {
+        let names =
+            |arg: &FieldDecl| arg.name == PROGRAM && matches!(arg.ty, TypeRef::String { .. });
+        if !args.iter().any(names) {
+            return Err(format!(
+                "`{name}` of {id} requires {PROCESS_RUN}. Give it the argument `{PROGRAM}: string` so the host can check the grant."
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
     let lines = manifest["grants"].as_array().into_iter().flatten();
     lines.filter_map(Value::as_str)
@@ -391,12 +417,52 @@ pub fn interface(app: &Path, package_id: &str) -> Result<ModuleSchema, String> {
     Workspace::read_inputs(app, package_id, &[]).map(|(unit, _)| unit.schema)
 }
 
+/// A reader supplies the last argument. The normal options map loses declaration order.
+fn illustration(schema: &ModuleSchema, op: &OperationDecl) -> bool {
+    let TypeRef::Named { name } = &op.result else {
+        return false;
+    };
+    let Some(shape) = schema.shapes.iter().find(|s| s.name == *name) else {
+        return false;
+    };
+    !op.read_only
+        && !op.requires_user_activation
+        && op
+            .args
+            .last()
+            .is_some_and(|f| matches!(f.ty, TypeRef::String { .. }) && !f.optional)
+        && shape.fields.len() == 2
+        && shape.fields.iter().all(|f| {
+            !f.optional
+                && matches!(
+                    (f.name.as_str(), &f.ty),
+                    ("type", TypeRef::String { .. }) | ("body", TypeRef::Bytes { .. })
+                )
+        })
+}
+
 /// Public compiler declaration. Provider source is compiled separately by its target.
 pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
     let (mut unit, _) = Workspace::read(app, package_id)?;
     install::document_declaration(&mut unit.schema);
     let mut doc: Value = serde_json::from_str(&export::export_declaration_json(&unit.schema)?)
         .map_err(|e| e.to_string())?;
+    if let Some(rows) = doc["operations"].as_array_mut() {
+        for op in unit
+            .schema
+            .operations
+            .iter()
+            .filter(|op| illustration(&unit.schema, op))
+        {
+            if let Some(row) = rows.iter_mut().find(|v| v["name"] == op.name) {
+                row["readerArguments"] = op
+                    .args
+                    .iter()
+                    .map(|f| Value::from(f.name.as_str()))
+                    .collect();
+            }
+        }
+    }
     doc["shapeOrigins"] = serde_json::json!(unit.origins);
     if let Some(line) = unit.push_line {
         doc["pushRequirementLine"] = line.into();
@@ -685,6 +751,14 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     })
 }
 
+pub const NOTIFICATION_CLICK: &str = "notificationclick";
+
+pub fn notification_clicks(plan: &exact_plan::Plan) -> bool {
+    plan.module_events
+        .iter()
+        .any(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == NOTIFICATION_CLICK)
+}
+
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
 }
@@ -727,6 +801,7 @@ pub fn provider_interface(id: &str) -> &str {
             | location::PACKAGE_ID
             | language_model::PACKAGE_ID
             | calls::PACKAGE_ID
+            | login_item::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | SIGN_IN
             | passkeys::PACKAGE_ID
@@ -768,7 +843,8 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let id = plan.str(m.package);
         let name = plan.str(m.declared);
         match provider_interface(id) {
-            background::PACKAGE_ID
+            app_icon::PACKAGE_ID
+            | background::PACKAGE_ID
             | browser::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
@@ -779,6 +855,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | location::PACKAGE_ID
             | language_model::PACKAGE_ID
             | calls::PACKAGE_ID
+            | login_item::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | photos::PACKAGE_ID
@@ -907,13 +984,16 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
-            matches!(target, "android" | "linux")
+            matches!(target, "android" | "linux" | "windows")
         }
         (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
-        (app_icon::PACKAGE_ID, _, _) => target == "android",
+        (app_icon::PACKAGE_ID, app_icon::CORE, app_icon::READ | app_icon::SET) => {
+            matches!(target, "ios" | "android")
+        }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
+        (login_item::PACKAGE_ID, _, _) => target == "macos",
         (calls::PACKAGE_ID, _, _) => target == "ios",
         (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
@@ -1083,6 +1163,16 @@ pub fn clipboard_provider(
         ],
         include_bytes!("../../registry/declarations/clipboard.json"),
     )?;
+    if target == Target::Windows {
+        // Windows links only the image slice. Other targets can name omitted slices.
+        for row in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
+            for rule in &mut row.predicates {
+                if rule.field == crate::SLICE_PREDICATE {
+                    rule.allowed_values.retain(|s| s == IMAGE);
+                }
+            }
+        }
+    }
     let items = schema.slices.iter().any(|s| s.name == ITEMS);
     for slice in &mut schema.slices {
         let calls = || schema.operations.iter().filter(|op| op.slice == slice.name);

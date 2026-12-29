@@ -1,4 +1,4 @@
-check = "cargo test -p exact-static-web --test clock"
+check = "cargo test -p exact-static-web --test all clock::"
 measured_ms = 509
 budget_ms = 1100
 

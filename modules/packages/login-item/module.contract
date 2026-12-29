@@ -1,0 +1,6 @@
+type LoginItem = { enabled: bool, status: string, launchedAtLogin: bool }
+
+module:
+  stream loginItem: LoginItem latest-value
+  present setLoginItem(enabled: bool) -> LoginItem
+  present openLoginItemSettings() -> bool

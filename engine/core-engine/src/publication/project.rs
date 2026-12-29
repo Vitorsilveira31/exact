@@ -82,14 +82,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                     }
                 }
             }
-            let site_pair = self.site(core, host.row.id).ok_or("missing mounted site")?;
+            let site_pair = self.row_site(core, &host)?;
             #[cfg(exact_native)]
             if let Some(tree) = crate::native::with_bar::<SELECT, _>(navigation.as_mut()) {
                 tree.node(&host, site_pair, &self.plan)?;
             }
             #[cfg(exact_native)]
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                dialogs.apply(host.node, self.dialog_entry(core, &host)?);
+                dialogs.apply(host.node, self.dialog_entry(core, &host, site_pair.1)?);
             }
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
                 if let Some(stacking) = &mut stacking {
@@ -157,5 +157,51 @@ impl<const SELECT: u32> Sites<SELECT> {
             return Err("publish every core node in a rooted scene tree".into());
         }
         Ok(projection)
+    }
+}
+
+impl<const SELECT: u32> Sites<SELECT> {
+    pub(crate) fn stacking_inputs(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        row: &TextNode,
+        kind: Kind,
+        site: Site,
+    ) -> crate::stacking::Inputs {
+        let button = SELECT & exact_core_plan::CARRIED != 0
+            && kind == Kind::Button
+            && site.node_type == NodeType::Control as u8
+            && crate::carried::button_policy(&row.properties);
+        #[cfg(not(exact_fixed_boxes))]
+        let fixed = Default::default();
+        #[cfg(exact_fixed_boxes)]
+        let fixed = match self.fixed {
+            true => crate::stacking::fixed(&self.plan, row, site),
+            false => Default::default(),
+        };
+        crate::stacking::read(core, row, site, button, fixed)
+    }
+
+    pub(super) fn keep_paint_order(
+        &self,
+        node: u32,
+        held: &exact_scene::Sides,
+        new: &mut exact_scene::Sides,
+    ) {
+        if const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking {
+            let key = u64::from(node);
+            if let Some(row) = held.stacking.get(&key) {
+                new.stacking.insert(key, row.clone());
+            }
+        }
+    }
+
+    pub(super) fn row_site(
+        &self,
+        core: &exact_core::CoreSession,
+        host: &HostRow,
+    ) -> Result<(Kind, Site), String> {
+        self.site(core, host.row.id)
+            .ok_or_else(|| "missing mounted site".into())
     }
 }

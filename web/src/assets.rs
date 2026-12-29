@@ -11,6 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 #[path = "app_head.rs"]
@@ -115,12 +116,13 @@ pub(crate) type Cache = BTreeMap<String, Fingerprint>;
 /// bytes of its WOFF2 file. A build that emits its page twice encodes each font once.
 pub(crate) struct Faces {
     quality: brotlic::Quality,
+    jobs: crate::CheckJobs,
     encoded: BTreeMap<String, (String, Vec<u8>)>,
 }
 
 impl Faces {
     /// Only a published site needs the smallest files, which take much longer to make.
-    pub fn new(published: bool) -> Self {
+    pub fn new(published: bool, jobs: crate::CheckJobs) -> Self {
         let quality = if published {
             brotlic::Quality::best()
         } else {
@@ -128,6 +130,7 @@ impl Faces {
         };
         Self {
             quality,
+            jobs,
             encoded: BTreeMap::new(),
         }
     }
@@ -139,6 +142,7 @@ impl Faces {
         let new: Vec<_> = fonts.iter().filter(|(_, font, _)| !known(font)).collect();
         let encoded = crate::output_measure::in_parallel(
             &new,
+            &self.jobs,
             |(_, _, bytes)| bytes.len(),
             |(_, _, bytes)| {
                 let file = crate::woff2::encode(bytes, self.quality)?;
@@ -268,11 +272,11 @@ struct AssetFlow {
 }
 
 impl AssetFlow {
-    fn source(source: Source) -> Self {
-        Self {
+    fn source(source: Source) -> Rc<Self> {
+        Rc::new(Self {
             sources: BTreeSet::from([(source, Projection::default())]),
             ..Self::default()
-        }
+        })
     }
 
     fn extend_from(&mut self, other: &Self) {
@@ -341,12 +345,12 @@ impl AssetFlow {
     }
 }
 
-fn call_assets(f: Stdlib, stack: &mut Vec<AssetFlow>) -> AssetFlow {
+fn call_assets(f: Stdlib, stack: &mut Vec<Rc<AssetFlow>>) -> AssetFlow {
     let arity = f.arity();
     let mut args = stack.drain(stack.len().saturating_sub(arity)..);
     // Missing operands precede the values on the stack.
     let mut result = if args.len() == arity {
-        args.next().unwrap_or_default()
+        args.next().map(Rc::unwrap_or_clone).unwrap_or_default()
     } else {
         AssetFlow::default()
     };
@@ -415,16 +419,28 @@ fn analyze_flow(plan: &Plan, code: Code) -> Option<BodyFlow> {
         .map(|(i, ins)| (ins.pc, i))
         .collect();
     let mut stored: BTreeMap<Output, AssetFlow> = BTreeMap::new();
-    let returned = analyze_flow_range(plan, &insns, &pc_map, 0, insns.len(), &[], &mut stored);
+    let returned = analyze_flow_range(
+        plan,
+        &insns,
+        &pc_map,
+        0,
+        insns.len(),
+        Vec::new(),
+        &mut stored,
+    );
     Some(BodyFlow { returned, stored })
 }
 
-fn join_flow_vec(cur: &mut Vec<AssetFlow>, incoming: &[AssetFlow]) {
-    if cur.len() < incoming.len() {
-        cur.resize_with(incoming.len(), AssetFlow::default);
+// Branches share the stack prefix and enclosing locals. Joining a value
+// with itself cannot add a source, even for a deeply nested record.
+fn join_flow_vec(cur: &mut Vec<Rc<AssetFlow>>, incoming: &[Rc<AssetFlow>]) {
+    for (old, new) in cur.iter_mut().zip(incoming) {
+        if !Rc::ptr_eq(old, new) {
+            Rc::make_mut(old).extend_from(new);
+        }
     }
-    for (c, i) in cur.iter_mut().zip(incoming) {
-        c.extend_from(i);
+    if cur.len() < incoming.len() {
+        cur.extend_from_slice(&incoming[cur.len()..]);
     }
 }
 
@@ -434,7 +450,7 @@ fn analyze_flow_range(
     pc_map: &BTreeMap<usize, usize>,
     start: usize,
     end: usize,
-    init_locals: &[AssetFlow],
+    init_locals: Vec<Rc<AssetFlow>>,
     stored: &mut BTreeMap<Output, AssetFlow>,
 ) -> AssetFlow {
     #[cfg(test)]
@@ -444,11 +460,11 @@ fn analyze_flow_range(
     }
     // Plan jumps only go forward. Visit targets in instruction order so every
     // predecessor contributes before we run the shared tail, then drop the join.
-    let mut pending = BTreeMap::from([(start, (Vec::new(), init_locals.to_vec()))]);
+    let mut pending = BTreeMap::from([(start, (Vec::new(), init_locals))]);
     let mut returned = AssetFlow::default();
     while let Some((mut idx, (mut stack, mut locals))) = pending.pop_first() {
         while idx < end {
-            let mut enqueue = |target, stack: Vec<AssetFlow>, locals: Vec<AssetFlow>| {
+            let mut enqueue = |target, stack: Vec<Rc<AssetFlow>>, locals: Vec<Rc<AssetFlow>>| {
                 if target == end {
                     if let Some(top) = stack.last() {
                         returned.extend_from(top);
@@ -478,16 +494,16 @@ fn analyze_flow_range(
                     } else if s.starts_with('?') || s.starts_with('#') {
                         f.url_suffix = true;
                     }
-                    stack.push(f);
+                    stack.push(Rc::new(f));
                 }
                 Opcode::Some | Opcode::Unwrap => {
                     let mut v = stack.pop().unwrap_or_default();
-                    v.clear_url_flags();
+                    Rc::make_mut(&mut v).clear_url_flags();
                     stack.push(v);
                 }
                 Opcode::Field => {
-                    let v = stack.pop().unwrap_or_default();
-                    stack.push(v.select_field(a0 as u16));
+                    let v = stack.pop().map(Rc::unwrap_or_clone).unwrap_or_default();
+                    stack.push(Rc::new(v.select_field(a0 as u16)));
                 }
                 Opcode::LoadSlot => stack.push(AssetFlow::source(Source::Slot(a0 as u32))),
                 Opcode::LoadDerive => stack.push(AssetFlow::source(Source::Derive(a0 as u32))),
@@ -505,25 +521,25 @@ fn analyze_flow_range(
                     let count = plan.type_(TypesId(a0 as u32)).fields.len as usize;
                     let mut fields = BTreeMap::new();
                     for fi in (0..count).rev() {
-                        if let Some(mut v) = stack.pop() {
+                        if let Some(mut v) = stack.pop().map(Rc::unwrap_or_clone) {
                             v.clear_url_flags();
                             fields.insert(fi as u16, v);
                         }
                     }
-                    stack.push(AssetFlow {
+                    stack.push(Rc::new(AssetFlow {
                         fields,
                         ..AssetFlow::default()
-                    });
+                    }));
                 }
                 Opcode::List => {
                     let mut merged = AssetFlow::default();
                     for _ in 0..(a0 as usize) {
-                        if let Some(mut v) = stack.pop() {
-                            v.clear_url_flags();
+                        if let Some(v) = stack.pop() {
                             merged.extend_from(&v);
                         }
                     }
-                    stack.push(merged);
+                    merged.clear_url_flags();
+                    stack.push(Rc::new(merged));
                 }
                 Opcode::Concat => {
                     let rhs = stack.pop().unwrap_or_default();
@@ -531,21 +547,21 @@ fn analyze_flow_range(
                     // A joined value can be both a suffix on one branch and a
                     // complete asset URL on another. Keep both possibilities.
                     if lhs.has_query_or_fragment || (rhs.url_suffix && lhs.has_any_source()) {
-                        lhs.has_query_or_fragment = true;
+                        Rc::make_mut(&mut lhs).has_query_or_fragment = true;
                         stack.push(lhs);
                     } else if lhs.url_suffix {
                         // `"?v=" + version` remains a URL suffix for an outer `${icon}${suffix}`.
-                        stack.push(AssetFlow {
+                        stack.push(Rc::new(AssetFlow {
                             url_suffix: true,
                             ..AssetFlow::default()
-                        });
+                        }));
                     } else {
                         // Keep the folder of a joined path. It names no file to collect.
                         let local = lhs.strings.iter().any(|s| local_asset(s).is_some());
-                        stack.push(AssetFlow {
+                        stack.push(Rc::new(AssetFlow {
                             strings: local.then(|| "assets/".into()).into_iter().collect(),
                             ..AssetFlow::default()
-                        });
+                        }));
                     }
                 }
                 Opcode::StoreSlot => {
@@ -597,20 +613,13 @@ fn analyze_flow_range(
                     let cb_end = pc_map.get(&(a0 as usize)).copied().unwrap_or(end);
                     let mut cb_locals = locals.clone();
                     cb_locals.push(list_flow.clone());
-                    cb_locals.push(AssetFlow::default());
-                    let cb_out = analyze_flow_range(
-                        plan,
-                        insns,
-                        pc_map,
-                        idx + 1,
-                        cb_end,
-                        &cb_locals,
-                        stored,
-                    );
+                    cb_locals.push(Rc::default());
+                    let cb_out =
+                        analyze_flow_range(plan, insns, pc_map, idx + 1, cb_end, cb_locals, stored);
                     stack.push(if ins.op == Opcode::Filter {
                         list_flow
                     } else {
-                        cb_out
+                        Rc::new(cb_out)
                     });
                     next_idx = Some(cb_end);
                 }
@@ -622,22 +631,22 @@ fn analyze_flow_range(
                         stack.pop();
                     }
                     merged.clear_url_flags();
-                    stack.push(merged);
+                    stack.push(Rc::new(merged));
                 }
                 Opcode::Call => {
                     let Some(f) = Stdlib::from_wire(a0 as u8) else {
-                        stack.push(AssetFlow::default());
+                        stack.push(Rc::default());
                         idx += 1;
                         continue;
                     };
                     let out = call_assets(f, &mut stack);
-                    stack.push(out);
+                    stack.push(Rc::new(out));
                 }
                 _ => {
                     let (pop, produces) = plan.stack_effect(&ins).expect("calls handled above");
                     stack.truncate(stack.len().saturating_sub(pop));
                     if produces {
-                        stack.push(AssetFlow::default());
+                        stack.push(Rc::default());
                     }
                 }
             }
@@ -664,21 +673,72 @@ fn analyze_flow_range(
     returned
 }
 
+#[derive(Default)]
+pub(crate) struct SourceIndex {
+    writers: BTreeMap<Output, Vec<u32>>,
+    handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
+    slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
+    uses: BTreeMap<exact_plan::ComponentDefsId, Vec<ComponentUsesId>>,
+}
+
+impl SourceIndex {
+    fn new(plan: &Plan) -> Self {
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.asset_indexes);
+        let mut index = Self::default();
+        for (aid, action) in plan.actions.iter().enumerate() {
+            let mut record = |output| index.writers.entry(output).or_default().push(aid as u32);
+            for w in action.writes.iter() {
+                record(Output::Slot(plan.writes[w.0 as usize].slot.0));
+            }
+            let code = plan.code(action.body);
+            let implicit = action.writes.is_empty();
+            if !implicit
+                && (plan.component_use_actions.is_empty()
+                    || !code.contains(&(Opcode::CallActionProp as u8)))
+            {
+                continue;
+            }
+            for ins in instructions(code).flatten() {
+                let id = ins.args[0] as u32;
+                if ins.op == Opcode::StoreSlot && implicit {
+                    record(Output::Slot(id));
+                } else if ins.op == Opcode::CallActionProp {
+                    for arg in 0..ins.args[1] as u16 {
+                        record(Output::Argument(ActionsId(id), arg));
+                    }
+                }
+            }
+        }
+        for (site, node) in plan.view_nodes() {
+            for hid in node.handlers.iter() {
+                let entry = index.handlers.entry(plan.handler(hid).action);
+                entry.or_default().push((NodesId(site as u32), hid));
+            }
+        }
+        for uf in &plan.component_use_frames {
+            for (slot_idx, act_id) in uf.action_args.iter().enumerate() {
+                let action = plan.component_use_action(act_id).target;
+                let entry = index.slots.entry(action);
+                entry.or_default().push((uf.use_id, slot_idx, act_id));
+            }
+        }
+        for (idx, u) in plan.component_uses.iter().enumerate() {
+            let uses = index.uses.entry(u.def).or_default();
+            uses.push(ComponentUsesId(idx as u32));
+        }
+        index
+    }
+}
+
+type Visit<T> = (T, Option<ArmsId>, Option<ComponentUsesId>, Projection);
+
 struct AssetWalker<'a, 'b> {
     plan: &'a Plan<'b>,
-    writers: BTreeMap<Output, Vec<u32>>,
-    action_handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
-    action_slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
-    def_uses: BTreeMap<exact_plan::ComponentDefsId, Vec<ComponentUsesId>>,
+    sources: &'a SourceIndex,
     action_flows: BTreeMap<u32, Option<BodyFlow>>,
     out: Vec<String>,
-    seen_code: BTreeSet<(
-        u32,
-        u32,
-        Option<ArmsId>,
-        Option<ComponentUsesId>,
-        Projection,
-    )>,
+    seen_code: BTreeSet<Visit<(u32, u32)>>,
     seen_slots: BTreeSet<(u32, Projection)>,
     seen_derives: BTreeSet<(u32, Option<ComponentUsesId>, Projection)>,
     seen_resources: BTreeSet<(u32, Projection)>,
@@ -686,64 +746,15 @@ struct AssetWalker<'a, 'b> {
     seen_action_params: BTreeSet<(u32, u16, Option<ComponentUsesId>, Projection)>,
     #[cfg(test)]
     visits: tests::Visits,
-    queue: Vec<(Code, Option<ArmsId>, Option<ComponentUsesId>, Projection)>,
+    queue: Vec<Visit<Code>>,
 }
 
 impl<'a, 'b> AssetWalker<'a, 'b> {
     fn new(plan: &'a Plan<'b>, seeds: &[(Code, Option<ArmsId>)]) -> Self {
-        let mut writers: BTreeMap<Output, Vec<u32>> = BTreeMap::new();
-        for (aid, action) in plan.actions.iter().enumerate() {
-            let mut record = |output| writers.entry(output).or_default().push(aid as u32);
-            for w in action.writes.iter() {
-                record(Output::Slot(plan.writes[w.0 as usize].slot.0));
-            }
-            if !action.writes.is_empty() && plan.component_use_actions.is_empty() {
-                continue;
-            }
-            let code = plan.code(action.body);
-            if action.writes.is_empty()
-                || (!plan.component_use_actions.is_empty()
-                    && code.contains(&(Opcode::CallActionProp as u8)))
-            {
-                for ins in instructions(code).flatten() {
-                    let id = ins.args[0] as u32;
-                    if ins.op == Opcode::StoreSlot && action.writes.is_empty() {
-                        record(Output::Slot(id));
-                    } else if ins.op == Opcode::CallActionProp {
-                        for arg in 0..ins.args[1] as u16 {
-                            record(Output::Argument(ActionsId(id), arg));
-                        }
-                    }
-                }
-            }
-        }
-        let mut action_handlers: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (site, node) in plan.view_nodes() {
-            for hid in node.handlers.iter() {
-                let entry = action_handlers.entry(plan.handler(hid).action);
-                entry.or_default().push((NodesId(site as u32), hid));
-            }
-        }
-        let mut action_slots: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for uf in &plan.component_use_frames {
-            for (slot_idx, act_id) in uf.action_args.iter().enumerate() {
-                let entry = action_slots.entry(plan.component_use_action(act_id).target);
-                entry.or_default().push((uf.use_id, slot_idx, act_id));
-            }
-        }
-        let mut def_uses: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (idx, u) in plan.component_uses.iter().enumerate() {
-            def_uses
-                .entry(u.def)
-                .or_default()
-                .push(ComponentUsesId(idx as u32));
-        }
+        let sources = &plan.facts.view.asset_sources;
         Self {
             plan,
-            writers,
-            action_handlers,
-            action_slots,
-            def_uses,
+            sources: sources.get_or_init(|| SourceIndex::new(plan)),
             action_flows: BTreeMap::new(),
             out: Vec::new(),
             seen_code: BTreeSet::new(),
@@ -776,12 +787,11 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         projection: &Projection,
         flows: &mut Vec<(AssetFlow, Option<ArmsId>, Option<ComponentUsesId>)>,
     ) {
+        let sources = self.sources;
         let mut pending = vec![(action_id, param_idx, None, projection.clone())];
         while let Some((aid, pidx, active_use, projection)) = pending.pop() {
-            if !self
-                .seen_action_params
-                .insert((aid.0, pidx, active_use, projection.clone()))
-            {
+            let key = (aid.0, pidx, active_use, projection.clone());
+            if !self.seen_action_params.insert(key) {
                 continue;
             }
             for (caller, flow) in self.outputs(Output::Argument(aid, pidx), &projection) {
@@ -792,7 +802,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                 }
                 flows.push((flow, None, active_use));
             }
-            for &(site, hid) in self.action_handlers.get(&aid).into_iter().flatten() {
+            for &(site, hid) in sources.handlers.get(&aid).into_iter().flatten() {
                 #[cfg(test)]
                 {
                     self.visits.handlers += 1;
@@ -806,7 +816,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                     ));
                 }
             }
-            for &(use_id, slot_idx, act_id) in self.action_slots.get(&aid).into_iter().flatten() {
+            for &(use_id, slot_idx, act_id) in sources.slots.get(&aid).into_iter().flatten() {
                 #[cfg(test)]
                 {
                     self.visits.action_slots += 1;
@@ -848,7 +858,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         if let Some((def, index)) = prop {
             let uses = match &context {
                 Some(uid) => std::slice::from_ref(uid),
-                None => self.def_uses.get(&def).map_or(&[][..], Vec::as_slice),
+                None => self.sources.uses.get(&def).map_or(&[][..], Vec::as_slice),
             };
             for &uid in uses {
                 #[cfg(test)]
@@ -888,7 +898,8 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
 
     fn outputs(&mut self, output: Output, projection: &Projection) -> Vec<(ActionsId, AssetFlow)> {
         let plan = self.plan;
-        self.writers
+        self.sources
+            .writers
             .get(&output)
             .into_iter()
             .flatten()
@@ -958,7 +969,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
 
     fn run(&mut self) -> Vec<String> {
         while let Some((code, arm, context, projection)) = self.queue.pop() {
-            let key = (code.offset, code.len, arm, context, projection.clone());
+            let key = ((code.offset, code.len), arm, context, projection.clone());
             if code.len != 0 && self.seen_code.insert(key) {
                 if let Some(body) = analyze_flow(self.plan, code) {
                     self.follow(body.returned.project(&projection), arm, context);

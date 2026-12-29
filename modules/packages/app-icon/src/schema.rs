@@ -18,25 +18,23 @@ pub fn schema() -> ModuleSchema {
     schema.version = env!("CARGO_PKG_VERSION").into();
     schema.doc = "Read and change the app's icon.".into();
     let provider = &mut schema.providers[0];
-    provider.default_for_targets = vec![Target::Android];
+    provider.default_for_targets = vec![Target::Ios, Target::Android];
     provider.targets = Target::ALL
         .into_iter()
         .map(|target| {
-            let refusal = match target {
-                Target::Android => None,
-                Target::Ios => Some(
-                    "Use @exact/app-icon on Android. An iOS build packages alternate_icons, but the app cannot change its icon there.",
-                ),
-                _ => Some("Use @exact/app-icon on Android. On this host, the app keeps its own icon."),
+            let binding = match target {
+                Target::Android => Some("PackageManager.setComponentEnabledSetting"),
+                Target::Ios => Some("UIApplication.setAlternateIconName"),
+                _ => None,
             };
             TargetSupport {
                 target,
-                supported: refusal.is_none(),
+                supported: binding.is_some(),
                 min_os: None,
-                binding: refusal
-                    .is_none()
-                    .then(|| "PackageManager.setComponentEnabledSetting".into()),
-                refusal_reason: refusal.map(Into::into),
+                binding: binding.map(Into::into),
+                refusal_reason: binding.is_none().then(|| {
+                    "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon.".into()
+                }),
                 predicates: vec![],
                 receipt_class: ReceiptClass::Attended,
             }
@@ -44,9 +42,15 @@ pub fn schema() -> ModuleSchema {
         .collect();
     let core = &mut schema.slices[0];
     core.link_unit = "exact_pkg_app_icon".into();
-    core.contributions = vec![BundleContribution::AdapterSources {
-        target: Target::Android,
-        paths: vec!["android/AppIcon.kt".into()],
-    }];
+    core.contributions = vec![
+        BundleContribution::AdapterSources {
+            target: Target::Android,
+            paths: vec!["android/AppIcon.kt".into()],
+        },
+        BundleContribution::AdapterSources {
+            target: Target::Ios,
+            paths: vec!["swift/AppIcon.swift".into()],
+        },
+    ];
     schema
 }

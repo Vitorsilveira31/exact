@@ -85,7 +85,7 @@ pub(super) fn label(tag: &str, children: &[Node], span: Span) -> (String, Span) 
 
 fn shape(tag: &str, children: &[Node]) -> String {
     if tag == "header" && !matches!(children, [Node::When { .. } | Node::Match { .. }]) {
-        return "Put one `text`, one `strong` for a prominent heading, or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images.".into();
+        return "Put one `text`, one `strong` for a prominent heading, a `button` with `aria-expanded` and `press`, or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images.".into();
     }
     match children {
         [chain] => match texts_chosen(chain) {

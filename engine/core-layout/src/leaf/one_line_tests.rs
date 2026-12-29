@@ -380,3 +380,127 @@ fn a_line_that_does_not_wrap_is_cut_when_it_is_wider_than_its_box() {
     }
     assert!(!at(LINE - 64, &[nowrap]), "a line without an ellipsis");
 }
+
+/// Lays a text out in a row 10 px wide, where it is as wide as its longest word. Returns whether
+/// the host was asked for that word, and the width of the text in pixels.
+fn narrowest(label: &str, style: &[(P, V)]) -> (bool, i32) {
+    narrowest_as(Kind::Styled, label, style)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Styled,
+    /// In a product without typography.
+    Plain,
+    Markdown,
+    /// Measured by the grid that stands in for a host.
+    Grid,
+}
+
+fn narrowest_as(kind: Kind, label: &str, style: &[(P, V)]) -> (bool, i32) {
+    let asked = Rc::new(Cell::new(false));
+    let seen = asked.clone();
+    let measure = move |r: &TextRequest<'_>| {
+        seen.set(seen.get() || r.min_content);
+        host(r)
+    };
+    let mut session = SessionInputs {
+        measure: (kind != Kind::Grid).then(|| Rc::new(measure) as _),
+        ..SessionInputs::from(1)
+    }
+    .session();
+    let mut driver = crate::driver_all_without_inline();
+    if kind != Kind::Plain {
+        driver = with_typography(driver).unwrap();
+    }
+    session.set_layout_driver(Some(driver));
+    let text = session
+        .turn(|t| {
+            let (row, any) = (LayoutKind::Container, Default::default());
+            let row = t.layout_node("row", None, row, Constraints::new(640, 6400), any)?;
+            let flex = V::Display(exact_core::style_ir::Display::Flex);
+            t.set_style_value(row, P::DISPLAY, Some(StyleOperand::Value(flex)))?;
+            let (leaf, any) = (LayoutKind::Text, Default::default());
+            let text = t.layout_node("text", Some(row), leaf, Constraints::default(), any)?;
+            for &(p, v) in [FONT].iter().chain(style) {
+                t.set_style_value(text, p, Some(StyleOperand::Value(v)))?;
+            }
+            t.set_markdown(text, kind == Kind::Markdown)?;
+            t.set_text(text, label)?;
+            Ok(text)
+        })
+        .unwrap();
+    let width = session.layout_output(text).unwrap().rect.width;
+    (asked.get(), width / 64)
+}
+
+#[test]
+fn one_word_is_not_asked_for_its_narrowest_width() {
+    for (label, letters) in [("a", 1), ("unbreakable", 11), ("Build2026", 9), ("007", 3)] {
+        for style in [
+            &[][..],
+            &[(P::WHITE_SPACE, V::Keyword(2))],
+            &[(P::HYPHENS, V::Keyword(0))],
+            &[(P::HYPHENS, V::Keyword(1))],
+            &[(P::TEXT_DECORATION, V::Keyword(1))],
+            &[(P::FONT_FAMILY, V::Keyword(8))],
+        ] {
+            assert_eq!(
+                narrowest(label, style),
+                (false, 8 * letters),
+                "{label} {style:?}"
+            );
+        }
+    }
+}
+
+/// Hosts differ in where they break these texts, and in what these styles do to one word.
+#[test]
+fn any_other_text_is_asked_for_its_narrowest_width() {
+    assert_eq!(narrowest("two words", &[]), (true, 5 * 8));
+    for label in [
+        "well-known",
+        "wo\u{ad}rd",
+        "wo\u{200b}rd",
+        "wo\u{2060}rd",
+        "wo\u{a0}rd",
+        "and/or",
+        "under_score",
+        "3.5",
+        "50%",
+        "word.",
+        " word",
+        "word ",
+        "wo\nrd",
+        "wo\trd",
+        "w\u{f6}rd",
+        "wo\u{308}rd",
+        "\u{6587}\u{5b57}",
+        "a\u{6587}",
+        "\u{30ab}\u{30fc}",
+        "\u{e44}\u{e17}\u{e22}",
+        "\u{627}\u{644}",
+        "\u{ac00}\u{b098}",
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "1\u{fe0f}\u{20e3}",
+    ] {
+        assert!(narrowest(label, &[]).0, "{label:?}");
+    }
+    for style in [
+        (P::OVERFLOW_WRAP, V::Keyword(1)),
+        (P::OVERFLOW_WRAP, V::Keyword(2)),
+        (P::HYPHENS, V::Keyword(2)),
+        (P::LETTER_SPACING, V::Factor(1f32.to_bits())),
+        (P::LINE_CLAMP, V::Integer(1)),
+        (P::TEXT_OVERFLOW, V::Keyword(1)),
+        (P::WRITING_MODE, V::Keyword(1)),
+    ] {
+        assert!(narrowest("word", &[style]).0, "{style:?}");
+    }
+    let ellipsis = [(P::TEXT_OVERFLOW, V::Keyword(1))];
+    assert_eq!(narrowest_as(Kind::Plain, "word", &[]), (false, 4 * 8));
+    assert!(narrowest_as(Kind::Plain, "word", &ellipsis).0);
+    assert!(narrowest_as(Kind::Markdown, "word", &[]).0);
+    // The grid lets the word be as narrow as the row.
+    assert_eq!(narrowest_as(Kind::Grid, "word", &[]).1, 10);
+}

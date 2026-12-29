@@ -46,7 +46,7 @@ pub(super) fn abs_child_is_simple(
                 && cs.has_no_gutter()
                 && tree.text_style(ch).properties.is_none()
                 && (tree.leaf_source(ch).flatten())
-                    .is_some_and(|source| is_absolute_image_of_given_size(cs, source.as_ref()))
+                    .is_some_and(|source| is_simple_absolute_image(cs, source.as_ref()))
     }
 }
 
@@ -124,6 +124,7 @@ pub(super) fn place_simple_abs_children(
                         earlier,
                         budget,
                         depth,
+                        None,
                     );
                     // The width offered is final, though not fixed.
                     let solved = solved.map(|id| (id, cold.last_serial()));

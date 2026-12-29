@@ -1,0 +1,16 @@
+{
+  "app": { "id": "org.example.pushanswer", "name": "Rota" },
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.push"],
+  "notification_actions": {
+    "swap": {
+      "url": "http://127.0.0.1:8787/answers",
+      "headers": [{ "name": "authorization", "value": "Bearer {secret:session}" }],
+      "buttons": [
+        { "id": "accept", "title": "Accept" },
+        { "id": "refuse", "title": "Refuse" }
+      ],
+      "unconfirmed": "Your answer is not confirmed. Open the request to check."
+    }
+  }
+}

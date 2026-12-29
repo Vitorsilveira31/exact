@@ -1,0 +1,28 @@
+type Label = {
+  title: string,
+}
+
+source message(id: string) -> Label:
+  url "https://fixture.example/message/{id}"
+
+component App:
+  state step = 0
+  state ready = false
+  resource message = message(`${step % 2}`) as shape Label
+  resource greeting = greet(message.title) when ready as shape Label
+  task next when step < 2 && !pending(message) && !failed(message) key=step:
+    after(250, advance)
+  action advance:
+    step = step + 1
+  task timer when step == 2 && !pending(message) && !failed(message):
+    after(250, release)
+  action release:
+    ready = true
+  view:
+    column:
+      if pending(message):
+        text "Waiting" testId="message"
+      else:
+        text message.title testId="message"
+      if ready && !pending(greeting):
+        text greeting.title testId="greeting"

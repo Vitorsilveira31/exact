@@ -27,6 +27,8 @@ pub fn package() -> Result<Package, String> {
 }
 "#;
 
+const IMAGE: &str = "src/clipboard.json";
+
 const MANIFEST: &str = r#"
 [workspace]
 resolver = "2"
@@ -69,6 +71,21 @@ pub(super) fn collect(
     }
     let mut stage = Stage::default();
     if !plan.modules.is_empty() || !plan.views.is_empty() {
+        for id in local::provider_ids(plan) {
+            if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
+                let schema = local::clipboard_provider(
+                    plan,
+                    id,
+                    exact_pkg_clipboard::schema(),
+                    Target::Windows,
+                )?;
+                schema.validate().map_err(|errors| errors[0].to_string())?;
+                stage.files.insert(
+                    IMAGE.into(),
+                    serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
+                );
+            }
+        }
         let release = local::inspect(root, plan, Target::Windows)?;
         for (id, digest) in &release.implementations {
             let schema = local::load(root, id, Target::Windows)?;
@@ -159,6 +176,36 @@ fn key(source: &Path) -> Result<[u8; 32], String> {
     sdk_identity(source).map_err(|e| format!("{}: {e}", source.display()))
 }
 
+/// Cargo can add 160 characters below the module directory for an MSVC import
+/// library or an rlib. The linker still refuses a path of 260 UTF-16 units.
+fn module_builds(
+    root: &Path,
+    local: Option<&Path>,
+) -> std::io::Result<(PathBuf, Option<std::fs::File>)> {
+    let modules = root.join("target/exact-windows/modules");
+    let units = |path: &Path| path.to_string_lossy().encode_utf16().count();
+    let length = units(&modules);
+    if length + 160 >= 260 {
+        if let Some(local) = local.filter(|path| path.is_absolute()) {
+            let cache = local.join("exact/windows");
+            // A leased workspace adds a separator and 16 digits of the app's key.
+            if units(&cache) + 17 < length {
+                let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
+                let (path, lease) = exact_native_cache::workspace(&cache, key.into(), 4)?;
+                return Ok((path, Some(lease)));
+            }
+        }
+    }
+    Ok((modules, None))
+}
+
+fn digest(path: &Path) -> Result<[u8; 32], String> {
+    let mut library = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut library, &mut hash).map_err(|e| e.to_string())?;
+    Ok(hash.finalize().into())
+}
+
 /// Compile the staged providers into `output`, with their libraries beside it.
 pub(super) fn link(
     root: &Path,
@@ -169,9 +216,16 @@ pub(super) fn link(
     output: &Path,
 ) -> Result<super::SurfaceBuild, String> {
     let folder = output.parent().ok_or("the program needs a folder")?;
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let (builds, _lease) = module_builds(root, local.as_deref())
+        .map_err(|e| format!("Windows module build directory: {e}"))?;
+    let mut libraries = Vec::new();
     for library in &stage.libraries {
-        let cache = root.join("target/exact-windows/modules/rust");
+        let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
+        let file = library.file();
+        let hash = digest(&folder.join(&file))?;
+        libraries.push((file, hash));
     }
     if !stage.libraries.is_empty() {
         // Cargo read the app's own files.
@@ -184,6 +238,49 @@ pub(super) fn link(
     let source = source()?;
     let lock = source.join("Cargo.lock");
     let lock = std::fs::read(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
+    let mut built_surface = super::SurfaceBuild::default();
+    if let Some(library) = surfaces {
+        let out = root.join("target/exact-windows/surface");
+        let file = folder.join("surface.dll");
+        let read = library.write(&source, root, &out, &file)?;
+        let digest = digest(&file)?;
+        built_surface = super::SurfaceBuild {
+            read,
+            digest: Some(digest),
+        };
+    }
+    let (stage, manifest) = program(
+        stage,
+        &source,
+        runner,
+        app.providers.as_deref().unwrap_or_default(),
+        &libraries,
+        built_surface.digest,
+    )?;
+    let sdk = Sdk {
+        host: "Windows",
+        root: &source,
+        lock: &lock,
+        manifest: &manifest,
+        builds: &builds.join("v1"),
+        key: key(&source)?,
+    };
+    sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
+        // The program then runs on a computer without the C runtime's installer. Every crate
+        // gets the flag, because some compile C or C++ for the same runtime.
+        cargo.env("RUSTFLAGS", "-Ctarget-feature=+crt-static");
+    })?;
+    Ok(built_surface)
+}
+
+fn program(
+    stage: &Stage,
+    source: &Path,
+    runner: api::Runner,
+    identity: &str,
+    libraries: &[(String, [u8; 32])],
+    surface: Option<[u8; 32]>,
+) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
         api::Runner::Script => ("script", "Script"),
         api::Runner::Web => ("web", "Web"),
@@ -191,21 +288,15 @@ pub(super) fn link(
         api::Runner::Sockets => ("sockets", "Sockets"),
         _ => ("standard", "Standard"),
     };
-    let mut built_surface = super::SurfaceBuild::default();
-    let mut digest_arg = String::new();
+    let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
-    if let Some(library) = surfaces {
-        let out = root.join("target/exact-windows/surface");
-        let file = folder.join("surface.dll");
-        let read = library.write(&source, root, &out, &file)?;
-        let digest: [u8; 32] =
-            Sha256::digest(std::fs::read(file).map_err(|e| e.to_string())?).into();
-        built_surface = super::SurfaceBuild {
-            read,
-            digest: Some(digest),
-        };
-        digest_arg = format!(", {digest:?}");
+    if let Some(digest) = surface {
+        extra_args = format!(", {digest:?}");
         feature.push_str(r#", "surfaces""#);
+    }
+    if stage.files.contains_key(IMAGE) {
+        feature.push_str(r#", "clipboard-image""#);
+        extra_args.push_str(r#", include_bytes!("clipboard.json")"#);
     }
     let manifest = MANIFEST
         .replace("RUNNER", &feature)
@@ -214,7 +305,6 @@ pub(super) fn link(
             &quoted(&source.join("host/windows/manifest.rs"))?,
         )
         .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
-    let identity = app.providers.as_deref().unwrap_or_default();
     let (mut modules, mut packages) = (String::new(), String::new());
     for name in &stage.packages {
         modules.push_str(&format!("mod {name};\n"));
@@ -225,26 +315,13 @@ pub(super) fn link(
 {modules}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]){digest_arg});
+    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]), &{libraries:?}{extra_args});
 }}
 "
     );
     let mut stage = stage.clone();
     stage.files.insert("src/main.rs".into(), main.into_bytes());
-    let sdk = Sdk {
-        host: "Windows",
-        root: &source,
-        lock: &lock,
-        manifest: &manifest,
-        builds: &root.join("target/exact-windows/modules/v1"),
-        key: key(&source)?,
-    };
-    sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
-        // The program then runs on a computer without the C runtime's installer. Every crate
-        // gets the flag, because some compile C or C++ for the same runtime.
-        cargo.env("RUSTFLAGS", "-Ctarget-feature=+crt-static");
-    })?;
-    Ok(built_surface)
+    Ok((stage, manifest))
 }
 
 #[cfg(test)]

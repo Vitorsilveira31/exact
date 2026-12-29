@@ -177,12 +177,19 @@ precondition(collapseWhitespace("\r\n🍰\t\tcafé\r\n") == "🍰 café")"#,
     ]);
 }
 
+// Optimized as in a release app: the optimizer can leave a string on AppKit's live storage where
+// the interpreter copies it.
 fn run_swift(parts: &[&str]) {
-    let program = parts.join("\n");
-    let status = Command::new("swift")
-        .args(["-e", &program])
+    let dir = tempfile::tempdir().unwrap();
+    let (main, probe) = (dir.path().join("main.swift"), dir.path().join("probe"));
+    fs::write(&main, parts.join("\n")).unwrap();
+    let built = Command::new("xcrun")
+        .args(["swiftc", "-O", "-o"])
+        .args([&probe, &main])
         .status()
         .unwrap();
+    assert!(built.success(), "Swift probe did not compile: {built}");
+    let status = Command::new(&probe).status().unwrap();
     assert!(status.success(), "Swift probe exited with {status}");
 }
 
@@ -709,6 +716,8 @@ private let macSendSplitWidth = ";
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
+        "RestartWords" => Some("-lLocalWords"),
+        "Pictures" => Some("-lLocalLibrary"),
         "Pads" => Some("-lLocalGamepad"),
         "Definitions" => Some("-lExactDictionary"),
         "Pasteboard" | "Article" | "Copied" => Some("-lExactClipboard"),
@@ -804,6 +813,14 @@ fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<
     let root = home.path().canonicalize().unwrap();
     let result = launch_window(&root, name, args);
     let stderr = String::from_utf8_lossy(&result.stderr);
+    if name == "ListInputReceipt" {
+        assert_eq!(
+            stderr.matches("exact-macos refusal:").count(),
+            1,
+            "{stderr}"
+        );
+        assert!(stderr.contains("CommitRefused"), "{stderr}");
+    }
     if name == "ListProtocol" && result.status.success() {
         assert!(stderr.contains("CommitRefused"), "{stderr}");
     }
@@ -843,13 +860,16 @@ mod subtitle;
 #[test]
 #[ignore = "sorts a keyed Contract table in an AppKit workspace window"]
 fn seeded_workspace_table_headers() {
-    let home = exercise_window(
+    let home = build_window_fixture(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/words"),
         &workspace_root().join("target/macos-words"),
         "Words",
         include_str!("words/Window.swift"),
-        false,
+        WindowMode::Offscreen,
     );
+    run_window(&home, "Words", ["--exact-background", "--adjacent"]);
+    run_window(&home, "Words", ["--exact-background", "--remove-row"]);
+    run_window(&home, "Words", ["--exact-background"]);
     let report = fs::read_to_string(home.path().join("report.json")).unwrap();
     eprintln!("{report}");
     for i in 0..5 {

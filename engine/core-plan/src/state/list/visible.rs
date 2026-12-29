@@ -170,10 +170,4 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             quiet: (lo < hi && (lo..=hi).contains(&offset)).then_some((lo, hi)),
         })
     }
-
-    /// Whether `ancestor` holds this list, so that its scroll moves the rows.
-    pub(in crate::state) fn holds(&self, ancestor: SlotId, list: SlotId) -> bool {
-        let up = |&id: &SlotId| self.core.geometry_box(id)?.1;
-        core::iter::successors(up(&list), up).any(|id| id == ancestor)
-    }
 }

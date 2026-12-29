@@ -24,10 +24,18 @@ fn exercise_list_fonts(worker: bool) {
         dir.join("assets/fonts/square.ttf"),
     )
     .unwrap();
+    fs::copy(
+        ws.join("web/tests/fixtures/InterVariable.ttf"),
+        dir.join("assets/fonts/inter.ttf"),
+    )
+    .unwrap();
     fs::write(
         dir.join("app.contract"),
         r#"font "Tiles" = "assets/fonts/square.ttf"
+font "Inter":
+  100 900 = "assets/fonts/inter.ttf"
 component App
+  state active = true
   state rows = range(80)
   view
     column width="100%" height="100%"
@@ -44,6 +52,21 @@ component App
         text "One\u{85}Two" testId="next"
         text "One\u{2028}Two" testId="line"
         text "One\u{2029}Two" testId="paragraph"
+      row
+        for w in [100, 400, 700, 900] key=w
+          text "Weight" font-family="Inter" font-weight=w testId=`weight-${w}`
+      row
+        h4 "Conversations" testId="headline"
+        h4 "Title" font-family="Inter" font-weight=700 testId="bold"
+      row align-items="start"
+        text "Title" role="heading" testId="fixed"
+        text "Title" role=(active ? "heading" : "none") testId="computed"
+      row align-items="start"
+        for size in [13, 16, 24, 32] key=size
+          text "Weight" font-family="Inter" font-size=size testId=`line-${size}`
+      row
+        image "symbol:star-fill" width=48 height=48 testId="star" aria-label="Favorite"
+        input aria-label="Name" testId="name"
       list virtualized=true width="100%" height=200 testId="rows"
         for i in rows key=`r${i}`
           row width="100%" height=40 gap=8
@@ -76,11 +99,17 @@ component App
         "target/macos-list-fonts-direct"
     };
     let fixture = include_str!("FontsWindow.swift");
-    let _home = exercise_window(
+    let home = build_window_fixture(
         dir,
         &ws.join(out),
         "ListFonts",
         &format!("private let expectsWorker = {worker}\n{fixture}"),
-        false,
+        WindowMode::Offscreen,
     );
+    if worker {
+        let assets = home.path().join("ListFonts.app/Contents/Resources/assets");
+        fs::rename(assets.join("fonts"), assets.join("faces")).unwrap();
+        std::os::unix::fs::symlink("faces", assets.join("fonts")).unwrap();
+    }
+    run_window(&home, "ListFonts", Some("--exact-background"));
 }

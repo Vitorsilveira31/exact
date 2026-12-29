@@ -167,7 +167,8 @@ pub(crate) fn reader_policies(
             Some(name.to_string())
         }
     };
-    let workers = worker.is_some() || plan.facts.modules.local_workers;
+    let mut workers = plan.facts.modules.workers;
+    workers.own |= worker.is_some();
     let rows = policies(documents, files, map, false, true, workers, head)?;
     Ok((rows, worker))
 }
@@ -179,7 +180,7 @@ pub(crate) fn policies(
     map: &ImportMap,
     verified_template_modules: bool,
     links_wasm: bool,
-    owned_worker: bool,
+    workers: Workers,
     head: &HeadSources,
 ) -> Result<serde_json::Value, String> {
     let mut policies = serde_json::Map::new();
@@ -210,11 +211,11 @@ pub(crate) fn policies(
         let mut policy = document_csp(
             &digests,
             ChunkCapabilities {
-                links_wasm,
-                ..Default::default()
+                links_wasm: links_wasm || workers.verified,
+                links_verified_workers: workers.verified,
             },
             verified_template_modules,
-            owned_worker || crate::offline::links_worker(files),
+            workers.own || crate::offline::links_worker(files),
             head.0.get("script-src").map_or(&[], Vec::as_slice),
         )
         .map_err(|e| format!("The policy of {file}: {e:?}"))?;
@@ -228,6 +229,15 @@ pub(crate) fn policies(
 pub struct ChunkCapabilities {
     pub links_wasm: bool,
     pub links_verified_workers: bool,
+}
+
+/// The workers that the providers of an app's own modules can start.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Workers {
+    /// From a file of `modules/web`.
+    pub own: bool,
+    /// From the text of a script whose digest the page pins, to run WebAssembly.
+    pub verified: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,13 +366,10 @@ impl DocumentCspPolicy<'_> {
 }
 
 fn finish_policy(mut directives: String, caps: ChunkCapabilities, owned_worker: bool) -> String {
-    directives.push_str(if caps.links_verified_workers {
-        "; worker-src blob:"
-    } else if owned_worker {
-        "; worker-src 'self'"
-    } else {
-        "; worker-src 'none'"
-    });
+    directives.push_str("; worker-src");
+    directives.push_if(owned_worker, " 'self'");
+    directives.push_if(caps.links_verified_workers, " blob:");
+    directives.push_if(!owned_worker && !caps.links_verified_workers, " 'none'");
     directives.push_str("; object-src 'none'; base-uri 'none'; frame-ancestors 'self'");
     directives
 }

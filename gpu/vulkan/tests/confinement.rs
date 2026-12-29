@@ -17,10 +17,10 @@ const SCOPED: [(&str, usize); 12] = [
     ("src/ffi/copies.rs", 9),        // Eight existing calls and counted draws.
     ("src/ffi/adapter.rs", 5),       // Four existing calls and the sparse format query.
     ("src/ffi/resources/atlas.rs", 4), // Sparse limits, image, allocation and queue.
-    ("src/ffi/resources/buffer_pages.rs", 1), // Sparse allocation handle.
+    ("src/ffi/resources/buffer_pages.rs", 2), // Requirements query and sparse allocation handle.
     ("src/ffi/resources.rs", 9),     // Eight existing calls and the alias format query.
 ];
-const CEILING: usize = BASE + 2 + 5 + 3 + 1 + 1 + 1 + 4 + 1 + 1;
+const CEILING: usize = BASE + 2 + 5 + 3 + 1 + 1 + 1 + 4 + 2 + 1;
 
 fn blocks(path: &Path, source: &str) -> Result<usize, String> {
     let ffi = path == Path::new("src/ffi.rs") || path.starts_with("src/ffi");

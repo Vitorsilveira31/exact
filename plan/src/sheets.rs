@@ -32,6 +32,24 @@ impl Plan {
         })
     }
 
+    /// A compiler-owned slot that lists the visits not on screen.
+    pub const COVERED_VISITS: &str = "@coveredVisits";
+
+    /// The slot that lists the visits not on screen, in an app that calls `visitVisible()`.
+    pub fn covered_slot(&self) -> Option<crate::SlotsId> {
+        let named = |slot: &crate::SlotsRow| self.str(slot.name) == Self::COVERED_VISITS;
+        let at = self.slots.iter().position(named)?;
+        Some(crate::SlotsId(at as u32))
+    }
+
+    /// Whether what `visitVisible()` says depends on which panes of a split are open.
+    pub fn visits_follow_split(&self) -> bool {
+        self.covered_slot().is_some() && !self.route_splits.is_empty()
+    }
+
+    /// Guidance for `visitVisible()` on a host that does not lay out splits.
+    pub const VISIT_SPLIT_REMEDY: &str = "This host shows one screen of a split at a time, so `visitVisible()` cannot follow the panes. Remove `split` from the route in this entry, or move the task or request to the root component and compare `top(nav).name` in its `when`.";
+
     /// Whether the app reads the collapse decision of any declared split.
     pub fn reads_split(&self) -> bool {
         self.resources

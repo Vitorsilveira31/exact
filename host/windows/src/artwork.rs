@@ -1,5 +1,6 @@
 //! The pictures, symbols and vectors packed with an app (LLP 1271.003).
 use crate::detail::Detail;
+use crate::picture::File;
 use crate::web_pictures::Web;
 use display::host::artwork::{Art, Artist, Part, Subject};
 use display::{Picture, Pictures};
@@ -166,14 +167,14 @@ pub(crate) fn pictures(
                 Some(Some(shown)) => shown,
                 Some(None) => return None,
                 None if !exact_linux_api::large_jpeg(bytes) => {
-                    crate::picture::still(bytes, false, &artwork.codec, detail.cover(source))
+                    crate::picture::still(bytes, File::Named, &artwork.codec, detail.cover(source))
                 }
                 None => {
                     let (artwork, detail) = (artwork.clone(), detail.clone());
                     let decode = move |source: &str| {
                         let bytes = &artwork.pictures[source];
                         let cover = detail.cover(source);
-                        crate::picture::still(bytes, false, &artwork.codec, cover)
+                        crate::picture::still(bytes, File::Named, &artwork.codec, cover)
                     };
                     let wake = wake.clone();
                     let done = move || {

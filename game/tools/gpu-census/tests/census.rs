@@ -92,6 +92,8 @@ fn compare(actual: &str, expected: &str) -> Result<(), String> {
 fn game_shader_ledger() {
     let mut census = corpus::collect();
     check_ledger(&census, None);
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    a_reading_of_a_shared_module_is_its_game_s(&census);
     let complete = census.ledger();
     // A widened engine option: one more assembled text, as a further cascade would make.
     let (_, first) = census.0.first_key_value().unwrap();
@@ -120,6 +122,42 @@ fn game_shader_ledger() {
         println!("changed module count: {refusal}");
     }
     assert!(!lost.variants.is_empty());
+}
+
+/// Plant Life and the script game stage draw the same particle module with different
+/// pipelines. A line that names a game reads that game's alone; one that names none reads
+/// them all.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn a_reading_of_a_shared_module_is_its_game_s(census: &corpus::Census) {
+    use native::reading::{REQUIRED_GAMES, Recorded, SET, agrees};
+    let read = |file: &str| std::fs::read_to_string(file).unwrap();
+    let mut set = String::new();
+    for line in read(SET).lines() {
+        set += match line.starts_with("ordinary0\t") {
+            true => "ordinary0\tparticles3d\tnative-plant-life\t1.0",
+            false => line,
+        };
+        set += "\n";
+    }
+    // A set that names a game names every module of its launch.
+    for renderer in ["solids", "post", "particles3d"] {
+        set += &format!("stage-{renderer}\t{renderer}\tstage\t1.0\tstage\n");
+    }
+    let [shaders, sets, preflight] = ["shaders.tsv", "sets.tsv", "preflight.tsv"].map(read);
+    let recorded = Recorded {
+        set: &set,
+        shaders: &shaders,
+        sets: &sets,
+        preflight: &preflight,
+        required_games: REQUIRED_GAMES,
+    };
+    let counts = agrees(census, &recorded).unwrap();
+    let particles = [
+        "ordinary0",
+        "native-plant-life-particles3d",
+        "stage-particles3d",
+    ];
+    assert_eq!(particles.map(|name| counts[name]), [6, 3, 3]);
 }
 
 /// Every public method of each renderer type is classified, read from the engine's
@@ -434,28 +472,29 @@ fn the_model_reading_s_rule_chooses_the_dearest_lit_modules_and_the_middle_of_th
 /// are the census's for its module by count and place, every create was accepted, each row
 /// parses in its form, and each module of the set was read on both executors. A game's
 /// modules are every module the census names the game for, each read with the game's name
-/// on its rows, and each of their pipelines is one the game's launch asks for. Each seed is
+/// on its rows, and their pipelines are those the game's launch asks for. Each seed is
 /// refused. `EXACT_MODEL_READING_ROWS` names what a reading printed, which is then held to
 /// this tree's ledgers.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn a_model_reading_s_rows_are_held_to_the_census() {
     use native::reading::{REQUIRED_GAMES, Recorded, SET};
-    // The game `g` launches the sprites, which the first rule also chose, and the post.
+    // The game `g` launches the sprites, which the first rule also chose, and the post. The
+    // game `h` asks the sprites for another pipeline.
     let recorded = Recorded {
         set: "lit0\tsolids\tcase-a\t9.0\nlit1\tsolids\tcase-d\t8.0\n\
             ordinary0\tsprites\tcase-b\t1.0\nordinary1\tpost\tcase-e\t2.0\n\
             g-sprites\tsprites\tcase-b\t1.0\tg\ng-post\tpost\tcase-c\t2.0\tg\n",
         shaders: "aaaaaaaa00\t1\tsolids\tgame+case-a\t-\tsources x\tpipelines s1+s2\t-\n\
-            bbbbbbbb00\t1\tsprites\tcase-b\tg\tsources x\tpipelines s3\td4~l@g\n\
+            bbbbbbbb00\t1\tsprites\tcase-b\tg+h\tsources x\tpipelines s3\td4~l@g,d8~l@h\n\
             cccccccc00\t1\tpost\tcase-c\tg+h\tsources x\tpipelines s4\td5~l@h,d5~m@g+h\n\
             dddddddd00\t1\tsolids\tcase-d\t-\tsources x\tpipelines s5\t-\n\
             eeeeeeee00\t1\tpost\tcase-e\t-\tsources x\tpipelines s6\t-\n",
         sets: "layouts\tl\tx\npipelines\tRgba8Unorm\ts1\tl=d2 d1\n\
-            pipelines\tRgba8Unorm\ts2\tl=d3,m=d1\npipelines\tRgba8Unorm\ts3\tl=d4\n\
+            pipelines\tRgba8Unorm\ts2\tl=d3,m=d1\npipelines\tRgba8Unorm\ts3\tl=d4 d8\n\
             pipelines\tRgba8Unorm\ts4\tl=d5\npipelines\tRgba8Unorm\ts5\tl=d6\n\
             pipelines\tRgba8Unorm\ts6\tl=d7\n",
-        preflight: "accepted\t7\nrefused\t0\n",
+        preflight: "accepted\t8\nrefused\t0\n",
         required_games: &["g"],
     };
     let process = |executor: &str, module: &str, class: &str, ids: &[&str], game: &str| {
@@ -475,7 +514,7 @@ fn a_model_reading_s_rows_are_held_to_the_census() {
     };
     let on = |executor: &str| {
         let lit = process(executor, "0\taaaaaaaa", "lit", &["d1", "d2", "d3"], "");
-        let ordinary = process(executor, "1\tbbbbbbbb", "ordinary", &["d4"], "");
+        let ordinary = process(executor, "1\tbbbbbbbb", "ordinary", &["d4", "d8"], "");
         let sprites = process(executor, "1\tbbbbbbbb", "ordinary", &["d4"], "\tg");
         lit + &ordinary
             + &sprites
@@ -484,7 +523,7 @@ fn a_model_reading_s_rows_are_held_to_the_census() {
             + &process(executor, "4\teeeeeeee", "ordinary", &["d7"], "")
     };
     let good = on("vulkan") + &on("reference");
-    assert_eq!(recorded.held(&good), Ok((12, 16)));
+    assert_eq!(recorded.held(&good), Ok((12, 18)));
     let less = |gone: &dyn Fn(&str) -> bool| {
         let kept = good.lines().filter(|l| !gone(l));
         kept.map(|l| format!("{l}\n")).collect::<String>()
@@ -507,7 +546,16 @@ fn a_model_reading_s_rows_are_held_to_the_census() {
         ),
         (
             good.replacen("\td4\tordinary\t1.500", "\td5\tordinary\t1.500", 1),
-            "the census records 1",
+            "the census records 2",
+        ),
+        // A game's module creates a pipeline only another game asks for.
+        (
+            good.replacen(
+                "\td4\tordinary\t1.500\tg\n",
+                "\td8\tordinary\t1.500\tg\n",
+                1,
+            ),
+            "the census records 1, [\"d4\"]",
         ),
         // A create is refused.
         (
@@ -565,8 +613,8 @@ fn a_model_reading_s_rows_are_held_to_the_census() {
     .unwrap_err();
     assert!(refused.contains("the census records 2"), "{refused}");
     // A record of a game's launch: one that leaves a module of the launch out, one that
-    // names a module the launch does not create, and one whose module records a pipeline
-    // the launch does not ask for.
+    // names a module the launch does not create, and one of whose modules the launch asks
+    // for no pipeline.
     let records = [
         (
             recorded.set.replace("g-post\tpost\tcase-c\t2.0\tg\n", ""),
@@ -583,7 +631,7 @@ fn a_model_reading_s_rows_are_held_to_the_census() {
         (
             recorded.set.to_string(),
             recorded.shaders.replace("d5~m@g+h", "d5~m@h"),
-            "g's launch does not ask for pipeline d5",
+            "g's launch asks for no pipeline",
         ),
     ];
     for (set, shaders, refusal) in &records {

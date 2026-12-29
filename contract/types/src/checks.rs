@@ -724,6 +724,18 @@ pub(super) fn check_command(
     if name == "requestPermission" {
         return permission::args(args, scope, shapes, span);
     }
+    if name == "restartSession" {
+        if let [Expr::Call(function, params, at)] = args {
+            if function == "path" && !shapes.fns.contains_key(function) {
+                return crate::routes::check_path(params, *at, scope, shapes);
+            }
+        }
+        return err(
+            "type-restart-session",
+            "Give restartSession a local route, such as restartSession(path(\"login\"))",
+            span,
+        );
+    }
     if matches!(name, "openURL" | "canOpenURL") {
         return open_url::args(name, args, scope, shapes, span);
     }

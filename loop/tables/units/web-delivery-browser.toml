@@ -1,5 +1,5 @@
-prepare = "bun install --frozen-lockfile && env CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test delivery --no-run"
-check = "cargo test -p exact-static-web --test delivery -- --ignored --nocapture --test-threads=1"
+prepare = "bun install --frozen-lockfile && env CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test all --no-run"
+check = "cargo test -p exact-static-web --test all delivery:: -- --ignored --nocapture --test-threads=1"
 hourly_seconds = 186.0
 
 builds = "Preparation builds the delivery test before its browser cases start their timers; the cases build Hello with and without delivery.json into temporary directories and the WebKit driver into target/delivery-browser, creating that directory first."

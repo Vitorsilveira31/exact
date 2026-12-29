@@ -173,6 +173,7 @@ struct Probe {
   }
 
   static func main() async {
+    await checkDates()
     await checkUnspecifiedSize()
     await checkTextSizes()
     let toggle = UIButton(type: .system)

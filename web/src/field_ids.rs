@@ -36,21 +36,24 @@ const USED: &str = "addEventListener animate append appendChild blur checkVisibi
 pub(super) type Names = BTreeMap<usize, Vec<&'static str>>;
 
 pub(super) fn find(plan: &Plan) -> Names {
+    // Form fields and keyboard navigation share the view's constant guards.
+    let visible = |arm| shown(plan, arm);
     // Helpers that a proof selects must stay out of the page's script.
     let plan = &plan.unselected();
     // The end of a range in a viewport list; the script looks for it on every parent.
     let range = crate::viewport_list::enabled(plan);
     let fields = (0..plan.nodes.len()).filter(|site| crate::control::submit::owns(plan, *site));
-    let fields = fields.filter(|site| shown(plan, plan.node(NodesId(*site as u32)).arm));
     fields
         .filter_map(|site| {
             let id = binding(plan, site, PropId::Id)?;
             let arm = plan.node(NodesId(site as u32)).arm;
             let mut texts = Vec::new();
-            collect(plan, arm, id.expr, &mut BTreeSet::new(), &mut texts);
+            let mut props = BTreeSet::new();
+            collect(plan, &visible, arm, id.expr, &mut props, &mut texts);
             let names = USED.split_ascii_whitespace().chain(range.then_some("end"));
             let names = names.filter(|name| texts.iter().any(|text| text.could_be(name)));
-            Some((site, names.collect::<Vec<_>>())).filter(|(_, names)| !names.is_empty())
+            Some((site, names.collect::<Vec<_>>()))
+                .filter(|(_, names)| !names.is_empty() && visible(arm))
         })
         .collect()
 }
@@ -78,6 +81,7 @@ fn hiding<'a>(plan: &'a Plan, site: usize) -> &'a [&'static str] {
 /// counts with its literal start and end.
 fn collect(
     plan: &Plan,
+    visible: &impl Fn(Option<ArmsId>) -> bool,
     arm: Option<ArmsId>,
     code: Code,
     props: &mut BTreeSet<u32>,
@@ -97,13 +101,13 @@ fn collect(
             let calls = plan.component_uses.iter();
             for call in calls.filter(|call| call.def.0 as usize == def) {
                 let caller = plan.caller_arm(call);
-                if !shown(plan, caller) {
+                if !visible(caller) {
                     continue;
                 }
                 let own = plan.component_def(call.def).props;
                 let mut args = own.iter().zip(call.args.iter());
                 if let Some((_, arg)) = args.find(|(own, _)| own.0 == prop) {
-                    collect(plan, caller, plan.arg(arg).expr, props, texts);
+                    collect(plan, visible, caller, plan.arg(arg).expr, props, texts);
                 }
             }
         }

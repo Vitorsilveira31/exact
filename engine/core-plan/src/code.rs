@@ -35,10 +35,11 @@ mod wheel;
 pub(crate) use wheel::conditional_wheel_veto;
 pub use wheel::wheel_consumption;
 
-pub(crate) fn non_key_stop(plan: &exact_plan::Plan) -> bool {
+pub(crate) fn non_key_stop(plan: &exact_plan::Plan, presses: bool) -> bool {
     use exact_plan::EventKind::{Key, Keycapture, Keyup};
     plan.handlers.iter().any(|h| {
         !matches!(h.event, Key | Keycapture | Keyup)
+            && !(presses && h.event == exact_plan::EventKind::Press)
             && action_command(plan, h.action, |name, _| name == "stopPropagation")
     })
 }

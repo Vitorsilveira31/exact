@@ -1,6 +1,6 @@
 //! The pointer events and the selections that a host takes from its native widgets.
 use super::*;
-use exact_engine_api::{Contact, ContactEdge, TextSelection};
+use exact_engine_api::{Contact, ContactEdge, PointerType, TextSelection};
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -8,10 +8,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The handler of this event, and its record. A press that the system or the app ended is a
     /// `pointerup` where nothing hears `pointercancel`.
     pub(super) fn contact_event(
-        &self,
+        &mut self,
         node: u32,
         contact: &Contact,
     ) -> Option<(SlotId, EventKind, Value)> {
+        if contact.edge == ContactEdge::Down && self.reads_points() {
+            let under = contact.aim.and_then(|aim| self.under(node, aim));
+            self.view.measured.get_or_insert_default().pressed = Some((node, under));
+        }
         let (session, id) = self.mounted_node(node)?;
         let reader = session.reader();
         let edge = contact.edge;
@@ -42,13 +46,40 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             contact.pressure.into(),
             contact.at.modifiers,
             session.pointer_facts(
-                id,
+                || self.contact_target(node, id, contact),
                 contact.moved.map(f64::from),
                 offset,
                 contact.at.modifiers,
             ),
         );
         Some((id, kind, record))
+    }
+
+    /// The target of a contact. `None` is a point outside the page.
+    fn contact_target(&self, node: u32, id: SlotId, contact: &Contact) -> Option<SlotId> {
+        let Some(aim) = contact.aim else {
+            return Some(id);
+        };
+        // A finger keeps the target of its press, and what ended a press can cover its element.
+        let held = matches!(contact.edge, ContactEdge::Down | ContactEdge::Cancel);
+        if !held && contact.pointer != PointerType::Touch {
+            return self.under(node, aim);
+        }
+        let pressed = self.view.measured.as_ref()?.pressed;
+        let (_, under) = pressed.filter(|(by, _)| *by == node)?;
+        let reader = self.session.as_ref()?.reader();
+        // The app can have removed it since.
+        under.map(|slot| reader.get(slot).map_or(id, |_| slot))
+    }
+
+    /// The innermost element under a point of the border box of `node`, also outside `node`.
+    fn under(&self, node: u32, aim: [f32; 2]) -> Option<SlotId> {
+        let (aim, session) = (aim.map(f64::from), self.session.as_ref()?);
+        match self.points()?.over(node, aim) {
+            Some(over) => self.view.numbers.resolve(&session.reader(), over?),
+            // Only the host knows where it shows an open popover.
+            None => Self::event_target(&self.view, session, node, Some(aim)),
+        }
     }
 
     /// Tell an element of the shown scene about the pointer.

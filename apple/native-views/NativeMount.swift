@@ -84,13 +84,99 @@ func queueNativeViewTurn(
   #endif
 }
 
+#if os(iOS)
+  // Links.swift supplies the NativeMount overload for providers that can embed a controller.
+  @inline(__always) private func embedsControllers(_: Any.Type) -> Bool { false }
+#endif
+
 @MainActor
 final class NativeMount {
-  private struct Attachment {
-    weak var parent: ExactNativeView?
-    let child: ExactNativeView
-    let instance: ExactNativeInstance?
+  private enum Content {
+    case view(ExactNativeView)
+    #if os(iOS)
+      case controller(UIViewController)
+    #endif
+
+    @MainActor init?(_ instance: ExactNativeInstance) {
+      #if os(iOS)
+        if embedsControllers(NativeMount.self), let controller = instance.viewController {
+          self = .controller(controller)
+          return
+        }
+        guard let view = instance.view else { return nil }
+      #else
+        let view = instance.view
+      #endif
+      self = .view(view)
+    }
   }
+
+  @MainActor private struct Attachment {
+    weak var parent: ExactNativeView?
+    let content: Content
+    let instance: ExactNativeInstance?
+
+    var child: ExactNativeView? {
+      switch content {
+      case .view(let view): return view
+      #if os(iOS)
+        case .controller(let controller): return controller.viewIfLoaded
+      #endif
+      }
+    }
+
+    private func removeMountedView() {
+      if let parent, let child, child.superview === parent { child.removeFromSuperview() }
+    }
+
+    func detach() {
+      #if os(iOS)
+        if embedsControllers(NativeMount.self), case .controller(let controller) = content,
+          controller.parent != nil
+        {
+          controller.willMove(toParent: nil)
+          removeMountedView()
+          controller.removeFromParent()
+          return
+        }
+      #endif
+      removeMountedView()
+    }
+  }
+
+  var child: ExactNativeView? { attachment?.child }
+
+  #if os(iOS)
+    func requestPlacement() {
+      if embedsControllers(NativeMount.self), let attachment, case .controller = attachment.content
+      {
+        attachment.parent?.setNeedsLayout()
+      }
+    }
+
+    // A covered page can lose its window without losing ownership of the mount.
+    @discardableResult
+    func contain(in owner: @autoclosure () -> UIViewController?) -> Bool {
+      guard embedsControllers(NativeMount.self), let attachment,
+        case .controller(let controller) = attachment.content,
+        let container = attachment.parent, let owner = owner(), controller.parent !== owner
+      else { return false }
+      if controller.parent != nil { attachment.detach() }
+      owner.addChild(controller)
+      install(controller.view, in: container)
+      // UIKit repeats didMove during viewDidAppear if we send it during layout.
+      let finish: @MainActor @Sendable () -> Void = { [weak controller, weak owner] in
+        guard let controller, let owner, controller.parent === owner else { return }
+        controller.didMove(toParent: owner)
+      }
+      if let transition = owner.transitionCoordinator {
+        transition.animate(alongsideTransition: nil) { _ in finish() }
+      } else {
+        DispatchQueue.main.async(execute: finish)
+      }
+      return true
+    }
+  #endif
 
   private var attachment: Attachment?
   private(set) var events: ExactNativeEvents?
@@ -277,37 +363,48 @@ final class NativeMount {
       created.destroy()
       return
     }
-    let child = created.view
-    child.frame = parent.bounds
-    #if os(macOS)
-      child.autoresizingMask = [.width, .height]
-    #else
+    guard let content = Content(created) else {
+      teardown()
+      created.destroy()
+      throw NativeViewRefusal(
+        description: "\(name) must supply viewController or view by the end of the first update")
+    }
+    #if !os(macOS)
       syncContainerMask(parent, created.containerAutoresizingMask)
-      child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     #endif
-    parent.addSubview(child)
+    if case .view(let view) = content { install(view, in: parent) }
     self.host = host
     self.identifier = identifier
     self.node = node
     self.generation = generation
     tag = String(name)
     propsJSON = json
-    attachment = Attachment(parent: parent, child: child, instance: created)
+    attachment = Attachment(parent: parent, content: content, instance: created)
+    #if os(iOS)
+      requestPlacement()
+    #endif
     if let identifier { unbind = host.bind(created, tag: tag, id: identifier) }
+  }
+
+  private func install(_ child: ExactNativeView, in parent: ExactNativeView) {
+    child.frame = parent.bounds
+    #if os(macOS)
+      child.autoresizingMask = [.width, .height]
+    #else
+      child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    #endif
+    parent.addSubview(child)
   }
 
   private func presentFailure(_ parent: ExactNativeView) {
     #if os(macOS)
       let label = NSTextField(labelWithString: "Native view unavailable")
-      label.autoresizingMask = [.width, .height]
     #else
       let label = UILabel()
       label.text = "Native view unavailable"
-      label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     #endif
-    label.frame = parent.bounds
-    parent.addSubview(label)
-    attachment = Attachment(parent: parent, child: label, instance: nil)
+    install(label, in: parent)
+    attachment = Attachment(parent: parent, content: .view(label), instance: nil)
   }
 
   func teardown(keepingDisplay: Bool = false) {
@@ -325,17 +422,20 @@ final class NativeMount {
     #endif
     guard let attachment else { return }
     self.attachment = nil
-    if let parent = attachment.parent, attachment.child.superview === parent {
-      #if !os(macOS)
-        // A module can clear its view in destroy(). Leave UIKit the last presented frame.
-        if keepingDisplay, let picture = attachment.child.snapshotView(afterScreenUpdates: false) {
-          picture.frame = attachment.child.frame
-          picture.isUserInteractionEnabled = false
-          parent.addSubview(picture)
-        }
-      #endif
-      attachment.child.removeFromSuperview()
-    }
+    #if !os(macOS)
+      // A module can clear its view in destroy(). Leave UIKit the last presented frame.
+      if keepingDisplay, let parent = attachment.parent, let child = attachment.child,
+        child.superview === parent, !child.isHidden, child.alpha > 0, !child.bounds.isEmpty,
+        let picture = child.snapshotView(afterScreenUpdates: false)
+      {
+        picture.frame = child.frame
+        picture.layer.zPosition = child.layer.zPosition
+        picture.isUserInteractionEnabled = false
+        picture.accessibilityElementsHidden = true
+        parent.insertSubview(picture, belowSubview: child)
+      }
+    #endif
+    attachment.detach()
     attachment.instance?.destroy()
   }
 

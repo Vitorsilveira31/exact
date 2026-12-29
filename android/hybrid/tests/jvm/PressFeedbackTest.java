@@ -490,6 +490,7 @@ final class PressFeedbackTest {
     static void run() throws ReflectiveOperationException {
         holdInSheet();
         ContextPressTestKt.testContextPresses(PressFeedbackTest::canvas);
+        ScreenDumpTestKt.testScreenDump(scene -> canvas(scene, i -> Unit.INSTANCE, (i, kind, value) -> Unit.INSTANCE));
         PointerInputTestKt.testPointerInput(PressFeedbackTest::canvas);
         TouchActionTestKt.testTouchActionDirections(PressFeedbackTest::canvas);
         heldThenLifted();

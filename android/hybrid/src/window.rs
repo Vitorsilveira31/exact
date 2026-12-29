@@ -306,6 +306,14 @@ impl Session {
         wake: impl Fn() + Send + Sync + 'static,
         before_open: impl FnOnce(&mut crate::core_engine::CoreEngine) -> Result<(), String>,
     ) -> Result<Self, String> {
+        #[cfg(all(feature = "ibex-carrier", any(test, exact_android_delivery)))]
+        if let (1.., Some(ibc)) = (app.release_sequence, inputs.ibc.as_deref()) {
+            exact_core_engine::ibex_carrier::IbexAppCarrier::verify_update_load::<
+                { cfg!(exact_app_http) },
+                { cfg!(exact_app_secrets) },
+            >(ibc)
+            .map_err(|error| format!("Cannot load the update's app.ts: {error}"))?;
+        }
         let mut engine = crate::core_engine::boot_in_app(
             app,
             session_id,

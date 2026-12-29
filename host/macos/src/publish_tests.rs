@@ -250,7 +250,12 @@ fn native_layers_share_compilers_but_never_previous_imports() {
     fs::write(ws.join("loop/tables/units.toml"), "").unwrap();
     let output = ws.join("first/.exact/dev-macos");
     assert!(native_workspace(ws, &ws.join("custom"), "links").is_none());
-    let (core, swift, lock) = native_workspace(ws, &output, "links").unwrap();
+    let first = native_workspace(ws, &output, "links").unwrap();
+    let (core, swift) = (&first.core, &first.imports);
+    let (provider, lease) =
+        exact_native_cache::workspace(&first.cache.join("rust"), [1; 32], 4).unwrap();
+    fs::write(provider.join("compiled"), "first").unwrap();
+    drop(lease);
     fs::write(core.join("core-links.rs"), "links").unwrap();
     fs::write(swift.join("swift-cache/job"), "object").unwrap();
     let data = ws.join("first/rust-mac-data");
@@ -258,16 +263,23 @@ fn native_layers_share_compilers_but_never_previous_imports() {
     fs::write(data.join("library.rlib"), "first").unwrap();
     std::os::unix::fs::symlink(&data, swift.join("data")).unwrap();
     fs::write(swift.join("Removed.swiftmodule"), "stale").unwrap();
-    let (other, imports, _other_guard) =
+    let parallel =
         native_workspace(ws, &ws.join("parallel/.exact/dev-macos"), "different").unwrap();
-    assert_ne!(core, other);
-    assert_ne!(swift, imports);
+    assert_ne!(core, &parallel.core);
+    assert_ne!(swift, &parallel.imports);
     assert!(swift.join("Removed.swiftmodule").exists());
-    drop(lock);
-    let (other, next, _guard) =
-        native_workspace(ws, &ws.join("second/.exact/build/macos"), "links").unwrap();
-    assert_eq!((core, swift), (other.clone(), next.clone()));
-    assert_eq!(fs::read(other.join("core-links.rs")).unwrap(), b"links");
+    let previous = (core.clone(), swift.clone());
+    drop(first);
+    let second = native_workspace(ws, &ws.join("second/.exact/build/macos"), "links").unwrap();
+    let next = &second.imports;
+    assert_eq!(previous, (second.core.clone(), next.clone()));
+    assert_eq!(
+        fs::read(second.core.join("core-links.rs")).unwrap(),
+        b"links"
+    );
+    let (again, _lease) =
+        exact_native_cache::workspace(&second.cache.join("rust"), [1; 32], 4).unwrap();
+    assert_eq!(fs::read(again.join("compiled")).unwrap(), b"first");
     assert_eq!(fs::read(next.join("swift-cache/job")).unwrap(), b"object");
     assert!(!next.join("Removed.swiftmodule").exists());
     assert!(!next.join("data").is_symlink());
@@ -314,10 +326,9 @@ fn different_registries_present_one_swift_cache_path() {
     let root = tempfile::tempdir().unwrap();
     let ws = root.path();
     let output = ws.join("target/dev-macos/apps/shop/host");
-    let (_, left, _a) = native_workspace(ws, &output, "left").unwrap();
-    let (_, right, _b) = native_workspace(ws, &output, "right").unwrap();
-    assert_eq!(
-        exact_apple_tool::swift_module_cache(&left),
-        exact_apple_tool::swift_module_cache(&right)
-    );
+    let left = native_workspace(ws, &output, "left").unwrap();
+    let right = native_workspace(ws, &output, "right").unwrap();
+    let cache = exact_apple_tool::swift_module_cache(&left.imports);
+    assert_eq!(cache, exact_apple_tool::swift_module_cache(&left.cache));
+    assert_eq!(cache, exact_apple_tool::swift_module_cache(&right.imports));
 }

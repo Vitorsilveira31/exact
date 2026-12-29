@@ -57,7 +57,7 @@ extension Controller {
     return (call.outcome == 1, String(decoding: call.bytes, as: UTF8.self))
   }
 
-  /// Send.swift supplies the concrete overload to an extension with a request.
+  /// HandleSend.swift supplies the concrete overload to an extension with a request.
   private nonisolated static func send<T>(_: T, _: ShareDeadline) async -> ShareAnswer? { nil }
 
   private nonisolated static func invoke(

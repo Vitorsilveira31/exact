@@ -90,7 +90,7 @@ pub trait Carrier: Send + Sync {
 
 /// A completion for the door, in the order it landed.
 pub(crate) enum Completion {
-    Authorized(SignInTicket, Result<String, AuthError>),
+    Authorized(SignInTicket, Result<exact_auth_door::Proof, AuthError>),
     Exchanged(u64, SignInTicket, Exchanged),
     Refreshed(u64, RefreshTicket, Refreshing),
     Answered(u64, DoorCapability, Reply),
@@ -183,6 +183,7 @@ pub(crate) struct HostTransport {
     id: u64,
     gate: Arc<ExchangeGate>,
     profile: Option<(String, Url)>,
+    service: Option<(String, Box<exact_auth_oauth::TokenRequest>)>,
 }
 
 impl HostTransport {
@@ -197,7 +198,16 @@ impl HostTransport {
             id,
             gate,
             profile,
+            service: None,
         }
+    }
+
+    pub(crate) fn configured(mut self, auth: &exact_auth_oauth::AuthConfig) -> Self {
+        self.service = auth
+            .token_request
+            .clone()
+            .map(|request| (auth.issuer.clone(), request));
+        self
     }
 
     fn send(&self, request: Request) -> Result<Vec<u8>, AuthError> {
@@ -229,21 +239,31 @@ impl HostTransport {
 
 impl TokenTransport for HostTransport {
     fn exchange(&self, endpoint: &Url, form: &str) -> Result<TokenResponse, AuthError> {
-        let request = Request {
+        let mut url = endpoint.clone();
+        let (body, content) = match &self.service {
+            Some((_, settings)) => settings.encode(&mut url, form)?,
+            None => (form.to_owned(), "application/x-www-form-urlencoded"),
+        };
+        let mut headers = vec![
+            ("Content-Type".into(), content.into()),
+            ("Accept".into(), "application/json".into()),
+        ];
+        if let Some((_, settings)) = &self.service {
+            headers.extend(settings.headers.clone());
+        }
+        let body = self.send(Request {
             id: self.id,
             picture: None,
             method: "POST".into(),
-            url: endpoint.as_str().into(),
-            headers: vec![
-                (
-                    "Content-Type".into(),
-                    "application/x-www-form-urlencoded".into(),
-                ),
-                ("Accept".into(), "application/json".into()),
-            ],
-            body: form.as_bytes().to_vec(),
-        };
-        let body = self.send(request)?;
+            url: url.into(),
+            headers,
+            body: body.into_bytes(),
+        })?;
+        if let Some((issuer, settings)) = &self.service {
+            if let Some(path) = &settings.subject_field {
+                return TokenResponse::with_subject_at(&body, path, issuer);
+            }
+        }
         let Some((issuer, profile)) = &self.profile else {
             return TokenResponse::from_json(&body);
         };

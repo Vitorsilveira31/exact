@@ -109,7 +109,7 @@ for(const [name,from,to,reason=/expect\(/]of [
     ['margin ignored','after=px(parts[1]||parts[0])','after=0'],
     ['failed page never rearms','if(!within)armed=true;','if(!within&&false)armed=true;'],
     ['repeats without leaving the band','if(!within)armed=true;','armed=true;'],
-    ['requests after last','((resources[0].value.length<60)?(!resources[0].pending):(resources[0].value.length<60))','(!resources[0].pending)'],
+    ['requests after last','((resources[0].value.length<60)&&(!resources[0].pending))','(!resources[0].pending)'],
     ['anchoring disabled','function listEdge(n,row){','function listEdge(n,row){n.style.overflowAnchor="none";',
       'native anchoring keeps the visible row in place'],
 ])test('served journey refuses '+name,async()=>{

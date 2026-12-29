@@ -1,3 +1,5 @@
+alias shading = f32;
+
 struct VSkyPayload {
     v: array<vec4f, 16>,
 }
@@ -161,7 +163,8 @@ fn vsky_cloud_density(
         return 0.0;
     }
     let thick = mix(0.72, 1.85, storm_wall) * (1.0 + meso_boost * 1.4);
-    return raw * height_env * density_scale * thick * 0.0175;
+    let density = shading(raw) * shading(height_env) * shading(density_scale);
+    return f32(density * shading(thick)) * 0.0175;
 }
 
 @fragment

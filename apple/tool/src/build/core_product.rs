@@ -219,7 +219,6 @@ impl Selected {
         if self.watch_state.is_some() {
             manifest.admit_watch_sync(true)?;
         }
-        self.config.uikit.widget_values = false;
         self.own = None;
         Ok(())
     }
@@ -244,12 +243,7 @@ impl Selected {
             || native_views::local::has_views(plan)
     }
 
-    pub(super) fn select_app_providers(
-        &mut self,
-        plan: &exact_plan::Plan,
-        manifest: &serde_json::Value,
-        standalone: bool,
-    ) -> std::result::Result<(), String> {
+    pub(super) fn select_vector_features(&mut self, plan: &exact_plan::Plan) {
         use exact_schema::NodeType::{SvgClipPath, SvgLinearGradient, SvgMask, SvgRadialGradient};
         for node in plan.nodes.iter() {
             match exact_schema::NodeType::from_wire(node.node_type) {
@@ -260,6 +254,15 @@ impl Selected {
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn select_app_providers(
+        &mut self,
+        plan: &exact_plan::Plan,
+        manifest: &serde_json::Value,
+        standalone: bool,
+    ) -> std::result::Result<(), String> {
+        self.select_vector_features(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
@@ -267,6 +270,7 @@ impl Selected {
         self.config.uikit.list_rotors = exact_core_plan::list_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
+        self.config.focus_pairs = plan.reads_focus_pairs();
         self.config.uikit.access_disabled = selection::access_disabled(plan);
         self.config.show_picker = super::sharing::uses_show_picker(plan);
         self.config.uikit.url_results = exact_apple_stamp::classify::url_results(plan);
@@ -276,7 +280,9 @@ impl Selected {
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
-        self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
+        self.config.uikit.date_metrics = per_app && exact_apple_stamp::kinds::date_button(plan);
+        self.config.uikit.button_metrics =
+            self.config.uikit.date_metrics || per_app && super::button_metrics::sized(plan);
         self.config.uikit.remote_tab_icons =
             per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.config.playback =
@@ -304,6 +310,7 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_reader(plan) {
             reject_if!(!per_app => message.into());
             self.config.reader = true;
+            self.config.reader_selection = exact_core_link::reader::selection(plan);
             self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
             self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()
                 || reader::opens_at_a_place(plan);
@@ -349,6 +356,7 @@ impl Selected {
             && !self.config.reader
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
+            && !(per_app && exact_core_plan::max_zoom(plan))
             && !(per_app && exact_core_plan::text_language(plan))
             && !(per_app && exact_core_plan::inset::inset_clip(plan))
             && !(per_app && exact_core_plan::text_size_limit(plan))
@@ -390,8 +398,12 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.popover_anchor =
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
+        self.config.popover_rect =
+            resident || self.is_dynamic_core() || selection::popover_rect(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
+        self.config.scroll_zoom =
+            resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
             resident || self.is_dynamic_core() || exact_core_plan::scroll_clip_margin(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);

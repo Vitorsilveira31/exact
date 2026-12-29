@@ -2125,7 +2125,10 @@
     {"id": 399, "name": "keyboardContext", "kind": "str", "_comment": "UIResponder.textInputContextIdentifier, LLP 1172.013 E4."},
     {"id": 400, "name": "navigationBackDisplay", "kind": "str", "_comment": "LLP 1172.007 E7. `text` on a route or the navigation root: iOS draws the title of the Back control in place of the chevron."},
     {"id": 401, "name": "tabPlacement", "kind": "str", "_comment": "LLP 1172.007 E7. `separate` on the search tab: iOS sets it apart from the other tabs."},
-    {"id": 402, "name": "listRotor", "kind": "str", "_comment": "UIAccessibilityCustomRotor name for a matching row, empty for another row in the list."}
+    {"id": 402, "name": "listRotor", "kind": "str", "_comment": "UIAccessibilityCustomRotor name for a matching row, empty for another row in the list."},
+    {"id": 403, "name": "scrollerStyle", "kind": "str", "_comment": "LLP 1172.002 E7. AppKit scrollbar preference for a scroll view."},
+    {"id": 404, "name": "confirmLeave", "kind": "bool", "_comment": "LLP 1212.001. The routed content root requests native Keep Editing and Discard actions before user navigation removes its visit."},
+    {"id": 405, "name": "visibilityPriority", "kind": "str"}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {
@@ -3174,6 +3177,13 @@
         "solid"
       ],
       "default": "none"
+    },
+    "TouchCallout": {
+      "values": [
+        "default",
+        "none"
+      ],
+      "default": "default"
     },
     "ContentVisibility": {
       "values": [
@@ -5484,6 +5494,16 @@
       "default": "currentcolor",
       "cold": true,
       "_comment": "CSS Text Decoration 3 §2.3. The colour of the lines that this box draws, also across the runs inside it. Not inherited."
+    },
+    {
+      "bit": 266,
+      "field": "touch_callout",
+      "snapshot": "admit",
+      "watch": "admit",
+      "terminal": "admit",
+      "cold": true,
+      "inherited": true,
+      "codec": "enum:TouchCallout"
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is CSS `filter` and 31 is CSS `transform`, which only the web plays), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
@@ -6850,7 +6870,7 @@
       "#00000000"
     ]
   ],
-  "_colors": "@ref LLP 1095 D2, LLP 1115.000 D3.2: the colour roles, CSS's system colours first (written by their CSS names), then Exact's (written `-exact-<name>`). Each row: the name; WebKit's `-apple-system-*` alias or empty; UIColor's and NSColor's class property (`@tint` the view's inherited tint, which on the Mac is the nearest authored `accent-color` and else `controlAccentColor`; `/a` an alpha); Apple's light and dark pair, which an Apple host shows before it reports its own and every other host shows until it says otherwise (measured from UIKit on an iOS 27.0 simulator, in sRGB); the web draws it too, or in Safari WebKit's alias but for the backgrounds (host/web/look.mjs, LLP 1115.000 D4). Then the neutral light and dark pair, no platform's palette: what a host that paints its own controls shows (D17), and what the web's kernel resolves a role to that its page does not report, once a host says so (`roles::set_column`). The last row, `symbol`, is what a symbol nobody tinted draws in, the initial `-exact-tint-color` (LLP 1115.000 D3.9): the tint on iOS, the secondary label colour on the Mac. In the neutral column a text role reads at 4.5:1 or better on every background role of its scheme, and an ink on its own fill does (`AccentColorText` on `AccentColor`, `ButtonText` on `ButtonFace`, `HighlightText` on `Highlight`, `FieldText` on `Field`); `kernel/src/style/roles.rs` holds it to that.",
+  "_colors": "@ref LLP 1095 D2, LLP 1115.000 D3.2: the colour roles in wire order. CSS system colours use their CSS names and Exact roles use `-exact-<name>`. Each row: the name; WebKit's `-apple-system-*` alias or empty; UIColor's and NSColor's class property (`@fallback` keeps the pair, `@tint` the view's inherited tint, which on the Mac is the nearest authored `accent-color` and else `controlAccentColor`; `/a` an alpha); Apple's light and dark pair, which an Apple host shows before it reports its own and every other host shows until it says otherwise (measured from UIKit on an iOS 27.0 simulator in sRGB except for selection, which uses the neutral pair); the web draws it too, or in Safari WebKit's alias but for the backgrounds (host/web/look.mjs, LLP 1115.000 D4). Then the neutral light and dark pair, no platform's palette: what a host that paints its own controls shows (D17), and what the web's kernel resolves a role to that its page does not report, once a host says so (`roles::set_column`). The row `symbol` is what a symbol nobody tinted draws in, the initial `-exact-tint-color` (LLP 1115.000 D3.9): the tint on iOS, the secondary label colour on the Mac. In the neutral column a text role reads at 4.5:1 or better on every background role of its scheme, and an ink on its own fill does (`AccentColorText` on `AccentColor`, `ButtonText` on `ButtonFace`, `HighlightText` on `Highlight`, `FieldText` on `Field`, `SelectedItemText` on `SelectedItem`); `kernel/src/style/roles.rs` holds it to that.",
   "colors": [
     [
       "Canvas",
@@ -7291,6 +7311,26 @@
       "#0091ff",
       "#0b66d6",
       "#68a5fe"
+    ],
+    [
+      "SelectedItem",
+      "",
+      "@fallback",
+      "selectedContentBackgroundColor",
+      "#0b66d6",
+      "#68a5fe",
+      "#0b66d6",
+      "#68a5fe"
+    ],
+    [
+      "SelectedItemText",
+      "",
+      "@fallback",
+      "alternateSelectedControlTextColor",
+      "#ffffff",
+      "#000000",
+      "#ffffff",
+      "#000000"
     ]
   ],
   "_lengths": "@ref LLP 1115.000 D10.3: the named lengths, written `-exact-<name>` on any length row but a font's size and line height. `hairline` is one device pixel: 1 px over the display's scale, which the host reports as it reports the root font size (`Kernel::set_display_scale`: UIKit's `displayScale`, AppKit's `backingScaleFactor`, the browser's `devicePixelRatio`, the pixels a point a Linux, Android or Windows shell draws at) and which is 1 until a host says. The row holds the pixels the kernel resolves at the end of each commit, so every reader and the wire see pixels; the web's JS target, which keeps no kernel, writes `var(--exact-hairline)`, which the page's sheet keeps at one device pixel.",
@@ -7663,8 +7703,8 @@
     ["progress", "accent-color", "exact", "none: NSProgressIndicator takes no tint", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["spinner", "accent-color", "best-effort: UIKit fades its activity indicator's spokes", "none: NSProgressIndicator takes no tint", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["select", "accent-color", "exact", "none: NSPopUpButton takes no tint", "none: a browser's select takes no accent-color", "none: the neutral look, as the web's, draws a closed select without the accent", "none: the neutral look, as the web's, draws a closed select without the accent", "none: the terminal draws no colour", "none: Material's closed menu field takes no accent (the open menu marks its chosen row in it, which the table does not judge)"],
-    ["button-prominent", "accent-color", "exact", "exact", "none: a browser draws every button style as its plain button; use a background-color instead of a buttonStyle", "exact", "exact", "none: the terminal draws no colour", "exact"],
-    ["button-prominent:disabled", "accent-color", "none: iOS draws a disabled prominent glass button grey; style a pressable instead (LLP 1121 D8)", "best-effort: bezelColor under AppKit's disabled tint", "none: a browser draws every button style as its plain button; use a background-color instead of a buttonStyle", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the terminal draws no colour", "exact"],
+    ["button-prominent", "accent-color", "exact", "exact", "none: a browser draws every `buttonStyle`, `filled` too, as its plain grey button; for a filled one, write `background-color`, `color` and `padding` in place of `buttonStyle`", "exact", "exact", "none: the terminal draws no colour", "exact"],
+    ["button-prominent:disabled", "accent-color", "none: iOS draws a disabled prominent glass button grey; style a pressable instead (LLP 1121 D8)", "best-effort: bezelColor under AppKit's disabled tint", "none: a browser draws every `buttonStyle`, `filled` too, as its plain grey button; for a filled one, write `background-color`, `color` and `padding` in place of `buttonStyle`", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the terminal draws no colour", "exact"],
     ["field", "Field", "exact", "none: AppKit's bezeled NSTextField draws its own ground; an authored background-color paints Exact's box", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["field", "FieldText", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["field", "placeholder", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],

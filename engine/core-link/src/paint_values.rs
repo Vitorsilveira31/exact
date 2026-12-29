@@ -679,6 +679,14 @@ fn parse_row(
                 other => other,
             };
             let pair = match colour {
+                ColorValue::Role(role)
+                    if field == F::Background
+                        && allow_roles == (Roles::Accent { macos: true })
+                        && roles::role_of(role)
+                            .is_some_and(|row| super::fixed_role_pair(p, row.name).is_none()) =>
+                {
+                    return Some(PaintOp::role(field, role + 1));
+                }
                 ColorValue::Role(role) if supports_roles && allow_roles.keeps(p, role) => {
                     let marked = allow_roles != Roles::Scene && dims(p, role);
                     return Some(if marked {

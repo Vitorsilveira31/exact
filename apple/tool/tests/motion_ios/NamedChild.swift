@@ -17,7 +17,8 @@ func checkNamedChild(_ session: SessionView, _ snap: Snapshot) {
       node: id, opacity: 0.5, scale: scale, bg_light: 0xff00_00ff, bg_dark: 0xff00_00ff,
       flags: MotionPressFlag.hasScale | also | up << MotionPressFlag.upShift)
   }
-  let (first, box, inner) = (UIControl(), UIView(), UIView())
+  let (first, box, inner) = (LinkFeedbackControl(), UIView(), UIView())
+  first.dimsLink = true
   mount(first, control, in: session, 1)
   mount(box, card, in: first, Int64(control))
   mount(inner, dot, in: box, Int64(card))
@@ -36,14 +37,18 @@ func checkNamedChild(_ session: SessionView, _ snap: Snapshot) {
       "\(when): the dot shows \(t.m11) at \(t.m41), alpha \(inner.alpha)")
   }
 
+  first.isHighlighted = true
   triggerEvent(first, .touchDown)
+  check(first.layer.animation(forKey: "exact.link") == nil, "the link dimmed with its dot")
   shows(1, 0.5, "a held control")
   let red = inner.layer.backgroundColor?.components ?? []
   check(red == [1, 0, 0, 1], "a held control: the dot's fill is \(red)")
   check(CATransform3DIsIdentity(first.layer.transform), "the control took the dot's scale")
   let grow = inner.layer.animation(forKey: "exact.press.transform")
   check(grow?.duration == 0.12, "the dot jumped to its pressed scale")
+  first.isHighlighted = false
   triggerEvent(first, .touchDragExit)
+  check(first.layer.animation(forKey: "exact.link") == nil && first.alpha == 1, "link release")
   shows(0, 0.8, "a finger that slid off")
 
   press(control, scale: 0.9, up: 0)
@@ -58,7 +63,8 @@ func checkNamedChild(_ session: SessionView, _ snap: Snapshot) {
   shows(1, 0.5, "a control that lost its own style")
 
   // The dot is not in the revision that gives the control another view.
-  let second = UIControl()
+  let second = LinkFeedbackControl()
+  second.dimsLink = true
   mount(second, control, in: session, 1)
   second.addSubview(box)
   session.syncMotionApply([control])
@@ -71,9 +77,42 @@ func checkNamedChild(_ session: SessionView, _ snap: Snapshot) {
   shows(0, 0.8, "a control that is disabled while it is held")
   second.isEnabled = true
 
+  press(card, scale: 0.9, up: 1)
+  session.syncMotionApply([card])
   snap.pressFeedback[dot] = nil
   session.syncMotionApply([dot])
+  second.isHighlighted = true
+  check(
+    second.layer.animation(forKey: "exact.link") == nil,
+    "the link dimmed while it still styled the card")
+  second.isHighlighted = false
+  snap.pressFeedback[card] = nil
+  session.syncMotionApply([card])
   check(second.allTargets.isEmpty, "a control that names no child kept its press targets")
+  second.isHighlighted = true
+  check(second.layer.animation(forKey: "exact.link") != nil, "an unstyled link did not dim")
+  second.isHighlighted = false
+  // The same view moves from styling itself to styling the card.
+  session.views[control] = nil
+  session.views[card] = second
+  press(card, scale: 0.9, up: 0)
+  session.syncMotionApply([card])
+  session.views[card] = box
+  session.views[control] = second
+  press(card, scale: 0.9, up: 1)
+  session.syncMotionApply([card])
+  second.isHighlighted = true
+  check(second.layer.animation(forKey: "exact.link") == nil, "the link missed its new child")
+  second.isHighlighted = false
+
+  MotionHost.attached(to: session)?.resetRecycled(control, second, on: session)
+  second.dimsLink = true
+  second.isHighlighted = true
+  check(
+    second.layer.animation(forKey: "exact.link") != nil,
+    "a plain link recycled before its child did not dim")
+  second.isHighlighted = false
+  snap.pressFeedback[card] = nil
   for id in [dot, card, control] {
     session.retireMotion(id)
     session.views.removeValue(forKey: id)?.removeFromSuperview()

@@ -47,6 +47,8 @@ pub mod fact {
     pub const PLAIN_TEXT: u32 = 1 << 16;
     /// Document metadata has no place in the route's content order.
     pub const METADATA: u32 = 1 << 17;
+    /// A controlled text field in the inline title slot.
+    pub const TITLE_FIELD: u32 = 1 << 21;
     /// Heading `aria-level` (1..=6) shift; 0 when unspecified (ARIA default 2).
     pub const LEVEL: u32 = 18;
 
@@ -256,7 +258,7 @@ impl<N: Copy + PartialEq> Walk<N> {
             if facts & UNSHOWN != 0 {
                 continue;
             }
-            if facts & fact::HEADING != 0 {
+            if facts & (fact::HEADING | fact::TITLE_FIELD) != 0 {
                 self.headings.push(child);
             } else if facts & fact::SEARCH != 0 {
                 if self.search.is_some() {
@@ -372,7 +374,7 @@ fn project<T: Tree>(
     };
     walk.walk(tree, header, back_is_platforms);
     let (heading, level) = match walk.headings[..] {
-        [heading] => match tree.facts(heading) >> fact::LEVEL {
+        [heading] => match (tree.facts(heading) >> fact::LEVEL) & 7 {
             level @ 1..=6 => (Some(heading), level),
             _ => (Some(heading), 2),
         },

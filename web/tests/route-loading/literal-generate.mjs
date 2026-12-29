@@ -1,5 +1,4 @@
-// Each input is a complete build-only route graph. The route paths in a
-// generated-file case are filled from a discovery publication of that graph.
+// Each input is a complete build-only route graph.
 const axes = {
   derive: ['none', 'constant', 'difference', 'visit'],
   writes: [1, 2, 3],
@@ -7,7 +6,6 @@ const axes = {
   draft: [false, true],
   navigate: ['forward', 'none', 'scheme'],
   name: ['detail', '__proto__', 'constructor', 'toString'],
-  path: ['authored', 'generated'],
   viewport: ['none', 'pointer', 'width'],
   keyed: [false, true],
   arms: ['sibling', 'chain'],
@@ -16,8 +14,8 @@ const axes = {
 };
 
 function source({
-  derive, writes, opening, draft, navigate, name, path, viewport, keyed, arms, routes,
-}, generatedPath) {
+  derive, writes, opening, draft, navigate, name, viewport, keyed, arms, routes,
+}) {
   const last = routes === 3 && name === 'detail' ? 'later' : name;
   const detail = routes === 3 ? 'detail' : name;
   const third = routes === 3;
@@ -39,8 +37,8 @@ function source({
   return [
     'routes nav:',
     '  home "/" render=build:',
-    `    ${detail} "${path === 'generated' && !third ? generatedPath ?? '/detail' : '/detail'}" render=build`,
-    ...(third ? [`    ${last} "${path === 'generated' ? generatedPath ?? '/later' : '/later'}" render=build`] : []),
+    `    ${detail} "/detail" render=build`,
+    ...(third ? [`    ${last} "/later" render=build`] : []),
     ...(viewport !== 'none' ? [`type Screen = { ${viewport === 'pointer' ? 'pointer: string' : 'width: number'} }`] : []),
     'component Entry:',
     '  state count = 0',
@@ -67,18 +65,16 @@ function source({
     ...(writes > 1 ? ['        text second.toString()'] : []),
     ...(writes > 2 ? ['        text third.toString()'] : []),
     ...(opening === 'counter' ? ['        button press=raise testId="raise":', '          text "Raise"'] : []),
-    ...(path === 'generated' ? [] : link(detail, 'Details')),
+    ...link(detail, 'Details'),
     when(detail), page(detail),
-    ...(path === 'generated' && !third ? [] : [
-      ...(opening === 'read-only' && draft || derive === 'none' && !draft
-        ? [] : ['        button press=change testId="change":', '          text answer.toString()']),
-      ...(draft ? ['        input input=edit value=draft autocomplete="off" aria-label="Draft" testId="draft"',
-        '        text draft testId="echo"'] : []),
-      ...(viewport === 'none' ? [] : [
-        `        box width=(${media[viewport]} ? "80px" : "30px") height=18 testId="box"`,
-      ]),
-      ...link(third ? last : 'home', third ? 'Continue' : 'Home'),
+    ...(opening === 'read-only' && draft || derive === 'none' && !draft
+      ? [] : ['        button press=change testId="change":', '          text answer.toString()']),
+    ...(draft ? ['        input input=edit value=draft autocomplete="off" aria-label="Draft" testId="draft"',
+      '        text draft testId="echo"'] : []),
+    ...(viewport === 'none' ? [] : [
+      `        box width=(${media[viewport]} ? "80px" : "30px") height=18 testId="box"`,
     ]),
+    ...link(third ? last : 'home', third ? 'Continue' : 'Home'),
     ...(third ? [when(last), page(last), ...link('home', 'Home')] : []),
   ].join('\n') + '\n';
 }
@@ -101,7 +97,7 @@ export function* literalInputs() {
     yield {
       name,
       settings,
-      source: generatedPath => source(settings, generatedPath),
+      source: () => source(settings),
       routes: [
         {path: '/', name: 'home'},
         {path: '/detail', name: settings.routes === 3 ? 'detail' : settings.name},

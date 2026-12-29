@@ -156,7 +156,20 @@ private fun extractActionViewRouteUrl(intent: Intent?, restored: Boolean = false
     if (scheme != "https" && scheme != "http") {
         return exactProtocolRoute(uri.toString(), exactProtocolTemplate(scheme), restored)
     }
-    val path = uri.encodedPath?.takeIf { it.startsWith('/') } ?: "/"
-    val query = uri.encodedQuery
-    return if (query.isNullOrEmpty()) path else "$path?$query"
+    return webEntry(uri.toString())
+}
+
+/**
+ * What the engine opens for a web address: all of it, so that it follows the web's rule. A reminder,
+ * a widget and a live activity put a path of the app's own after `https://localhost`, and such a
+ * path is strict.
+ */
+internal fun webEntry(address: String): String {
+    val origin = "https://localhost"
+    if (!address.startsWith(origin, ignoreCase = true)) return address
+    return when (address.getOrNull(origin.length)) {
+        '/' -> address.substring(origin.length)
+        null, '?', '#' -> "/" + address.substring(origin.length)
+        else -> address
+    }
 }

@@ -33,7 +33,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         now: Option<f64>,
     ) -> (ActionsId, Result<Vec<SlotsId>, ActionError>) {
         let result = self.sampled(now, ActionError::UnknownAction(action), |s| {
-            s.invoke(action, &args, context, |_, _| Ok(()))
+            s.invoke_input(action, &args, context)
         });
         (action, result)
     }

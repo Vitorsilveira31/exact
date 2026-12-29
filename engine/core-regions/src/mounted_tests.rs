@@ -26,6 +26,12 @@ fn repeated_bodies_share_steps_without_merging_distinct_programs() {
     let bodies = Bodies::new(exact_core_eval::lower);
     assert_eq!(bodies.cache.borrow().by_span.len(), 0);
     let first = bodies.resolve(&plan, a).unwrap();
+    // Force a collision between equal-length programs.
+    bodies
+        .cache
+        .borrow_mut()
+        .by_hash
+        .insert(plan.code_at(b).digest(), (a.offset, a.len));
     let second = bodies.resolve(&plan, b).unwrap();
     let third = bodies.resolve(&plan, c).unwrap();
     assert!(!Rc::ptr_eq(&first, &second));

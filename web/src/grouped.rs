@@ -548,11 +548,6 @@ impl Edge {
     }
 }
 
-/// A selector for an inline style that has the border of `side`.
-fn bordered(side: &str) -> String {
-    format!(r#":is([style*="border-{side}-width:"],[style*="border-{side}-style:"])"#)
-}
-
 fn css_length(text: &str) -> String {
     match relative::named_length(text) {
         Some(unit @ Unit::Ramp(_)) => {
@@ -721,7 +716,7 @@ pub(crate) fn document_sheet(
         }
     }
     document.facts.route_arms = (!arms.is_empty()).then_some(arms).into();
-    stylesheet(&document, leaves_copies)
+    stylesheet(&document, leaves_copies, !plan.facts.development)
 }
 
 fn selected_arm(kind: RegionKind, value: Option<&Value>) -> Option<usize> {
@@ -732,7 +727,7 @@ fn selected_arm(kind: RegionKind, value: Option<&Value>) -> Option<usize> {
     }
 }
 
-fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
+fn stylesheet(plan: &Plan, leaves_copies: bool, fold_borders: bool) -> String {
     let styles = included(plan)
         .filter_map(|(id, _)| direct(plan, id, PropId::ListStyle))
         .collect::<BTreeSet<_>>();
@@ -834,6 +829,35 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
         included(plan)
             .map(|(_, n)| n)
             .filter(|n| crate::mode::parent(plan, n).is_some_and(|p| cards.contains(&p)))
+    };
+    // A selector for a shorthand is useful only if a row can emit it.
+    let shorthands = std::cell::LazyCell::new(|| {
+        let mut selectors = String::new();
+        if fold_borders {
+            for name in ["border-width", "border-style"] {
+                let Some(contract_lower::tags::AttrTarget::Styles(ids)) =
+                    contract_lower::style_names::lookup(name)
+                else {
+                    unreachable!("border shorthands expand to edge styles")
+                };
+                if rows().any(|node| {
+                    ids.iter().all(|&id| {
+                        crate::mode::style(plan, &node, id).is_some_and(|b| {
+                            exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+                        })
+                    })
+                }) {
+                    write!(selectors, r#",[style*="{name}:"]"#).unwrap();
+                }
+            }
+        }
+        selectors
+    });
+    let bordered = |side: &str| {
+        format!(
+            r#":is([style*="border-{side}-width:"],[style*="border-{side}-style:"]{})"#,
+            *shorthands
+        )
     };
     let can_hide = rows().any(|n| display_states(plan, &n).1);
     let mut adjacent = if can_hide || leaves_copies {

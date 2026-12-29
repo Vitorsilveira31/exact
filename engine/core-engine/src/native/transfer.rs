@@ -46,11 +46,21 @@ pub(crate) fn publish_drag_offer(
             for id in declaration.handlers.iter() {
                 match plan.handler(id).event {
                     EventKind::Dragstart => start = 1,
-                    EventKind::Dragend => end = 1,
+                    EventKind::Dragend => {
+                        end = 1;
+                        #[cfg(any(test, exact_drag_results))]
+                        if plan.takes_record(core::iter::once(plan.handler(id)), 0, |_| true) {
+                            end = 2;
+                        }
+                    }
                     _ => {}
                 }
             }
         }
+        #[cfg(any(test, exact_link_drags))]
+        let moves = crate::transfer::effect(props) == crate::transfer::DropEffect::Move;
+        #[cfg(not(any(test, exact_link_drags)))]
+        let moves = false;
         let lift = crate::transfer::lift(props).unwrap_or_default();
         let (inset, radius) = lift.shape.unwrap_or_default();
         insert(
@@ -65,6 +75,7 @@ pub(crate) fn publish_drag_offer(
                 u32::from(pictures),
                 start,
                 end,
+                u32::from(moves),
                 u32::from(lift.shape.is_some()),
                 inset,
                 radius,

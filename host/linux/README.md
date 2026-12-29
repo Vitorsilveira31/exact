@@ -61,3 +61,83 @@ Frames draw boxes, text, images, buttons, boxes that scroll up and down, and dia
 A box scrolls with `overflow-y="auto"` or `"scroll"`, and so does a `scroll`. `scroll` moves the innermost one under the pixel that has not reached its end, and what a box cuts off takes no press and no `scroll`, also when the box is turned. No scroll bar is drawn. `showModal("id")`, or a button with `commandfor="id" command="show-modal"`, opens a `dialog` over a darkened picture. Until it closes, no press, key or `scroll` reaches what is under it. Escape closes it, unless its `closedby` is `none`. A `dialog` takes no `translate`, `scale`, `rotate`, `transition` or `animation`. Put them on a box inside it.
 
 The CPU draws the picture, so a program that composites on a GPU uploads it. With a 900 by 140 pixel caption over a clear 1920 by 1080 frame, a step in which one number changes takes about 0.7 ms on one core of a laptop processor, and a step in which nothing changes takes less than 0.01 ms. A box that is turned, scaled or between two pixels is drawn on its own and then blended, so its cost grows with its area.
+
+## Open an app's window from your own program
+
+With the `providers` feature, a Rust program opens an app in a GTK window of its own process, for example beside the service that the app reads. The window passes the checks of an app from `exact build linux`: the package, the release and the linked providers must belong together. It reads neither the program's arguments nor a package beside the program.
+
+The program's build packs the app. This one shows the app in the folder `app`:
+
+```toml
+[dependencies]
+exact-linux = { git = "https://github.com/expo/exact", features = ["providers", "clipboard", "reads"] }
+
+[build-dependencies]
+contract = { git = "https://github.com/expo/exact" }
+exact-linux-api = { git = "https://github.com/expo/exact", features = ["providers"] }
+exact-module-schema = { git = "https://github.com/expo/exact" }
+serde_json = "1"
+sha2 = "0.10"
+```
+
+Pin all of them to the same revision and copy its `rust-toolchain.toml`. The build needs a C compiler, `pkg-config` and the development files of GTK 4.14 or later. The features must fit the app:
+
+- `clipboard` if the app calls `copyText` or `writeText`, and only then. An app that opens this way calls one of them or a native module.
+- `reads` if it has `GET` sources or images from the web. Use `sends` instead if a source has another method.
+- `commands` if it uses the window's commands, such as `aria-keyshortcuts`.
+
+Give `exact-linux-api` the same `commands`, `context-menus`, `tray` and `surfaces` as `exact-linux`. Without them the build can refuse to pack an app that uses them. To pack a JPEG of more than 4 megapixels, give it `local-photos`, and give `exact-linux` one of `reads`, `sends` and `commands`. An app that opens this way has no `iframe`.
+
+```rust
+// build.rs
+use contract::PortCompiled;
+use exact_module_schema::local::linux_providers;
+use sha2::{Digest, Sha256};
+use std::{env, fs, path::Path};
+
+fn main() {
+    println!("cargo::rerun-if-changed=app");
+    let app = Path::new("app");
+    let compiled = contract::compile_path_ported_for_target(&app.join("app.contract"), "linux");
+    let PortCompiled::Ordinary(plan, _) = compiled.unwrap() else {
+        panic!("This program shows an app without a collection.");
+    };
+    let (release, _) = linux_providers(app, &plan, b"", |_| None).unwrap();
+    let release = serde_json::to_vec(&release).unwrap();
+    let input = Sha256::digest(&release).into();
+    let described = exact_linux_api::providers::describe(app, &plan, false, input).unwrap();
+    let bundle = exact_linux_api::encode(&described, &plan).unwrap();
+    let out = env::var("OUT_DIR").unwrap();
+    let out = Path::new(&out);
+    fs::write(out.join("app.sha256"), Sha256::digest(&bundle)).unwrap();
+    fs::write(out.join("app.exact"), bundle).unwrap();
+    fs::write(out.join("release.json"), release).unwrap();
+}
+```
+
+```rust
+// src/main.rs
+use exact_linux::desktop::{present_providers, Embedded, LaunchUrl};
+use std::path::Path;
+
+fn main() -> Result<(), String> {
+    // Start your service on a thread of its own here.
+    present_providers(Embedded {
+        bundle: include_bytes!(concat!(env!("OUT_DIR"), "/app.exact")),
+        identity: *include_bytes!(concat!(env!("OUT_DIR"), "/app.sha256")),
+        release: include_bytes!(concat!(env!("OUT_DIR"), "/release.json")),
+        packages: vec![],
+        factories: &[],
+        entry: LaunchUrl::default(),
+        folder: Path::new("/usr/share/notes"),
+        size: Some((900, 640)),
+    })
+}
+```
+
+- **`folder`** holds the app's font files under the paths that the app declares. With `font "Square" = "assets/Square.ttf"`, the file is `/usr/share/notes/assets/Square.ttf`. Pictures are in the package.
+- **`size`** is the first width and height of the window in logical pixels. `None` gives 540 by 480, and the largest is 16 megapixels. GTK keeps the window within the screen and at least as wide as its title bar.
+- **`packages`** and **`factories`** hold the providers and the views of the app's native modules, in the order of the release.
+- **`entry`** is the route to open first, such as `LaunchUrl::at("/notes/2")`. `LaunchUrl::default()` opens the start page.
+
+`present_providers` returns when the window closes, or with the reason if the app cannot open. Call it on the thread that uses GTK. If a copy of the program already shows an app with a status item, the call shows that window and returns, and it refuses an `entry` with a route. The app's fonts apply to all text that the process draws. An app with `surfaces` still loads `surface.so` from the folder of the program.

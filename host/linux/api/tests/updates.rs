@@ -45,5 +45,5 @@ fn an_update_has_suggestions_for_a_slider_alone() {
     };
     input("range").unwrap();
     let refused = input("text").unwrap_err();
-    assert_eq!(refused, "unsupported Linux property List");
+    assert!(refused.contains("the property `list`"), "{refused}");
 }

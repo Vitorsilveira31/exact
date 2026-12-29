@@ -67,19 +67,18 @@ impl Service for Provider {
                 let started = STARTED.lock().unwrap().take().unwrap();
                 started.send(()).unwrap();
                 self.started = Some(started);
-                context.later(|cancelled| {
-                    while !cancelled() {
-                        std::thread::yield_now();
-                    }
-                    Err("stopped".into())
-                })
+                while !context.cancelled() {
+                    std::thread::yield_now();
+                }
+                Err("stopped".into())
             }
             "list" => Ok(vec![Some(self.calls.to_string()), None].into()),
             "infinite" => Ok(f64::INFINITY.into()),
             "later" => {
                 let caller = std::thread::current().id();
                 context.later(move |cancelled| {
-                    Ok((!cancelled() && std::thread::current().id() == caller).into())
+                    let moved = std::thread::current().id() != caller;
+                    Ok((!cancelled() && moved == cfg!(target_os = "macos")).into())
                 })
             }
             "later panic" => context.later(|_| panic!("a call's bug")),
@@ -200,13 +199,13 @@ module:
     .unwrap();
     let mut declaration = declaration.to_owned();
     if streams {
-        declaration.push_str("  stream samples(mode: string): number lossless(2)\n  stream newest: number latest-value\n  stream recent: number loss-tolerant(2)\n");
+        declaration.push_str("  stream samples(mode: string): number lossless(2)\n  stream live(path: string): number latest-value\n  stream newest: number latest-value\n  stream recent: number loss-tolerant(2)\n");
     }
     fs::write(dir.join("module.contract"), declaration).unwrap();
     fs::write(dir.join("rust/lib.rs"), provider).unwrap();
     let schema = local::interface(app, &format!("local/{name}")).unwrap();
     let inputs = local::rust::inputs(&dir).unwrap();
-    Library::new(&schema, Target::Ios, dir.join("rust"), inputs).unwrap()
+    Library::new(&schema, Target::Ios, dir.join("rust"), inputs, &[]).unwrap()
 }
 
 #[test]
@@ -221,7 +220,8 @@ fn an_unsupported_declaration_points_to_a_swift_provider_of_the_host() {
     .unwrap();
     let schema = local::interface(app.path(), "local/meter").unwrap();
     for (host, folder) in [(Target::Ios, "ios/"), (Target::Macos, "macos/")] {
-        let Err(error) = Library::new(&schema, host, module.join("rust"), BTreeSet::new()) else {
+        let Err(error) = Library::new(&schema, host, module.join("rust"), BTreeSet::new(), &[])
+        else {
             panic!("a Rust provider accepted a published value");
         };
         for part in ["published values", "local/meter", "Swift", folder] {
@@ -276,8 +276,9 @@ impl Operations for Provider {
 
 #[cfg(target_os = "macos")]
 fn streaming_provider() -> String {
-    PROVIDER.replace("impl Operations for Provider {", r#"
-use super::api::{Sender, SamplesArgs, NewestArgs, RecentArgs};
+    PROVIDER.replace("pub struct Provider;", "pub struct Provider { active: Option<Sender<f64>> }")
+        .replace("impl Operations for Provider {", r#"
+use super::api::{Sender, SamplesArgs, LiveArgs, NewestArgs, RecentArgs};
 impl Operations for Provider {
     fn samples(&mut self, _: &Context, args: SamplesArgs, sender: Sender<f64>) -> Result<(), String> {
         match args.mode.as_str() {
@@ -319,6 +320,16 @@ impl Operations for Provider {
                 });
             }
         }
+        Ok(())
+    }
+
+    fn live(&mut self, _: &Context, args: LiveArgs, sender: Sender<f64>) -> Result<(), String> {
+        sender.on_close(move || {
+            std::fs::File::create(&args.path).unwrap().sync_all().unwrap();
+            std::fs::write(args.path, "closed").unwrap();
+        });
+        sender.send(1.)?;
+        self.active = Some(sender);
         Ok(())
     }
 
@@ -714,9 +725,10 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     precondition(published.suffix(2) == [Data("9".utf8), last] && recent == last)
     let final = try await invoke(113, "samples", ["mode": "panic"])
     precondition(final == Data("7".utf8))
-    for (mode, error) in [("empty", "empty stream"), ("fail", "offline")] {
+    // Cancellation can reach the worker after the next stream opens.
+    for (id, mode, error) in [(114, "empty", "empty stream"), (115, "fail", "offline")] {
       do {
-        _ = try await invoke(114, "samples", ["mode": mode])
+        _ = try await invoke(UInt64(id), "samples", ["mode": mode])
         fatalError("missing stream refusal")
       } catch ModuleCallError.declaredRefusal(let reason) { precondition(reason == error) }
     }
@@ -734,6 +746,7 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     AppModuleHost.detach(from: owner)
     precondition(instance == nil)
     host = AppModuleHost.owned(by: owner)
+    var stalled = [(URL, Task<Data, Error>)]()
     for id: UInt64 in 120...121 {
       let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
       var received = false
@@ -748,15 +761,46 @@ extension ExactSDKHost: ModuleServiceLifetime {}
       precondition(reply == "NAME: open")
       if id == 120 { subscription.cancel() }
       else { AppModuleHost.detach(from: owner) }
-      // Only this task can release the hook, after cancel or detach returns.
-      for marker in [path.appendingPathExtension("waiting"), path] {
-        while !FileManager.default.fileExists(atPath: marker.path) {
-          try await Task.sleep(for: .milliseconds(50))
-        }
-        try FileManager.default.removeItem(at: marker)
+      stalled.append((path, subscription))
+    }
+    // Only this task can release either hook.
+    for (path, _) in stalled {
+      while !FileManager.default.fileExists(atPath: path.appendingPathExtension("waiting").path) {
+        try await Task.sleep(for: .milliseconds(50))
       }
+    }
+    #if os(macOS)
+      let start = ContinuousClock.now
+      finishMacStreams()
+      let elapsed = start.duration(to: .now)
+      precondition(elapsed >= .milliseconds(950) && elapsed < .milliseconds(1900), "Quit took \(elapsed)")
+    #endif
+    for (path, subscription) in stalled {
+      try FileManager.default.removeItem(at: path.appendingPathExtension("waiting"))
+      while !FileManager.default.fileExists(atPath: path.path) {
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      try FileManager.default.removeItem(at: path)
       _ = await subscription.result
     }
+    #if os(macOS)
+      host = AppModuleHost.owned(by: owner)
+      let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: path) }
+      var ready = false
+      let live = Task {
+        try await invoke(123, "live", ["path": path.path]) { _ in
+          ready = true
+          return true
+        }
+      }
+      while !ready { await Task.yield() }
+      AppModuleHost.detach(from: owner)
+      finishMacStreams()
+      let saved = try? String(contentsOf: path, encoding: .utf8)
+      precondition(saved == "closed", "Quit returned before the Rust stream finished closing")
+      _ = await live.result
+    #endif
     print("retired")
   }
 }
@@ -803,6 +847,134 @@ component App:
 "#,
     )
     .unwrap();
+    build_probe(app, host, SWIFT_HOST)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links and runs the installed process module through Swift"]
+fn mac_process_checks_the_program_before_calls_and_streams() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    for (name, text) in local::install::files("process").unwrap() {
+        let path = app.join("modules/process").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    write(
+        app,
+        &[
+            (
+                "app.json",
+                r#"{"app":{"id":"org.example.site","name":"Site"},"packages":["local/process"],"grants":["process.run git node echo sh"]}"#,
+            ),
+            (
+                "app.contract",
+                include_str!(
+                    "../../../../../modules/schema/src/local/install/process/build.contract"
+                ),
+            ),
+        ],
+    );
+    let source = r##"
+import Foundation
+import ExactModules
+import ExactAppModules
+
+extension ExactSDKHost: ModuleServiceLifetime {}
+
+@main @MainActor struct Host {
+  static func main() async throws {
+    alarm(30)
+    let owner = NSObject()
+    let host = AppModuleHost.owned(by: owner)
+    let (events, output) = AsyncStream<String>.makeStream()
+    var lines = events.makeAsyncIterator()
+    @MainActor func expect(_ text: String) async {
+      FileHandle.standardError.write(Data("Waiting for \(text)\n".utf8))
+      let got = await lines.next()
+      precondition(got == text, "expected \(text), got \(String(describing: got))")
+    }
+    @MainActor func invoke(_ id: UInt64, _ method: String, _ command: String,
+                           _ fields: [String: Any]) async throws -> Data {
+      let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: id,
+        origin: .app, userActivation: false, foreground: true)
+      var args = fields
+      args["command"] = command
+      if method == "start" || method == "run" {
+        args["cwd"] = NSNull()
+        args["env"] = NSNull()
+        if method == "start" && args["input"] == nil { args["input"] = NSNull() }
+      }
+      let input = try JSONSerialization.data(withJSONObject: args)
+      return try await invokeAppModule(host, "local/process." + method, context, input) { data in
+        let line = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        output.yield("\(id) \(line["stream"] as! String) \(line["text"] as! String)")
+        return true
+      }
+    }
+    let echo = ["args": ["one", "two"]]
+    let result = try await invoke(1, "run", "echo", echo)
+    let value = try JSONSerialization.jsonObject(with: result) as! [String: Any]
+    precondition(value["stdout"] as? String == "one two\n")
+
+    // The first line proves that the writer has reached the pipe. Leave the rest unread.
+    let slow = Task {
+      try await invoke(2, "start", "sh",
+        ["args": ["-c", "echo ready; read first; echo $first; exec sleep 60"], "input": "slow"])
+    }
+    await expect("2 stdout ready")
+    let writer = Task {
+      try await invoke(3, "writeInput", "sh",
+        ["input": "slow", "text": "writing\n" + String(repeating: "x", count: 1 << 20)])
+    }
+    await expect("2 stdout writing")
+    let fast = Task {
+      try await invoke(4, "start", "sh", ["args": ["-c", "echo ready; exec cat"], "input": "fast"])
+    }
+    await expect("4 stdout ready")
+    let write = ["input": "fast", "text": "hello\n"]
+    let close = ["input": "fast"]
+    let denied: [(String, [String: Any])] = [
+      ("run", echo), ("start", echo), ("writeInput", write), ("closeInput", close)
+    ]
+    for (index, call) in denied.enumerated() {
+      do {
+        _ = try await invoke(UInt64(index + 5), call.0, "/bin/echo", call.1)
+        fatalError("ungranted path accepted for \(call.0)")
+      } catch ModuleCallError.declaredRefusal(let reason) {
+        precondition(reason.contains("process.run"), reason)
+      }
+    }
+    let written = try await invoke(9, "writeInput", "sh", write)
+    precondition(written == Data("true".utf8))
+    _ = try await invoke(10, "closeInput", "sh", close)
+    await expect("4 stdout hello")
+    await expect("4 exit 0")
+    _ = try await fast.value
+    writer.cancel()
+    do {
+      _ = try await writer.value
+      fatalError("the full pipe accepted the write")
+    } catch ModuleCallError.declaredRefusal(let reason) {
+      precondition(reason.contains("cancelled"), reason)
+    }
+    slow.cancel()
+    _ = await slow.result
+    print("passed")
+  }
+}
+"##;
+    let probe = build_probe(app, Target::Macos, source);
+    assert_eq!(
+        crate::run(probe.to_str().unwrap(), &[]).unwrap().trim(),
+        "passed"
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn build_probe(app: &Path, host: Target, source: &str) -> PathBuf {
+    let entry = app.join("app.contract");
     let plan = contract::compile_path(&entry).unwrap();
     let mac = host == Target::Macos;
     let packages = super::super::local::check(&plan, app, host).ok().unwrap();
@@ -845,7 +1017,11 @@ component App:
     }
     let probe = public.join("Probe");
     let main = public.join("Host.swift");
-    fs::write(&main, SWIFT_HOST).unwrap();
+    let mut source = source.to_owned();
+    if mac && packages.rust_streams() {
+        source.push_str(super::super::calls::FINISH_MAC_STREAMS);
+    }
+    fs::write(&main, source).unwrap();
     let mut cmd = strings(&[
         "--sdk",
         sdk_name,
@@ -1191,4 +1367,36 @@ fn a_rust_provider_cannot_handle_launch_or_spotlight() {
         let error = super::super::local::ios(&plan, app.path()).err().unwrap();
         assert_eq!(error, expected);
     }
+}
+
+#[test]
+fn a_reader_takes_pictures_from_a_swift_provider_on_the_mac() {
+    let app = tempfile::tempdir().unwrap();
+    write(
+        app.path(),
+        &[
+            (
+                "app.json",
+                r#"{"app":{"name":"Book","id":"org.example.book"},"packages":["local/notes"]}"#,
+            ),
+            (
+                "app.contract",
+                "use picture from \"local/notes\"\n\ncomponent App:\n  view:\n    iframe \"data:text/html,Book\" sandbox=\"\" fetch=picture()\n",
+            ),
+            (
+                "modules/notes/module.contract",
+                "type Picture = { type: string, body: bytes }\nmodule:\n  async picture(entry: string) -> Picture\n",
+            ),
+            ("modules/notes/rust/lib.rs", PROVIDER),
+        ],
+    );
+    let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+    let error = super::super::local::macos(&plan, app.path()).err().unwrap();
+    assert_eq!(error, "Use a Swift provider for `fetch=` in local/notes.");
+    let refusals = crate::admit_ios_plan(&plan, app.path(), false).unwrap_err();
+    let remedy = "Put the pictures into the page as data: addresses on this host";
+    assert!(
+        refusals.iter().any(|r| r.message.contains(remedy)),
+        "{refusals:?}"
+    );
 }

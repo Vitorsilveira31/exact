@@ -122,6 +122,15 @@ fn the_witness_leaves_out_a_body_that_repeats_its_derives() {
 }
 
 #[test]
+fn sharing_witness_expressions_respects_the_depth_limit() {
+    let links = chain(34, "n + 1", |before| format!("{before} + 1"));
+    let source = format!("component App:\n  state n = 1\n{links}  view:\n    text \"Static\"\n");
+    let plan = contract::compile(&source).unwrap();
+    let witness = crate::witness::build_witness(&plan, b"", "");
+    assert_eq!(witness.unvalidated, ["derive d34"]);
+}
+
+#[test]
 fn a_chain_of_locals_or_checked_strings_stays_bounded() {
     let locals = (2..=LINKS).map(|i| format!("    let l{i} = l{0} + l{0}\n", i - 1));
     let source = format!(

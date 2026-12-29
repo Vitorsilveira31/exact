@@ -61,6 +61,7 @@ fn all_constraint_fields_survive_interning() {
         orthogonal_flow: true => false,
         auto_inline: AutoInline::FitContent => AutoInline::Stretch,
         layout_root: true => false,
+        late_block: true => false,
         new_formatting_context: true => false,
         leading_margin_only: true => false,
         margin_origin: u(3) => u(4),

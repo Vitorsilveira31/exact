@@ -122,10 +122,12 @@ pub(crate) fn prepare_for(
     let publishes = !options.development && !census.check_only;
     if let Some(unpruned) = (source.1.unpruned()).or_else(|| publishes.then(settles)?) {
         let outer_fit = census.embed.is_some();
+        let jobs = census.jobs.clone();
         let assets = census.asset_cache.clone();
         let mut check = |unpruned| {
             let mut census = census::Census::default();
             census.check_only = true;
+            census.jobs = jobs.clone();
             // Files that the last build published need no new check.
             census.asset_cache.clone_from(&assets);
             census.outer_fit = outer_fit;
@@ -151,7 +153,10 @@ pub(crate) fn prepare_for(
         }
     }
     let mut router_cache = plan::RouterCache::default();
-    let mut faces = assets::Faces::new(!(census.check_only || options.development));
+    let mut faces = assets::Faces::new(
+        !(census.check_only || options.development),
+        census.jobs.clone(),
+    );
     let mut prepare = |census: &mut census::Census, entries| {
         prepare_inner(
             options,
@@ -184,6 +189,7 @@ pub(crate) fn prepare_for(
             "The navigation bindings emitted no cold activation".into()
         };
         census.check_only = previous.check_only;
+        census.jobs = previous.jobs;
         census.offline = previous.offline;
         census.surfaces = previous.surfaces;
         census.outer_fit = previous.outer_fit;

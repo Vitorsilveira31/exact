@@ -11,7 +11,7 @@ test('every published mechanism pair boots in Chrome and retains both standalone
  const temp=owned?mkdtempSync(resolve(tmpdir(),'exact-mechanisms-')):resolve(process.env.EXACT_MATRIX_OUTPUT);
  let browser,server,site,mutate=s=>s;
  try{
-  if(owned){const run=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','mechanism_matrix'],{env:{...process.env,EXACT_MATRIX_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});expect(await run.exited).toBe(0);}
+  if(owned){const run=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','mechanism_matrix::'],{env:{...process.env,EXACT_MATRIX_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});expect(await run.exited).toBe(0);}
   const receipt=JSON.parse(readFileSync(resolve(temp,'matrix.json'),'utf8'));
   const failures=[],solos=new Map();let completed=0,unsupported=0;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){

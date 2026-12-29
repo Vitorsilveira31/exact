@@ -32,10 +32,20 @@ fn reads(replies: Vec<Reply>, id: u64, into: &mut BTreeMap<u64, Vec<u8>>) {
 
 fn submit(device: &mut VulkanDevice, id: u64, frame: &Frame) -> BTreeMap<u64, Vec<u8>> {
     device.submit(SubmissionId(id), frame);
-    device.finish();
+    // A blocking wait would bypass the delayed completion observations.
+    let deadline = std::time::Instant::now() + WAIT;
     let mut found = BTreeMap::new();
-    reads(device.poll(), id, &mut found);
-    found
+    loop {
+        reads(device.poll(), id, &mut found);
+        if device.flight.is_empty() {
+            return found;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "submission {id} timed out"
+        );
+        std::thread::sleep(std::time::Duration::from_micros(100));
+    }
 }
 
 #[test]

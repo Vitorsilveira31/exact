@@ -51,10 +51,12 @@ import UIKit
 }
 
 @MainActor func isClosedDialog(_ host: SessionView, _ id: UInt32) -> Bool {
-  dialogPresentationOwner(host, id, false).map { $0() == nil } ?? false
+  dialogPresentationOwner(host, id, false, containing: false).map { $0() == nil } ?? false
 }
 
-@MainActor func dialogPresentationOwner(_ host: SessionView, _ id: UInt32, _ starting: Bool)
+@MainActor func dialogPresentationOwner(
+  _ host: SessionView, _ id: UInt32, _ starting: Bool, containing: Bool
+)
   -> (() -> UIViewController?)?
 {
   guard host.dialogues.row(id) != nil else { return nil }
@@ -62,7 +64,10 @@ import UIKit
     guard let dialog = host.dialogues.controllers[id], !host.dialogues.isRetiring(dialog)
     else { return nil }
     if let banner = dialog.viewIfLoaded as? DialogHost.Banner {
-      return host.dialogues.bannerOwner(banner, starting: starting)
+      // The page presents over the banner, but UIKit requires children of the
+      // banner's view to belong to the controller that owns that view.
+      guard let page = host.dialogues.bannerOwner(banner, starting: starting) else { return nil }
+      return containing ? dialog : page
     }
     return dialog.presentingViewController == nil ? nil : dialog
   }

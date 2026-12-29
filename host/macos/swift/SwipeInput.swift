@@ -1,4 +1,4 @@
-/// Moves a box with a swipe or pan under a click-drag and sends its action on release.
+/// Tracks swipes, pans and long presses from the primary mouse button.
 ///
 /// A box is known here only while it is away from its authored place. Placement adds the distance,
 /// so its hit area, shadow and accessibility frame go with it.
@@ -12,12 +12,14 @@
     var distance: CGPoint = .zero
     /// Whether the press under the drag lasts until the knee.
     var keepsPress: Bool
+    var pressOnly = false
   }
   private var cards: [UInt32: Card] = [:]
   /// The swipes under the contact, from the inside out.
   private var chain: [UInt32] = []
   /// Whether the drag has reached the knee of a swipe with `cancel-press=knee`, or committed.
   private var took = false
+  let holds = MacHoldClock()
 
   func distance(_ id: UInt32, _ scene: Snapshot) -> CGPoint {
     guard let card = cards[id], scene.node(id)?.generation == card.generation else { return .zero }
@@ -47,11 +49,16 @@
     guard (button ?? owner).gestureRecognizers.isEmpty, let node = scene.node(owner.nodeId) else {
       return known
     }
-    chain = path.lazy.filter {
-      $0.pointerTarget.swipes && !$0.isDisabled && !$0.pointerEventsNone && !scene.inert($0.nodeId)
-    }.map(\.nodeId)
     let contact = known ?? Contact(owner, node, event)
-    contact.canDrag = true
+    // A hold observes the click without claiming a drag from the button or an enclosing pan.
+    for box in path where !box.isDisabled && !box.pointerEventsNone && !scene.inert(box.nodeId) {
+      if box.pointerTarget.swipes {
+        chain.append(box.nodeId)
+        begin(box.nodeId, scene)
+        if cards[box.nodeId]?.pressOnly == false { contact.canDrag = true }
+      }
+      if box === owner && contact.touch & 4 != 0 { break }
+    }
     return contact
   }
 
@@ -74,7 +81,11 @@
         keepsPress: spec.contains("cancel-press"))
       exact_gesture_observe_style(raw, UInt64(id), 0, place.x, place.y, 0)
     }
-    _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
+    holds.prepare(&spec)
+    let registration = spec.withUTF8 {
+      exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count)
+    }
+    cards[id]?.pressOnly = registration.pressOnly
   }
 
   /// A switch to `none` can finish a return even when the target stays put.
@@ -98,18 +109,18 @@
   }
 
   override fileprivate func track(_ c: Contact, _ phase: UInt32) -> Bool {
-    guard let id = chain.first, let host = sessionView, let scene = host.snapshot,
+    let drag = chain.first { cards[$0]?.pressOnly == false }
+    guard let id = drag ?? chain.first, let host = sessionView, let scene = host.snapshot,
       let parent = host.views[id]?.superview
     else { return super.track(c, phase) }
     if phase == 0 {
       took = false
       for id in chain {
-        begin(id, scene)
         timing(id, scene)
         exact_gesture_measure(raw, UInt64(id), Double(host.views[id]?.bounds.width ?? 0))
       }
     }
-    let now = c.last.timestamp
+    let now = holds.time(c.last.timestamp)
     let point = parent.convert(c.last.locationInWindow, from: nil)
     if step(phase, point, now) { c.dragged = true }
     let keeps = cards[id]?.keepsPress == true && !c.panning
@@ -117,33 +128,55 @@
       (c.button?.owner as? SceneControlView)?.setPressed(false)
     }
     guard phase == 2 else {
+      if macosHasHolds { commit(host, c) }
+      // A layout pan can win before the pointer leaves the hold's slop.
+      let takesDrag = took || (drag != nil && c.target.node != id)
+      if macosHasHolds && c.panning && !takesDrag && exact_gesture_next_deadline(raw) >= 0 {
+        cancelGestures(c)
+        return false
+      }
+      if macosHasHolds { holds.update(self) }
       settle()
-      // A layout pan around the card leaves the drag to it.
-      return c.target.node != id
+      return takesDrag
     }
+    holds.cancel()
     held = nil
     chain = []
-    for (node, kind, value) in gestureCommits() {
-      guard let event = SceneNativeEvent(rawValue: kind),
-        event == .swipeleft || event == .swiperight || event == .panrelease,
-        let id = UInt32(exactly: node), let card = cards[id]
-      else { continue }
-      took = true
-      send(host, (id, card.generation), event, value)
-    }
+    commit(host, c)
     // The release presses a button that was not dragged.
     if keeps, !took, c.button != nil { c.dragged = false }
     settle()
     return true
   }
 
+  fileprivate func commit(_ host: SessionView, _ c: Contact) {
+    for (node, kind, value) in gestureCommits() {
+      guard let event = SceneNativeEvent(rawValue: kind),
+        event == .swipeleft || event == .swiperight || event == .panrelease
+          || (macosHasHolds && event == .longpress),
+        let id = UInt32(exactly: node), let card = cards[id]
+      else { continue }
+      took = true
+      if macosHasHolds && event == .longpress {
+        c.dragged = true
+        (c.button?.owner as? SceneControlView)?.setPressed(false)
+      }
+      send(host, (id, card.generation), event, value)
+    }
+  }
+
   override func cancel() {
     let contact = held
     super.cancel()
+    cancelGestures(contact)
+  }
+
+  private func cancelGestures(_ contact: Contact?) {
+    holds.cancel()
     if !chain.isEmpty {
       chain = []
       // The next press can be older than this moment, and the runtime refuses to go back.
-      if let contact { _ = step(3, .zero, contact.last.timestamp) }
+      if let contact { _ = step(3, .zero, holds.time(contact.last.timestamp)) }
     }
     settle()
   }
@@ -159,6 +192,7 @@
         scene.node(id)?.generation == card.generation
       else {
         forget(id)
+        if macosHasHolds { holds.update(self) }
         place(id, host, scene)
         continue
       }

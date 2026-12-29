@@ -43,6 +43,8 @@ beforeAll(async () => {
   const { executable, unavailable } = chromium({ needs: ['perf', 'bfcache'] });
   if (unavailable) throw Error(unavailable);
   chrome = Bun.spawn([executable, '--headless=new', '--remote-debugging-port=0',
+    // A Linux desktop's locked keyring would hold every request of this profile.
+    '--password-store=basic',
     '--no-first-run', '--no-default-browser-check', ...chromiumSandboxArgs(),
     '--user-data-dir=' + dir, 'about:blank'], { stdout: 'ignore', stderr: 'inherit' });
   const browser = await version();

@@ -29,7 +29,7 @@ component App:
 fn admit(source: &str) -> Result<exact_linux_api::App, String> {
     let plan = contract::compile(source).map_err(|e| format!("{e:?}"))?;
     let root = tempfile::tempdir().unwrap();
-    describe(root.path(), &plan, false)
+    Ok(describe(root.path(), &plan, false)?)
 }
 
 #[test]
@@ -289,9 +289,14 @@ fn notes(sample: &str, list: &str) -> Result<(exact_linux_api::App, exact_plan::
     let dir = project.path();
     let envelope = collection(dir, sample, list, false);
     if sample == "release" {
-        return exact_linux_api::account::describe(dir, envelope, account::login(dir), false);
+        return Ok(exact_linux_api::account::describe(
+            dir,
+            envelope,
+            account::login(dir),
+            false,
+        )?);
     }
-    origin::describe(dir, envelope, false)
+    Ok(origin::describe(dir, envelope, false)?)
 }
 
 const FADE: &str = "column gap=8 opacity=(draft == \"\" ? 1 : 0.5) transition=\"opacity 1s\":";

@@ -73,6 +73,8 @@ pub(super) fn resolve(
     development: bool,
     resident: bool,
 ) -> Result<Option<Vec<u8>>, String> {
+    // Only an account collection can supply app sources on iOS.
+    let store = exact_js_ts_build::secret_store("ios", map.collection_source().is_some());
     let sidecar = dir.join("app.ibc");
     let sources = exact_core_plan::app_sources(plan);
     let authored = !resident && dir.join("app.ts").is_file();
@@ -110,12 +112,12 @@ pub(super) fn resolve(
             &actor,
             &reserved,
         )?;
-        admit_kept("ios", &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
+        admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
         return Ok(Some(bytes));
     }
     if !authored && sidecar.is_file() {
         let bytes = fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?;
-        admit_kept("ios", &bytes, &reserved()?, &actor)
+        admit_kept(store, &bytes, &reserved()?, &actor)
             .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
         return Ok(Some(bytes));
     }

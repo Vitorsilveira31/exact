@@ -43,6 +43,9 @@ pub(super) use host_commands::PendingHostCommand;
 /// Viewport constraints, split geometry, window identity, and outbound window/surface queues.
 #[derive(Default)]
 pub(super) struct WindowState {
+    // A release can be refused on the worker after the host queued it.
+    #[cfg(all(exact_native, any(test, exact_drag_results)))]
+    pub(super) drops: transfer::Deliveries,
     pub(super) viewport: Constraints,
     #[cfg(feature = "display-list-seek")]
     pub(super) display_list_seek: bool,
@@ -96,6 +99,9 @@ pub(super) struct WindowState {
     /// The motions that the host has yet to answer for.
     #[cfg(exact_motion_results)]
     pub(super) motions: Vec<super::motion_results::Motion>,
+    /// The id, node and parent of each mounted card that has an exit.
+    #[cfg(exact_motion_results)]
+    pub(super) motion_exits: Vec<(String, u32, Option<u32>)>,
     /// Only the command that issued a ticket may answer it.
     #[cfg(all(
         not(exact_core_no_std),
@@ -216,7 +222,10 @@ pub(super) struct KeptStore {
 /// Host measurement, layout driver hooks, style column, and host-supplied facts.
 pub(super) struct HostConfig {
     pub(super) facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
-    pub(super) measure: MeasurePoints,
+    #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
+    measure: MeasurePoints,
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    pub(super) measure: Box<SubtitleMeasure>,
     #[cfg(exact_host_appkit)]
     pub(super) text_scale: alloc::rc::Rc<core::cell::Cell<f32>>,
     /// The display's pixels to a point.
@@ -244,11 +253,24 @@ pub(super) struct HostConfig {
     pub(super) border_grid: Option<exact_core::style_ir::BorderGrid>,
 }
 
+#[cfg(all(target_os = "ios", exact_button_subtitles))]
+#[derive(Clone)]
+pub(super) struct SubtitleMeasure {
+    text: MeasurePoints,
+    pub(super) scales: bool,
+}
+
 impl HostConfig {
     pub(super) fn new(measure: MeasurePoints, column: usize) -> Self {
         Self {
             facts: None,
+            #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
             measure,
+            #[cfg(all(target_os = "ios", exact_button_subtitles))]
+            measure: Box::new(SubtitleMeasure {
+                text: measure,
+                scales: false,
+            }),
             #[cfg(exact_host_appkit)]
             text_scale: alloc::rc::Rc::new(core::cell::Cell::new(1.)),
             #[cfg(all(
@@ -275,13 +297,22 @@ impl HostConfig {
         }
     }
 
+    fn text_measure(&self) -> MeasurePoints {
+        #[cfg(all(target_os = "ios", exact_button_subtitles))]
+        return self.measure.text.clone();
+        #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
+        self.measure.clone()
+    }
+
     #[cfg(not(exact_core_no_std))]
     pub(super) fn sibling(&self) -> Self {
-        let host = Self::new(self.measure.clone(), self.column);
+        let host = Self::new(self.text_measure(), self.column);
         #[cfg(exact_host_appkit)]
         host.text_scale.set(self.text_scale.get());
         Self {
             facts: self.facts.clone(),
+            #[cfg(all(target_os = "ios", exact_button_subtitles))]
+            measure: self.measure.clone(),
             #[cfg(all(
                 target_vendor = "apple",
                 not(any(exact_host_appkit, exact_no_system_spacing))
@@ -312,7 +343,7 @@ impl HostConfig {
         }
         #[cfg(not(exact_host_appkit))]
         {
-            inputs.measure = Some(self.measure.clone());
+            inputs.measure = Some(self.text_measure());
         }
         #[cfg(exact_host_appkit)]
         {
@@ -330,6 +361,10 @@ impl HostConfig {
                 metrics[0] = ceil(metrics[0] * factor) / factor;
                 metrics
             }));
+        }
+        #[cfg(all(target_os = "ios", exact_button_subtitles))]
+        {
+            inputs.scales_small_subtitles = self.measure.scales;
         }
         inputs.body = window.body;
         inputs.viewport_points = window.points;
@@ -540,6 +575,9 @@ pub(super) struct Measured {
     /// How far the window has scrolled the page, on a host that scrolls it outside the scene.
     #[cfg(not(exact_core_product))]
     pub(super) page: [f32; 2],
+    /// The last element that heard a press, and what was under it, for an app that reads the target.
+    #[cfg(feature = "contact-input")]
+    pub(super) pressed: Option<(u32, Option<SlotId>)>,
 }
 
 /// Scene publication, node numbering, projection cache, route entries, and native chrome state.
@@ -549,6 +587,9 @@ pub(super) struct PublicationState<const SELECT: u32> {
     /// Whether the plan transforms or animates a box. The display reads its nodes only then.
     #[cfg(not(exact_core_no_std))]
     pub(super) moves: bool,
+    /// Whether an action can await an exit.
+    #[cfg(all(exact_motion_results, not(exact_native)))]
+    pub(super) awaits_exits: bool,
     /// Whether the plan gives any node an opacity.
     #[cfg(not(exact_core_no_std))]
     pub(super) fades: bool,
@@ -617,6 +658,9 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             generation,
             #[cfg(not(exact_core_no_std))]
             moves: crate::terminal_motion::declared(_plan, _used),
+            #[cfg(all(exact_motion_results, not(exact_native)))]
+            awaits_exits: _used.contains_key("style.exit_animation")
+                && exact_core_plan::uses_motion_results(_plan),
             #[cfg(not(exact_core_no_std))]
             fades: _used.contains_key("style.opacity"),
             sites,

@@ -1,5 +1,23 @@
 {
   "enums": {},
+  "events": [
+    {
+      "args": [
+        "NotificationEvent"
+      ],
+      "event": "notificationclick",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "hold": 128,
+      "on": "root",
+      "raised": "activation",
+      "slice": "local"
+    }
+  ],
   "kind": "module-schema",
   "name": "@exact/notifications",
   "operations": [
@@ -213,6 +231,40 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "NotificationEvent": {
+      "action": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "data": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "id": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "reply": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
     "NotificationSettings": {
       "alertSetting": {
         "optional": false,

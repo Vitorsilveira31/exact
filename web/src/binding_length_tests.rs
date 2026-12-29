@@ -564,6 +564,42 @@ assert.match(width(), /width:80px;/);
 }
 
 #[test]
+fn a_changing_number_sets_the_line_clamp() {
+    run_route_document(
+        r#"component App:
+  state lines = 2
+  action set(next: number):
+    lines = next
+  view:
+    column:
+      button "Three" press=set(3)
+      button "Any" press=set(0)
+      button "Half" press=set(1.5)
+      button "Negative" press=set(-1)
+      button "Large" press=set(4294967296)
+      text "Words" line-clamp=lines
+"#,
+        "index.html",
+        "/",
+        r#"
+const assert = require('node:assert/strict');
+const style = () => root.firstElementChild.children[5].getAttribute('style');
+const limit = n => `display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:${n};`;
+const [three, any, ...invalid] = buttons(root);
+assert.equal(style(), limit(2));
+any.onclick(ev());
+assert.equal(style(), '-webkit-line-clamp:none;');
+three.onclick(ev());
+assert.equal(style(), limit(3));
+for (const button of invalid) {
+  button.onclick(ev());
+  assert.equal(style(), limit(3));
+}
+"#,
+    );
+}
+
+#[test]
 fn numeric_rows_bind_a_changing_number() {
     let (_temp, request) = fixture(include_str!("../tests/numeric-rows.contract.in"));
     crate::prepare(&request).unwrap();

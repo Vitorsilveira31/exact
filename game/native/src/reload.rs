@@ -318,6 +318,17 @@ where
                         session.attach(VIEW, size, scale)?;
                         attached = true;
                     }
+                    while !session.arrived() && !session.shelved() {
+                        if let crate::Shown::Lost(generation) =
+                            disp.show(session.upload()?, false)?
+                        {
+                            session.rebuild(generation)?;
+                            return Err("device lost during texture upload; retry the draw".into());
+                        }
+                        if let Some(frame) = disp.spent() {
+                            session.reuse(frame);
+                        }
+                    }
                     let (frame, _) = session.frame(VIEW, 1.0)?;
                     let encoded_len = exact_gpu_device::encode(&frame).len();
                     let _ = disp.acquire()?;

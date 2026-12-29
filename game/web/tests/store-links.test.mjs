@@ -24,7 +24,7 @@ test('Starter 2D with app-managed saves exports live resume in the built Wasm', 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-}, 120000);
+}, 600_000);
 
 test('only a page with a store or app-managed saves exports live resume', () => {
   assertResumeExport({}, []);

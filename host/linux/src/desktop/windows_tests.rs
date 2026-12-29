@@ -28,6 +28,7 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
         reported: 0,
         id: 1,
         url: "/".into(),
+        asks: false,
         workspace: None,
         #[cfg(feature = "facts")]
         installed: None,
@@ -56,6 +57,7 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
         reported: 0,
         id: 2,
         url: url.to_owned(),
+        asks: false,
         workspace: None,
         #[cfg(feature = "facts")]
         installed: None,
@@ -190,6 +192,7 @@ fn seeded_guarded_windows_drop_opens_from_the_sign_out_turn() {
             reported: 0,
             id: 2,
             url: "/note".into(),
+            asks: false,
             workspace: None,
             #[cfg(feature = "facts")]
             installed: None,
@@ -297,6 +300,7 @@ fn seeded_a_setting_saved_in_one_window_reaches_the_others() {
             reported: 0,
             id,
             url: url.into(),
+            asks: false,
             workspace: None,
             #[cfg(feature = "facts")]
             installed: None,

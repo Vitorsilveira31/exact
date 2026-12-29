@@ -120,6 +120,18 @@ test('functions a page shares keep the runner’s values', async () => {
   expect(failures.slice(0, 1)).toEqual([]);
 }, 120000);
 
+test('a shared path builder rejects a separator and encodes a valid segment', async () => {
+  await show(data.fns.routes, ['url', 'seen']);
+  const open = async text => {
+    await evaluate("document.querySelector('input').select()");
+    await send('Input.insertText', {text});
+    return evaluate(`document.querySelector('button').click(); [location.pathname, ${texts}]`);
+  };
+  expect(await open('../x')).toEqual(['/', {url: '/', seen: '0'}]);
+  const path = '/books/%C3%85%2042';
+  expect(await open('Å 42')).toEqual([path, {url: path, seen: '2'}]);
+}, 60000);
+
 test('a colour module with shared functions follows its input', async () => {
   const type = async (html, typed) => {
     await show(html, ['field', 'shown']);

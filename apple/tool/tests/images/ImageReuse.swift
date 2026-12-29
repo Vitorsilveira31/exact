@@ -522,6 +522,35 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     return row.image
   }
 
+  private func checkCover(_ source: String, sizes: [(CGSize, Int, Int)]) async throws {
+    // Start all views before delivery so different crops also compete for the same flight.
+    let views = sizes.map { box, _, _ in
+      SceneImageView(
+        frame: CGRect(x: 0, y: 0, width: box.width / scale, height: box.height / scale))
+    }
+    await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+      var remaining = views.count
+      for view in views {
+        view.configure(source: source, kind: 1, fit: 3, tint: nil, label: "", loader: loader) { _ in
+          remaining -= 1
+          if remaining == 0 { ready.resume() }
+        }
+      }
+    }
+    for (view, (box, w, h)) in zip(views, sizes) {
+      let cg = view.image?.cgImage
+      let cached = loader.cachedAssetLoaded(named: source, pixels: box, fit: 3)
+      guard cached?.image.cgImage === cg, cached?.decodedOnMain == false else {
+        throw NSError(domain: "raster lookup missed a cover thumbnail", code: 1)
+      }
+      guard cg?.width == w, cg?.height == h else {
+        throw NSError(
+          domain: "cover \(box) got \(cg?.width ?? 0)x\(cg?.height ?? 0), expected \(w)x\(h)",
+          code: 1)
+      }
+    }
+  }
+
   func checkAppImages() async throws {
     for source in ["data:image/svg+xml,%3Csvg/%3E", " DATA:IMAGE/SVG+XML;base64,PHN2Zy8+"] {
       try await refused(source, domain: NSURLErrorDomain, code: NSURLErrorUnsupportedURL)
@@ -555,6 +584,10 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     let jpeg = renderer.jpegData(withCompressionQuality: 0.9, actions: draw)
     try jpeg.write(to: tmp.appendingPathComponent("preview.jpg"))
     loader.setDecodedLimit(1024 * 1024)
+    // Omitting the extension lets UIKit choose the resource for this display scale.
+    try await checkCover(
+      "cover",
+      sizes: [(CGSize(width: 120, height: 96), 192, 96), (CGSize(width: 120, height: 60), 120, 60)])
     for source in [
       "data:image/png;base64," + png.base64EncodedString(),
       " DATA:IMAGE/JPEG;BASE64," + jpeg.base64EncodedString() + " ",
@@ -563,6 +596,13 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       guard image.natural == size, image.image.cgImage?.width == 128, !image.decodedOnMain,
         try await asset(source) === image
       else { throw NSError(domain: "data image missed its thumbnail or cache", code: 1) }
+      try await checkCover(
+        source,
+        sizes: [
+          (CGSize(width: 120, height: 96), 192, 96),
+          (CGSize(width: 120, height: 120), 240, 120),
+          (CGSize(width: 120, height: 60), 120, 60),
+        ])
     }
     for invalid in [
       "data:image/png;base64,%%%", "data:image/png;base64,",
@@ -593,6 +633,10 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     guard replaced.natural == CGSize(width: 20, height: 40) else {
       throw NSError(domain: "a replaced app image stayed cached", code: 1)
     }
+    try await checkCover(name, sizes: [(CGSize(width: 12, height: 6), 12, 24)])
+    let wide = UIGraphicsImageRenderer(size: CGSize(width: 1600, height: 200), format: format)
+    try wide.pngData(actions: draw).write(to: path, options: .atomic)
+    try await checkCover(name, sizes: [(CGSize(width: 120, height: 120), 768, 96)])
     // Write another picture of the same size into the same file, within the same second.
     let pair = [png, rotated].map { $0 + Data(count: max(png.count, rotated.count) - $0.count) }
     var info = [stat(), stat()]

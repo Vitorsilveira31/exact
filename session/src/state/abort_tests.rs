@@ -96,6 +96,10 @@ impl crate::Carries for AbortingSibling {
         self.inner.test_preference(name, value)
     }
 
+    fn reread(&mut self) -> bool {
+        self.inner.reread()
+    }
+
     fn test_viewport(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {
         self.inner.test_viewport(sample)
     }

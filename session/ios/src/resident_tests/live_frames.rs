@@ -12,6 +12,7 @@ pub(super) fn check(host: &mut Ios) {
     let path = host.exchange(&Record::Drag {
         test_id: "notes".into(),
         by: 24.,
+        horizontal: None,
         duration_ms: 100,
     });
     for reply in [editor.result, path] {
@@ -29,15 +30,18 @@ pub(super) fn check(host: &mut Ios) {
         .result
         .is_err());
 
-    let drag = |by| Record::Drag {
+    let drag = |by, horizontal| Record::Drag {
         test_id: "s".into(),
         by,
+        horizontal,
         duration_ms: 300,
     };
-    assert!(host.send(drag(2000.)).result.is_err());
+    assert!(host.send(drag(2000., None)).result.is_err());
+    let across = host.send(drag(120., Some(true))).result.unwrap_err();
+    assert!(across.message.contains("main axis"), "{across:?}");
     // Ask for a valid path, then finish without sending a touch.
     assert!(matches!(
-        host.exchange(&drag(120.)),
+        host.exchange(&drag(120., None)),
         Ok(Answered::DragPath { .. })
     ));
     let missed = host.exchange(&Record::FinishDrag).unwrap_err();
@@ -45,7 +49,7 @@ pub(super) fn check(host: &mut Ios) {
         missed.message.contains("did not finish a pan"),
         "{missed:?}"
     );
-    let drag = host.send(drag(120.));
+    let drag = host.send(drag(120., None));
     assert!(
         matches!(
             drag.result,

@@ -701,6 +701,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         (!intents.is_empty()).then(|| intents.remove(0))
     }
 
+    /// A manually configured origin publishes all routes until the first declaration.
+    pub fn allows_handoff(&self) -> bool {
+        if self.plan.route_handoffs.is_empty() {
+            return true;
+        }
+        let Some((routes, value)) = self.session.as_ref().and_then(|s| s.route()) else {
+            return false;
+        };
+        let Some(name) = routes.top_name(value) else {
+            return false;
+        };
+        self.plan.route_handoffs.iter().any(|row| {
+            row.enabled && self.plan.str(self.plan.routes[row.route.0 as usize].name) == name
+        })
+    }
+
     /// Compute canonical `targetContentIdentifier` for the currently committed URL
     /// (`LLP 1212.000` D3).
     pub fn target_content_identifier(&self) -> Option<String> {

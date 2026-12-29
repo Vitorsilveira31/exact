@@ -56,11 +56,10 @@ import AppKit
     guard let scroll, let (host, scene) = target(), let session = host.session else { return false }
     let eventTarget = ExactSceneTarget(
       revision: scene.header.revision, node: scroll.nodeId, generation: generation)
-    guard
-      postAppNativeEvent(session, eventTarget, SceneNativeEvent.refresh.rawValue, "", scene)
-    else { return false }
-    host.take()
-    return true
+    let delivered = postAppNativeEvent(
+      session, eventTarget, SceneNativeEvent.refresh.rawValue, "", scene)
+    if delivered || !macCoreOffMain { host.take() }
+    return delivered
   }
 
   func begin() -> Bool { atTop && target() != nil }

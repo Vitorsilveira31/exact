@@ -39,18 +39,57 @@ impl crate::Lowerer<'_> {
         bindings: &mut Vec<BindingsRow>,
     ) -> Result<(), crate::LowerError> {
         use contract_syntax::Expr;
-        let heading = attrs
-            .iter()
-            .any(|a| a.name == "role" && matches!(&a.value, Expr::Str(v, _) if v == "heading"));
-        if tag != "text" || !(heading || self.labels) {
+        if tag != "text" {
             return Ok(());
         }
+        let role = attrs
+            .iter()
+            .rev()
+            .find(|a| a.name == "role")
+            .map(|a| &a.value);
+        let heading = role.filter(|role| {
+            crate::roles::results(role).any(|arm| match arm {
+                Expr::Str(word, _) => word == "heading",
+                Expr::None(_) => false,
+                _ => true,
+            })
+        });
+        if heading.is_none() && !self.labels {
+            return Ok(());
+        }
+        // Release the text style when a computed role stops naming a heading.
+        let implied = |value: Expr| match heading {
+            Some(role) if !matches!(role, Expr::Str(..)) => {
+                let span = role.span();
+                let active = Expr::Binary(
+                    contract_syntax::BinOp::Eq,
+                    Box::new(role.clone()),
+                    Box::new(Expr::Str("heading".into(), span)),
+                    span,
+                );
+                Expr::Ternary(
+                    Box::new(active),
+                    Box::new(value),
+                    Box::new(Expr::None(span)),
+                    span,
+                )
+            }
+            _ => value,
+        };
         // The platform draws a bar, an alert and a menu, with the text in them.
         if self.cx.drawn_controls && !self.in_header && self.menu_parent.is_none() {
-            let title = self.fixed(true, "-exact-title");
+            let title = if self.labels || matches!(heading, Some(Expr::Str(..))) {
+                self.fixed(true, "-exact-title")
+            } else {
+                self.expr_code(
+                    &implied(Expr::Str("-exact-title".into(), Default::default())),
+                    scope,
+                    locals,
+                )?
+            };
             bindings.push(crate::style_row(StyleId::FontFamily, title, crate::IMPLIED));
         }
-        if !heading {
+        if heading.is_none() {
             return Ok(());
         }
         let style = |level: f64| {
@@ -85,9 +124,9 @@ impl crate::Lowerer<'_> {
             .iter()
             .find(|a| a.name == "aria-level")
             .map(|a| &a.value);
-        if level.is_none() {
-            // ARIA's default level, said: a host that reads the level (iOS's
-            // header-shaped route takes only a heading with one) sees 2.
+        // A fixed heading can be a navigation title, which requires an explicit
+        // level. For a computed role the scene defaults to 2 only while it is a heading.
+        if level.is_none() && matches!(heading, Some(Expr::Str(..))) {
             let expr = self.expr_code(&Expr::Number(2.0, Default::default()), scope, locals)?;
             let level = exact_kernel_style::PropId::AccessibilityHeadingLevel;
             bindings.push(crate::prop_row(level, expr, crate::IMPLIED));
@@ -163,18 +202,18 @@ impl crate::Lowerer<'_> {
                 };
             }
         }
-        let expr = self.expr_code(&size, scope, locals)?;
+        let expr = self.expr_code(&implied(size), scope, locals)?;
         bindings.push(crate::style_row(StyleId::FontSize, expr, crate::IMPLIED));
         // The style is the heading's as a `font` shorthand names one: its
         // weight and leading beat an inherited one (LLP 1115.000 D12.2).
-        let marked = self.b.constant(&exact_plan::Value::Bool(true));
+        let marked = self.expr_code(&implied(Expr::Bool(true, span)), scope, locals)?;
         bindings.push(crate::prop_row(
             exact_kernel_style::PropId::FontShorthand,
             marked,
             crate::IMPLIED,
         ));
         if !matches!(weight, Expr::None(_)) {
-            let expr = self.expr_code(&weight, scope, locals)?;
+            let expr = self.expr_code(&implied(weight), scope, locals)?;
             bindings.push(crate::style_row(StyleId::FontWeight, expr, crate::IMPLIED));
         }
         Ok(())

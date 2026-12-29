@@ -39,6 +39,7 @@ mod dialogs;
 #[cfg(feature = "native-fields")]
 mod fields;
 mod focus;
+pub(crate) use focus::displayed;
 mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
@@ -187,6 +188,12 @@ pub trait Http {
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     fn image(&self, _url: String, _answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         false
+    }
+
+    /// The pictures that this carrier fetched for resources, which `image` shows.
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    fn pictures(&self) -> Option<&Arc<crate::reads::SourcePictures>> {
+        None
     }
 
     /// A queued provider can check the live owner at dispatch without retaining the engine.
@@ -833,6 +840,10 @@ impl<
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
+                    #[cfg(feature = "queries")]
+                    Mail::Reread => {
+                        self.engine.refresh_app_sources();
+                    }
                     Mail::Typed(text) => {
                         self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
                             asked.reply = Some(text);
@@ -1063,6 +1074,12 @@ impl<
         self.calls.call(&call.source, args, answer);
     }
 
+    /// How many pictures of declared sources the resources hold.
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    pub fn pictures_held(&self) -> usize {
+        self.http.pictures().map_or(0, |pictures| pictures.count())
+    }
+
     /// Call `wake` whenever something arrives for the session from another thread: the
     /// loop that shows the session wakes and settles it.
     pub fn wake_with(&self, wake: Box<dyn Fn() + Send>) {
@@ -1141,13 +1158,24 @@ impl<
             }
             return Ok(true);
         }
+        self.dispatch_key(self.live_focus(), name, held, repeat, 0)
+    }
+
+    /// GTK supplies its own focus and runs the default only if the action allows it.
+    pub(crate) fn dispatch_key(
+        &mut self,
+        focus: Option<u32>,
+        name: &str,
+        held: Held,
+        repeat: bool,
+        locks: u8,
+    ) -> Result<bool, String> {
         self.prevented = false;
         let top = self.companion.open_modals.last();
         let dialog = top.and_then(|id| dialog(&self.companion, id));
-        let focus = self.live_focus();
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine
-            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), 0)?;
+            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), locks)?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }

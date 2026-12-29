@@ -288,11 +288,16 @@ fn traversal(window: &gtk4::Window) {
     let pressed = passed.clone();
     pointer.connect_pressed(move |_, _, _, _| drop(pressed.take()));
     window.add_controller(pointer);
+    // Capture below the window so the app always gets the first chance to cancel Tab,
+    // even when the first reader appears after the window opens.
+    let Some(content) = window.child() else {
+        return;
+    };
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     keys.connect_key_pressed(move |controller, key, _, modifiers| {
         passed.take();
-        if !matches!(key, Key::Tab | Key::ISO_Left_Tab)
+        if !matches!(key, Key::Tab | Key::ISO_Left_Tab | Key::KP_Tab)
             || modifiers.intersects(
                 ModifierType::ALT_MASK | ModifierType::CONTROL_MASK | ModifierType::SUPER_MASK,
             )
@@ -300,11 +305,7 @@ fn traversal(window: &gtk4::Window) {
             return glib::Propagation::Proceed;
         }
         let backwards = key == Key::ISO_Left_Tab || modifiers.contains(ModifierType::SHIFT_MASK);
-        let Some(focus) = controller
-            .widget()
-            .and_downcast::<gtk4::Window>()
-            .and_then(|w| gtk4::prelude::GtkWindowExt::focus(&w))
-        else {
+        let Some(focus) = controller.widget().and_then(|w| w.root()?.focus()) else {
             return glib::Propagation::Proceed;
         };
         if inside(&focus) {
@@ -366,7 +367,7 @@ fn traversal(window: &gtk4::Window) {
         }
         glib::Propagation::Proceed
     });
-    window.add_controller(keys);
+    content.add_controller(keys);
 }
 
 const MISSING: &str = "To show this page, install libwebkitgtk-6.0-4 (webkitgtk6.0 on Fedora).";

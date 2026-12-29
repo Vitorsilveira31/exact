@@ -174,3 +174,29 @@ fn compute_stage_hazards_cover_transfer_compute_render_indirect_and_read_buffer(
         Some((Layout::GENERAL, COMPUTE_STORAGE_WRITE))
     );
 }
+
+#[test]
+fn first_storage_alias_covers_atomic_reads_and_writes() {
+    use exact_gpu_device::BindingKind::{
+        StorageTextureAtomicR32Uint as Atomic, StorageTextureWriteR32Uint as Write,
+    };
+    for [first, second] in [[Write, Atomic], [Atomic, Write]] {
+        let format = first.storage_format().unwrap();
+        assert_eq!(second.storage_format(), Some(format));
+        let scope = crate::compute::storage_scope(format);
+        assert!(
+            scope
+                .1
+                .contains(Access::SHADER_STORAGE_READ | Access::SHADER_STORAGE_WRITE)
+        );
+        let mut state = written(Layout::TRANSFER_DST_OPTIMAL);
+        assert_eq!(
+            state.enter(Layout::GENERAL, scope, true),
+            Some((Layout::TRANSFER_DST_OPTIMAL, TRANSFER_WRITE))
+        );
+        assert_eq!(
+            state.enter(Layout::GENERAL, scope, true),
+            Some((Layout::GENERAL, COMPUTE_STORAGE_RW))
+        );
+    }
+}

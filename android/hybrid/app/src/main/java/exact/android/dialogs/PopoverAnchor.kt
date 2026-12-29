@@ -9,8 +9,9 @@ import kotlin.math.roundToInt
 internal const val POPOVER_ANCHORS = true
 
 /**
- * Move each popover with a `position-anchor` to its box. While the box does not show, the popover
- * stands at its button, and in the middle of the window while neither shows.
+ * Move each popover with a `position-anchor` to its box. While the box does not show, and with a
+ * `position-area` alone, the popover stands at its button. It stands in the middle of the window
+ * while neither shows.
  */
 internal fun ExactDialogHost.placePopovers(insets: ExactWindowInsets) {
     for (record in presented.values) {

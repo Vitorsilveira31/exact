@@ -1,0 +1,10 @@
+forma reversi
+
+theme
+  board.edge = #1b5237  scheme=fixed
+  board.square = #2b7a52  scheme=fixed
+  board.last = #3f9a6b  scheme=fixed
+  board.open = #8fd0ac  scheme=fixed
+  disc.dark = #14211b  scheme=fixed
+  disc.light = #f7f5ec  scheme=fixed
+  ink.chosen = #ffffff  scheme=fixed

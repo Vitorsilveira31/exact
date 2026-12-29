@@ -31,6 +31,14 @@ pub fn native_kind(plan: &Plan, node: &NodesRow) -> Option<Kind> {
     )
 }
 
+pub fn date_button(plan: &Plan) -> bool {
+    use exact_core_plan::{node_bindings, BindingKey};
+    plan.nodes.iter().any(|node| {
+        native_kind(plan, &node) == Some(Kind::Date)
+            && !node_bindings(plan, &node).any(|b| b.is_prop(PropId::Multiple))
+    })
+}
+
 pub fn scene_table() -> serde_json::Value {
     serde_json::from_str(include_str!("../scene/tables/scene.json")).expect("scene schema")
 }

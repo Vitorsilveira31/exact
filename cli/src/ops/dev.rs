@@ -502,20 +502,31 @@ impl IosRunner {
         }
     }
 
-    fn preflight(&mut self, mut warnings: impl Write) -> exact_apple_tool::Result<InteractiveHost> {
-        let preview = Resident::preflight_interactive(DEV_SESSION, &self.app)?;
-        if preview.omits_split && !self.warned_split {
-            let source =
-                exact_diag::render_argv(&[self.app.join("app.contract").display().to_string()]);
-            writeln!(
-                warnings,
-                "exact dev (iOS) warning: The prebuilt host lacks the split presenter. \
-                 Even a wide iPad will show one column.\n\
-                 To preview the split, run this command from the root of an Exact checkout.\n\
-                 cargo run --locked -p exact-apple-tool -- build simulator --app {source} core"
-            )?;
+    fn warn_split(&mut self, omitted: bool, mut warnings: impl Write) -> io::Result<()> {
+        if omitted && !self.warned_split {
+            let message = super::release::split_warning(exact_apple_stamp::SdkTarget::Simulator);
+            writeln!(warnings, "exact dev (iOS) warning: {message}")?;
         }
-        self.warned_split = preview.omits_split;
+        self.warned_split = omitted;
+        Ok(())
+    }
+
+    fn preflight(&mut self, mut warnings: impl Write) -> exact_apple_tool::Result<InteractiveHost> {
+        let mut preview = Resident::preflight_interactive(DEV_SESSION, &self.app)?;
+        let omitted = if preview.uses_split && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+            // Only a checkout can compile the resident host from source.
+            preview.host = InteractiveHost::Modules;
+            !self.modules.split_presenter(&self.app)?
+        } else {
+            false
+        };
+        if omitted && preview.reads_split {
+            let remedy = super::release::split_pack_help(exact_apple_stamp::SdkTarget::Simulator);
+            return Err(
+                format!("splitCollapsed needs a host with the split presenter. {remedy}").into(),
+            );
+        }
+        self.warn_split(omitted, &mut warnings)?;
         let whole = match &preview.host {
             InteractiveHost::Standalone(why) => Some(why.clone()),
             _ => None,

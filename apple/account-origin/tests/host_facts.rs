@@ -116,3 +116,49 @@ fn a_hidden_account_pauses_live_work() {
         assert_eq!(host.carrier.bearers().len(), count, "{focus} {hidden}");
     }
 }
+
+#[test]
+fn the_clock_and_bundle_open_each_partition_in_the_second_language() {
+    // Core Foundation reads the process arguments before the first test runs.
+    let name = "the_clock_and_bundle_open_each_partition_in_the_second_language";
+    if !std::env::args().any(|arg| arg == "-AppleLanguages") {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                name,
+                "--",
+                "-AppleLanguages",
+                "(ja, de-AT)",
+                "-AppleLocale",
+                "en_US",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let mut world = World::local();
+    let text = source(world.port, true).replacen(
+        "    column gap=8:",
+        "    column gap=8:\n      text t(\"greeting\")",
+        1,
+    );
+    world.app = compile_with_strings(
+        world.port,
+        text,
+        &[
+            ("en", r#"{"greeting":"Hello"}"#),
+            ("de", r#"{"greeting":"Hallo"}"#),
+        ],
+    );
+    let mut host = world.launch(Startup::Active);
+    host.sign_in("acct-a");
+    assert_eq!(host.first.len(), 2);
+    for view in host.first {
+        assert!(
+            view.frame.iter().any(|text| text == "Hallo"),
+            "{:?}",
+            view.frame
+        );
+    }
+}

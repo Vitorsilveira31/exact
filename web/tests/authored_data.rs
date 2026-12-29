@@ -1197,6 +1197,13 @@ fn snapshot_data_requires_constant_words() {
             SNAPSHOT_CONSTANT.replace(r#"data-fixed="baked""#, r#"data-fixed="baked" data-state=name"#),
         ),
         (
+            "choice",
+            SNAPSHOT_CONSTANT.replace(
+                r#"data-fixed="baked""#,
+                r#"data-choice=(name == "fixed" ? "choice" : ["fixed"].map(v => name + v).join("")) data-fixed="choice""#,
+            ),
+        ),
+        (
             "row",
             SNAPSHOT_CONSTANT.replace(
                 "      text name",

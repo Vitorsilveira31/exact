@@ -477,7 +477,7 @@ internal class LiveRegionTracker(
             node: SceneNode,
             transformFor: ((Int) -> GestureController.TransformState?)? = null,
         ): LiveText {
-            val raw = if (node.kind == KIND_TEXT) {
+            val raw = if (node.kind == KIND_TEXT && node.children.isEmpty()) {
                 node.text.ifEmpty { node.label }
             } else {
                 val sb = StringBuilder()
@@ -661,6 +661,7 @@ internal fun CanvasAccessibility.flushPendingLiveRegions() {
 
 private fun CanvasAccessibility.emitLiveRegionEvent(id: Int, text: String): Boolean {
     val node = scene.nodes[id] ?: return false
+    val words = if (TEXT_LANGUAGE) scene.spokenLiveText(node, text, gestures::transformFor) else text
     if (LiveRegionTracker.hasNestedLiveBoundary(scene, node, gestures::transformFor)) {
         if (!absRects.containsKey(id)) return false
         val mode = liveRegionModeOf(node)
@@ -673,7 +674,7 @@ private fun CanvasAccessibility.emitLiveRegionEvent(id: Int, text: String): Bool
         snaps[scopedId] = CanvasAccessibility.ScopedLiveSnapshot(node.generation, text)
         val sent = sendVirtual(scopedId, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) { event ->
             event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
-            event.text.add(text)
+            event.text.add(words)
         }
         if (!sent) {
             if (prevSnap != null) {
@@ -690,6 +691,6 @@ private fun CanvasAccessibility.emitLiveRegionEvent(id: Int, text: String): Bool
         } else {
             AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
         }
-        event.text.add(text)
+        event.text.add(words)
     }
 }

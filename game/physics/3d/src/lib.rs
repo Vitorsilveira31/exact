@@ -26,6 +26,8 @@ pub struct Physics3D {
     initialised: bool,
     /// Whether the registration holds the rolling resistance column.
     rolling: bool,
+    /// The threads that share a large step, the caller's included.
+    workers: usize,
     kernel: fn(&mut World) -> Result<StepReport, StepError>,
 }
 impl Physics3D {
@@ -66,6 +68,7 @@ impl Physics3D {
             reopened: false,
             initialised: false,
             rolling,
+            workers: 1,
             kernel: step::ordinary,
         }
     }
@@ -127,6 +130,12 @@ pub struct ToolReport {
     /// The steps of the attempt that coloured rows into batches for the
     /// batched walk.
     pub batch_setups: u64,
+}
+/// Sets how many threads share a large step, the caller's included; one until set.
+/// The world is the same whatever the number, which no save holds: a loaded or a
+/// forked simulation has one until its host sets it. A web build uses one.
+pub fn set_workers(sim: &mut exact_game_core::Sim, workers: std::num::NonZeroUsize) {
+    sim.edit(|w| w.capability_mut::<Physics3D>().workers = workers.get());
 }
 /// The tools' view of the most recent accepted step.
 pub fn tool_report(sim: &mut exact_game_core::Sim) -> ToolReport {

@@ -522,6 +522,8 @@ pub struct Input {
     /// with `held`, at a line, or with `pressed` ([`Input::held_only`]).
     #[cfg(debug_assertions)]
     taps: std::cell::RefCell<Vec<(Edge, Option<At>)>>,
+    #[cfg(debug_assertions)]
+    pub(crate) names: NamesRead,
     released: Vec<Edge>,
     pointers: Vec<Contact>,
     #[cfg(exact_game_two_contacts)]
@@ -983,6 +985,12 @@ impl<'a> PlayerInput<'a> {
     /// At most 256 distinct actions per player may be queued or buffered.
     pub const MAX_ACTIONS: usize = 256;
 
+    #[inline(always)]
+    fn asked(&self, _action: &str) {
+        #[cfg(debug_assertions)]
+        NamesRead::note(&self.input.names.actions, self.player, _action);
+    }
+
     fn edge(&self, edges: &[Edge], action: &str) -> bool {
         edges
             .iter()
@@ -1000,6 +1008,7 @@ impl<'a> PlayerInput<'a> {
     /// Whether the action went down in this tick. A press and its release between
     /// two ticks read as pressed and released in one tick, with `held` false.
     pub fn pressed(&self, action: &str) -> bool {
+        self.asked(action);
         #[cfg(debug_assertions)]
         self.input.tapped(self.player, action, None);
         self.edge(&self.input.pressed, action)
@@ -1007,6 +1016,7 @@ impl<'a> PlayerInput<'a> {
 
     /// True if `action` was pressed in this tick or the `ticks` before it and not consumed.
     pub fn pressed_within(&self, action: &str, ticks: u32) -> bool {
+        self.asked(action);
         let max = Self::MAX_WINDOW;
         assert!(ticks <= max, "window {ticks} exceeds {max}");
         let (now, pl, w) = (self.input.tick.0, self.player, ticks as u64);
@@ -1027,12 +1037,14 @@ impl<'a> PlayerInput<'a> {
 
     /// Whether the action came up in this tick.
     pub fn released(&self, action: &str) -> bool {
+        self.asked(action);
         self.edge(&self.input.released, action)
     }
 
     /// Whether the action is down now.
     #[track_caller]
     pub fn held(&self, action: &str) -> bool {
+        self.asked(action);
         #[cfg(debug_assertions)]
         self.input
             .tapped(self.player, action, Some(std::panic::Location::caller()));
@@ -1042,6 +1054,8 @@ impl<'a> PlayerInput<'a> {
 
     /// An axis's last value, or zero when it never had one.
     pub fn axis(&self, name: &str) -> [f32; 2] {
+        #[cfg(debug_assertions)]
+        NamesRead::note(&self.input.names.axes, self.player, name);
         let axes = self.state().map(|held| &held.axes[..]).unwrap_or_default();
         axes.iter()
             .find(|axis| axis.name == name)
@@ -1077,6 +1091,25 @@ impl<'a> PlayerInput<'a> {
 /// Where a tick read an action.
 #[cfg(debug_assertions)]
 type At = &'static std::panic::Location<'static>;
+
+/// The names ticks have asked for, each once, in the order first asked. A name
+/// nothing sets reads as up or as zero, so a misspelled one is found only here.
+#[cfg(debug_assertions)]
+#[derive(Clone, Default)]
+pub(crate) struct NamesRead {
+    pub(crate) actions: RefCell<Vec<Edge>>,
+    pub(crate) axes: RefCell<Vec<Edge>>,
+}
+
+#[cfg(debug_assertions)]
+impl NamesRead {
+    fn note(names: &RefCell<Vec<Edge>>, player: Player, name: &str) {
+        let mut names = names.borrow_mut();
+        if !names.iter().any(|n| n.0 == player && n.1 == name) {
+            names.push((player, name.into()));
+        }
+    }
+}
 
 #[cfg(debug_assertions)]
 impl Pending {

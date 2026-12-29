@@ -8,7 +8,8 @@ use std::process::Command;
 
 const ADAPTER: &str = concat!(
     include_str!("../swift/NotificationPath.swift"),
-    include_str!("../swift/ExactNotifications.swift")
+    include_str!("../swift/ExactNotifications.swift"),
+    include_str!("../swift/NotificationActions.swift")
 );
 
 const PROBE: &str = r#"
@@ -16,8 +17,21 @@ import ExactModules
 import Foundation
 import UserNotifications
 
-final class Center: ExactNotificationCenter, @unchecked Sendable {
+final class Center: ExactNotificationCenter, NotificationCategories, @unchecked Sendable {
   weak var delegate: (any UNUserNotificationCenterDelegate)?
+  var category = ""
+  var categories = Set<UNNotificationCategory>()
+  var writes = 0
+  let lock = NSLock()
+  var reading: (@Sendable () async -> Void)?
+  func notificationCategories() async -> Set<UNNotificationCategory> {
+    await reading?()
+    return categories
+  }
+  func setNotificationCategories(_ value: Set<UNNotificationCategory>) {
+    writes += 1
+    categories = value
+  }
   var permitted = false
   var asked: (@Sendable () -> Void)?
   var prompts = 0
@@ -30,8 +44,11 @@ final class Center: ExactNotificationCenter, @unchecked Sendable {
     return permitted
   }
   func add(_ request: UNNotificationRequest) async throws {
-    destination = request.content.userInfo["exact.tapUrl"] as? String
-    bodies.append(request.content.body)
+    lock.withLock {
+      destination = request.content.userInfo["exact.tapUrl"] as? String
+      category = request.content.categoryIdentifier
+      bodies.append(request.content.body)
+    }
   }
   func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {}
   func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {}
@@ -103,6 +120,114 @@ struct Probe {
       precondition(center.bodies == ["Chapter 3"], "a cancelled reminder was posted")
     } catch { fatalError("unexpected refusal") }
 
+    let approve = NotificationAction(action: "approve", title: "Approve", foreground: false)
+    func answer(_ title: String, submit: String? = "Send") -> NotificationAction {
+      NotificationAction(
+        action: "reply", title: title, destructive: true, authenticationRequired: true,
+        placeholder: "Where did you find it?", textInputButtonTitle: submit)
+    }
+    func post(_ actions: [NotificationAction]) async throws {
+      let reminder = ExactLocalReminder(id: "visitor", title: "Visitor", body: "")
+      try await session.scheduleLocal(reminder, actions: actions, context: call)
+    }
+    let plain = ExactNotificationsSession(
+      sessionId: 8, generation: 1, allowedSchemes: [], allowedHosts: [], center: center)
+    let second = CallContext(
+      sessionId: 8, generation: 1, owner: 0, requestId: 2, origin: .userGesture,
+      userActivation: true, foreground: true)
+    for time: ExactReminderTime? in [nil, .at(Date().addingTimeInterval(60)), .daily(hour: 8, minute: 0)] {
+      let reminder = ExactLocalReminder(id: "waiting", title: "Later", body: "", time: time)
+      let (owner, context) = time == nil ? (plain, second) : (session, call)
+      do {
+        try await owner.scheduleLocal(reminder, actions: [approve], context: context)
+        fatalError("action without a lasting handler")
+      } catch ModuleCallError.invalidArgument {
+        precondition(center.writes == 0)
+      } catch { fatalError("unexpected refusal") }
+    }
+    await plain.destroy().value
+    let other = UNNotificationCategory(
+      identifier: "other", actions: [], intentIdentifiers: [], options: [])
+    center.categories.insert(other)
+    for invalid in [
+      [NotificationAction(action: "no", title: "No", textInputButtonTitle: "Send")],
+      [approve, approve],
+      [answer("Reply", submit: "")],
+      [answer(" ")],
+    ] {
+      let before = router.claims
+      do {
+        try await post(invalid)
+        fatalError("accepted invalid actions")
+      } catch ModuleCallError.invalidArgument {
+        precondition(router.claims == before, "invalid actions claimed an identifier")
+        precondition(center.categories == [other] && center.bodies == ["Chapter 3"])
+      } catch { fatalError("unexpected refusal") }
+    }
+    try! await post([approve, answer("Reply")])
+    let first = center.category
+    let actions = center.categories.first { $0.identifier == first }!.actions
+    precondition(actions.map(\.identifier) == ["approve", "reply"] && actions[0].options.isEmpty)
+    let input = actions[1] as! UNTextInputNotificationAction
+    precondition(input.options == [.foreground, .destructive, .authenticationRequired])
+    precondition(input.title == "Reply" && input.textInputButtonTitle == "Send", "wrong submit title")
+    precondition(input.textInputPlaceholder == "Where did you find it?")
+    try! await post([approve, answer("Reply")])
+    precondition(first == center.category && center.writes == 1)
+    try! await post([approve, answer("Answer")])
+    precondition(first != center.category, "stale action title")
+    try! await post([approve, answer("Reply", submit: "Post")])
+    precondition(center.categories.contains(other) && center.categories.count == 4)
+    let key = session.scopedIdentifier(for: "visitor")
+    precondition(router.deliverTap(identifier: key, actionId: "approve", userInfo: [:]))
+    precondition(router.deliverTap(identifier: key, actionId: "reply", userInfo: [:], reply: "Gate"))
+    let pair = taps.lock.withLock { taps.taps.suffix(2) }
+    precondition(pair.map(\.actionId) == ["approve", "reply"] && pair.last?.reply == "Gate")
+
+    try! await post([answer("Reply", submit: nil)])
+    let fallback = center.category
+    let button = center.categories.first { $0.identifier == fallback }!.actions[0]
+    precondition(
+      (button as! UNTextInputNotificationAction).textInputButtonTitle == "Reply",
+      "missing submit fallback")
+    try! await post([answer("Reply", submit: nil)])
+    precondition(center.category == fallback && center.writes == 4)
+    try! await post([answer("Answer", submit: nil)])
+    precondition(center.category != fallback && center.writes == 5)
+
+    let peer = ExactNotificationsSession(
+      sessionId: 8, generation: 1, allowedSchemes: [], allowedHosts: [], center: center,
+      onTap: { _ in })
+    let started = AsyncStream<Void>.makeStream()
+    let resume = AsyncStream<Void>.makeStream()
+    center.reading = {
+      guard case .enqueued = started.continuation.yield() else {
+        fatalError("overlapping category reads")
+      }
+      started.continuation.finish()
+      for await _ in resume.stream { break }
+    }
+    let firstPost = Task { try await post([approve]) }
+    for await _ in started.stream {}
+    let reminder = ExactLocalReminder(id: "peer", title: "Peer", body: "", time: .daily(hour: 8, minute: 0))
+    try! await peer.scheduleLocal(reminder, actions: [], context: second)
+    precondition(center.category.isEmpty && center.writes == 5)
+    let peerPost = Task {
+      try await peer.scheduleLocal(
+        ExactLocalReminder(id: "peer", title: "Peer", body: ""), actions: [answer("Peer")], context: second)
+    }
+    let deadline = ContinuousClock.now + .seconds(10)
+    while !router.hasWaitingPost(for: session.categoryLock) {
+      precondition(ContinuousClock.now < deadline, "category update never queued")
+      try! await Task.sleep(for: .milliseconds(10))
+    }
+    center.reading = nil
+    resume.continuation.finish()
+    try! await firstPost.value
+    try! await peerPost.value
+    precondition(center.categories.count == 8 && center.writes == 7)
+    await peer.destroy().value
+
     // The last session out restores the prior delegate; its taps stop.
     await session.destroy().value
     precondition(center.delegate == nil, "the router outlived its last session")
@@ -134,7 +259,10 @@ fn run(dir: &Path, args: &[&str]) -> Result<(), String> {
 /// Compiles `adapter` with the generated interface and the runtime, runs the probe, and
 /// returns its failure report.
 fn run_probe(adapter: &str, tag: &str) -> Result<(), String> {
-    run_slice_probe("local", adapter, PROBE, tag)
+    let probe_adapter = format!(
+        "{adapter}\nextension ExactNotificationsCenterRouter {{\n  var claims: UInt64 {{ lock.withLock {{ nextCall }} }}\n}}"
+    );
+    run_slice_probe("local", &probe_adapter, PROBE, tag)
 }
 
 pub(super) fn local_adapter(source: &str) -> String {
@@ -213,6 +341,37 @@ fn run_slice_probe(slice: &str, adapter: &str, probe: &str, tag: &str) -> Result
 #[ignore = "hourly: compiles ExactNotifications.swift with swiftc"]
 fn ios_tap_reaches_a_session_delivered_right_after_initialization() {
     assert_eq!(run_probe(ADAPTER, "real"), Ok(()));
+
+    for (tag, original, replacement, expected) in [
+        (
+            "fallback",
+            "textInputButtonTitle ?? title",
+            r#"textInputButtonTitle ?? "Send""#,
+            "missing submit fallback",
+        ),
+        (
+            "concurrent",
+            "try await acquire(categoryLock, request: request, call: call, context: context)",
+            "",
+            "overlapping category reads",
+        ),
+        (
+            "unhandled",
+            "guard reminder.time == nil, hasTapHandler else",
+            "guard reminder.time == nil else",
+            "action without a lasting handler",
+        ),
+    ] {
+        let error = run_probe(&ADAPTER.replace(original, replacement), tag).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+
+    let coupled = ADAPTER.replace(
+        "textInputButtonTitle: textInputButtonTitle ?? title",
+        "textInputButtonTitle: title",
+    );
+    let error = run_probe(&coupled, "coupled-title").unwrap_err();
+    assert!(error.contains("wrong submit title"), "{error}");
 
     // Seeded: the join posted to a later main-actor turn misses the cold-launch tap.
     let anchor = "self.router = ExactNotificationsCenterRouter.attach(proxy, to: center)";
@@ -380,6 +539,11 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
 
     let seeds = [
         (
+            "reply: (response as? UNTextInputNotificationResponse)?.userText",
+            "reply: nil",
+            "reply lost",
+        ),
+        (
             "entry.route == fallback",
             "entry.route != fallback",
             "unknown route hidden",
@@ -388,6 +552,16 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
             "return target == PushLocation(current)",
             "return target.path == PushLocation(current)?.path",
             "different query hidden",
+        ),
+        (
+            "pushPath(notification), !answered else",
+            "pushPath(notification) else",
+            "the outcome of a press hidden",
+        ),
+        (
+            " || answerNotice(notification)\n",
+            "\n",
+            "the outcome of a press opened no page",
         ),
         (
             "UIApplication.shared.applicationState == .active,",
@@ -440,8 +614,8 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
             "a foreign notification opened a page",
         ),
         (
-            "|| response.exactReminderPath != nil,",
-            "|| request.content.userInfo[\"exact.tapUrl\"] != nil,",
+            "|| response.exactReminderPath != nil",
+            "|| request.content.userInfo[\"exact.tapUrl\"] != nil",
             "`onTap` missed a response",
         ),
         (
@@ -465,21 +639,53 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
 }
 
 #[test]
+#[ignore = "hourly: compiles PushAnswer.swift with swiftc"]
+fn a_press_never_claims_an_outcome_the_server_did_not_give() {
+    let probe = include_str!("../tests/PushAnswerProbe.swift");
+    let source = include_str!("../swift/PushAnswer.swift").replace("import UIKit\n", "");
+    run_slice_probe("settings", &source, probe, "answer").unwrap();
+    let seeds = [
+        (
+            "options: .authenticationRequired",
+            "options: []",
+            "answers while locked",
+        ),
+        (
+            "guard 200..<300 ~= status || 400..<500 ~= status,",
+            "guard",
+            "claimed an outcome",
+        ),
+        (", !reply.body.isEmpty", "", "claimed an outcome"),
+        (
+            "    if status == 204 { return nil }\n",
+            "",
+            "an empty answer shows a notice",
+        ),
+        (
+            "identifier: id, content",
+            "identifier: id + \"n\", content",
+            "not the same notification",
+        ),
+        ("\"navigate\": path", "\"path\": path", "lost its page"),
+    ];
+    std::thread::scope(|scope| {
+        for (index, (anchor, seeded, message)) in seeds.into_iter().enumerate() {
+            let source = &source;
+            scope.spawn(move || {
+                assert_eq!(source.matches(anchor).count(), 1, "{anchor}");
+                let seeded = source.replace(anchor, seeded);
+                let tag = format!("answer-{index}");
+                let error = run_slice_probe("settings", &seeded, probe, &tag).unwrap_err();
+                assert!(error.contains(message), "{anchor}: {error}");
+            });
+        }
+    });
+}
+
+#[test]
 #[ignore = "hourly: compiles MacReminderTap.swift with swiftc"]
 fn a_tap_opens_its_page_on_a_mac() {
-    let doubles = include_str!("../tests/ReminderTapProbe.swift");
-    let start = doubles.find("final class UNNotificationRequest").unwrap();
-    let end = doubles.find("final class Taps").unwrap();
-    let probe = include_str!("../tests/MacReminderTapProbe.swift").to_owned()
-        + &doubles[start..end]
-            .replace("let targetScene: UIScene?", "let targetScene: Never?")
-            .replace("_ scene: UIScene?", "_ scene: Never?");
-    let router = ADAPTER.replace("public ", "");
-    let tap = include_str!("../swift/MacReminderTap.swift").replace(
-        "import AppKit\nimport ExactNotifications\nimport UserNotifications\n",
-        "",
-    );
-    let sources = format!("{router}\n{tap}");
+    let (sources, probe) = mac_tap(false);
     run_slice_probe("local", &sources, &probe, "mac-tap").unwrap();
     let anchor = "      reminderDelegate = NSApp?.delegate as? UNUserNotificationCenterDelegate\n";
     assert_eq!(sources.matches(anchor).count(), 1);
@@ -492,5 +698,113 @@ fn a_tap_opens_its_page_on_a_mac() {
     assert!(
         error.contains("a hidden run asked for the permission"),
         "{error}"
+    );
+}
+
+#[test]
+#[ignore = "compiles the notification delegate with swiftc"]
+fn clicks_wait_for_their_session_and_keep_repeated_answers() {
+    let (doubles, _) = include_str!("../tests/ReminderTapProbe.swift")
+        .split_once("  static func main() async {")
+        .unwrap();
+    let doubles = doubles
+        .replace(
+            "var session: String? = \"/imports/42?tab=cards\"",
+            "var identity: UInt64 = 7\n  var answers: [[String: String]] = []",
+        )
+        .replace(
+            "final class SessionView {",
+            "final class SessionView: NSObject {",
+        );
+    let probe = format!("{doubles}}}\n{}", include_str!("../tests/ClickProbe.swift"))
+        .replace("#if os(macOS)", "#if false");
+    let clicks = include_str!("../swift/NotificationClicks.swift")
+        .replace("import ExactNotifications", "")
+        .replace("import UIKit", "")
+        .replace("#if os(iOS)", "#if true")
+        .replace("#if os(macOS)", "#if false");
+    let sources = format!("{}\n{clicks}", tap_sources());
+    run_slice_probe("local", &sources, &probe, "clicks").unwrap();
+    click_seeds(
+        &sources,
+        &probe,
+        "click-seed",
+        &[
+            (
+                "pending.append(click)",
+                "if views.count > 0 { pending.append(click) }",
+                "early answer lost",
+            ),
+            (
+                "!= connection { return }",
+                "!= connection { }",
+                "duplicate delivery",
+            ),
+            (
+                "reports.removeFirst()",
+                "reports.removeAll()",
+                "delivery paired twice",
+            ),
+            ("response.exactReminderPath == nil, ", "", "lost route"),
+        ],
+    );
+}
+
+fn click_seeds(sources: &str, probe: &str, tag: &str, seeds: &[(&str, &str, &str)]) {
+    for &(anchor, replacement, error) in seeds {
+        let seeded = sources.replace(anchor, replacement);
+        let result = run_slice_probe("local", &seeded, probe, tag).unwrap_err();
+        assert!(result.contains(error), "{result}");
+    }
+}
+
+fn mac_tap(clicks: bool) -> (String, String) {
+    let doubles = include_str!("../tests/ReminderTapProbe.swift");
+    let start = doubles.find("final class UNNotificationRequest").unwrap();
+    let end = doubles.find("final class Taps").unwrap();
+    let main = include_str!("../tests/MacReminderTapProbe.swift");
+    let mut probe = if clicks {
+        let (head, _) = main.split_once("  static func main() async {").unwrap();
+        format!("{head}}}\n{}", include_str!("../tests/ClickProbe.swift"))
+    } else {
+        main.to_owned()
+    };
+    probe += &doubles[start..end]
+        .replace("let targetScene: UIScene?", "let targetScene: Never?")
+        .replace("_ scene: UIScene?", "_ scene: Never?");
+    let router = ADAPTER.replace("public ", "");
+    let tap = include_str!("../swift/MacReminderTap.swift").replace(
+        "import AppKit\nimport ExactNotifications\nimport UserNotifications\n",
+        "",
+    );
+    let sources = format!("{router}\n{tap}");
+    (sources, probe)
+}
+
+#[test]
+#[ignore = "compiles the Mac notification delegate with swiftc"]
+fn mac_clicks_reopen_the_window_and_preserve_routes() {
+    let (tap, probe) = mac_tap(true);
+    let clicks =
+        include_str!("../swift/NotificationClicks.swift").replace("import ExactNotifications", "");
+    let sources = format!("{tap}\n{clicks}");
+    run_slice_probe("local", &sources, &probe, "mac-clicks").unwrap();
+    click_seeds(
+        &sources,
+        &probe,
+        "mac-click-seed",
+        &[
+            (
+                "UNUserNotificationCenter.current().delegate = app",
+                "",
+                "missing Mac delegate",
+            ),
+            ("click(self, false)", "_ = click", "missing Mac click"),
+            (
+                "showMacWindow(hidden)",
+                "_ = hidden",
+                "window stayed hidden",
+            ),
+        ],
     );
 }

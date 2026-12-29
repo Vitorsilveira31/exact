@@ -94,4 +94,3 @@ function worldPost(text,target){
   }
   if(any){/*canvas{*/if(worldBusy)worldDirty=true;else /*}else{*//*}canvas*/turn(()=>{});}
 }
-worldExact.surfaceRecord=worldApplyRecord;

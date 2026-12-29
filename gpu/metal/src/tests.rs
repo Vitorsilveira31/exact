@@ -489,7 +489,7 @@ fn upload_allocations(bytes: u32, discard_idle: bool) -> u64 {
     let start = std::time::Instant::now();
     for id in 8..16 {
         if discard_idle {
-            d.belt = Default::default();
+            d.trim();
         }
         commit(&mut d, id, &large);
         finish(&mut d);

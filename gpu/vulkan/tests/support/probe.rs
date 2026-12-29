@@ -540,7 +540,7 @@ fn probe_pipelines_on_this_executor() {
                 })
                 .collect();
             let key = shader.reflection.key;
-            let local_sizes = vec![None; modules.len()];
+            let compute_checks = vec![None; modules.len()];
             let artifact = shader;
             d.shaders.insert(
                 key,
@@ -549,7 +549,7 @@ fn probe_pipelines_on_this_executor() {
                     mesh_modules: None,
                     artifact,
                     modules,
-                    local_sizes,
+                    compute_checks,
                 }),
             );
             eprintln!("{}: modules made from {list}", probe.name);

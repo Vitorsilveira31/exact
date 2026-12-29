@@ -189,6 +189,8 @@ impl WgpuDevice {
         };
         #[cfg(target_arch = "wasm32")]
         let features = convert::features(requested, adapter.features())?;
+        // A shader may force its depth test early only where the device was made with this.
+        let features = features | (adapter.features() & wgpu::Features::SHADER_EARLY_DEPTH_TEST);
         // wgpu's browser backend cannot request tier-one texture formats yet.
         #[cfg(target_arch = "wasm32")]
         let extended_storage = [false; 2];

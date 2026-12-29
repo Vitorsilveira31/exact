@@ -212,6 +212,19 @@ extension SessionView {
     entryByNode[home.node]?.route = bounded
     columns.layoutColumns(self, outlet: 100)
     check(split?.preferredSplitBehavior == .tile, "bounded sidebar did not tile")
+    // The middle column keeps its width while the divider moves. Echoing the measured
+    // width changes the pair's frame and must leave the next movement possible.
+    let saved = bounds
+    bounds.size.width = trailing.maxX
+    split?.minimumPrimaryColumnWidth = 250
+    split?.maximumPrimaryColumnWidth = 420
+    reportedColumns = [leading, CGRect(x: leading.maxX, y: 0, width: 180, height: 700)]
+    columns.layoutColumns(self, outlet: 100)
+    check(split?.minimumSecondaryColumnWidth == 180, "narrow middle column displaced the sidebar")
+    check(
+      split?.minimumPrimaryColumnWidth == 250 && split?.maximumPrimaryColumnWidth == 420,
+      "echoing the sidebar width stopped a drag")
+    bounds = saved
     reportedColumns = [
       CGRect(x: 0, y: 0, width: 300, height: 700),
       CGRect(x: 300, y: 0, width: 750, height: 700),

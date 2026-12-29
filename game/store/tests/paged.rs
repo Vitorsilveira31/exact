@@ -85,8 +85,9 @@ fn counted_laws_at_two_sizes() {
 #[cfg(debug_assertions)]
 fn seeded_whole_copy_and_full_hash_are_refused() {
     use exact_game_store::PagedFault;
+    let n = if cfg!(miri) { 513 } else { 4096 };
     for fault in [PagedFault::CopyAll, PagedFault::HashAll] {
-        assert!(std::panic::catch_unwind(|| law(4096, Some(fault))).is_err());
+        assert!(std::panic::catch_unwind(|| law(n, Some(fault))).is_err());
     }
 }
 
@@ -187,7 +188,8 @@ fn partial_shared_tail_and_change_walk_are_counted() {
 #[test]
 #[cfg(debug_assertions)]
 fn full_mark_walk_is_refused_even_with_correct_indexes() {
-    let mut values: PagedVec<u32> = (0..4096).collect();
+    let n = if cfg!(miri) { 1024 } else { 4096 };
+    let mut values: PagedVec<u32> = (0..n).collect();
     let before = values.clone();
     *values.get_mut(100).unwrap() = 9;
     values.inject(exact_game_store::PagedFault::WalkAll);
@@ -207,7 +209,8 @@ fn full_mark_walk_is_refused_even_with_correct_indexes() {
 #[cfg(debug_assertions)]
 #[test]
 fn push_and_swap_removal_use_the_prepared_leaves() {
-    for n in [1024, 8192] {
+    let sizes: &[u32] = if cfg!(miri) { &[1024] } else { &[1024, 8192] };
+    for &n in sizes {
         let mut v: PagedVec<u32> = (0..n).collect();
         let work = v.work();
         for extra in [false, true] {

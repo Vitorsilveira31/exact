@@ -1,4 +1,4 @@
-//! The PNG of a picture that the app copies.
+//! Decode an upright picture for the clipboard.
 use super::jpeg_picture;
 use image::{
     codecs::{jpeg::JpegDecoder, webp::WebPDecoder},
@@ -13,16 +13,32 @@ const LARGE: &str = "PAYLOAD_TOO_LARGE";
 
 /// Returns an upright PNG as it is, with its metadata. The caller strips that.
 pub fn copied_png(bytes: &[u8]) -> Result<Cow<'_, [u8]>, &'static str> {
+    match decoded(bytes, false)? {
+        Some(picture) => encode(picture),
+        None => Ok(bytes.into()),
+    }
+}
+
+/// Upright pixels for a clipboard that takes a bitmap.
+pub fn copied_raster(bytes: &[u8]) -> Result<super::Raster, &'static str> {
+    let pixels = decoded(bytes, true)?.ok_or(INVALID)?.into_rgba8();
+    Ok(super::Raster {
+        width: pixels.width(),
+        height: pixels.height(),
+        rgba: pixels.into_raw(),
+    })
+}
+
+fn decoded(bytes: &[u8], pixels: bool) -> Result<Option<DynamicImage>, &'static str> {
     match image::guess_format(bytes).map_err(|_| INVALID)? {
-        ImageFormat::Png => match turned(bytes)? {
-            Some(upright) => encode(upright),
-            None => Ok(bytes.into()),
-        },
+        ImageFormat::Png => turned(bytes, pixels),
         ImageFormat::Jpeg => {
             let picture = Cursor::new(jpeg_picture(bytes).ok_or(INVALID)?);
-            encoded(JpegDecoder::new(picture).map_err(|_| INVALID)?)
+            upright(JpegDecoder::new(picture).map_err(|_| INVALID)?).map(Some)
         }
-        ImageFormat::WebP => encoded(WebPDecoder::new(Cursor::new(bytes)).map_err(|_| INVALID)?),
+        ImageFormat::WebP => {
+            upright(WebPDecoder::new(Cursor::new(bytes)).map_err(|_| INVALID)?).map(Some)
+        }
         _ => Err(INVALID),
     }
 }
@@ -35,8 +51,8 @@ fn check((width, height): (u32, u32)) -> Result<(), &'static str> {
     }
 }
 
-/// Decodes all of a PNG, and returns its picture if its EXIF orientation turns it.
-fn turned(bytes: &[u8]) -> Result<Option<DynamicImage>, &'static str> {
+/// Decodes all of a PNG, and keeps its pixels if requested or if it needs turning.
+fn turned(bytes: &[u8], pixels: bool) -> Result<Option<DynamicImage>, &'static str> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|_| INVALID)?;
@@ -47,9 +63,10 @@ fn turned(bytes: &[u8]) -> Result<Option<DynamicImage>, &'static str> {
     reader.finish().map_err(|_| INVALID)?;
     let exif = reader.info().exif_metadata.as_deref();
     let turn = exif.and_then(Orientation::from_exif_chunk);
-    let Some(turn) = turn.filter(|turn| *turn != Orientation::NoTransforms) else {
+    let turn = turn.unwrap_or(Orientation::NoTransforms);
+    if !pixels && turn == Orientation::NoTransforms {
         return Ok(None);
-    };
+    }
     use png::ColorType::*;
     let picture = match frame.color_type {
         Grayscale => ImageBuffer::from_raw(width, height, data).map(DynamicImage::ImageLuma8),
@@ -64,12 +81,12 @@ fn turned(bytes: &[u8]) -> Result<Option<DynamicImage>, &'static str> {
 }
 
 /// Turns the picture as its EXIF orientation says, because the PNG holds only pixels.
-fn encoded(mut decoder: impl ImageDecoder) -> Result<Cow<'static, [u8]>, &'static str> {
+fn upright(mut decoder: impl ImageDecoder) -> Result<DynamicImage, &'static str> {
     check(decoder.dimensions())?;
     let turn = decoder.orientation().map_err(|_| INVALID)?;
     let mut picture = DynamicImage::from_decoder(decoder).map_err(|_| INVALID)?;
     picture.apply_orientation(turn);
-    encode(picture)
+    Ok(picture)
 }
 
 fn encode(picture: DynamicImage) -> Result<Cow<'static, [u8]>, &'static str> {

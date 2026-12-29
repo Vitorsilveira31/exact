@@ -7,6 +7,7 @@ fn measurement(([edges, frame, content], phase): ([[f32; 4]; 3], u8)) -> ScrollM
     let rect = |[x, y, w, h]: [f32; 4]| SegmentRect::new(x, y, w, h);
     ScrollMeasurement {
         phase,
+        gutters: [0; 2],
         adjusted: insets(edges),
         frame: rect(frame),
         content: rect(content),
@@ -22,7 +23,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// bit one selects the readable content guide. Bits two through five
     /// restrict regions to the requested families when nonzero. Bit six selects
     /// the arrangement of the pane around the view and bit seven the bar's guide.
-    /// Bit eight selects the local horizontal and vertical size classes.
+    /// Bits eight through ten select size classes, accessory environment and tab presentation.
     pub fn next_view_geometry(&self, cursor: &mut usize) -> Option<(ContentOwnerId, u16)> {
         if self.view.status.in_flight() || self.view.status.recovering() {
             return None;
@@ -54,7 +55,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         placement: u16,
     ) -> Verdict {
         let [arrangement, classes] = placement.to_le_bytes();
-        if classes & 15 > 2 || classes >> 4 > 2 {
+        if (arrangement >> 4) & 7 > 5
+            || arrangement & 0xf0 == 0x80
+            || classes & 15 > 2
+            || (classes >> 4) & 3 > 2
+            || classes >> 6 > 2
+        {
             return Verdict::AppRefused;
         }
         let bands = regions.units();
@@ -141,13 +147,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.reads_scroll_metrics() || self.reads_points()
     }
 
-    /// Whether an action can ask what is under a point.
+    /// Whether an action can ask what is under a point, or under the pointer.
     pub fn reads_points(&self) -> bool {
         let used = self.admitted.used();
-        exact_core_plan::POINT_READS
-            && exact_core_plan::POINT_KEYS
-                .iter()
-                .any(|key| used.contains_key(*key))
+        let mut keys = exact_core_plan::POINT_KEYS.iter();
+        let targets = || {
+            let mut fields = self.plan.optional_fields("PointerEvent");
+            cfg!(feature = "contact-input") && fields.any(|field| field == "target")
+        };
+        exact_core_plan::POINT_READS && (keys.any(|key| used.contains_key(*key)) || targets())
     }
 
     /// `scrollMetrics` can name any scroller when an action runs, so the host reports the
@@ -211,11 +219,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             None
         };
-        self.report_geometry(
+        #[cfg(target_os = "macos")]
+        let mut refused = false;
+        let verdict = self.report_geometry(
             revision,
             owner,
             exact_scene::flag::SCROLLS,
             |view, session, slot| {
+                #[cfg(not(target_os = "macos"))]
+                let resized = false;
+                #[cfg(target_os = "macos")]
+                let resized = {
+                    let gutters = sample.map_or([0; 2], |s| s.gutters);
+                    if session.scroll_gutters(slot) != gutters {
+                        if session.set_scroll_gutters(slot, gutters).is_err() {
+                            refused = true;
+                            return false;
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                };
                 #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
                 {
                     // A scroller that left its window has no bars around it.
@@ -234,9 +259,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 #[cfg(all(exact_core_product, not(exact_scroll_metrics)))]
                 let _ = view;
-                DATA && session.set_scroll_geometry(slot, owner.generation, values)
+                (DATA && session.set_scroll_geometry(slot, owner.generation, values)) || resized
             },
-        )
+        );
+        #[cfg(target_os = "macos")]
+        if refused {
+            return Verdict::AppRefused;
+        }
+        verdict
     }
 
     fn report_geometry(
@@ -510,8 +540,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .is_some_and(|(row, _)| matches!(row.kind, 1 | 3));
         #[cfg(not(exact_native))]
         let dialog = false;
+        #[cfg(all(exact_native, any(not(exact_core_product), exact_sidebar_content)))]
+        let sidebar = snapshot
+            .row::<exact_scene::TabBarItem>(owner.node)
+            .is_some_and(|(item, _)| matches!(item.flags, 1024 | 2048 | 4096));
+        #[cfg(not(all(exact_native, any(not(exact_core_product), exact_sidebar_content))))]
+        let sidebar = false;
         #[cfg(exact_native)]
         let mounted = mounted
+            || sidebar
             || dialog
             || (next.is_none() && session.has_content_owner(slot))
             || crate::carried::controller_child(snapshot, owner.node);
@@ -543,14 +580,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_native))]
         let binding = (None, None);
         drop(snapshot);
-        let changed =
-            match session.update_owner(slot, next, modal_route, resize_content, binding, dialog) {
-                Ok(changed) => changed,
-                Err(error) => {
-                    self.explain_measure(ActionError::Core(error));
-                    return Verdict::CommitRefused;
-                }
-            };
+        let changed = match session.update_owner(
+            slot,
+            next,
+            modal_route,
+            resize_content,
+            binding,
+            dialog,
+            sidebar,
+        ) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.explain_measure(ActionError::Core(error));
+                return Verdict::CommitRefused;
+            }
+        };
         let chain_changed = session.reads_native_chain() && session.set_native_chain(slot, chain);
         if chain_changed
             || (changed && (session.reader().epoch() != epoch || session.reads_geometry()))

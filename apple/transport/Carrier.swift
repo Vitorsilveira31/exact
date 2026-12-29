@@ -54,8 +54,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
   public var pumped: (() -> Void)?
   private var tasks: [UInt64: URLSessionDataTask] = [:]
   private var requests: [Int: (raw: UnsafeMutableRawPointer, picture: ((Data) -> Data?)?)] = [:]
-  private var bodies: [Int: Data] = [:], responses: [Int: HTTPURLResponse] = [:],
-    refusals: [Int: String] = [:]
+  private var bodies: [Int: Data] = [:], refusals: [Int: String] = [:]
+  var responses: [Int: HTTPURLResponse] = [:]
   #if !CARRIER_CHECK && !DEVELOPMENT
     private var preloadsByKey: [PreloadKey: PreloadEntry] = [:]
     private var preloadsByTask: [Int: PreloadEntry] = [:]

@@ -133,6 +133,7 @@ pub(super) fn inline_when(
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
+    let provides = ctx.provides.len();
     let opened = match open_when(cond, then, otherwise, subst, ctx) {
         Ok(opened) => opened,
         Err(arm) => {
@@ -145,6 +146,7 @@ pub(super) fn inline_when(
     let then = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(opened.then, subst, ctx));
     if let Some(prev) = opened.prev_route {
         ctx.route_entry = prev;
+        ctx.provides.truncate(provides);
     }
     let gate = shown(&opened.cond, Some(span));
     let otherwise = ctx.in_arm(tag, 1, gate, |ctx| {
@@ -182,6 +184,12 @@ fn open_when<'a>(
             depth: ctx.gates.len() + 1 + usize::from(routes::asks_guards(then)),
         })
     });
+    if let Some(visit) =
+        (ctx.route_entry.as_ref()).filter(|_| prev_route.is_some() && ctx.visit_visible.is_some())
+    {
+        ctx.provides
+            .push(Provided::visit_visible(visit, written.span()));
+    }
     // Only substitution can trigger another expansion. A constant written in
     // the view keeps both arms, and an empty excluded arm saves no work.
     let decided = selected.filter(|&taken| {

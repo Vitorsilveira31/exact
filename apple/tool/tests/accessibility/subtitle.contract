@@ -21,6 +21,12 @@ component App:
         button press=grade testId="small" buttonStyle="bordered" -exact-control-size="small" flex-direction="column":
           text "Good"
           text next
+        button press=grade testId="mini" buttonStyle="bordered" -exact-control-size="mini" flex-direction="column":
+          text "Good"
+          text next
+        button press=grade testId="bold" buttonStyle="bordered" -exact-control-size="small" flex-direction="column":
+          text "Good"
+          text next font-weight=700
         button press=grade testId="own" buttonStyle="bordered" flex-direction="column":
           text "Good"
           text next font-size=24 font-weight=700 color="#c00000"

@@ -244,6 +244,19 @@ impl NavPlace {
                     .map_or(span, |a| a.span),
             );
         }
+        if let Some(a) = attrs.iter().find(|a| a.name == "-exact-confirm-leave") {
+            if !self.is_route(attrs)
+                || !attrs
+                    .iter()
+                    .any(|a| a.name == "navigationKey" && !a.written)
+            {
+                return err(
+                    "lower-confirm-leave",
+                    "Move `-exact-confirm-leave` to the content root of a component named by a route.",
+                    a.span,
+                );
+            }
+        }
         if let Some(a) = (attrs.iter().find(|a| a.name == "navigationBackDisplay")).filter(|_| {
             !root
                 && !self.is_route(attrs)

@@ -516,3 +516,92 @@ fn a_press_scales_the_owner_by_a_factor_and_sets_the_childs_scale() {
     assert_eq!([base.scale_x, base.scale_y], [1.08; 2]);
     assert_eq!((dot.up, dot.scale_x, dot.scale_y), (1, 1., 1.));
 }
+
+fn windows_engine(source: &str) -> CoreEngine {
+    let links = exact_core_link::dynamic(StyleColumn::Neutral).with_windows_events();
+    let mut engine = open_display(contract::compile(source).unwrap(), links, 320., 240.);
+    let h = engine.take_revision().unwrap().unwrap().header;
+    assert_eq!(
+        engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+        Verdict::Accepted
+    );
+    engine
+}
+
+fn press(engine: &mut CoreEngine, id: &str) -> Verdict {
+    let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() }) else {
+        panic!("missing {id}");
+    };
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    engine.run()
+}
+
+#[test]
+fn windows_presses_keep_prevention_within_one_event() {
+    let mut engine = windows_engine(
+        r#"component App:
+  state seen = false
+  action cancel:
+    preventDefault()
+  action next(e: MouseEvent):
+    if !e.defaultPrevented:
+      seen = true
+  view:
+    column:
+      button "Cancel" press=cancel testId="cancel"
+      button "Next" press=next testId="next"
+      if seen:
+        text "New press" testId="seen"
+"#,
+    );
+    assert_eq!(press(&mut engine, "cancel"), Verdict::Accepted);
+    assert_eq!(press(&mut engine, "next"), Verdict::Accepted);
+    assert!(engine.test_target("seen").is_some());
+    assert!(engine.drain_terminal_commands().is_empty());
+}
+
+#[test]
+fn windows_presses_bubble_before_link_navigation() {
+    let mut engine = windows_engine(
+        r#"routes nav:
+  home "/"
+  item "/item"
+component App:
+  state calls = 0
+  action parent:
+    if calls == 0:
+      preventDefault()
+    calls = calls + 1
+  view:
+    column:
+      button press=parent aria-label="Parent":
+        link "Next" href="/item" testId="next"
+      if calls == 2:
+        text "Twice" testId="twice"
+      link "Empty" href="" testId="empty"
+"#,
+    );
+    assert_eq!(press(&mut engine, "empty"), Verdict::Dropped);
+    assert_eq!(press(&mut engine, "next"), Verdict::Accepted);
+    assert_eq!(engine.url(), "/");
+    assert_eq!(press(&mut engine, "next"), Verdict::Accepted);
+    assert_eq!(engine.url(), "/item");
+    assert!(engine.test_target("twice").is_some());
+}
+
+#[test]
+fn windows_presses_keep_dialog_commands_without_a_display() {
+    let mut engine = windows_engine(
+        r#"component App:
+  view:
+    column:
+      button "Open" commandfor="ask" command="show-modal" testId="open"
+      dialog id="ask" aria-label="Ask":
+        button "Done" commandfor="ask" command="close" testId="done"
+"#,
+    );
+    assert_eq!(press(&mut engine, "open"), Verdict::Accepted);
+    assert_eq!(engine.open_modals(), ["ask"]);
+    assert_eq!(press(&mut engine, "done"), Verdict::Accepted);
+    assert!(engine.open_modals().is_empty());
+}

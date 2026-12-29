@@ -1,3 +1,10 @@
 component Styled:
+  state done = 1 persist
+  action advance:
+    done = done + 1
   view:
-    text "Stop" color="-exact-secondary-label"
+    list gap=4:
+      text "Sets" font-weight=700 color="#ff7700"
+      progress value=done max=4 height=10
+      button "Next" press=advance
+      image "symbol:heart.fill" alt="Heart" width=20 height=20 color="#ff7700"

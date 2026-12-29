@@ -55,7 +55,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS, macOS, Android and Windows support it. The literal `line-height="calc(1lh + 4px)"` gives the same spacing. On the other targets write a height for every line, such as `line-height=1.5`."#,
         ),
         "border-radius" => Some(
-            r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`. `env(-exact-display-corner-radius, 0px)` is the corner radius of the display on Android 12 and later, alone or in `calc()` and `max()`. iOS refuses it, and elsewhere the fallback applies."#,
+            r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`. `env(-exact-display-corner-radius, 0px)` is the corner radius of the display on iOS 26 and later and Android 12 and later. Use it alone or in `calc()` and `max()`. Elsewhere the fallback applies."#,
         ),
         "intersect" | "intersect-margin" => Some(
             "The web, macOS, Linux and standalone iOS apps deliver `intersect`. Use it on any element. For paging, use a keyed marker as in `contract vocab responsive-columns`. It reports once on mount, then on every entry and exit at threshold 0, relative to the nearest scroller or the viewport. An element that only touches the edge counts as visible, with ratio 0; a margin such as \"0px -1px\" excludes it. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
@@ -104,6 +104,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "navigationPresentation" => Some(
             r#"On a route, how it opens: `"modal"`, `"fullscreen"` or `"popover"`; without it the route is pushed. On a `select`, `navigationPresentation="push"` opens the options on iOS as a page of the navigation stack the `select` is in, with the chosen one checked. Back closes the list without a `change`. The list is no route: it has no URL. Outside a stack and on the other targets the `select` is the usual pop-up menu."#,
+        ),
+        "-exact-scroller-style" => Some(
+            r#"On macOS, `scroll -exact-scroller-style="overlay"` draws scrollbars over the document. Omit the attribute or use `"system"` to follow the system preference."#,
         ),
         "-exact-scroll-clip-margin" => Some(
             r#"How many pixels, from 0 to 64, a `scroll` shows past its edges, for the shadows of its cards. `scroll overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8` shows 8 above and 8 below. Its size, its snap positions and the area that takes touches stay the same, and a box around it that clips still does. iOS, macOS, Android and the web support it. On the web the cards are the scroll's own children, in `display="flex" flex-direction="row"` with `scrollbar-width="none"`. On the other targets leave room inside the scroll, such as `padding-top=8 padding-bottom=8`."#,
@@ -172,6 +175,12 @@ pub struct CompileAttr {
 
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
+    CompileAttr {
+        name: "fetch",
+        accepts: "an async operation from a local package with its last argument omitted, as in fetch=illustration(book)",
+        only: r#"an `iframe` with sandbox="" on macOS"#,
+        note: "The reader supplies the image path. Answer with { type: string, body: bytes }.",
+    },
     CompileAttr {
         name: crate::menu_rows::INDICATOR,
         accepts: r#""automatic", "visible" or "hidden", optionally chosen by a boolean name or its negation"#,

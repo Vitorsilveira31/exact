@@ -457,3 +457,48 @@ fn a_grid_keeps_its_width_limits_where_a_column_fits_it() {
         }
     }
 }
+
+/// A growing table is as high as its rows, so the growing column around it is no lower, whatever the
+/// basis and minimum of the table are. The boxes are Chromium's.
+#[test]
+fn a_growing_column_holds_the_rows_of_the_table_that_grows_in_it() {
+    let (auto, zero) = (LengthValue::Auto, LengthValue::Percent(0.));
+    let growing = |display, basis| BoxStyle {
+        flex_grow: 1.,
+        flex_basis: basis,
+        flex_direction: FlexDirection::Column,
+        ..style(display)
+    };
+    for basis in [px(15.), px(0.), auto, zero] {
+        for outer in [px(0.), auto, zero] {
+            for (hidden, least) in [(false, auto), (false, px(0.)), (true, auto), (true, px(0.))] {
+                for (height, above, used) in [(100., 70., 60.), (100., 20., 80.), (30., 0., 60.)] {
+                    let mut table = growing(Display::Table, basis);
+                    table.box_sizing = BoxSizing::BorderBox;
+                    table.grid.columns = vec![GridTrackSize::Auto];
+                    table.min_size[1] = least;
+                    if hidden {
+                        table.overflow = [Overflow::Hidden; 2];
+                    }
+                    let cell = node(style(Display::TableCell), vec![box_of(8., 60.)]);
+                    let column = node(growing(Display::Flex, outer), vec![node(table, vec![cell])]);
+                    let mut first = box_of(10., above);
+                    first.0.flex_shrink = 0.;
+                    let mut page = growing(Display::Flex, auto);
+                    page.size = [px(200.), px(height)];
+                    assert_boxes(
+                        node(page, vec![first, column]),
+                        &[
+                            [0., 0., 200., height],
+                            [0., 0., 10., above],
+                            [0., above, 200., used],
+                            [0., 0., 200., used],
+                            [0., 0., 200., used],
+                            [0., 0., 8., 60.],
+                        ],
+                    );
+                }
+            }
+        }
+    }
+}

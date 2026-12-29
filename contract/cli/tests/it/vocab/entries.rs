@@ -611,3 +611,17 @@ fn each_recipe_names_its_current_guide() {
     }
     assert!(guides > 20, "{guides} guides");
 }
+
+#[test]
+fn focus_help_names_the_controls_that_send_events() {
+    let help = stdout(&vocab(&["focusout"]));
+    for detail in [
+        "FocusEvent.within",
+        "relatedTarget",
+        "iOS, Android and Linux, only text fields",
+        "macOS",
+        "Windows refuses",
+    ] {
+        assert!(help.contains(detail), "{help}");
+    }
+}

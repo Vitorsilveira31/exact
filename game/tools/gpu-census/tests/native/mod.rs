@@ -1,4 +1,4 @@
-use crate::corpus::{Census, Module, hex, short};
+use crate::corpus::{Census, Module, Variant, hex, short};
 use exact_gpu_bake::{SpirvValidator, bake_vulkan, translate_metal};
 use exact_gpu_device::VertexLayout;
 use exact_gpu_manifest::vertex_layouts_digest;
@@ -12,8 +12,13 @@ pub fn validator() -> SpirvValidator {
         .unwrap()
 }
 pub fn layouts(m: &Module) -> BTreeMap<[u8; 32], &[VertexLayout]> {
-    m.variants
-        .values()
+    layouts_of(m.variants.values())
+}
+
+fn layouts_of<'a>(
+    variants: impl Iterator<Item = &'a Variant>,
+) -> BTreeMap<[u8; 32], &'a [VertexLayout]> {
+    variants
         .map(|v| {
             (
                 vertex_layouts_digest(&v.desc.vertices),

@@ -30,6 +30,8 @@ fn pack_fx_and_pattern_round_trips_and_preserves_legacy_surface_fx() {
         SurfacePattern::TimberX,
         SurfacePattern::TimberY,
         SurfacePattern::TimberZ,
+        SurfacePattern::Pixels,
+        SurfacePattern::Tiles,
     ] {
         let m = Material::new([0.5; 3])
             .surface_fx(SurfaceEffect::Gold)

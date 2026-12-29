@@ -47,8 +47,12 @@ pub fn read() -> Messages {
     files.iter().for_each(|file| shared_constants.collect(file));
     let mut shared_constants = unique(shared_constants.0);
     // This refusal is shared with hosts and lives outside the compiler crates.
-    let remedy = exact_plan::Plan::SPLIT_REMEDY;
-    shared_constants.insert("SPLIT_REMEDY".into(), syn::parse_quote!(#remedy));
+    for (name, remedy) in [
+        ("SPLIT_REMEDY", exact_plan::Plan::SPLIT_REMEDY),
+        ("VISIT_SPLIT_REMEDY", exact_plan::Plan::VISIT_SPLIT_REMEDY),
+    ] {
+        shared_constants.insert(name.into(), syn::parse_quote!(#remedy));
+    }
     let mut shared_functions = Functions::new(true);
     files
         .iter()

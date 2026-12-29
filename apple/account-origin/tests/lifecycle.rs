@@ -40,6 +40,66 @@ fn signed_out_cold(world: &World) -> Host {
 }
 
 #[test]
+fn password_sheet_cancels_retries_and_rotates_after_a_401() {
+    use exact_auth_oauth::{BodyFormat, Grant, TokenRequest};
+    use exact_auth_test_idp::{IdpConfig, TestIdp};
+    let world = World::with_provider(
+        false,
+        TestIdp::spawn(IdpConfig {
+            api_key: Some("public-key"),
+            accounts: ACCOUNTS.map(Into::into).to_vec(),
+            ..Default::default()
+        })
+        .unwrap(),
+    )
+    .with(
+        false,
+        &[(
+            "  header \"Authorization\"",
+            "  header \"apikey\" \"public-key\"\n",
+        )],
+    );
+    let mut launch = world.launching();
+    let auth = &mut launch.config.auth;
+    auth.callback_uri.clear();
+    auth.authorization_endpoint.clear();
+    auth.grant = Grant::Password;
+    auth.token_request = Some(Box::new(TokenRequest {
+        format: BodyFormat::Json,
+        headers: [("apikey".into(), "public-key".into())].into(),
+        username_field: Some("email".into()),
+        subject_field: Some("user.id".into()),
+    }));
+    let record = exact_apple_account_origin::write_record(auth, &[]);
+    let (read, _) = exact_apple_account_origin::read_record(&record).unwrap();
+    assert_eq!(&read, auth);
+    let mut host = world.launch_with(Startup::Active, launch);
+    host.sign_in("");
+    assert_eq!(host.carrier.tokens.load(SeqCst), 0);
+    host.sign_in("unknown");
+    assert_eq!(host.account().0, "signed-out");
+    assert_eq!(host.carrier.tokens.load(SeqCst), 1);
+    host.carrier.hold.store(true, SeqCst);
+    host.sign_in("acct-a");
+    assert_eq!(host.account().1, "acct-a");
+    world.provider().expire_access();
+    host.carrier.release();
+    host.settle();
+    assert_eq!(world.provider().refreshes(), 1);
+    assert_eq!(host.profile().as_deref(), Some("acct-a"));
+    assert_eq!(host.carrier.sheets(), 3);
+    let bearers = host.carrier.bearers();
+    assert_eq!(bearers.len(), 2);
+    assert_ne!(bearers[0], bearers[1]);
+    let sent = host.carrier.sent.lock().unwrap();
+    assert!(sent
+        .iter()
+        .all(|request| request.headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("apikey") && value == "public-key"
+        })));
+}
+
+#[test]
 fn a_sign_in_survives_a_401_with_one_refresh() {
     let world = World::new();
     let mut host = signed_out_cold(&world);

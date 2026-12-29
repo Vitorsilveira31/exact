@@ -2,6 +2,34 @@
 use exact_kernel_style::style::roles;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) fn attach_colours(
+    hooks: &mut super::swift_hooks::SwiftHooks,
+    plan: &exact_plan::Plan,
+    canvas: bool,
+    reloadable: bool,
+    sources: &mut Vec<std::path::PathBuf>,
+) {
+    use super::SwiftFiles;
+    let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
+    if reloadable {
+        hooks.vector_colours = all();
+    } else if !canvas {
+        hooks.vector_colours = vectors(plan);
+    }
+    hooks.vector_motion = enabled(exact_vector::uikit_moves);
+    hooks.vector_loops =
+        enabled(|plan| exact_vector::has_loops(plan, exact_vector::Catalogue::Uikit));
+    if !canvas && reloadable {
+        hooks.background_colours = all();
+    } else if !canvas {
+        hooks.background_colours = exact_core_link::system_backgrounds(plan);
+    }
+    let background = !hooks.background_colours.is_empty();
+    sources.swift(background, "accent/SystemBackground");
+    let accent = enabled(exact_core_link::plan_paints_accent);
+    sources.swift(accent, "accent/AccentPaint");
+}
+
 pub(super) fn vectors(plan: &exact_plan::Plan) -> BTreeSet<u8> {
     let mut colours = exact_vector::uikit_system_colors(plan);
     colours.extend(exact_core_link::system_vector_paints(plan));

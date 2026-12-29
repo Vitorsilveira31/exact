@@ -306,6 +306,27 @@ pub(super) fn stage_image(
                 .any(|entry| entry.map_or(true, |e| e.path() != contents.join(MCP_RELAY)));
         reject_if!(declared =>
             "sign the app and helper together with exact build macos --release --profile direct --sign-identity");
+        let widget = contents.join("PlugIns/ExactWidgets.appex");
+        reject_if!(contents.is_symlink() || contents.join("PlugIns").is_symlink() || widget.is_symlink() =>
+            "build a fresh app with a regular widget extension inside Contents/PlugIns");
+        if widget.try_exists().map_err(|e| e.to_string())? {
+            let mut sign = Command::new("/usr/bin/codesign");
+            sign.args([
+                "--force",
+                "--sign",
+                id,
+                "--options",
+                "runtime",
+                "--timestamp",
+            ]);
+            if product.signed {
+                sign.arg("--preserve-metadata=entitlements");
+            } else {
+                sign.arg("--entitlements")
+                    .arg(widget.join("Contents/Resources/ExactWidgets.entitlements"));
+            }
+            checked(sign.arg(widget), "sign Mac widget extension")?;
+        }
         sign_app(&staged_app, &product.identifier, None, Some(id), None)?;
     }
     #[cfg(unix)]

@@ -139,7 +139,7 @@ final class MacFilePicker: NSButton {
     // Both events carry the same files, so queue the second before the first can redraw.
     let taken = events.filter {
       postAppNativeEventWithRequest(
-        session, target, $0.rawValue, 0, value, snapshot, requireRun: true)
+        session, target, $0.rawValue, 0, value, snapshot)
     }
     host.take()
     return !taken.isEmpty

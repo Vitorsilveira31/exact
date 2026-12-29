@@ -245,6 +245,19 @@ fn seeded_direct_admission_follows_the_window_policy() {
 }
 
 #[test]
+fn seeded_a_close_guard_opens_through_gtk() {
+    let source = |guard: &str| {
+        format!(
+            "component App:\n  action before:\n    preventDefault()\n  view:\n    column{guard}:\n      text \"Draft\"\n"
+        )
+    };
+    for (guard, direct) in [("", true), (" beforeunload=before", false)] {
+        let plan = contract::compile(&source(guard)).unwrap();
+        assert_eq!(supports(&plan), direct, "{guard}");
+    }
+}
+
+#[test]
 fn seeded_maxlength_keeps_a_painted_field_in_the_direct_window() {
     let source = |limit: &str| {
         format!(

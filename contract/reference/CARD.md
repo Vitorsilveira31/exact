@@ -141,7 +141,7 @@ ops: exact <verb> [web|ios] (target = test ID)
   open <url> · press <target> · type <target> --text <text> · back · scroll <target> --to end
   show [<target>] · requests · answer <ticket> --body <file>|--failed <why> · clock +<ms>|settle
   wait [<target>] --shows <text> --within <ms> · why <subject> · inspect [<target>] · reopen <checkpoint> · close
-  test [web] [<file>] (hostless by default)
+  test [web|ios] [<file>] (default hostless)
   record [ios] [<span> --frames start|stop] (live iOS frames or hostless turns)
   no host: checkpoint · verify [--depth <n>] [--states <n>]
 

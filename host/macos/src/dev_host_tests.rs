@@ -78,6 +78,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_mac_paragraph_menus",
         "exact_mac_selection",
         "exact_mac_focus",
+        "exact_focus_pairs",
         "exact_mac_characters",
         "exact_selection_events",
         "exact_composition",
@@ -355,7 +356,7 @@ fn a_development_host_of_its_own_refuses_what_check_refuses() {
 #[test]
 #[ignore = "typechecks all the Swift of the shared development host"]
 fn the_shared_host_typechecks() {
-    typechecks(&dynamic_dev_selection(crate::DEFAULT_MIN_OS));
+    typechecks(&dynamic_dev_selection(crate::DEFAULT_MIN_OS), true);
 }
 
 #[cfg(target_os = "macos")]
@@ -365,11 +366,21 @@ fn the_host_of_an_app_with_the_full_text_engine_typechecks() {
     let view = "text \"unbreakable\" overflow-wrap=\"anywhere\" width=40";
     let mut host = select("", view);
     assert!(host.tier2 && host.widen(&MacosAppConfig::defaults_for("trial")));
-    typechecks(&host);
+    typechecks(&host, true);
 }
 
 #[cfg(target_os = "macos")]
-fn typechecks(host: &SelectedPlan) {
+#[test]
+#[ignore = "typechecks all the Swift of a small app that the uniform renderer draws"]
+fn the_host_of_a_small_app_with_the_uniform_renderer_typechecks() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap();
+    let mut config = MacosAppConfig::defaults_for("trial");
+    config.uniform = true;
+    typechecks(&select_for_plan(&plan, &config, true), false);
+}
+
+#[cfg(target_os = "macos")]
+fn typechecks(host: &SelectedPlan, calls: bool) {
     let work = tempfile::tempdir().unwrap();
     let work = work.path();
     super::write_host_headers(work, host, emit_links(host), true).unwrap();
@@ -377,14 +388,16 @@ fn typechecks(host: &SelectedPlan) {
     let sdk = super::sdk_tool("xcrun", &sdk).unwrap();
     let triple = super::swift_target_triple(crate::DEFAULT_MIN_OS);
     let mut args = super::swift_driver(&triple, &sdk);
-    super::clipboard::attach(work, &sdk, &triple, work, &mut args, None).unwrap();
-    args.extend(super::path_args([
-        super::root().join("apple/clipboard/ClipboardCommands.swift")
-    ]));
+    if host.archive_plan.clipboard_writer {
+        super::clipboard::attach(work, &sdk, &triple, work, &mut args, None).unwrap();
+        args.extend(super::path_args([
+            super::root().join("apple/clipboard/ClipboardCommands.swift")
+        ]));
+    }
     args.extend(super::swift_imports(work));
     args.extend(super::strings(&["-typecheck", "-suppress-warnings"]));
     args.extend(super::swift_defines(host));
-    args.extend(super::path_args(super::host_sources(host, work, true)));
+    args.extend(super::path_args(super::host_sources(host, work, calls)));
     super::run_swift(&args, work).unwrap();
 }
 

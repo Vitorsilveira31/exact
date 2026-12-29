@@ -83,6 +83,7 @@ class ImageStore(
             appImages.forget(key, oldValue)
         }
     }
+    internal var pictures: SourcePictures? = null
     private val diskCache = ImageDiskCache(context.cacheDir)
     private val appImages = AppImages<ImageCacheKey, Decoded>(
         AppFiles.forApp(context.filesDir, context.cacheDir),
@@ -284,6 +285,16 @@ class ImageStore(
         }
     }
 
+    /** Drops every size of [url], which no scene shows again. */
+    fun forget(url: String) {
+        // A decode publishes under the flight's lock, so nothing arrives after this.
+        flights.remove(url)?.cancel()
+        deliveredInSession.remove(url)
+        synchronized(cache) {
+            for (key in cache.snapshot().keys) if (key.url == url) cache.remove(key)
+        }
+    }
+
     /** Has [url] decoded again when it is next asked for. */
     fun takeBack(url: String) = synchronized(cache) {
         for ((key, image) in cache.snapshot()) if (key.url == url && image.isGiven) cache.remove(key)
@@ -314,7 +325,9 @@ class ImageStore(
         val url = key.url
         val isHttp = url.startsWith("http://") || url.startsWith("https://")
         val appFile = url.startsWith("app:/")
-        val assetPath = if (isHttp || appFile) null else bundledAssetPath(url)
+        val assetPath: String?
+        // The answer of a source is in memory only, and the disk cache never sees it.
+        val answered: ByteArray?
         val flight: Flight
         while (true) {
             if (shutdown.get()) return false
@@ -332,8 +345,10 @@ class ImageStore(
             }
             val hit = if (appFile) null else cache.get(key)
             if (IMAGE_SIZES && hit != null) sizes?.decoded(key, hit)
+            val path = if (hit != null || isHttp || appFile) null else bundledAssetPath(url)
+            val file = if (SOURCE_PICTURES && hit == null) pictures?.bytes(url) else null
             val failed = !appFile && hit == null &&
-                ((!isHttp && assetPath == null && (!IMAGE_DATA || imageDataHeader(url) == null)) ||
+                ((!isHttp && path == null && file == null && (!IMAGE_DATA || imageDataHeader(url) == null)) ||
                     failures.suppressed(key, SystemClock.uptimeMillis()))
             if (hit != null || failed) {
                 if (IMAGE_EVENTS && reportCached(spec, hit != null)) scheduleBatch()
@@ -347,6 +362,8 @@ class ImageStore(
             val candidate = Flight(url)
             candidate.addDemand(key, priority, spec)
             if (flights.putIfAbsent(url, candidate) == null) {
+                assetPath = path
+                answered = file
                 flight = candidate
                 break
             }
@@ -358,7 +375,7 @@ class ImageStore(
                         if (appFile) {
                             loadAppImages(flight)
                         } else if (!flight.cancelled && !shutdown.get()) {
-                            decodeAndDeliverAll(flight, null, assetPath, null, null)
+                            decodeAndDeliverAll(flight, answered, assetPath, null, null)
                         }
                     } finally {
                         flight.cancel()

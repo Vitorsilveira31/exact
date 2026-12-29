@@ -129,7 +129,7 @@ fn a_policy_names_every_inline_script_of_the_finished_document_and_nothing_else(
         &Default::default(),
         false,
         false,
-        false,
+        Workers::default(),
         &HeadSources::default(),
     )
     .unwrap();
@@ -168,7 +168,16 @@ fn a_reader_policy_covers_a_document_with_a_script_file_and_no_scriptless_one() 
     let documents: Vec<_> = files.keys().cloned().collect();
     let map = Default::default();
     let head = HeadSources::default();
-    let policy = policies(&documents, &files, &map, false, true, false, &head).unwrap();
+    let policy = policies(
+        &documents,
+        &files,
+        &map,
+        false,
+        true,
+        Workers::default(),
+        &head,
+    )
+    .unwrap();
     let named: Vec<_> = policy.as_object().unwrap().keys().collect();
     assert_eq!(named, ["file.html"]);
 }
@@ -311,21 +320,24 @@ fn document_allows_a_worker_of_its_origin_only_if_published() {
     let docs = BTreeSet::from(["index.html".into()]);
     let (push, offline) = (crate::modules::PUSH_WORKER, crate::offline::WORKER);
     let sign_in = crate::admission::auth::WORKER;
-    for (worker, local, expected) in [
-        ("", false, "'none'"),
-        (push, false, "'self'"),
-        (offline, false, "'self'"),
-        (sign_in, false, "'self'"),
-        ("", true, "'self'"),
+    for (worker, own, verified, expected) in [
+        ("", false, false, "'none'"),
+        (push, false, false, "'self'"),
+        (offline, false, false, "'self'"),
+        (sign_in, false, false, "'self'"),
+        ("", true, false, "'self'"),
+        ("", false, true, "blob:"),
+        (offline, false, true, "'self' blob:"),
     ] {
         let mut files = BTreeMap::from([("index.html".into(), b"<head></head>".to_vec())]);
         if !worker.is_empty() {
             files.insert(worker.into(), vec![]);
         }
-        crate::sdui::publish::attach(&docs, &mut files, false, local).unwrap();
+        crate::sdui::publish::attach(&docs, &mut files, false, Workers { own, verified }).unwrap();
         let policy: serde_json::Value = serde_json::from_slice(&files["sdui-csp.json"]).unwrap();
         let csp = policy["policies"]["index.html"].as_str().unwrap();
         assert!(csp.contains(&format!("worker-src {expected};")), "{csp}");
+        assert_eq!(csp.contains("'wasm-unsafe-eval'"), verified, "{csp}");
     }
 }
 

@@ -202,6 +202,16 @@ impl CoreLayoutDriver {
     /// Give a box its solver's style. A button box in it is sized by a rule that the
     /// box's display selects.
     pub(super) fn set_solver_style(&mut self, key: NodeKey, style: Rc<BoxStyle>) {
+        // Authored style changes leave the native clip allocation in place.
+        #[cfg(target_os = "macos")]
+        let style = {
+            let old = self.job.tree().style(key);
+            let mut style = style;
+            if old.has_gutter() && style.is_scroll_container() {
+                Rc::make_mut(&mut style).scrollbar_gutter = old.scrollbar_gutter;
+            }
+            style
+        };
         let redisplayed = self.job.tree().style(key).display != style.display;
         self.job.txn_set_shared_style(key, style);
         let held = self.buttons.as_ref();

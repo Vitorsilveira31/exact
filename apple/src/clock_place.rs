@@ -77,7 +77,7 @@ fn regional(identifier: &str) -> Option<(String, String)> {
     })
 }
 
-#[cfg(all(target_os = "macos", not(exact_core_product)))]
+#[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 pub fn collection_place() -> (String, Option<(String, String, Vec<String>)>) {
     let (zone, _identifier) = device();
     #[cfg(exact_localized)]

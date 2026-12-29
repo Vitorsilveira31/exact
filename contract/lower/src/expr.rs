@@ -94,7 +94,16 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
             .collect();
     }
     if matches!(name, "showPopover" | "togglePopover") {
-        return vec![args.first(), named("source")];
+        // Keep the two ids next to the command so UIKit can prove both are
+        // literal even when the rectangle depends on an action argument.
+        let mut out = vec![args.first(), named("source")];
+        if let Some(rect) = named("sourceRect") {
+            out.insert(0, Some(rect));
+        }
+        if let Some(start) = named("selectionStart") {
+            out.splice(..0, [Some(start), named("selectionEnd")]);
+        }
+        return out;
     }
     // `saveFile(id, text=, suggestedName=)` lowers as `(id, none,
     // suggestedName, text)`: four, where the copy of a file is three.

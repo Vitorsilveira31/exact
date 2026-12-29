@@ -735,6 +735,7 @@ fn answering_view_commands_must_fit_the_swift_view() {
         "Props",
         "emitTick",
         "keyView",
+        "viewController",
         "contentScrollView",
         "containerAutoresizingMask",
     ] {
@@ -746,7 +747,7 @@ fn answering_view_commands_must_fit_the_swift_view() {
                 (Target::Ios, "keyView")
                     | (
                         Target::Macos,
-                        "contentScrollView" | "containerAutoresizingMask"
+                        "viewController" | "contentScrollView" | "containerAutoresizingMask"
                     )
             ) {
                 result.unwrap();

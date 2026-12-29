@@ -290,6 +290,20 @@ const state=field=>field.evaluate(n=>[n.value,n.selectionStart,n.selectionEnd]);
 const slanted=field=>field.evaluate(n=>[...n.querySelectorAll('span')]
   .filter(span=>getComputedStyle(span).fontStyle==='italic').map(span=>span.textContent));
 
+test('a highlight finds both ends without copying later runs',()=>open(code('a // 🌊\nb'),async(page,field)=>{
+  expect(await field.evaluate(n=>{
+    const slice=Array.prototype.slice;
+    let copied=0;
+    Array.prototype.slice=function(...args){
+      const part=slice.apply(this,args);
+      copied+=part.length;
+      return part;
+    };
+    try{return [String(n.createValueRange(2,7)),copied];}
+    finally{Array.prototype.slice=slice;}
+  })).toEqual(['// 🌊',0]);
+}),30000);
+
 test('italic ranges edit as the plain field does',()=>open(code(SOURCE,{field:'font-family="monospace"'}),async(page,field)=>{
   const plain=page.getByLabel('Plain');
   const box=async name=>{const {width,height}=await page.getByLabel(name).boundingBox();return [width,height];};

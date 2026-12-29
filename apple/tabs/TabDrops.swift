@@ -56,11 +56,12 @@ extension TabBarHost {
     _ controller: UITabBarController, tab: UITab,
     operationForAcceptingItemsFrom session: any UIDropSession
   ) -> UIDropOperation {
-    guard let host = sessionView, let scene = host.snapshot, let item = host.localItem(session)
+    guard let host = sessionView, let item = host.localItem(session, over: self),
+      let scene = host.snapshot
     else { return .cancel }
     let path = path(tab, item, session, scene, drops: false)
     item.propose(path, on: host, root: self, scene: scene)
-    return path.receiver == nil ? .cancel : .copy
+    return path.receiver == nil ? .cancel : item.operation
   }
 
   @available(iOS 18.0, *)

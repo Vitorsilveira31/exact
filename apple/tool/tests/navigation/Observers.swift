@@ -4,9 +4,14 @@ struct ExactSceneEntry {
   let node: UInt32
   let page: UIViewController
 }
-@MainActor func routePresentationOwner(_: SessionView, _ entry: ExactSceneEntry, _: Bool)
-  -> UIViewController?
-{ entry.page }
+@MainActor func routePresentationOwner(
+  _: SessionView, _ entry: ExactSceneEntry, _: Bool, requireTop: Bool
+) -> UIViewController? {
+  if requireTop, let nav = entry.page.navigationController, nav.topViewController !== entry.page {
+    return nil
+  }
+  return entry.page
+}
 
 struct Snapshot {
   var entries: [ExactSceneEntry] = []
@@ -82,6 +87,8 @@ final class Second: Observer {}
     open(false)
     let opens = host.presentationOrigin(2, 1)
     open(true)
+    precondition(nativeViewOwner(host, 4) === panel, "attached a child behind its dialog")
+    precondition(nativeViewOwner(host, 2) === page, "moved a page's child into the front dialog")
     precondition(opens(true) === panel, "left the question under the dialog of the same press")
     let inside = host.presentationOrigin(4, 1)
     let closes = host.presentationOrigin(4, 1)
@@ -90,6 +97,7 @@ final class Second: Observer {}
     precondition(inside(false) == nil, "kept the question of a replaced button in a dialog")
     host.snapshot?.generations[4] = 1
     open(false)
+    precondition(nativeViewOwner(host, 4) == nil, "moved a closed dialog's child onto the page")
     precondition(opens(false) == nil, "a closed dialog kept its question")
     precondition(closes(true) === page, "refused a press that closed its own dialog")
     precondition(closes(false) === page, "retired the question with the closed dialog")
@@ -140,6 +148,11 @@ final class Second: Observer {}
     page.view = source
     precondition(source.presentationOrigin(3, 1)(true) === page, "missed the hosting controller")
     source.entryByNode[2] = ExactSceneEntry(node: 2, page: page)
+    let nav = UINavigationController(rootViewController: page)
+    nav.pushViewController(UIViewController(), animated: false)
+    precondition(nativeViewOwner(source, 3) === page, "lost a covered page's child")
+    precondition(source.presentationOrigin(3, 1)(true) == nil, "presented from a covered page")
+    nav.popViewController(animated: false)
     precondition(source.presentationOrigin(3, 2)(true) == nil, "accepted a stale press")
     let tapped = source.presentationOrigin(3, 1)
     let hidden = source.presentationOrigin(3, 1)

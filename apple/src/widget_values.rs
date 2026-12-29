@@ -22,16 +22,19 @@ pub unsafe extern "C" fn exact_session_widget_values(
     let (Ok(names), Ok(loaded)) = (crate::read(names, len), session.engine()) else {
         return 0;
     };
-    let engine = &loaded.engine;
-    let Some((ty, value)) = engine.answered_value(names) else {
-        return 0;
-    };
-    let Some(saved) = exact_plan_observe::save_widget_value(engine.plan(), ty, value) else {
-        return -1;
+    let saved = match snapshot(&loaded.engine, names) {
+        Ok(value) => value,
+        Err(status) => return status,
     };
     let bytes = session.output(saved);
     (*text, *size) = (bytes.as_ptr(), bytes.len());
     1
+}
+
+/// Read the current value from the engine that owns the displayed view.
+pub fn snapshot(engine: &crate::CoreEngine, names: &str) -> Result<String, i32> {
+    let (ty, value) = engine.answered_value(names).ok_or(0)?;
+    exact_plan_observe::save_widget_value(engine.plan(), ty, value).ok_or(-1)
 }
 
 /// `json` holds the answer to `placedWidgets(kind=…)` for `kind`. Answers as [`crate::take_facts`]

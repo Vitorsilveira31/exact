@@ -1,0 +1,7 @@
+check = "RUSTFLAGS='--cfg exact_app_calls' cargo test --locked -p exact-apple-development --lib --features app-calls calls::"
+
+gate = false
+package = "exact-apple-development"
+paths = ["session/ios/tests/call-fixture"]
+
+reason = "Check release notices and reply inspection with the calling engine."

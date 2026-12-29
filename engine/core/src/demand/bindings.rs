@@ -143,7 +143,7 @@ impl<V> Candidate<V> {
         if equal(previous.unwrap_or(&slot.value), &value) {
             return Ok(());
         }
-        let changed = !equal(&slot.value, &value);
+        let changed = previous.is_none() || !equal(&slot.value, &value);
         if changed != previous.is_some() {
             let cell = slot.cell.ok_or(CoreFault::StaleScope)?;
             let before = turn.read_cell(cell)? == DemandValue::Bool(true);

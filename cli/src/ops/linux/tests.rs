@@ -190,6 +190,38 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
     }
 }
 
+#[test]
+fn a_key_listener_or_tab_stop_requires_presenter_verification() {
+    let source = r#"component App:
+  state last = ""
+  action key(k: string):
+    last = k
+  view:
+    column keydown=key:
+      text last
+"#;
+    let verified = |attribute| {
+        let plan = contract::compile(&source.replace("keydown=key", attribute)).unwrap();
+        super::plan_needs_verification(&plan)
+    };
+    assert!(!verified(""));
+    assert!(verified("keydown=key"));
+    assert!(verified("tabindex=0"));
+}
+
+#[test]
+fn an_action_that_awaits_a_motion_requires_presenter_verification() {
+    let verified = |then| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state away = false\n  state ended = 0\n  action count:\n    ended = ended + 1\n  action go:\n    away = true\n{then}  view:\n    column id=\"card\" opacity=(away ? 0 : 1) transition=\"opacity 1s\":\n      button \"Go\" press=go\n      text `${{ended}}`\n"
+        ))
+        .unwrap();
+        super::plan_needs_verification(&plan)
+    };
+    assert!(!verified(""));
+    assert!(verified("    motion(\"card\", then=count)\n"));
+}
+
 /// An installed presenter can be older than the CLI, with the same protocol.
 #[test]
 fn seeded_a_loopback_client_asks_the_presenter_whether_it_can_open_the_app() {

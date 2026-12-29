@@ -44,6 +44,8 @@ component App:
     setRangeText("line", "y", 2, 3, "select")
   action leave:
     visits = visits + "B"
+  action point:
+    showPopover("wave", source="line", selectionStart=1, selectionEnd=3)
   action inspect:
     let r = rangeFrame("line", 1, 3)
     visible = `${round(r.x)} ${round(r.y)} ${round(r.width)} ${round(r.height)}`
@@ -99,6 +101,9 @@ component App:
       button "Clear" press=clear testId="clear"
       button "Toggle" press=toggle testId="toggle"
       button "Mask" press=masked testId="mask"
+      column id="wave" popover="manual" testId="wave" width=100 height=60:
+        text "Wave"
+      button "Point" press=point retainFocus=true testId="point"
       button "Inspect" press=inspect testId="inspect" retainFocus=true
       text visible testId="visible"
       text visits testId="visits"

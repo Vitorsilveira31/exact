@@ -24,7 +24,8 @@ use crate::members::{Item, Members};
 use crate::near::Front;
 use crate::search::{Fallback, Held, Jobs, Walk, SLACK};
 use crate::shape::{
-    axes, axis, ball, clip, finite, gap, magnitude, meet, root, unit, wide, widen, Aabb, Wide,
+    axes, axis, ball, clip, finite, gap, magnitude, meet, root, unit, wide, widen, Aabb, Glance,
+    Wide,
 };
 use crate::{Filter, Seed};
 use exact_game_core::math::Vec3;
@@ -200,6 +201,7 @@ pub struct Scratch {
     /// A batch's places, in the order its requests are walked ([`View::turns`]).
     turns: Vec<u64>,
     casts: Vec<(Wide, Wide, f64)>,
+    glances: Vec<Glance>,
     hits: Vec<(f64, u32, Option<usize>)>,
 }
 
@@ -879,8 +881,18 @@ impl Ask for RayRequest {
             }
         }
         let casts = &s.casts;
+        s.glances.clear();
+        let tight = view.index.seeded(Seed::TightRay);
+        let glances = casts
+            .iter()
+            .map(|&(o, d, max)| Glance::new(o, d, max, tight));
+        s.glances.extend(glances);
+        let glances = &s.glances;
         let parts = (&mut s.jobs, &mut s.fallback, &mut s.found, &mut s.order);
         view.gather(parts, requests, |r, item| {
+            if !glances[r].meets(&item.min, &item.max) {
+                return false;
+            }
             let (o, d, max) = casts[r];
             clip(widen(item.min), widen(item.max), o, d, max).is_some()
         });

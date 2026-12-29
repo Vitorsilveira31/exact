@@ -73,14 +73,7 @@ pub fn ends_held_state(input: &Event) -> bool {
 type FocusListener = (exact_core::SlotId, EventKind, Option<Value>);
 
 /// Whether the host names the other element of a focus move. A host that never does links no code for it.
-const FOCUS_PAIRS: bool = cfg!(any(
-    not(exact_core_product),
-    exact_host_appkit,
-    exact_focus_pairs
-));
-
-/// Whether an app can read `within`, which AppKit refuses.
-const FOCUS_WITHIN: bool = cfg!(any(not(exact_core_product), exact_focus_pairs));
+const FOCUS_PAIRS: bool = cfg!(any(not(exact_core_product), exact_focus_pairs));
 
 pub(super) struct Receiver {
     #[cfg(exact_mac_focus)]
@@ -234,30 +227,33 @@ pub(super) fn selects_runs<const SELECT: u32>(
 pub(super) fn focus_flags<const SELECT: u32>(
     sites: &publication::Sites<SELECT>,
     core: &exact_core::CoreSession,
-    id: exact_core::SlotId,
+    row: &exact_core::scene_delta::TextNode,
+    site: exact_core_plan::Site,
     mut flags: u32,
 ) -> u32 {
-    if sites.focus_bubbles {
-        core.reader().ancestor(id, |slot| {
-            if let Some((_, site)) = sites
-                .site(core, slot)
-                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
-            {
-                for handler in sites.plan.node(NodesId(site.declaration)).handlers.iter() {
+    let both = flag::FIELDFOCUS | flag::FIELDBLUR;
+    if sites.focus_bubbles && flags & both != both {
+        let mut visit = |declaration| {
+            if declaration != exact_core_plan::lists::VIEW {
+                for handler in sites.plan.node(NodesId(declaration)).handlers.iter() {
                     flags |= match sites.plan.handler(handler).event {
                         EventKind::Focusin => flag::FIELDFOCUS,
                         // A surviving listener needs the original route if the target retires.
-                        EventKind::Focusout if cfg!(exact_mac_focus) => {
-                            flag::FIELDFOCUS | flag::FIELDBLUR
-                        }
+                        EventKind::Focusout if cfg!(exact_mac_focus) => both,
                         EventKind::Focusout => flag::FIELDBLUR,
                         _ => 0,
                     };
                 }
             }
-            let both = flag::FIELDFOCUS | flag::FIELDBLUR;
             flags & both == both
-        });
+        };
+        if !visit(site.declaration) {
+            core.any_parent(row, |parent| {
+                sites
+                    .site(core, parent.id)
+                    .is_some_and(|(_, site)| visit(site.declaration))
+            });
+        }
     }
     flags
 }
@@ -730,7 +726,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .filter(|id| !id.is_empty())
                 .map_or(Value::NONE, |id| Value::some(Value::str(&id)));
             names = Some((target, other));
-            if let Some(other) = related.filter(|_| FOCUS_WITHIN) {
+            if let Some(other) = related {
                 session.reader().ancestor(other, |slot| {
                     around.push(slot);
                     false

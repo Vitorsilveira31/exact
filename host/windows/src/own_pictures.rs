@@ -1,6 +1,6 @@
 //! Pictures that a module of the app saved in the app's folder (LLP 1271.003 D1).
 use crate::detail::Detail;
-use crate::picture::{still, Codec, Shown};
+use crate::picture::{still, Codec, File, Shown};
 use display::Picture;
 use std::collections::HashMap;
 use std::io::Read;
@@ -172,5 +172,5 @@ fn read(folder: &Path, source: &str, codec: &Codec, detail: &Detail) -> Result<S
     read.map_err(|e| e.to_string())?;
     // The module can still be writing.
     within(bytes.len() as u64)?;
-    still(&bytes, true, codec, detail.cover(source))
+    still(&bytes, File::Saved, codec, detail.cover(source))
 }

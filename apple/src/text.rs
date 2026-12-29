@@ -71,7 +71,7 @@ fn fill_styled(
     let paragraph = MeasureParagraph {
         strut: style(p.strut, &mut push),
         markup: p.markup as u32,
-        direction: p.direction as u32,
+        direction: p.direction as u32 | exact_core_engine::vertical_text_bit(p.writing_mode as u8),
         alignment: p.text_align as u32,
         clamp: p.line_clamp,
         overflow: p.text_overflow as u32,

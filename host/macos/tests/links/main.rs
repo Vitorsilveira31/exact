@@ -174,6 +174,35 @@ fn pointer_samples_only_grow_for_an_action_that_reads_movement() {
 }
 
 #[test]
+fn only_an_action_that_reads_the_other_element_links_the_focus_pairs() {
+    use exact_macos::build::{emit_links, preview_recipe_args};
+    let config = exact_macos::MacosAppConfig::defaults_for("Form");
+    for (read, linked) in [
+        ("e.target", false),
+        ("e.relatedTarget ?? \"\"", true),
+        ("e.within ? \"in\" : \"out\"", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action left(e: FocusEvent):
+    last = {read}
+  view:
+    input blur=left aria-label="Name"
+"#
+        ))
+        .unwrap();
+        let (selected, args) = preview_recipe_args(&plan, &config, true).unwrap();
+        let flagged = |flag| args.iter().any(|arg| arg.contains(flag));
+        assert_eq!(flagged("exact_focus_pairs"), linked, "{read}");
+        // A field reports its own editing. Only a pair needs the elements around it.
+        assert_eq!(flagged("exact_mac_focus"), linked, "{read}");
+        let (_, swift) = emit_links(&selected);
+        assert!(swift.contains(&format!("let macFocusPairs: Bool = {linked}")));
+    }
+}
+
+#[test]
 fn palette_code_requires_grouped_radio_choices() {
     use exact_macos::build::{emit_links, preview_recipe_args};
     let config = exact_macos::MacosAppConfig::defaults_for("Menu");

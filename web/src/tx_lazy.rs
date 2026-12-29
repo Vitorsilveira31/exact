@@ -49,6 +49,8 @@ pub(crate) struct Boot {
     pub rows: crate::projection::nodes::LiveRows,
     pub writer: crate::region_tx::Writer,
     pub root: usize,
+    /// The pointer listener immediately after the root must hear the waking press.
+    pub held_len: usize,
     pub remove: Option<usize>,
     pub tail_remove: Option<usize>,
     pub session: usize,
@@ -91,6 +93,11 @@ impl Boot {
             "initUrl",
         );
         init
+    }
+
+    fn held(self, raw: &str) -> &str {
+        let start = self.root + "const r=document.currentScript.parentElement;".len();
+        &raw[start..start + self.held_len]
     }
 
     pub fn body(self, raw: &str, external: bool, plan: &Plan) -> Option<String> {
@@ -153,6 +160,7 @@ impl Boot {
             self.root,
             "const r=document.currentScript.parentElement;",
         )?;
+        body.replace_range(self.root..self.root + self.held_len, "");
         Some(body)
     }
 }
@@ -515,7 +523,10 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
     }
 
     let door_body = build_lazy_door_body(
-        &format!("const s=document.currentScript,r=s.parentElement,{address}s.remove();"),
+        &format!(
+            "const s=document.currentScript,r=s.parentElement,{address}s.remove();{}",
+            boot.held(raw_body)
+        ),
         &boot_body,
         &resume,
         &first_link,
@@ -542,7 +553,7 @@ fn apply_external_wrap(
     nav_init: Option<&str>,
     plan: &Plan,
 ) -> String {
-    const CAPTURE: &str = "const s=document.currentScript,r=s.parentElement;s.replaceWith('');\
+    const CAPTURE: &str = "const s=document.currentScript,r=s.parentElement;s.replaceWith('');/*press*/\
 const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal},/*listen*/;\
 on(r,'click',e=>{const t=e.target?.closest?.('/*buttons*/');\
 if(!t||/*closed*/)return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);});\
@@ -551,6 +562,7 @@ const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/
 on(r,'input',mk);on(r,'change',mk);";
     let closed = crate::control::Inert::for_plan(plan).closest("t", crate::tx_wake::CLOSED_OR_LINK);
     let mut door = CAPTURE
+        .replace("/*press*/", cand.boot.held(&html[cand.body.clone()]))
         .replace("/*buttons*/", &buttons(cand.boot))
         .replace("/*listen*/", crate::tx_wake::LISTEN)
         .replace("/*note*/", crate::tx_wake::NOTE_EDIT)

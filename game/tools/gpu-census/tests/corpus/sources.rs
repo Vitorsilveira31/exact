@@ -45,6 +45,7 @@ fx_fbm2(uv * 2.4) | 3d/src/patterns/stucco.wgsl
 var nearest_v = | 3d/src/patterns/cobble.wgsl
 fx_fbm2(uv * 0.28) | 3d/src/patterns/grass.wgsl
 if (pat == 8u) { | 3d/src/patterns/water.wgsl
+if (pat >= 12u) { | 3d/src/patterns/squares.wgsl
 var post_extra_0 | post/src/lib.rs post/src/steps.rs
 let edge = smoothstep(p[1].x | post/src/builtins.rs
 var c = clamp(colour.rgb | post/src/builtins.rs

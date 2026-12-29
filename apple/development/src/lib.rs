@@ -602,8 +602,13 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             Record::Inspect(id) => json!({"inspect":Listener::node(s,id.clone())?}),
             Record::Texts(id) if id.is_empty() => json!({"screen":true}),
             Record::Texts(id) => json!({"texts":Listener::node(s,id.clone())?, "testId":id}),
-            Record::Drag { test_id, by, .. } => {
-                json!({"scroll":Listener::node(s,test_id.clone())?, "drag":by, "inputTarget":test_id})
+            Record::Drag {
+                test_id,
+                by,
+                horizontal,
+                ..
+            } => {
+                json!({"scroll":Listener::node(s,test_id.clone())?, "drag":by, "horizontal":horizontal, "inputTarget":test_id})
             }
             Record::FinishDrag => json!({"finishDrag":true}),
             Record::Scroll { test_id, motion } => {

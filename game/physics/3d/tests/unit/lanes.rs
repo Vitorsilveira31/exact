@@ -131,14 +131,16 @@ fn compare<const SEED: bool>(cases: usize) -> (u64, u64) {
             if !pack.prepare_four(&mut aux, &wide, &group, &wrp, &wb, c.slop) {
                 pack.fill(&mut aux, &wide, &group, &wrp, &wb);
             }
-            let mut vels: Vec<BodyVel> = wb
+            let vels: Vec<BodyVel> = wb
                 .iter()
-                .map(|b| BodyVel {
-                    v: b.v,
-                    spin: b.spin,
+                .map(|b| {
+                    BodyVel::of(Vel {
+                        v: b.v,
+                        spin: b.spin,
+                    })
                 })
                 .collect();
-            let got = kernel::<SEED>(&mut pack, &mut vels, (&c, h), relax);
+            let got = kernel::<SEED>(&mut pack, &vels, (&c, h), relax);
             pack.writeback(&aux, &mut wide);
             for (k, rp) in wrp.iter_mut().enumerate() {
                 for s in 0..wide[k].count {
@@ -147,8 +149,7 @@ fn compare<const SEED: bool>(cases: usize) -> (u64, u64) {
                 }
             }
             for (body, vel) in wb.iter_mut().zip(&vels) {
-                body.v = vel.v;
-                body.spin = vel.spin;
+                (body.v, body.spin) = (vel.get().v, vel.get().spin);
             }
             assert_eq!(got, expected, "lane visits");
             visits += got;
@@ -509,11 +510,13 @@ fn batched(case: &Case) -> Result<(), String> {
         let (mut rows, mut b) = (case.rows.clone(), case.bodies.clone());
         let mut shadow = check::Shadow::default();
         shadow.begin(&rows, &b, c);
-        let mut vels: Vec<BodyVel> = b
+        let vels: Vec<BodyVel> = b
             .iter()
-            .map(|x| BodyVel {
-                v: x.v,
-                spin: x.spin,
+            .map(|x| {
+                BodyVel::of(Vel {
+                    v: x.v,
+                    spin: x.spin,
+                })
             })
             .collect();
         let mut poses: Vec<BodyPose> = b.iter().map(|x| BodyPose { p: x.p, rot: x.rot }).collect();
@@ -553,7 +556,7 @@ fn batched(case: &Case) -> Result<(), String> {
             packs[p].fill(&mut aux[p], &rows, fill, &pts[..fill.len()], &b);
             packs[p].len = len as u8;
             let parts = (&mut packs[..], &mut aux[..], &rows[..], &points[..]);
-            shadow.group(Op::Prepare, g, parts, &mut vels, 0, |r, rp, b| {
+            shadow.group(Op::Prepare, g, parts, &vels, 0, |r, rp, b| {
                 *rp = RowPoints::default();
                 r.prepare(rp);
                 r.refresh(rp, b, c.slop);
@@ -562,21 +565,24 @@ fn batched(case: &Case) -> Result<(), String> {
             });
         }
         let l1 = |v: V| v.x.abs() + v.y.abs() + v.z.abs();
-        let speed: Vec<(f32, f32)> = vels.iter().map(|v| (l1(v.v), l1(v.spin))).collect();
+        let speed: Vec<(f32, f32)> = vels
+            .iter()
+            .map(|v| (l1(v.get().v), l1(v.get().spin)))
+            .collect();
         let mut any = false;
         for g in &groups {
             let p = g.pack as usize;
             any |= packs[p].capture(&mut aux[p], &vels, &speed, h, thr);
             let parts = (&mut packs[..], &mut aux[..], &rows[..], &points[..]);
-            shadow.group(Op::Capture, g, parts, &mut vels, 0, |r, rp, b| {
+            shadow.group(Op::Capture, g, parts, &vels, 0, |r, rp, b| {
                 r.capture(rp, b, h, thr);
                 0
             });
         }
         for g in &groups {
-            packs[g.pack as usize].warm(&mut vels);
+            packs[g.pack as usize].warm(&vels);
             let parts = (&mut packs[..], &mut aux[..], &rows[..], &points[..]);
-            shadow.group(Op::Warm, g, parts, &mut vels, 0, |r, rp, b| {
+            shadow.group(Op::Warm, g, parts, &vels, 0, |r, rp, b| {
                 r.warm(rp, b);
                 0
             });
@@ -586,7 +592,7 @@ fn batched(case: &Case) -> Result<(), String> {
                     sh: &mut check::Shadow,
                     packs: &mut [Pack],
                     aux: &mut [PackAux],
-                    vels: &mut [BodyVel]| {
+                    vels: &[BodyVel]| {
             for g in &groups {
                 let visits = solve(&mut packs[g.pack as usize], vels, &c, h, relax);
                 let parts = (&mut packs[..], &mut aux[..], &rows[..], &points[..]);
@@ -601,7 +607,7 @@ fn batched(case: &Case) -> Result<(), String> {
             &mut shadow,
             &mut packs,
             &mut aux,
-            &mut vels,
+            &vels,
         );
         pass(
             Op::Velocity,
@@ -609,10 +615,10 @@ fn batched(case: &Case) -> Result<(), String> {
             &mut shadow,
             &mut packs,
             &mut aux,
-            &mut vels,
+            &vels,
         );
         for (body, (vel, pose)) in b.iter_mut().zip(vels.iter().zip(poses.iter_mut())) {
-            (body.v, body.spin) = (vel.v, vel.spin);
+            (body.v, body.spin) = (vel.get().v, vel.get().spin);
             if body.dynamic() {
                 body.p += body.v * h;
             }
@@ -623,31 +629,24 @@ fn batched(case: &Case) -> Result<(), String> {
             let p = g.pack as usize;
             packs[p].refresh(&mut aux[p], &poses);
             let parts = (&mut packs[..], &mut aux[..], &rows[..], &points[..]);
-            shadow.group(Op::Refresh, g, parts, &mut vels, 0, |r, rp, b| {
+            shadow.group(Op::Refresh, g, parts, &vels, 0, |r, rp, b| {
                 r.relax_refresh(rp, b);
                 0
             });
-            let visits = solve(&mut packs[p], &mut vels, &c, h, true);
+            let visits = solve(&mut packs[p], &vels, &c, h, true);
             let parts = (&mut packs[..], &mut aux[..], &rows[..], &points[..]);
-            shadow.group(Op::RelaxFirst, g, parts, &mut vels, visits, |r, rp, b| {
+            shadow.group(Op::RelaxFirst, g, parts, &vels, visits, |r, rp, b| {
                 r.solve_inner(rp, b, c, h, true)
             });
         }
-        pass(
-            Op::Relax,
-            true,
-            &mut shadow,
-            &mut packs,
-            &mut aux,
-            &mut vels,
-        );
+        pass(Op::Relax, true, &mut shadow, &mut packs, &mut aux, &vels);
         for g in &groups {
             let p = g.pack as usize;
             if any && aux[p].may_bounce {
-                packs[p].bounce(&mut aux[p], &mut vels, &b, c);
+                packs[p].bounce(&mut aux[p], &vels, &b, c);
             }
             let parts = (&mut packs[..], &mut aux[..], &rows[..], &points[..]);
-            shadow.group(Op::Bounce, g, parts, &mut vels, 0, |r, rp, b| {
+            shadow.group(Op::Bounce, g, parts, &vels, 0, |r, rp, b| {
                 r.bounce(rp, b, c);
                 0
             });
@@ -1113,17 +1112,19 @@ fn solve_block(
     }
     let packed = [false, true].map(|seed| {
         let mut pack = pack;
-        let mut vels = bodies
+        let vels = bodies
             .iter()
-            .map(|b| BodyVel {
-                v: b.v,
-                spin: b.spin,
+            .map(|b| {
+                BodyVel::of(Vel {
+                    v: b.v,
+                    spin: b.spin,
+                })
             })
             .collect::<Vec<_>>();
         if seed {
-            kernel::<true>(&mut pack, &mut vels, (&c, h), relax);
+            kernel::<true>(&mut pack, &vels, (&c, h), relax);
         } else {
-            solve(&mut pack, &mut vels, &c, h, relax);
+            solve(&mut pack, &vels, &c, h, relax);
         }
         let mut out = *rows;
         pack.writeback(&aux, &mut out);

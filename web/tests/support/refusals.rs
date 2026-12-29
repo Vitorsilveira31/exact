@@ -717,7 +717,7 @@ pub fn pages(case: &Case, temp: &std::path::Path) -> Result<(Vec<u8>, String, St
     let mut html = vec![];
     for development in [true, false] {
         let out = temp.join(format!("{}-{development}", case.name));
-        let mut options = crate::support::options(&app, &out);
+        let mut options = super::support::options(&app, &out);
         options.development = development;
         let result = exact_static_web::build(&options);
         if result.exit_code != 0 {

@@ -818,6 +818,40 @@ private func checkIdleLayerParity() {
     checkExtendedMoves(host)
   }
 
+  let swatch = SceneBoxView(nodeId: 10, frame: rect)
+  let drawing = SceneVectorView(frame: NSRect(x: 0, y: 0, width: 80, height: 80))
+  host.addSubview(swatch)
+  host.addSubview(drawing)
+  let colourStore = MacVectorStore(data: systemDrawing)
+  drawing.configure(
+    site: systemDrawing.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) },
+    store: colourStore, currentLight: 0, currentDark: 0, hasCurrent: true, label: ""
+  ) { _, _, _ in nil }
+  func shape(_ layer: CALayer) -> CAShapeLayer? {
+    if let ink = layer as? CAShapeLayer { return ink }
+    return layer.sublayers?.compactMap(shape).first
+  }
+  for name: NSAppearance.Name in [
+    .aqua, .accessibilityHighContrastAqua, .darkAqua, .accessibilityHighContrastDarkAqua,
+  ] {
+    let appearance = NSAppearance(named: name)!
+    host.appearance = appearance
+    swatch.paint = ExactScenePaint(background_light: 25 << 8)
+    swatch.updateLayer()
+    drawing.drawLayers()
+    appearance.performAsCurrentDrawingAppearance {
+      precondition(swatch.layer?.backgroundColor == NSColor.underPageBackgroundColor.cgColor)
+      precondition(shape(drawing.layer!)?.fillColor == NSColor.secondaryLabelColor.cgColor)
+    }
+    swatch.paint = ExactScenePaint(background_light: 0xffff_ffff, background_dark: 0x1c1c_1eff)
+    swatch.updateLayer()
+    let literal: UInt32 = macAppearanceIsDark(appearance) ? 0x1c1c_1eff : 0xffff_ffff
+    precondition(swatch.layer?.backgroundColor == packedCGColor(literal))
+  }
+  host.appearance = nil
+  drawing.removeFromSuperview()
+  swatch.removeFromSuperview()
+
   let panel = SceneBoxView(nodeId: 1, frame: rect)
   panel.isFocusableNode = true
   host.addSubview(panel)
@@ -865,6 +899,40 @@ private func checkIdleLayerParity() {
   precondition(origins(edges, painted: false) == expected, "text ignored its content box")
   precondition(origins(edges, painted: true) == expected, "paint moved padded text")
   precondition(origins(NSEdgeInsets(), painted: false) == plain, "text kept stale insets")
+
+  let shaped = MacGlyphTextView(frame: .zero)
+  shaped.wantsLayer = true
+  let stroke = shaped.layer!
+  stroke.contentsScale = 2
+  let hairline = roundedBorder(0.5, radius: 3)
+  shaped.applySurfacePaint(hairline, dark: false, clampRadius: true)
+  precondition(stroke.borderWidth == 0.5, "lost paint before layout")
+  shaped.setFrameSize(NSSize(width: 24, height: 20))
+  window.scale = 1
+  panel.addSubview(shaped)
+  precondition(
+    stroke.borderWidth == 1 && stroke.cornerRadius == 3 && stroke.cornerCurve == .continuous)
+  window.scale = 2
+  shaped.viewDidChangeBackingProperties()
+  precondition(stroke.borderWidth == 0.5)
+  var side = roundedBorder(0, radius: 0)
+  side.top = 0.5
+  shaped.applySurfacePaint(side, dark: false)
+  shaped.setFrameSize(NSSize(width: 32, height: 20))
+  shaped.layoutSubtreeIfNeeded()
+  precondition(stroke.sublayers?.last?.frame.width == 32, "stale glyph border after resize")
+  shaped.removeFromSuperview()
+
+  let reused = SceneTextView(frame: NSMakeRect(0, 0, 10, 10))
+  reused.wantsLayer = true
+  reused.applySurfacePaint(roundedBorder(6, radius: 0), dark: false)
+  precondition(reused.layer?.borderWidth == 6, "shrank a wide authored border")
+  reused.setFrameSize(.zero)
+  reused.applySurfacePaint(hairline, dark: false)
+  precondition(reused.layer?.borderWidth == 0.5, "kept the previous width")
+  reused.setFrameSize(NSSize(width: 24, height: 20))
+  reused.layoutSubtreeIfNeeded()
+  precondition(reused.layer?.cornerCurve == .continuous, "kept the curve of the empty bounds")
 
   let glyph = MacGlyphTextView(frame: NSRect(x: 0, y: 56, width: 520, height: 24))
   let wire = makeWire("Cafe\u{301} — shaped label", font: font)
@@ -975,6 +1043,14 @@ private func checkIdleLayerParity() {
   box.viewDidChangeBackingProperties()
   box.displayBorder()
   precondition(pixels(box, scale: 1, space: srgb)[3] > 0, "lost one-pixel box")
+  box.setFrameSize(NSSize(width: 0.5, height: 0.5))
+  window.scale = 0.25
+  box.viewDidChangeBackingProperties()
+  box.layoutSubtreeIfNeeded()
+  box.displayBorder()
+  precondition(box.fillLayer?.borderWidth == 0.25, "border exceeds half the zoomed box")
+  window.scale = 1
+  box.viewDidChangeBackingProperties()
   box.setFrameSize(size)
   box.layoutSubtreeIfNeeded()
   box.displayBorder()
@@ -1230,6 +1306,29 @@ private func checkIdleLayerParity() {
   precondition(pixels(icon, scale: 2, space: srgb) == iconBefore)
 }
 
-MainActor.assumeIsolated {
-  checkIdleLayerParity()
+@MainActor private func checkContrastChange() {
+  _ = NSApplication.shared
+  let rect = NSRect(x: 0, y: 0, width: 80, height: 40)
+  let box = SceneBoxView(nodeId: 1, frame: rect)
+  let label = SceneTextView(frame: rect)
+  let paint = ExactScenePaint(background_light: 25 << 8)
+  for view in [box as NSView, label] {
+    view.wantsLayer = true
+    view.appearance = NSAppearance(named: .aqua)
+  }
+  box.paint = paint
+  box.updateLayer()
+  label.applySurfacePaint(paint, dark: false)
+  // Some palettes return identical swatches at both contrasts. Mark the old pixels.
+  for view in [box as NSView, label] {
+    view.layer!.backgroundColor = NSColor.red.cgColor
+    view.appearance = NSAppearance(named: .accessibilityHighContrastAqua)
+    if view === box { box.updateLayer() }
+    view.appearance!.performAsCurrentDrawingAppearance {
+      precondition(view.layer?.backgroundColor == NSColor.underPageBackgroundColor.cgColor)
+    }
+  }
+  label.applySurfacePaint(ExactScenePaint(background_light: 0xff00_00ff), dark: false)
+  label.appearance = NSAppearance(named: .aqua)
+  precondition(label.layer?.backgroundColor == packedCGColor(0xff00_00ff))
 }

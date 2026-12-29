@@ -122,7 +122,7 @@ struct MacInlineRuns: Hashable {
     let result = NSMutableAttributedString(string: shownText(joined))
     var start = 0
     for run in runs where run.length > 0 {
-      var attrs = macTextDecoration(run.decoration)
+      var attrs = macTextDecoration(run.decoration & 3)
       attrs[.paragraphStyle] = style
       attrs[.font] = run.font
       if run.spacing != 0 { attrs[.kern] = CGFloat(run.spacing) }

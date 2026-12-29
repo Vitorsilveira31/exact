@@ -4,6 +4,7 @@ use toml::{Table, Value as Toml};
 
 pub mod build;
 pub mod desktop;
+pub mod web;
 
 const FOLDER: &str = "rust";
 /// The file that a host selects when the package has none in the host's own folder.

@@ -1,0 +1,4 @@
+#!/bin/sh
+# The commands of this game: ./game check, ./game play "right 60; shot", ./game dev
+here=$(cd "$(dirname "$0")" && pwd)
+exec bun "$here/.engine/tool.mjs" --dir "$here" "$@"

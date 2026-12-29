@@ -13,6 +13,7 @@ const CARD: u8 = 25;
 fn uikit_records_the_role_of_a_system_colour() {
     let bake = |theme: &str, value: &str| bake_uikit(&compile(theme, &format!("fill=\"{value}\""))).unwrap();
     let direct = bake("", "-exact-secondary-grouped-background");
+    assert_eq!(bake_appkit(&compile("", "fill=\"-exact-secondary-grouped-background\"")).unwrap(), direct);
     assert_eq!(direct[12] & 32, 32);
     assert!(direct.windows(2).any(|w| w == [5, CARD]));
     assert_eq!(bake("card=\"-exact-secondary-grouped-background\"", "card"), direct);
@@ -37,9 +38,9 @@ fn a_design_colour_replaces_the_system_colour_of_its_role() {
 }
 
 #[test]
-fn only_uikit_draws_a_system_colour() {
+fn only_apple_hosts_draw_a_system_colour() {
     let role = compile("", "fill=\"-exact-secondary-grouped-background\"");
-    for bake in [exact_vector::bake, exact_vector::bake_android, exact_vector::bake_appkit] {
+    for bake in [exact_vector::bake, exact_vector::bake_android] {
         assert!(bake(&role).unwrap_err().contains("-exact-secondary-grouped-background"));
     }
 }
@@ -55,9 +56,9 @@ fn a_role_that_follows_the_accent_is_a_bound_paint() {
     for name in ["AccentColor", "Highlight", "-exact-link", "-exact-symbol"] {
         assert_eq!(bake_uikit(&role(name)).unwrap(), bake_uikit(&bound).unwrap(), "{name}");
     }
-    assert_eq!(bake_appkit(&role("AccentColor")).unwrap(), bake_appkit(&bound).unwrap());
+    assert_eq!(bake_appkit(&role("AccentColor")).unwrap()[12], 32);
     // AppKit draws a link in a colour of its own, and the other renderers know no accent.
-    assert!(bake_appkit(&role("-exact-link")).is_err());
+    assert_eq!(bake_appkit(&role("-exact-link")).unwrap()[12], 32);
     for bake in [exact_vector::bake, exact_vector::bake_android] {
         assert!(bake(&role("AccentColor")).is_err());
     }

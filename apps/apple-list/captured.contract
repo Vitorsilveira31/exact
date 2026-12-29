@@ -33,7 +33,10 @@ component App:
           if searching:
             input value=draft input=edit testId="search" aria-label="Search"
           column scale=(shrink ? 0.8 : 0.9):
-            button "Close search" press=closeSearch testId="close-search"
+            button press=closeSearch testId="close-search" background-color="#ffffff":
+              :active:
+                background-color="#224466"
+              text "Close search"
           link href="/" contextmenu=aim contextPopover=`actions-${e.id}`:
             text "Menu"
           link href=destination:

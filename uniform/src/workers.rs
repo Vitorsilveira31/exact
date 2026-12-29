@@ -1,5 +1,5 @@
 //! Threads that decode and resample pictures.
-use crate::{Picture, QuickMap, QuickSet, RasterKey};
+use crate::{Bytes, Picture, QuickMap, QuickSet, RasterKey};
 use std::sync::{Arc, Mutex, mpsc};
 
 const THREADS: usize = 4;
@@ -7,13 +7,18 @@ const THREADS: usize = 4;
 /// A picture as a host keeps it.
 pub trait Encoded: Send + Sync + 'static {
     fn decode(&self) -> Picture;
+
+    /// What a box shows of it.
+    fn raster(&self, key: &RasterKey) -> Bytes {
+        key.resample(&self.decode())
+    }
 }
 
 /// The pictures of a view, and the threads that resample them for its page.
 pub struct Workers<E> {
     pictures: QuickMap<u32, Arc<E>>,
     ask: mpsc::Sender<(RasterKey, Arc<E>)>,
-    done: mpsc::Receiver<(RasterKey, Vec<u8>)>,
+    done: mpsc::Receiver<(RasterKey, Bytes)>,
     asked: QuickSet<RasterKey>,
     /// The numbers of the pictures that something was made of.
     made: QuickSet<u32>,
@@ -36,7 +41,7 @@ impl<E: Encoded> Workers<E> {
                 loop {
                     let asked = asks.lock().unwrap().recv();
                     let Ok((key, picture)) = asked else { return };
-                    if give.send((key, key.resample(&picture.decode()))).is_err() {
+                    if give.send((key, picture.raster(&key))).is_err() {
                         return;
                     }
                 }
@@ -109,9 +114,13 @@ impl<E: Encoded> Workers<E> {
         Some(*number)
     }
 
-    /// Gives what is done since the last call.
-    pub fn give(&mut self, mut to: impl FnMut(RasterKey, Vec<u8>)) {
-        for (key, pixels) in self.done.try_iter() {
+    /// Gives what is done since the last call. The next call gives what is left after `most` bytes.
+    pub fn give(&mut self, most: usize, mut to: impl FnMut(RasterKey, Bytes)) {
+        let mut given = 0;
+        while given < most
+            && let Ok((key, pixels)) = self.done.try_recv()
+        {
+            given += pixels.len();
             self.asked.remove(&key);
             if self.has(&key) {
                 self.made.insert(key.picture);
@@ -132,7 +141,7 @@ mod tests {
         fn decode(&self) -> Picture {
             Picture {
                 size: [2, 2],
-                pixels: vec![128; 16],
+                pixels: vec![128; 16].into(),
             }
         }
     }
@@ -150,9 +159,11 @@ mod tests {
         workers.ask(keys.to_vec());
         let mut made = QuickSet::default();
         while !workers.asked.is_empty() {
-            workers.give(|key, _| {
+            let before = made.len();
+            workers.give(1, |key, _| {
                 made.insert(key);
             });
+            assert!(made.len() <= before + 1);
         }
         made
     }

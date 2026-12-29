@@ -1375,3 +1375,76 @@ component App:
     expect(await page.locator('canvas').count()).toBe(0);
   });
 }, 30000);
+
+test('trusted sources resend only the granted file slice across redirects and a reload', async () => {
+  await withBrowserApp('upload', async (app, browser) => {
+    const site = join(app, 'site');
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: { id: 'org.exact.fixture.upload', name: 'Upload' }, modules: ['app-sources'],
+    }));
+    writeFileSync(join(app, 'app.contract'), `component App:
+  resource answer = upload() as shape string
+  view:
+    text answer testId="answer"
+`);
+    writeFileSync(join(app, 'app.ts'), `
+import { fetch } from 'exact:http'
+export const grants = "net.fetch self\\nfs.read app:/data/clip"
+export async function upload() {
+  const fs = import.meta.storage.fs
+  const path = 'app:/data/clip'
+  const first = !(await fs.readdir(fs.directories.data)).includes('clip')
+  if (first) {
+    await fs.writeFile(path, new File(['abcdef'], 'clip', {type:'video/mp4'}))
+    await fs.writeFile(path + '2', new Uint8Array([1]))
+  }
+  const part = {path, start: 1, end: 4}
+  const pending = fetch('/part', {method: 'PUT', exactBodyFrom: part})
+  part.start = 0
+  const reply = await pending
+  if (first) return String(reply.status)
+  await fetch('/tail', {method:'PUT', exactBodyFrom:{path, start:4}})
+  await fetch('/whole', {method:'PUT', exactBodyFrom:path})
+  await fs.writeFile(path, new Uint8Array([1,2]))
+  for (const [method, exactBodyFrom, reason] of [
+    ['PUT', part, 'has 2 bytes'], ['PUT', path + '2', 'fs.read'],
+    ['PUT', {path, start:0.5}, 'whole number'], ['PUT', {path, start:2, end:1}, 'exactBodyFrom'],
+    ['GET', path, 'GET'], ['HEAD', path, 'HEAD']
+  ] as const) {
+    try { await fetch('/bad', {method, exactBodyFrom}); return 'sent' }
+    catch (e) { if (!String(e).includes(reason)) return String(e) }
+  }
+  return String(reply.status)
+}`);
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site]);
+    expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+    const received = [];
+    let tries = 0;
+    const server = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (request.method === 'GET' && path !== '/bad') {
+          return new Response(Bun.file(join(site, path === '/' ? 'index.html' : path)));
+        }
+        received.push([path, await request.text(), request.headers.get('content-length'), request.headers.get('content-type')]);
+        if (path === '/part') return new Response(null, {status: ++tries === 1 ? 307 : 308, headers: {location: '/sink'}});
+        return new Response(null, {status: tries === 1 ? 503 : 200});
+      },
+    });
+    try {
+      const page = await browser.newPage();
+      await page.goto(server.url.href);
+      await page.getByTestId('answer').filter({hasText: '503'}).waitFor();
+      await page.reload();
+      await page.getByTestId('answer').filter({hasText: '200'}).waitFor();
+      expect(received).toEqual([
+        ['/part', 'bcd', '3', null], ['/sink', 'bcd', '3', null],
+        ['/part', 'bcd', '3', null], ['/sink', 'bcd', '3', null],
+        ['/tail', 'ef', '2', null], ['/whole', 'abcdef', '6', null],
+      ]);
+    } finally {
+      server.stop(true);
+    }
+  });
+}, 30000);

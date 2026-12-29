@@ -1,9 +1,76 @@
-//! The date, zone and locale an authored test launches with.
-use super::save;
+//! The settings, date, zone and locale an authored test launches with.
 use contract_syntax::{Span, Step};
 use exact_origin_state::time::WallTime;
-use exact_plan::Plan;
-use exact_plan_observe::{decode, PERSIST_LIMIT};
+use exact_plan::{Plan, SlotsId, Value};
+use exact_plan_observe::{
+    decode, not_saved, restore, restore_windows, save, windows_bytes, PERSIST_LIMIT,
+};
+use std::{collections::HashMap, sync::Mutex};
+
+/// One store per authored test, shared across reloads.
+#[derive(Default)]
+pub struct Settings {
+    windows: bool,
+    values: Mutex<HashMap<String, Saved>>,
+}
+
+enum Saved {
+    Json(String),
+    Windows(Vec<u8>),
+}
+
+impl Settings {
+    pub(super) fn new(platform: Option<&str>) -> Self {
+        Self {
+            windows: platform == Some("windows"),
+            ..Self::default()
+        }
+    }
+
+    // `stored` can reproduce historical data the app can no longer write.
+    pub(super) fn seed(&self, name: &str, text: String) {
+        self.values
+            .lock()
+            .unwrap()
+            .insert(name.into(), Saved::Json(text));
+    }
+}
+
+impl exact_core_plan::RootSettings for Settings {
+    fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
+        let row = plan.slot(id);
+        let values = self.values.lock().unwrap();
+        match values.get(plan.str(row.name))? {
+            Saved::Json(text) => restore(plan, row.ty, text.as_bytes()),
+            Saved::Windows(bytes) => restore_windows(plan, row.ty, bytes),
+        }
+    }
+
+    fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
+        let row = plan.slot(id);
+        let name = plan.str(row.name);
+        let mut kept = self.values.lock().unwrap();
+        let saved = if self.windows {
+            let bytes = windows_bytes(plan, row.ty, value);
+            if bytes.len() > PERSIST_LIMIT {
+                let limit = PERSIST_LIMIT / 1024;
+                return eprintln!("Exact did not save {name}. The next start reads the last saved value. Keep the binary value within {limit} KiB on Windows.");
+            }
+            Saved::Windows(bytes)
+        } else {
+            let Some(text) = save(plan, row.ty, value) else {
+                return eprintln!("{}", not_saved(name));
+            };
+            Saved::Json(text)
+        };
+        kept.insert(name.into(), saved);
+    }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        let name = plan.str(plan.slot(id).name);
+        self.values.lock().unwrap().remove(name);
+    }
+}
 
 pub fn stored(plan: &Plan, name: &str, value: &str, at: &str) -> Result<String, String> {
     let row = plan

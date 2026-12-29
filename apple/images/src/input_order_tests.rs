@@ -207,7 +207,10 @@ fn order(input: Input, rows: usize, overtakes: bool) -> Result<(), String> {
         !edit_queued(),
         "a parked observation belongs to another session"
     );
-    assert_eq!(session.run_next().unwrap().0, Verdict::WrongSession);
+    assert_eq!(
+        session.run_next(&mut false).unwrap().0,
+        Verdict::WrongSession
+    );
     let before = session.base.engine().unwrap().engine.next_turn_index();
     assert!(input.post(raw, owner, shown));
     assert_eq!(edit_queued(), input.edits_text());
@@ -621,7 +624,7 @@ component App:
         };
         assert_eq!(result, 1, "{path}");
         session.publish();
-        let (verdict, recorded) = session.run_next().unwrap();
+        let (verdict, recorded) = session.run_next(&mut false).unwrap();
         let engine = &mut session.base.engine().unwrap().engine;
         let taps = engine.state(&["taps".into()]).unwrap();
         if path == "bypass" {
@@ -709,7 +712,7 @@ component App
         };
         assert_eq!(result, 1, "{path}");
         s.publish();
-        let (verdict, _) = s.run_next().unwrap();
+        let (verdict, _) = s.run_next(&mut false).unwrap();
         let observed = s
             .base
             .engine()
@@ -772,7 +775,7 @@ component App
     };
     s.publish();
     press(&mut s, "open");
-    assert_eq!(s.run_next().unwrap().0, Verdict::Accepted);
+    assert_eq!(s.run_next(&mut false).unwrap().0, Verdict::Accepted);
     s.publish();
     let sheet = s.test_target("sheet");
     let id = ContentOwnerId {

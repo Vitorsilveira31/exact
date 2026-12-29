@@ -654,3 +654,30 @@ fn a_crash_report_names_the_callers_and_the_lines_of_std() {
         assert!(!any(&tables, &callers), "{tables}");
     }
 }
+
+/// Runs a Cargo command with the settings and the published compiler wrapper of a device build.
+/// The defects census reads the command from the call, so it stays one literal.
+#[cfg(target_os = "macos")]
+fn run_by_device_recipe(command: &str) {
+    let target = std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into());
+    let target = root().join(target);
+    let (cargo_args, test_args) = command.split_once(" -- ").unwrap();
+    let mut args: Vec<_> = cargo_args.split(' ').skip(1).map(String::from).collect();
+    args.extend(strings(&["--target-dir", target.to_str().unwrap()]));
+    args.extend(strings(&["--config", catalogue::RELEASE_CONFIG, "--"]));
+    args.extend(test_args.split(' ').map(String::from));
+    let snapshots = target.join("device-link-inputs");
+    let mut cargo = catalogue::device_cargo(&root(), &snapshots, &mut args).unwrap();
+    let status = cargo.current_dir(root()).args(&args).status().unwrap();
+    assert!(status.success(), "{command}: {status}");
+}
+
+/// Runs `engine/core-cost`'s deciding readings on the engine that the device recipe compiles.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the engine by the device recipe and reads retired instructions; run alone"]
+fn the_shipping_engine_keeps_its_deciding_bounds() {
+    run_by_device_recipe(
+        "cargo test --locked --release -p exact-core-cost --test deciding -- --ignored --skip hold_for_profile --test-threads=1 --nocapture",
+    );
+}

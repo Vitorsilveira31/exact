@@ -129,8 +129,8 @@ export async function coldLinkPlacement(page, {dir, regions}) {
 function publishUnsplit(root, fixture) {
   const name = fixture + '-full';
   const app = join(root, fixture), out = join(root, 'sites', name, 'release');
-  const result = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-    'cold-entries', 'route_loading_publication', '--', '--ignored', '--exact'], {
+  const result = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'cold_entries::route_loading_publication', '--', '--ignored', '--exact'], {
     env:{...Bun.env, CARGO_INCREMENTAL:'0', EXACT_ROUTE_LOADING_BUILD:JSON.stringify([app, out, false, false])},
   });
   assert.equal(result.exitCode, 0, result.stdout.toString() + result.stderr.toString());

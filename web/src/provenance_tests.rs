@@ -198,7 +198,7 @@ fn indexed_positions_match_diagnostic_ranges_at_every_byte() {
 fn mapped_style_choices_stay_with_their_node_in_both_profiles() {
     use contract_lower::CaptureSites;
     let (_dir, app) = fixture(
-        "component App\n  state busy = true\n  view\n    column\n      button \"Pick\" appearance=\"none\" disabled=busy\n        :disabled\n          opacity=0.5\n      text \"Child\"\n",
+        "component App\n  state busy = true\n  state waiting = false\n  view\n    column\n      button \"Pick\" appearance=\"none\" disabled=busy\n        :disabled\n          opacity=0.5\n      text \"Child\"\n      button \"Wait\" appearance=\"none\" disabled=waiting\n        :disabled\n          opacity=0.25\n",
     );
     for capture in [
         CaptureSites::Publication { omissions: true },
@@ -207,7 +207,7 @@ fn mapped_style_choices_stay_with_their_node_in_both_profiles() {
         let (plan, map) =
             contract::SourceMap::compile_path_capturing(&app.app.join("app.contract"), capture)
                 .unwrap();
-        let (sites, choices) = sites(
+        let (sites, mut choices) = sites(
             &crate::plan::Plan::new(&plan),
             &map.unwrap(),
             &app.app,
@@ -217,8 +217,29 @@ fn mapped_style_choices_stay_with_their_node_in_both_profiles() {
         assert!(sites[0].get("selections").is_none());
         assert!(sites[1]["selections"]["opacity"]["candidates"].is_array());
         assert!(sites[2].get("selections").is_none());
-        assert_eq!(choices.rows.len(), 1);
+        assert_eq!(choices.rows.len(), 2);
         assert!(choices.rows[&1].contains_key("opacity"));
+        let mut page = crate::plan::Plan::new(&plan);
+        let lower = |choices: &mut Selections, id| {
+            selection_expression(&page, choices, id, &Default::default())
+                .unwrap()
+                .unwrap()
+        };
+        assert!(lower(&mut choices, 1).contains(r#"reads:["busy"]"#));
+        let reached = choices.reached.get().unwrap().clone();
+        let next = *choices.rows.keys().next_back().unwrap();
+        assert!(lower(&mut choices, next).contains(r#"reads:["waiting"]"#));
+        assert!(std::sync::Arc::ptr_eq(
+            choices.reached.get().unwrap(),
+            &reached
+        ));
+        page.facts.app_module.asset_path = "app.mjs".into();
+        selection_expression(&page, &mut choices, 1, &Default::default()).unwrap();
+        assert_eq!(choices.transactional.get(), Some(&true));
+        assert!(choices
+            .reached
+            .get()
+            .is_none_or(|r| !std::sync::Arc::ptr_eq(r, &reached)));
     }
 }
 

@@ -3,6 +3,7 @@ routes nav:
   home "/":
     page "/page"
     sheet "/sheet" modal
+    full "/full" fullscreen
 component App:
   mutation asked as shape Crop
   derive answer = failed(asked) ? "Refused" : pending(asked) ? "Asking" : (asked?.token ?? "") == "" ? "Nothing" : "Answered"
@@ -16,20 +17,29 @@ component App:
     send asked = edit()
   action openSheet:
     nav = push(nav, "/sheet")
+  action expand:
+    nav = push(nav, "/full")
   action goBack:
     nav = back(nav)
   view:
     main navigationKey=`${top(nav).id}` navigationBack="goBack" height="100%" background-color="white":
       for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 padding=80 gap=20 background-color="white":
-          if e.name == "home":
-            button "Panel" press=both
-            button "Push" press=pushed
-            button "Sheet" press=openSheet
-            button "Menu" popovertarget="menu"
-          if e.name != "page":
-            button `Alert on ${e.name}` commandfor="retry" command="show-modal"
-          text answer
+        if e.name == "full":
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationBar="none" position="absolute" inset=0 padding=80 gap=20 background-color="white":
+            button "Menu on full" popovertarget="menu"
+            button "Alert on full" commandfor="retry" command="show-modal"
+            text answer
+        else:
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 padding=80 gap=20 background-color="white":
+            if e.name == "home":
+              button "Panel" press=both
+              button "Push" press=pushed
+              button "Full" press=expand
+              button "Sheet" press=openSheet
+              button "Menu" popovertarget="menu"
+            if e.name != "page":
+              button `Alert on ${e.name}` commandfor="retry" command="show-modal"
+            text answer
       dialog id="panel" aria-label="Panel" width=300 height=300:
         column padding=60 gap=20:
           text answer

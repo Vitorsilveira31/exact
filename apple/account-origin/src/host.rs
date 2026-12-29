@@ -45,7 +45,7 @@ use crate::startup::{prime, Answers, Start, Trying};
 use crate::windows::Shows;
 use exact_apple_auth::answer;
 use exact_auth_door::{AccountDoor, AccountEngine, Many, One, Phase};
-use exact_auth_door::{SharedStore, SignInStep, SignInTicket};
+use exact_auth_door::{Proof, SharedStore, SignInStep, SignInTicket};
 use exact_auth_oauth::{AccountSnapshot, AccountState, AuthConfig, AuthError};
 use exact_engine_api::{CallFailure, CallFailureKind, Reply, Verdict};
 use exact_secrets::LeasedBackend;
@@ -116,8 +116,6 @@ where
     auth: Option<AuthConfig>,
     /// Whether the app is active, so the door opens once the store and launch are prepared.
     active: bool,
-    /// The manifest's callback, which every sheet returns to.
-    callback: String,
     profile: Option<(String, url::Url)>,
     #[cfg(feature = "app-sources")]
     app: Option<crate::app::App>,
@@ -189,7 +187,6 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
     pub fn starting(carrier: Arc<dyn Carrier>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
             door: None,
-            callback: String::new(),
             profile: None,
             #[cfg(feature = "app-sources")]
             app: None,
@@ -221,7 +218,6 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         if self.store.is_some() {
             return false;
         }
-        self.callback = launch.config.auth.callback_uri.clone();
         self.auth = Some(launch.config.auth.clone());
         self.store = Some(Box::new(SharedStore::new(store)));
         self.launch = Some(launch);
@@ -359,6 +355,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         let Some(door) = self.door.as_mut() else {
             return false;
         };
+        let auth = self
+            .auth
+            .as_ref()
+            .expect("an open door has a configuration");
         let completions = self.inbox.take();
         #[cfg(feature = "app-sources")]
         let completions = completions.into_iter().chain(
@@ -370,7 +370,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         );
         for completion in completions {
             let verdict = match completion {
-                Completion::Authorized(ticket, callback) => door.authorized(&ticket, callback),
+                Completion::Authorized(ticket, proof) => door.proved(&ticket, proof),
                 Completion::Exchanged(id, ticket, done) => {
                     self.in_flight.remove(&id);
                     door.exchanged(&ticket, done)
@@ -398,21 +398,34 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         for work in door.take_sign_in() {
             let ticket = work.ticket().clone();
             match work.step() {
-                SignInStep::Authorize { url } => {
+                step @ (SignInStep::Authorize { .. } | SignInStep::Password) => {
+                    let password = matches!(step, SignInStep::Password);
+                    let url = if let SignInStep::Authorize { url } = step {
+                        url
+                    } else {
+                        &auth.token_endpoint
+                    };
                     let inbox = self.inbox.clone();
                     inbox.owe();
                     self.carrier.authorize(
                         url,
-                        &self.callback,
-                        Box::new(move |end, url| {
-                            let callback = answer(end, &url);
-                            inbox.push(Completion::Authorized(ticket, callback));
+                        &auth.callback_uri,
+                        Box::new(move |end, text| {
+                            let proof = answer(end, &text).and_then(|value| {
+                                if !password {
+                                    return Ok(Proof::Callback(value));
+                                }
+                                let (username, password) = value
+                                    .split_once('\0')
+                                    .ok_or(AuthError::AuthorizationRefused)?;
+                                Ok(Proof::Password(exact_auth_oauth::Credentials {
+                                    username: username.into(),
+                                    password: password.into(),
+                                }))
+                            });
+                            inbox.push(Completion::Authorized(ticket, proof));
                         }),
                     );
-                }
-                SignInStep::Password => {
-                    let refused = AuthError::InvalidConfig("Sign in through the browser.");
-                    door.authorized(&ticket, Err(refused));
                 }
                 SignInStep::Exchange { .. } => {
                     self.requests += 1;
@@ -428,7 +441,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                     let inbox = self.inbox.clone();
                     self.requests += u64::from(self.profile.is_some());
                     let transport =
-                        HostTransport::gated(self.carrier.clone(), id, gate, self.profile.clone());
+                        HostTransport::gated(self.carrier.clone(), id, gate, self.profile.clone())
+                            .configured(auth);
                     inbox.owe();
                     off_main(move || match work.exchange_with(&transport) {
                         Some(done) => inbox.push(Completion::Exchanged(id, ticket, done)),
@@ -451,7 +465,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             let inbox = self.inbox.clone();
             self.requests += u64::from(self.profile.is_some());
             let transport =
-                HostTransport::gated(self.carrier.clone(), id, gate, self.profile.clone());
+                HostTransport::gated(self.carrier.clone(), id, gate, self.profile.clone())
+                    .configured(auth);
             inbox.owe();
             off_main(move || {
                 let done = step.refresh_with(&transport);

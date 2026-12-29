@@ -699,9 +699,10 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
             "secret.keep auth.session",
             Some("reserved by app.json auth.secret"),
         ),
+        ("secret.keep totp.entries user-presence", None),
         (
-            "secret.keep totp.entries user-presence",
-            Some("`user-presence` policy of `totp.entries`"),
+            "secret.keep totp.entries user-presence optional",
+            Some("`optional` in the `user-presence` policy of `totp.entries`"),
         ),
         ("secret.hold totp.entries", Some("held for one launch")),
     ] {

@@ -1020,21 +1020,22 @@ fn a_page_out_of_sight_holds_nothing() {
     assert_eq!(hold(&app.wait(0.)[0]), HELD);
 }
 
-#[test]
-fn a_server_holds_two_reads_and_is_polled_for_the_others() {
-    let names = ["a", "b", "c", "far"];
+/// An app with one live read for each `(host, name)`, and their first asks.
+fn reading(reads: &[(&str, String)]) -> (App, Vec<Asked>) {
     let mut source = String::new();
-    for name in names {
-        let host = if name == "far" { "far" } else { "rooms" };
+    for (host, name) in reads {
         source += &format!(
             "source {name}() -> string:\n  url \"https://{host}.example/{name}\"\n  live\n"
         );
     }
     source += "component App:\n";
-    for name in names {
+    for (_, name) in reads {
         source += &format!("  resource {name}_ = {name}() else empty()\n");
     }
-    source += "  view:\n    text `${a_}${b_}${c_}${far_}`\n";
+    source += "  view:\n    column:\n";
+    for (_, name) in reads {
+        source += &format!("      text {name}_\n");
+    }
     let plan = contract::compile(&source).unwrap();
     let viewport = Viewport {
         width: 390.,
@@ -1047,18 +1048,29 @@ fn a_server_holds_two_reads_and_is_polled_for_the_others() {
     };
     app.engine.open("/").unwrap();
     app.draw();
-    let mut asks = app.engine.take_work();
-    assert_eq!(asks.len(), 4);
-    let answer = |app: &mut App, work: &Asked| {
-        let reply = Reply::Response {
-            status: 200,
-            headers: vec![("ETag".into(), "\"1\"".into())],
-            body: b"\"x\"".to_vec(),
-        };
-        assert_eq!(app.deliver(work, reply), Verdict::Accepted);
+    let asks = app.engine.take_work();
+    assert_eq!(asks.len(), reads.len());
+    (app, asks)
+}
+
+/// The same answer to `work`, over `protocol` if the host names one.
+fn answer_over(app: &mut App, work: &Asked, protocol: Option<&str>) {
+    let mut headers = vec![("ETag".into(), "\"1\"".into())];
+    headers.extend(protocol.map(|name| (":protocol".into(), name.into())));
+    let reply = Reply::Response {
+        status: 200,
+        headers,
+        body: b"\"x\"".to_vec(),
     };
+    assert_eq!(app.deliver(work, reply), Verdict::Accepted);
+}
+
+#[test]
+fn a_server_holds_two_reads_and_is_polled_for_the_others() {
+    let hosts = [("rooms", "a"), ("rooms", "b"), ("rooms", "c"), ("far", "d")];
+    let (mut app, mut asks) = reading(&hosts.map(|(host, name)| (host, name.into())));
     for work in &asks {
-        answer(&mut app, work);
+        answer_over(&mut app, work, None);
     }
     asks = app.wait(1000.);
     let held: Vec<_> = asks.iter().map(|ask| hold(ask).len()).collect();
@@ -1067,8 +1079,55 @@ fn a_server_holds_two_reads_and_is_polled_for_the_others() {
         [2, 2, 0, 2],
         "one host's reads do not count for another"
     );
-    answer(&mut app, &asks[2]);
+    answer_over(&mut app, &asks[2], None);
     assert!(hold(&app.asks_after(1000.)).is_empty());
+}
+
+#[test]
+fn a_server_that_shares_a_connection_holds_up_to_fifty_reads() {
+    let reads: Vec<_> = (0..52).map(|i| ("rooms", format!("r{i}"))).collect();
+    for (protocol, most) in [("http/1.1", 2), ("h2", 50), ("h3", 50)] {
+        let (mut app, asks) = reading(&reads);
+        for work in &asks {
+            answer_over(&mut app, work, Some(protocol));
+        }
+        let asks = app.wait(1000.);
+        let held = asks.iter().filter(|ask| !hold(ask).is_empty()).count();
+        assert_eq!((asks.len(), held), (52, most), "{protocol}");
+    }
+}
+
+#[test]
+fn each_reply_says_how_many_reads_its_server_holds() {
+    let reads: Vec<_> = (0..5).map(|i| ("rooms", format!("r{i}"))).collect();
+    let (mut app, mut asks) = reading(&reads);
+    for work in &asks {
+        answer_over(&mut app, work, Some("h2"));
+    }
+    asks = app.wait(1000.);
+    // The network changes, and later changes back.
+    for (protocol, held) in [
+        ("h2", [true; 5]),
+        ("http/1.1", [false, false, false, true, true]),
+        ("h2", [true; 5]),
+    ] {
+        app.wait(7000.);
+        let next = asks.iter().map(|work| {
+            answer_over(&mut app, work, Some(protocol));
+            let mut next = app.wait(0.);
+            next.extend(app.wait(if next.is_empty() { 1000. } else { 0. }));
+            assert_eq!(next.len(), 1);
+            next.remove(0)
+        });
+        asks = next.collect();
+        assert_eq!(
+            asks.iter()
+                .map(|ask| !hold(ask).is_empty())
+                .collect::<Vec<_>>(),
+            held,
+            "{protocol}"
+        );
+    }
 }
 
 #[test]

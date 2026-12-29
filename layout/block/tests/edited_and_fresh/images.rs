@@ -32,10 +32,23 @@ pub const fn drawing(width: i32, height: i32) -> i32 {
     4 * UNEVEN + loaded(width, height)
 }
 
+/// The source of a video, which has this size where nothing gives another, and no ratio.
+pub const fn video(width: i32, height: i32) -> i32 {
+    5 * UNEVEN + loaded(width, height)
+}
+
 /// [`Words`], [`Uneven`], [`after_resizes::Offered`] or [`after_resizes::Plain`] ones, or an image from [`UNLOADED`] on.
 pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     if let Some(uneven) = Uneven::of(n) {
         return Some(Rc::new(uneven));
+    }
+    if n == natural_heights::TAKING {
+        return Some(Rc::new(natural_heights::Taking));
+    }
+    if n >= heights_in_grids::SHORT {
+        return Some(Rc::new(heights_in_grids::Short(
+            n - heights_in_grids::SHORT,
+        )));
     }
     if n >= after_resizes::PLAIN {
         return Some(Rc::new(after_resizes::Plain(n - after_resizes::PLAIN)));
@@ -57,7 +70,7 @@ pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
         (1, [w, h]) => w / h * (1. + 1e-7),
         (_, [w, h]) => w / (h + 0.01),
     };
-    image.ratio = (n != UNLOADED).then(ratio);
+    image.ratio = (kind < 5 && n != UNLOADED).then(ratio);
     if kind == 4 {
         image.size = [LayoutUnit::ZERO; 2];
         image.contributions = image.size.map(MinMaxSizes::fixed);
@@ -1449,6 +1462,29 @@ fn an_image_of_given_width_in_a_cell_is_replaced_at_the_cost_of_a_text() {
         assert!(
             images.iter().zip(&words).all(near),
             "{count}: {images:?} {words:?}"
+        );
+    }
+}
+
+/// An image in a grid without columns of its own. The width of one given its height follows from its
+/// ratio, which is not that of its rounded size.
+#[test]
+fn a_stretched_image_as_high_as_its_row_follows_its_ratio() {
+    for source in [uneven(4, 2), uneven(5, 3), higher(4, 2), higher(3, 4)] {
+        let mut image = style(Display::Block);
+        image.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        image.grid_item.align_self = GridAlignment::Standard(AlignSelf::Stretch);
+        let grid = node(
+            style(Display::Grid),
+            vec![Node(image.clone(), source, vec![])],
+        );
+        let page = |width| sized(px(width), LengthValue::Auto);
+        let root = node(page(200.), vec![grid]);
+        assert_fresh(
+            root,
+            &[Edit::Style(0, page(300.)), Edit::Style(0, page(250.))],
         );
     }
 }

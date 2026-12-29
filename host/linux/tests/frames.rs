@@ -1034,6 +1034,11 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
         let expected = format!("remove {named}(). Frames cannot answer it");
         assert!(error.contains(&expected), "{error}");
     }
+    let error = open_error(
+        "component App\n  state size = 7\n  action grown()\n    size = 9\n  action grow()\n    size = 8\n    motion(\"tile\", then=grown)\n  view\n    button \"Grow\" id=\"tile\" width=size press=grow\n",
+    );
+    let expected = "remove motion(). Frames cannot answer it";
+    assert!(error.contains(expected), "{error}");
 }
 
 fn open_error(source: &str) -> String {

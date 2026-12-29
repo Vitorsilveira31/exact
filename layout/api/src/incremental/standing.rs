@@ -25,8 +25,12 @@ impl<T: LayoutTree> Asking<'_, T> {
                 // Widths have no fragment that tells when they were made.
                 || rec.intrinsic_sizes.is_some()
                 || rec.ineligible
-                || rec.measure_unconstrained_block
-                    && self.content_layout(rec).is_none_or(|id| id < first);
+                || match rec.content_height {
+                    ContentHeight::Unread => false,
+                    // Without a measurement, the pass read the layout that it made.
+                    ContentHeight::Shown => self.content_layout(rec).is_some_and(|id| id < first),
+                    _ => self.content_layout(rec).is_none_or(|id| id < first),
+                };
             // The pass can have asked the box more than once.
             *keeps.entry(rec.child).or_insert(false) |= older;
         }
@@ -122,7 +126,7 @@ impl crate::job::JobState {
             let Some(above) = above.filter(|above| above.run_serial == obs.parent_run) else {
                 continue;
             };
-            let known = obs.missed == Missed::Nothing && !above.mixed();
+            let known = obs.missed.nothing_but_height() && !above.mixed();
             let several = obs.several_layouts() || above.several_layouts();
             assert!(
                 !known || several || !self.places_another(rec.child, obs, above),

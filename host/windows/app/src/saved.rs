@@ -4,6 +4,7 @@
 //! new one. There is no promise across a power failure.
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
+use exact_plan_observe::{restore_windows, windows_bytes, PERSIST_LIMIT as LARGEST};
 use exact_windows::Record;
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,8 +15,6 @@ use std::{
     sync::{Arc, Condvar, Mutex},
     thread::JoinHandle,
 };
-
-const LARGEST: usize = 256 * 1024;
 
 /// An app's folder, which one process holds at a time.
 pub struct Folder {
@@ -88,8 +87,10 @@ fn replace(path: &Path, value: &[u8]) -> std::io::Result<()> {
 
 #[derive(Default)]
 struct Pending {
-    /// The newest value of each file that is not on disk yet.
+    /// The newest value that fits each file.
     values: BTreeMap<PathBuf, Vec<u8>>,
+    /// A later edit can replace a value, but cannot take back the warning.
+    oversized: bool,
     closed: bool,
 }
 
@@ -106,6 +107,14 @@ impl Settings {
         folder: &Folder,
         report: impl FnOnce(String) + Send + 'static,
     ) -> Result<Self, String> {
+        Self::with_writer(folder, report, write)
+    }
+
+    fn with_writer(
+        folder: &Folder,
+        report: impl FnOnce(String) + Send + 'static,
+        mut write: impl FnMut(&Path, &[u8]) -> Result<(), String> + Send + 'static,
+    ) -> Result<Self, String> {
         let queue = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
         let shared = queue.clone();
         let work = move || {
@@ -114,22 +123,23 @@ impl Settings {
             let mut told: Option<JoinHandle<()>> = None;
             let mut state = pending.lock().unwrap();
             loop {
-                let Some((path, value)) = state.values.pop_first() else {
-                    if state.closed {
-                        break;
-                    }
+                let kept = if state.oversized && report.is_some() {
+                    drop(state);
+                    Err("the value is larger than 256 KiB".into())
+                } else if let Some((path, value)) = state.values.pop_first() {
+                    drop(state);
+                    write(&path, &value)
+                } else if state.closed {
+                    break;
+                } else {
                     state = ready.wait(state).unwrap();
                     continue;
                 };
-                drop(state);
-                let kept = match value.len() > LARGEST {
-                    true => Err("the value is larger than 256 KiB".into()),
-                    false => write(&path, &value),
-                };
-                if let (Err(e), Some(report)) = (&kept, report.take_if(|_| kept.is_err())) {
-                    let e = e.clone();
-                    // The person can leave the message open while more values wait.
-                    told = Some(std::thread::spawn(move || report(e)));
+                if let Err(e) = kept {
+                    if let Some(report) = report.take() {
+                        // The person can leave the message open while more values wait.
+                        told = Some(std::thread::spawn(move || report(e)));
+                    }
                 }
                 state = pending.lock().unwrap();
             }
@@ -152,12 +162,6 @@ impl Settings {
         let name: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
         self.folder.join(format!("{name}.value"))
     }
-
-    /// A value keeps its record's fields in order, so their names go before it.
-    fn shape(plan: &Plan, id: SlotsId) -> Vec<u8> {
-        let shape = exact_plan_observe::record_shape(plan, plan.slot(id).ty);
-        shape.map(|s| s + "\n").unwrap_or_default().into_bytes()
-    }
 }
 
 impl RootSettings for Settings {
@@ -165,16 +169,18 @@ impl RootSettings for Settings {
         let path = self.path(plan, id);
         let waiting = self.queue.0.lock().unwrap().values.get(&path).cloned();
         let bytes = waiting.or_else(|| read(&path).ok()?)?;
-        // The engine ignores a value of another type.
-        Value::from_bytes(bytes.strip_prefix(&Self::shape(plan, id)[..])?).ok()
+        restore_windows(plan, plan.slot(id).ty, &bytes)
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
         let path = self.path(plan, id);
-        let mut bytes = Self::shape(plan, id);
-        bytes.extend(value.to_bytes());
+        let bytes = windows_bytes(plan, plan.slot(id).ty, value);
         let mut state = self.queue.0.lock().unwrap();
-        state.values.insert(path, bytes);
+        if bytes.len() > LARGEST {
+            state.oversized = true;
+        } else {
+            state.values.insert(path, bytes);
+        }
         self.queue.1.notify_one();
     }
 }
@@ -189,3 +195,6 @@ impl Drop for Settings {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

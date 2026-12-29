@@ -1,5 +1,7 @@
 import AppKit
 
+@inline(__always) private func macProjectSidebar<T>(_: T, _: NSWindow) -> Bool { false }
+
 /// The tabs of the root `tablist` as the sidebar of a window. The app owns the selection: a click
 /// or an arrow key presses the tab, and the list shows the tab that the app publishes.
 @MainActor
@@ -34,6 +36,14 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   /// The time of the event that proposed the last row.
   private var proposed: TimeInterval? = 0
   private var collapse: NSKeyValueObservation?
+
+  func visibleOutlet(_ scene: Snapshot) -> UInt32? {
+    guard !side.isCollapsed, let node = tabs.first?.node,
+      let item: ExactSceneTabBarItem = scene.row(node, .tabbaritem),
+      let bar: ExactSceneTabBar = scene.row(item.bar, .tabbar), bar.hidden == 0
+    else { return nil }
+    return bar.outlet
+  }
 
   init(_ page: SessionView, minimumHeight: CGFloat) {
     self.minimumHeight = minimumHeight
@@ -71,7 +81,11 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     addSplitViewItem(NSSplitViewItem(viewController: content))
     // A hidden list is no stop of the Tab key.
     collapse = side.observe(\.isCollapsed) { [weak page] _, _ in
-      MainActor.assumeIsolated { page?.keyViewLoopDirty = true }
+      MainActor.assumeIsolated {
+        guard let page else { return }
+        page.keyViewLoopDirty = true
+        sampleTabPresentation(page)
+      }
     }
   }
 
@@ -189,15 +203,20 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   private func showButton(_ shown: Bool) {
     guard let window = host.window else { return }
     let owner = MacToolbarHost.of(host)
-    for (index, item) in Self.items.enumerated() {
-      if shown {
-        owner.toolbar.insertItem(withItemIdentifier: item, at: index)
-      } else {
-        owner.toolbar.removeItem(at: 0)
+    let projected = macProjectSidebar(owner, window)
+    if !projected {
+      for (index, item) in Self.items.enumerated() {
+        if shown {
+          owner.toolbar.insertItem(withItemIdentifier: item, at: index)
+        } else {
+          owner.toolbar.removeItem(at: 0)
+        }
       }
     }
     let atMinimum = window.frame.height == window.minSize.height
-    showMacToolbar(window, owner.toolbar, !owner.toolbar.items.isEmpty) { before in
+    // An empty customized toolbar must still offer the palette.
+    let visible = !owner.toolbar.items.isEmpty || (projected && !owner.items.isEmpty)
+    showMacToolbar(window, owner.toolbar, visible) { before in
       updateMinimum(window)
       if atMinimum { before = minimumFrame(window, before) }
     }
@@ -403,7 +422,10 @@ func macSidebarDivider(_ owner: MacToolbarHost, _ id: NSToolbarItem.Identifier) 
   }
 }
 
-@MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
+@inline(__always) private func sampleTabPresentation<T: NSView>(_: T) {}
+
+@MainActor func updateMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
+  sampleTabPresentation(host)
   let (bar, label) = (SceneTable.tabbar.rawValue, SceneTable.label.rawValue)
   let isTab = { (id: UInt32) in
     (snapshot.row(id, .tabbaritem) as ExactSceneTabBarItem?) != nil

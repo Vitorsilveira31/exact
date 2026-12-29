@@ -384,7 +384,7 @@ pub(super) fn populate_all_sides_for_node(
             .insert(key, (PointerTarget::new(node, 1, 0, 0, 0, 0, 0), "pointer".into()));
         sides.drag_offers.insert(
             key,
-            (DragOffer::new(node, 4, 4, 4, 4, 4, 0, 1, 1, 1, 2., 6., 2), "Link".into()),
+            (DragOffer::new(node, 4, 4, 4, 4, 4, 0, 1, 1, 0, 1, 2., 6., 2), "Link".into()),
         );
         sides.drop_targets.insert(key, (DropTarget::new(node, 4, 1, 1, 1), "link".into()));
         sides.press_cues.insert(key, (PressCue::new(node, 1), String::new()));

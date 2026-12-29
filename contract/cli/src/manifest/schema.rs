@@ -676,6 +676,29 @@ fn the_callback_pattern_and_the_manifest_rules_each_answer_the_corpus() {
 
 #[cfg(test)]
 #[test]
+fn data_actor_accepts_one_to_32_sources() {
+    for count in [0, 1, 32, 33] {
+        let sources: Vec<_> = (0..count).map(|n| format!("source{n}")).collect();
+        let manifest = serde_json::json!({
+            "app": {"id": "org.sample", "name": "Sample"},
+            "dataActor": {"scope": "session-reset", "sources": sources}
+        });
+        let mut errors = Vec::new();
+        check(
+            &manifest,
+            &mut Issues::new(std::path::Path::new("app.json"), &mut errors),
+        );
+        if (1..=32).contains(&count) {
+            assert!(errors.is_empty(), "{errors:?}");
+        } else {
+            assert_eq!(errors.len(), 1, "{count} sources");
+            assert_eq!(errors[0].pointer, "/dataActor/sources");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn native_identifiers_reject_misspellings_and_invalid_labels_at_their_keys() {
     for (platform, key, bad) in [
         ("ios", "bundleId", "org.bad_id"),

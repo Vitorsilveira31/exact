@@ -644,3 +644,32 @@ fn a_reopened_select_tracks_the_bound_value_and_only_accepts_live_choices() {
         "e"
     );
 }
+
+#[test]
+fn reachstart_rearms_only_after_leaving_the_start() {
+    let mut display = open(
+        r#"component App:
+  state visits = 0
+  action reach:
+    visits = visits + 1
+  view:
+    column:
+      list virtualized=true reachstart=reach estimated-item-height=50 height=100 width=200:
+        for n in [1,2,3,4,5,6,7,8,9,10] key=n:
+          text `${n}` height=50
+      text `${visits}` testId="visits"
+"#,
+    );
+    let visits = |d: &Display<Standard>| d.host.text("visits").unwrap().parse::<u32>().unwrap();
+    let initial = visits(&display);
+    for count in 1..=2 {
+        send(&mut display, Input::Wheel(20, 10, 200.));
+        assert_eq!(display.host.presented().unwrap().scrollers[0].offset, 200.);
+        assert_eq!(visits(&display), initial + count - 1);
+        for _ in 0..2 {
+            send(&mut display, Input::Wheel(20, 10, -200.));
+            assert_eq!(display.host.presented().unwrap().scrollers[0].offset, 0.);
+            assert_eq!(visits(&display), initial + count);
+        }
+    }
+}

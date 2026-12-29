@@ -402,3 +402,39 @@ component Label(target: string):
         .unwrap();
     assert!(calls(arm("Panel")).is_none());
 }
+
+/// A style from a list of literals has CSS for each of them, whatever the index is.
+#[test]
+fn an_item_of_a_literal_list_is_one_of_its_literals() {
+    let source = r#"component App:
+  state n = 0
+  action next:
+    n = n + 1
+  view:
+    button press=next:
+      text "Hi" text-align=(["start", "center", "end"].at(n) ?? "justify")
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let align = exact_kernel_style::StyleId::TextAlign as u16;
+    let mut styles = plan.bindings.iter();
+    let binding = styles.find(|b| b.id == align).unwrap();
+    let scope = Scope {
+        string_choices: true,
+        ..Scope::default()
+    };
+    let (js, _) = crate::expr::finite(&plan, binding.expr, &scope, &mut |value| {
+        Ok(crate::resource::quote(&format!(
+            "css-{}",
+            value.as_str().unwrap()
+        )))
+    })
+    .unwrap();
+    let script = format!("const css=s0=>{js};console.log([0,1,2,3,-1,-4].map(css).join())");
+    let output = crate::tests::bun::run(&script);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "css-start,css-center,css-end,css-justify,css-end,css-justify",
+        "{js}"
+    );
+}

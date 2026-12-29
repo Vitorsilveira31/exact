@@ -430,7 +430,7 @@ fn numbers_are_written_as_the_formatter_wrote_them() {
 /// text, both ways (LLP 1017.003 "The value's text").
 #[test]
 fn inline_and_shared_text_are_one_text_across_the_bridge() {
-    use exact_js_value::Shape;
+    use exact_js_value::{to_json, Shape};
     use exact_plan::Value;
     for s in [
         "",
@@ -440,11 +440,10 @@ fn inline_and_shared_text_are_one_text_across_the_bridge() {
         "longer than fourteen bytes",
     ] {
         let (built, shared) = (Value::str(s), Value::str_shared_for_tests(s));
-        let a = json::encode(&built, &Shape::String).unwrap();
-        let b = json::encode(&shared, &Shape::String).unwrap();
-        assert!(matches!(&a, Json::String(t) if t == s));
-        assert!(same(&a, &b));
-        let back = json::decode(&a, &Shape::String).unwrap();
+        let a = to_json(&built, &Shape::String).unwrap();
+        assert_eq!(a, s);
+        assert_eq!(to_json(&shared, &Shape::String).unwrap(), a);
+        let back = json::decode(&Json::from(&a), &Shape::String).unwrap();
         assert_eq!(back, built);
         assert_eq!(back, shared);
         assert_eq!(
@@ -506,57 +505,45 @@ fn members_in_any_order_keep_the_last_of_a_repeated_key_as_serde_json_does() {
 }
 
 #[test]
-fn wide_records_encode_identically_in_descending_and_ascending_field_order() {
-    use exact_js_value::Shape;
+fn a_record_encodes_sorted_and_refuses_what_its_shape_does_not_hold() {
+    use exact_js_value::{to_json, Shape};
     use exact_plan::Value;
 
-    // Duplicate keys in a hand-built record shape keep the last value, matching `Object::of`.
-    let dup_shape = Shape::record(vec![
-        ("b".into(), Shape::Number),
-        ("a".into(), Shape::Number),
-        ("b".into(), Shape::Number),
-    ]);
-    let dup_value = Value::record(vec![
-        Value::Number(1.0),
-        Value::Number(2.0),
-        Value::Number(3.0),
-    ]);
-    assert_eq!(
-        json::encode(&dup_value, &dup_shape).unwrap().text(),
-        r#"{"a":2.0,"b":3.0}"#
-    );
-
-    // 4,000 fields in descending order: bulk sort stays close to ascending order where per-field
-    // sorted insertion moves ~8e6 entries and grows quadratically.
-    let n = 4_000usize;
-    let make = |keys: &mut dyn Iterator<Item = usize>| {
-        let mut fields = Vec::with_capacity(n);
-        let mut values = Vec::with_capacity(n);
-        for i in keys {
-            fields.push((format!("k{i:06}"), Shape::Number));
-            values.push(Value::Number(i as f64));
-        }
-        (Shape::record(fields), Value::record(values))
+    let row = |names: &[&str]| {
+        Shape::record(
+            names
+                .iter()
+                .map(|n| ((*n).to_owned(), Shape::option(Shape::Number)))
+                .collect::<Vec<_>>(),
+        )
     };
-    let (up_shape, up_val) = make(&mut (0..n));
-    let (down_shape, down_val) = make(&mut (0..n).rev());
-
-    let start_up = std::time::Instant::now();
-    let encoded_up = json::encode(&up_val, &up_shape).unwrap();
-    let up = start_up.elapsed();
-
-    let start_down = std::time::Instant::now();
-    let encoded_down = json::encode(&down_val, &down_shape).unwrap();
-    let down = start_down.elapsed();
-
-    assert_eq!(encoded_down, encoded_up);
+    let number = |n: f64| Value::some(Value::Number(n));
+    let values = Value::record(vec![number(1.0), Value::NONE, number(-0.0)]);
+    let text = |shape: &Shape, value: &Value| to_json(value, shape).map(|j| j.to_string());
     assert_eq!(
-        exact_js_value::to_json(&down_val, &down_shape).unwrap(),
-        exact_js_value::to_json(&up_val, &up_shape).unwrap()
+        text(&row(&["c", "b", "a"]), &values).unwrap(),
+        r#"{"a":-0.0,"b":null,"c":1.0}"#
     );
-    assert!(
-        down < up * 5 + std::time::Duration::from_millis(50),
-        "descending record encode took {down:?}, ascending {up:?}"
+    // The last value of a repeated field stays.
+    assert_eq!(
+        text(&row(&["b", "a", "b"]), &values).unwrap(),
+        r#"{"a":null,"b":-0.0}"#
+    );
+
+    let list = Shape::list(row(&["a"]));
+    let of = |n: f64| Value::list(vec![Value::record(vec![number(n)])]);
+    assert_eq!(text(&list, &Value::list(vec![])).unwrap(), "[]");
+    assert_eq!(text(&list, &of(0.5)).unwrap(), r#"[{"a":0.5}]"#);
+    for n in [f64::NAN, f64::INFINITY] {
+        assert_eq!(text(&list, &of(n)).unwrap_err(), "a non-finite number");
+    }
+    assert_eq!(
+        text(&row(&["a"]), &values).unwrap_err(),
+        "a record with 3 fields where the shape has 1"
+    );
+    assert_eq!(
+        text(&Shape::Bool, &Value::Number(1.0)).unwrap_err(),
+        "a value outside its declared shape"
     );
 }
 

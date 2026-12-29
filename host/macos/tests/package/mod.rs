@@ -697,7 +697,7 @@ fn localized_window(declarations: &str, list: &str) {
         let mut cmd = Command::new(&host.executable);
         cmd.args([
             "-AppleLanguages",
-            "(de-AT)",
+            "(ja, de-AT)",
             "-AppleLocale",
             "en_US@hours=h23",
             "--exact-background",

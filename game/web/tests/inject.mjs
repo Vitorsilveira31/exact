@@ -38,11 +38,11 @@ const nativeAdvance = advance;
   if (away || !turned.rest) schedule();`);
   worker = worker.replace("case 'suspend':", "case 'suspend': if (captureResume) captureResume = data.value ? 'hidden' : 'next';");
   worker = worker.replace(/(case 'input':[\s\S]*?invoke\('input'\);)/, '$1 if (!held && !counts.wakeCallbacks) { counts.wakeCallbacks = []; counts.wakeStart = counts.ticks; } counts.events.push(data.kind);');
-  worker = worker.replace('if (!await drain()) return;', `if (growAfterSubmit) {
+  worker = worker.replace('if (!await drain(inspect)) return;', `if (growAfterSubmit) {
     growAfterSubmit = false; const buffer = wasm.memory.buffer;
     wasm.allocate(pointer, buffer.byteLength + 1024 * 1024);
     if (buffer.byteLength === 0) counts.grows++;
-  } if (!await drain()) return;`);
+  } if (!await drain(inspect)) return;`);
   worker = worker.replace("const ran = n => {", "const ran = n => { counts.ticks += n;");
   worker = worker.replace('const binding = bindEncoder', 'const binding = bindEncoder');
   worker = worker.replace('held = options.held ?? false;', `

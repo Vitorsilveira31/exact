@@ -426,6 +426,7 @@ fn page(items: Vec<Item>) -> Page {
         groups,
         fades,
         apart: vec![],
+        lacks: vec![],
     }
 }
 
@@ -865,7 +866,7 @@ fn a_line_under_text_leaves_a_gap_around_each_letter_that_crosses_it() {
     ];
     // Chrome drew the text in Inter, which has the character.
     let style = FontStyle::default();
-    let font = BundledShaper::default().fallback("Ω", &style, Lang(0))[0].1;
+    let font = BundledShaper::default().fallback("ệ", &style, Lang(0))[0].1;
     for (size, thickness, parts) in chrome {
         let style = FontStyle {
             font,

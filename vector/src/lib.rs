@@ -39,7 +39,16 @@ pub fn bake_uikit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
 
 /// The system colours that [`bake_uikit`] writes, each one plus its role in the schema.
 pub fn uikit_system_colors(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u8> {
-    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, Catalogue::Uikit);
+    system_colors(plan, Catalogue::Uikit)
+}
+
+/// The one-based roles in the AppKit catalogue.
+pub fn appkit_system_colors(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u8> {
+    system_colors(plan, Catalogue::Appkit)
+}
+
+fn system_colors(plan: &exact_plan::Plan, catalogue: Catalogue) -> std::collections::BTreeSet<u8> {
+    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, catalogue);
     let shapes = records.iter().flat_map(|r| &r.record.nodes).filter_map(|n| n.shape.as_ref());
     let stops = records.iter().flat_map(|r| &r.gradients).flat_map(|g| &g.stops);
     let paints = shapes.flat_map(|s| [s.fill, s.stroke]).chain(stops.map(|s| s.paint));

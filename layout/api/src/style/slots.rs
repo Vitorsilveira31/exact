@@ -46,6 +46,10 @@ impl KeywordWalk {
 }
 
 impl SimpleTree {
+    /// How many boxes the tree holds at most.
+    pub(crate) fn most_boxes(&self) -> usize {
+        self.slots.len()
+    }
     pub(crate) fn retire_slot(&mut self) -> bool {
         if let Some((generation, node)) = self.slots.pop() {
             if node.is_some() {

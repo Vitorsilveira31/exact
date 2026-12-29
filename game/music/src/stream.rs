@@ -241,3 +241,43 @@ impl StreamQueue {
         }
     }
 }
+
+/// Linear stereo conversion. The phase is in source frames with the output
+/// rate as denominator, so whole seconds consume exactly the source rate.
+#[derive(Default)]
+pub struct Resampler {
+    denominator: u64,
+    phase: u64,
+    current: Option<[f32; 2]>,
+    next: Option<[f32; 2]>,
+}
+
+impl Resampler {
+    pub fn frame(
+        &mut self,
+        source: u32,
+        output: u32,
+        mut read: impl FnMut() -> [f32; 2],
+    ) -> [f32; 2] {
+        let rate = u64::from(output.max(1));
+        if rate != self.denominator {
+            let old = self.denominator.max(1);
+            self.phase = self.phase / old * rate + self.phase % old * rate / old;
+            self.denominator = rate;
+        }
+        while self.phase >= rate {
+            self.current = Some(self.next.take().unwrap_or_else(&mut read));
+            self.phase -= rate;
+        }
+        let a = *self.current.get_or_insert_with(&mut read);
+        let result = if self.phase == 0 {
+            a
+        } else {
+            let b = *self.next.get_or_insert_with(read);
+            let t = self.phase as f32 / rate as f32;
+            std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+        };
+        self.phase += u64::from(source);
+        result
+    }
+}

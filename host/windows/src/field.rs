@@ -143,6 +143,26 @@ pub(crate) struct Entry {
 
 pub(crate) const LIMIT: usize = 1 + cfg!(feature = "paired-fields") as usize;
 
+#[cfg(all(
+    any(windows, test),
+    any(feature = "paired-fields", feature = "picker-result")
+))]
+pub(crate) fn paired<T>(slots: &[std::cell::RefCell<Option<T>>]) -> bool {
+    slots.len() == 2 && slots.iter().all(|slot| slot.borrow().is_some())
+}
+
+#[test]
+#[cfg(feature = "paired-fields")]
+fn paired_shortcuts_require_both_editors() {
+    use std::cell::RefCell;
+    let editor = || RefCell::new(Some(()));
+    let empty = || RefCell::new(None);
+    assert!(paired(&[editor(), editor()]));
+    assert!(!paired(&[editor(), empty()]));
+    assert!(!paired(&[empty(), editor()]));
+    assert!(!paired(&[editor()]));
+}
+
 pub(crate) fn mount<C: Sources>(host: &mut Host<C>) -> Result<[Option<Entry>; LIMIT], String> {
     let mut entries: [Option<Entry>; LIMIT] = Default::default();
     if C::FIND_KEYS && (C::INPUTS != 1 || C::PICKER_SHORTCUT.is_some()) {
@@ -182,36 +202,47 @@ pub(crate) fn hidden(snap: &Snapshot, node: u32) -> bool {
     })
 }
 
-/// Follow a single input as branches and tabs show and hide it. Paired inputs
-/// are permanent. Call this before presenting the frame with these controls.
+/// Follow the fields the painter found, including dialogs opened without a page revision.
+/// Keep each surviving editor in its slot so it keeps its draft.
 pub(crate) fn follow<C: Sources>(
     view: &mut Viewport,
     host: &Host<C>,
     controls: &[Painted],
 ) -> Result<(), String> {
-    if C::INPUTS != 1 {
+    if C::INPUTS == 0 {
         return Ok(());
     }
     let snap = host.snapshot();
-    let mut shown = controls.iter().map(|c| c.node).filter(|&node| {
+    let shown = controls.iter().map(|c| c.node).filter(|&node| {
         snap.item(node).is_some_and(|i| {
             Kind::of(i.node.kind) == Some(Kind::Field) && i.node.flags & flag::EDITABLE != 0
         }) && !hidden(snap, node)
     });
-    let node = shown.next();
-    if shown.next().is_some() {
-        return Err("show one input at a time in this display".into());
-    }
-    let slot = &mut view.entries[0];
-    match (&*slot, node) {
-        (Some(entry), Some(node)) if entry.matches(host, node) => (),
-        (_, None) => *slot = None,
-        (_, Some(node)) => {
-            let mut entry = Entry::mount(host, node)?;
-            // A changed set of controls gives this frame the next version.
-            entry.since = view.targets.version.load(Ordering::Acquire) + 1;
-            *slot = Some(entry);
+    let entries = &mut view.entries[..C::INPUTS];
+    for slot in entries.iter_mut() {
+        if slot
+            .as_ref()
+            .is_some_and(|entry| !shown.clone().any(|n| entry.matches(host, n)))
+        {
+            *slot = None;
         }
+    }
+    for node in shown {
+        if entries
+            .iter()
+            .flatten()
+            .any(|entry| entry.matches(host, node))
+        {
+            continue;
+        }
+        let slot = entries
+            .iter_mut()
+            .find(|slot| slot.is_none())
+            .ok_or("too many visible inputs for this display")?;
+        let mut entry = Entry::mount(host, node)?;
+        // A changed set of controls gives this frame the next version.
+        entry.since = view.targets.version.load(Ordering::Acquire) + 1;
+        *slot = Some(entry);
     }
     Ok(())
 }
@@ -504,7 +535,7 @@ impl<C: Sources> Display<C> {
     #[cfg(feature = "range-text")]
     pub fn take_replacement(&mut self) -> Option<(u64, Box<display::TextReplacement>)> {
         let (field, revision, edit) = self.take_field_replacement()?;
-        (self.view.entries[0].as_ref()?.face.field == field).then_some((revision, edit))
+        (self.view.entries.iter().flatten().next()?.face.field == field).then_some((revision, edit))
     }
 
     /// Pair the request with its target and that editor's accepted revision.
@@ -523,10 +554,10 @@ impl<C: Sources> Display<C> {
     }
 
     pub fn input_face(&self) -> Option<(Face, u64)> {
-        self.input_face_at(0)
+        self.input_face_at(self.view.entries.iter().position(Option::is_some)?)
     }
 
-    /// Read an editor's initial text and current bounds in startup reading order.
+    /// Read the initial text and current bounds of the editor in this slot.
     pub fn input_face_at(&self, index: usize) -> Option<(Face, u64)> {
         let mut face = self.view.entries.get(index)?.as_ref()?.face.clone();
         let painted = self.host.presented()?;

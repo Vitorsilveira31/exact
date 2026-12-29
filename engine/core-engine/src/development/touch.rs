@@ -107,7 +107,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if touch.phase == TouchPhase::Down && holds {
                 contact.pressed.push(target);
             }
-            let facts = session.pointer_facts(id, moved, offset, 0);
+            let facts = session.pointer_facts(|| Some(id), moved, offset, 0);
             let button = if touch.phase == TouchPhase::Move {
                 -1.
             } else {

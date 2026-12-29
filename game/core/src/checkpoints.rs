@@ -151,7 +151,13 @@ impl Sim {
         self.world.breaks.get_mut().clear();
         self.world.hier.resume();
         self.epochs.start_over(revision, &self.world.hier);
+        #[cfg(debug_assertions)]
+        let names = std::mem::take(&mut self.input.names);
         self.input = Input::resume(state.input.clone());
+        #[cfg(debug_assertions)]
+        {
+            self.input.names = names;
+        }
         self.input.moves = state.moves.clone();
         self.input.anchors = state.anchors.clone();
         self.queued = state.queued.clone();

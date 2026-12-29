@@ -63,3 +63,38 @@ fn observe_on(name: &str, source: &Path, swift: &str, kinds: &[&str]) -> Result<
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "checks sidebar content on owned phone and tablet simulators"]
+fn account_stays_below_the_scrolling_decks() -> Result<()> {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(
+        source.path().join("app.json"),
+        include_str!("sidebar/app.json"),
+    )
+    .unwrap();
+    let path = source.path().join("app.contract");
+    std::fs::write(
+        &path,
+        include_str!("../../../../apps/duo-lab/favorites.contract"),
+    )
+    .unwrap();
+    let product = build::build_simulator_app("favorites", &path)?;
+    let out = build::product_directory("ui-tests").join("favorites");
+    for kind in ["iPhone 17 Pro", "iPad Pro 11-inch (M5)"] {
+        let device = Device(simctl(&["create", "exact3-favorites", kind])?);
+        simctl(&["bootstatus", &device.0, "-b"])?;
+        simctl(&["ui", &device.0, "content_size", "accessibility-large"])?;
+        observer::install(&device.0, &product.bundle)?;
+        let log = observer::observe(
+            &device.0,
+            &out,
+            include_str!("sidebar/Account.swift"),
+            "Test Case",
+        )?;
+        assert!(log
+            .lines()
+            .any(|line| line.contains("testAccount") && line.contains("passed")));
+    }
+    Ok(())
+}

@@ -92,6 +92,10 @@ fn source_files(
             paths.push(rust::ENTRY.into());
         }
     }
+    if target == Target::Web && rust::web::imported(root)? {
+        let library = rust::inputs(root)?;
+        consulted.extend(library.into_iter().filter(|path| path.is_file()));
+    }
     paths.sort();
     Ok(paths)
 }
@@ -169,25 +173,19 @@ fn provider_files(
     Ok(paths)
 }
 
-/// Why a module that requires `process.run` has no provider for `target`. Only the Linux host
-/// compares a call with the programs that the app grants.
-fn starts_no_program(id: &str, grants: &[GrantSpec], target: Target) -> Option<String> {
-    let requires =
-        |grant: &GrantSpec| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN);
-    if target == Target::Linux || !grants.iter().any(requires) {
+/// Why a module that requires `process.run` has no provider for `target`.
+fn starts_no_program(id: &str, runs: bool, target: Target) -> Option<String> {
+    if matches!(target, Target::Linux | Target::Macos) || !runs {
         return None;
     }
     let instead = match target {
-        Target::Macos => {
-            "On macOS, start the program from Swift in a module of your own, with `Process`."
-        }
         Target::Windows => {
             "On Windows, start the program from Rust in a module of your own, with `std::process::Command`."
         }
         _ => "This host cannot start a command-line tool. Run the tool on a server and request its output.",
     };
     Some(format!(
-        "`{id}` runs programs on Linux and not on {}. {instead}",
+        "`{id}` runs programs on macOS and Linux. It cannot run on {}. {instead}",
         target.as_str()
     ))
 }
@@ -212,7 +210,9 @@ fn command_refusal(views: &[ViewDecl], target: Target) -> Option<String> {
                 _ if !command.args.is_empty() => false,
                 "destroy" | "view" => true,
                 "keyView" => target == Target::Macos,
-                "contentScrollView" | "containerAutoresizingMask" => target == Target::Ios,
+                "viewController" | "contentScrollView" | "containerAutoresizingMask" => {
+                    target == Target::Ios
+                }
                 _ => view.events.iter().any(|event| {
                     event.payload == TypeRef::Unit && codegen::swift_event(&event.name) == name
                 }),
@@ -235,6 +235,10 @@ pub(super) fn add_sources(
     schema: &mut ModuleSchema,
     consulted: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
+    let runs = runs_programs(schema);
+    let mac_error = runs
+        .then(|| check_program_arguments(schema).err())
+        .flatten();
     let provider = &mut schema.providers[0];
     for target in Target::ALL {
         let mut refusal = None;
@@ -269,9 +273,7 @@ pub(super) fn add_sources(
                 target.as_str()
             ));
             vec![]
-        } else if let Some(reason) =
-            starts_no_program(&schema.package_id, &schema.slices[0].grants, target)
-        {
+        } else if let Some(reason) = starts_no_program(&schema.package_id, runs, target) {
             refusal = Some(reason);
             vec![]
         } else if let Some(reason) = command_refusal(&schema.views, target) {
@@ -291,6 +293,17 @@ pub(super) fn add_sources(
                         "The installed windowCapture stream needs macOS or Windows. Add a provider in modules/window-capture/{}/ or remove the stream on this host.",
                         target.as_str()
                     ));
+                    vec![]
+                }
+                Ok(files) if runs && target == Target::Macos && files != [rust::ENTRY] => {
+                    refusal = Some(format!(
+                        "On macOS, {PROCESS_RUN} requires a Rust provider. Put it in {}.",
+                        rust::ENTRY
+                    ));
+                    vec![]
+                }
+                Ok(_) if target == Target::Macos && mac_error.is_some() => {
+                    refusal = mac_error.clone();
                     vec![]
                 }
                 Ok(files) => files,
@@ -321,6 +334,11 @@ pub(super) fn add_sources(
                         return "The installed windowResize stream works in standalone apps on macOS and iOS 26 or later. For the size alone, read exactViewport().".into();
                     }
                     let file = match target {
+                        Target::Web if root.join(rust::ENTRY).is_file() => format!(
+                            "index.ts. To run modules/{slug}/{} there, write `export * from \"{}\"` in it",
+                            rust::ENTRY,
+                            rust::web::IMPORT
+                        ),
                         Target::Tvos | Target::Web => String::new(),
                         Target::Linux | Target::Windows => {
                             format!("lib.rs or modules/{slug}/{}", rust::ENTRY)
@@ -347,13 +365,8 @@ pub(super) fn add_sources(
                         reason += ". The installed gamepadShortcuts stream works on iOS, macOS and the web. Show the buttons without hints on this host.";
                     }
                     let taps = schema.operations.iter().any(|op| op.name == "readMicrophone");
-                    if slug == "microphone" && taps && !matches!(target, Target::Web | Target::Android) {
-                        reason += ". `exact module install` has one for Android and the web. ";
-                        reason += match target {
-                            Target::Ios => "On iOS, `local/midi` hears a keyboard on the clock of the sounds, and `@exact/media` records a finished clip.",
-                            Target::Macos => "On macOS, `@exact/media` records a finished clip.",
-                            _ => "This host has no microphone input.",
-                        };
+                    if slug == "microphone" && taps && matches!(target, Target::Linux | Target::Windows | Target::Tvos) {
+                        reason += ". `exact module install` has one for iOS, macOS, Android and the web. This host has no microphone input.";
                     }
                     reason
                 })

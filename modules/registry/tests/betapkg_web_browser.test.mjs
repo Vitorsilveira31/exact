@@ -218,7 +218,8 @@ const SEEDS = [
   { tag: "oauth-s256", file: "oauth/web/oauth.mjs", edits: [["return base64UrlEncode(new Uint8Array(digest));", "return base64UrlEncode(new Uint8Array(digest).reverse());"]], fails: "oauth: WebCrypto S256 challenge matches RFC 7636" },
   { tag: "auth-session-destroy", file: "auth-session/web/auth-session.mjs", edits: [['activeCleanup(makeError("SESSION_DESTROYED"', 'void (makeError("SESSION_DESTROYED"']], fails: "auth-session: destroy ends an open sheet" },
   { tag: "clipboard-photo", file: "clipboard/web/clipboard.mjs", edits: [["return new Uint8Array(await png.arrayBuffer());", "return PNG_SIGNATURE;"]], fails: "clipboard: a photo of the app reaches the clipboard" },
-  { tag: "clipboard-turned", file: "clipboard/web/clipboard.mjs", edits: [["if (isPng && !hasExif(bytes))", "if (isPng)"]], fails: "clipboard: a copied PNG is upright" },
+  { tag: "clipboard-turned", file: "clipboard/web/clipboard.mjs", edits: [["if (isPng && !chunksOf(bytes, 0x65584966).length)", "if (isPng)"]], fails: "clipboard: a copied PNG is upright" },
+  { tag: "clipboard-damaged", engine: "firefox", file: "clipboard/web/clipboard.mjs", edits: [['throw makeError("INVALID_IMAGE", "the pixels of the picture are damaged");', ""]], fails: "clipboard: a damaged PNG names its reason" },
   { tag: "clipboard-activation", file: "clipboard/web/clipboard.mjs", edits: [["if (needsActivation && call.userActivation !== true) {", "if (false) {"]], fails: "clipboard: a read without user activation is refused" },
   { tag: "device-listener", file: "device/web/device.mjs", edits: [['win.removeEventListener("online", onNetworkSignal);', ""]], fails: "device: destroy leaves no listener or interval" },
   { tag: "device-global", file: "device/web/device.mjs", edits: [['export const PACKAGE_ID = "@exact/device";', 'export const PACKAGE_ID = "@exact/device";\nglobalThis.exactDeviceLeak = 1;']], fails: "device: device.mjs loads with no global added" },
@@ -1262,8 +1263,12 @@ test("the icon of an installed web app shows and clears its number", async () =>
       await refused.getByText("Twelve", {exact: true}).click();
       await refused.getByText("PermissionDenied").waitFor();
       const missing = await open(() => { delete Navigator.prototype.setAppBadge; });
+      const logged = [];
+      missing.on("console", message => logged.push(message.text()));
+      await missing.getByText("Three", {exact: true}).click();
       await missing.getByText("Twelve", {exact: true}).click();
       await missing.getByText("Unavailable").waitFor();
+      expect(logged).toEqual([]);
     });
   } finally {
     await browser.close();

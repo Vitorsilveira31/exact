@@ -387,3 +387,199 @@ fn rows_that_the_next_resize_keeps_have_their_records() {
     assert!(60 < some && some < all, "{some} {all}");
     assert_eq!(after, alone);
 }
+
+/// An area at its widest keeps its layout at other widths of the page. Its records then wait on from
+/// one resize to the next, and an edit in it costs the same after any number of them.
+#[test]
+fn an_edit_in_a_kept_area_costs_the_same_after_several_resizes() {
+    let words = |n| text(style(Display::Block), n);
+    let area = |most: f32| {
+        let mut area = style(Display::Block);
+        area.size[1] = px(900.);
+        area.max_size[0] = px(most);
+        area
+    };
+    let wide = area(270.);
+    // The wider the page, the narrower this is: 700 less the width of the page.
+    let mut turned = area(400.);
+    turned.margin[3] = LengthValue::Percent(2.);
+    turned.margin[1] = px(-700.);
+    let mut columns = grid(Display::Grid, 2);
+    columns.grid.columns = vec![GridTrackSize::Auto; 2];
+    // The rows of it are laid out twice.
+    let cells = [20, 30].map(|n| row(vec![block(vec![words(n)]), words(n)]));
+    let of = |width, areas: [BoxStyle; 2]| {
+        let mut boxes: Vec<_> = areas.map(|area| node(area, vec![block(page().2)])).into();
+        boxes.extend([block(page().2), node(columns.clone(), cells.to_vec())]);
+        node(wide_column(width), boxes)
+    };
+    let in_area = |n: usize| line(6) + 2 + n * (line(ROWS) + 3);
+    let widths = |widths: &[i32]| widths.iter().map(|&w| width(w as f32)).collect::<Vec<_>>();
+    let work = |page: &Node, edits: &[Edit], inside: usize| {
+        let edits = [edits, &[Edit::Text(in_area(inside), 9)]].concat();
+        let waits = *waiting_in(page, &edits).last().unwrap();
+        assert!(waits > 200, "{waits}");
+        assert_fresh(page.clone(), &edits)[0].pop().unwrap()
+    };
+
+    let one = of(250., [wide, area(4000.)]);
+    let mut indented = area(245.);
+    indented.margin[3] = px(50.);
+    let two = of(350., [indented, turned]);
+    let both = [
+        widths(&[290]),
+        vec![Edit::Text(in_area(0), 4)],
+        widths(&[289]),
+    ]
+    .concat();
+    let after_one = [
+        work(&one, &widths(&[280]), 0),
+        work(&two, &[&both[..], &widths(&[297])].concat(), 0),
+    ];
+    let kept = widths(&[280, 281, 282]);
+    let beside = |n| vec![Edit::Text(in_area(2) - 1, n)];
+    let undone = Edit::Undone(vec![Edit::Text(in_area(0), 9)]);
+    let cases = [
+        ("resizes", kept.clone()),
+        (
+            "an edit before",
+            [widths(&[280]), beside(9), widths(&[281, 282, 283])].concat(),
+        ),
+        (
+            "an edit between",
+            [kept.clone(), beside(9), widths(&[283, 284, 285])].concat(),
+        ),
+        (
+            "an edit undone",
+            [&kept[..], &[undone.clone()], &widths(&[283])].concat(),
+        ),
+    ];
+    for (name, edits) in cases {
+        assert_eq!(work(&one, &edits, 0), after_one[0], "{name}");
+        let all = [edits, vec![padded()]].concat();
+        assert_fresh(one.clone(), &all);
+    }
+    // What the undone edit recorded does not wait any more.
+    let then = |between: &[Edit]| {
+        let after = [
+            width(283.),
+            padded(),
+            Edit::Text(in_area(0) + 9, 9),
+            Edit::Text(in_area(0), 9),
+        ];
+        let edits = [&kept[..], between, &after].concat();
+        let work = assert_fresh(one.clone(), &edits)[0].clone();
+        work[work.len() - 2..].to_vec()
+    };
+    assert_eq!(then(&[undone]), then(&[]));
+
+    // The first area is new at its widest, and kept as the second one goes. The edit makes it
+    // forget the first layout, which had that width.
+    let cases = [
+        ("another kept", [&both[..], &widths(&[297, 310])].concat()),
+        (
+            "one more in a turn",
+            [&both[..], &[Edit::Together(widths(&[297, 298]))]].concat(),
+        ),
+    ];
+    for (name, edits) in cases {
+        assert_eq!(work(&two, &edits, 0), after_one[1], "{name}");
+    }
+}
+
+/// After an edit beside a list at its widest, the second resize keeps what waits in the list too.
+#[test]
+fn an_edit_in_a_kept_list_costs_the_same_after_an_edit_beside_it() {
+    let mut list = style(Display::Block);
+    list.max_size[0] = px(270.);
+    let page = node(
+        wide_column(250.),
+        vec![node(list, page().2), block(page().2)],
+    );
+    let beside = Edit::Text(line(ROWS + 7) + 3, 9);
+    let after = |widths: &[i32]| {
+        let later = widths.iter().map(|&n| width(n as f32));
+        let mut edits = vec![width(280.), beside.clone()];
+        edits.extend(later);
+        edits.push(Edit::Text(line(6) + 1, 9));
+        let waits = waiting_in(&page, &edits).pop().unwrap();
+        (waits, assert_fresh(page.clone(), &edits)[0].pop().unwrap())
+    };
+    let once = after(&[281]);
+    assert!(once.0 > 200, "{once:?}");
+    assert_eq!(after(&[281, 282]), once);
+    assert_eq!(after(&[281, 282, 283]), once);
+}
+
+/// Two boxes as wide as their texts: at one width a resize keeps the first and lays the second out,
+/// and at the next it is the other way round. The records of a layout that is gone do not stay.
+#[test]
+fn a_resize_keeps_records_only_of_the_boxes_it_kept() {
+    let words = |n| text(style(Display::Block), n);
+    let mut badge = grid(Display::Grid, 1);
+    badge.position = Position::Absolute;
+    let mut fitted = flex(FlexDirection::Row);
+    fitted.size[0] = LengthValue::Keyword(SizeKeyword::FitContent);
+    let page = |root: fn(f32) -> BoxStyle, order: bool| {
+        let mut boxes = vec![
+            node(badge.clone(), vec![words(1)]),
+            node(fitted.clone(), vec![words(1)]),
+        ];
+        if order {
+            boxes.reverse();
+        }
+        node(root(100.), boxes)
+    };
+    let row = |width: f32| {
+        let mut s = flex(FlexDirection::Row);
+        s.size = [px(width), px(400.)];
+        s.position = Position::Relative;
+        s
+    };
+    let widths = [100., 180., 220., 260., 500., 900.];
+    for order in [false, true] {
+        for a in widths {
+            for b in widths {
+                for c in widths {
+                    let to = |w| Edit::Style(0, row(w));
+                    let edits = [
+                        Edit::Text(2, 5),
+                        Edit::Text(4, 6),
+                        to(a),
+                        to(b),
+                        to(c),
+                        Edit::Text(2, 2),
+                        Edit::Text(4, 3),
+                    ];
+                    assert_fresh(page(row, order), &edits);
+                }
+            }
+        }
+    }
+}
+
+/// Of two resizes in a turn, the second keeps a box that the first laid out. What was asked below it
+/// stays beside what waits from before the turn, until a resize lays the box out again.
+#[test]
+fn two_resizes_in_a_turn_keep_the_records_of_both() {
+    let list = |most: f32| {
+        let mut list = style(Display::Block);
+        list.max_size[0] = px(most);
+        node(list, page().2)
+    };
+    let page = node(wide_column(90.), vec![list(270.), list(100.)]);
+    let inside = |at: usize| Edit::Text(line(6) + at, 9);
+    let [first, second] = [1, 1 + line(ROWS) + 2].map(inside);
+    let work = |edits: &[Edit], last: &Edit| {
+        let before = [150., 200., 210.].map(width);
+        let edits = [&before[..], edits, &[last.clone()]].concat();
+        assert_fresh(page.clone(), &edits)[0].pop().unwrap()
+    };
+    let turn = Edit::Together(vec![width(280.), width(290.)]);
+    for last in [first, second] {
+        let apart = work(&[width(280.), width(290.)], &last);
+        assert_eq!(work(&[turn.clone()], &last), apart);
+        let narrow = work(&[width(220.)], &last);
+        assert_eq!(work(&[turn.clone(), width(220.)], &last), narrow);
+    }
+}

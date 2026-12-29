@@ -1,7 +1,7 @@
 //! Pin a provider and its dependencies in one publication asset, or in one directory if it has lazy
 //! imports.
 use super::*;
-use exact_module_schema::{local, FieldDecl, ModuleSchema, Target, TypeRef};
+use exact_module_schema::{local, local::rust::web, FieldDecl, ModuleSchema, Target, TypeRef};
 use oxc_ast::{ast::Expression, AstKind};
 use sha2::{Digest, Sha256};
 use std::{fs, process::Command};
@@ -159,8 +159,10 @@ pub(super) struct Bundle {
     /// The operations that work without a recent press.
     pub press_free: Vec<String>,
     pub needs_activation: bool,
-    /// The provider can start a worker.
+    /// The provider can start a worker of `modules/web`.
     pub workers: bool,
+    /// It runs a module in Rust in a worker whose text it holds.
+    pub runs_wasm: bool,
 }
 
 /// The bundler, for scripts of a browser.
@@ -324,6 +326,9 @@ pub(super) fn bundle(
     // This directory's random name occurs in no source of the app.
     let mark = dir.path().file_name().unwrap().to_string_lossy();
     let mut command = bundler(&tools, &app, release);
+    let rust = dir.path().join("rust.mjs");
+    let mut module_in_rust = None;
+    let mut in_rust = None;
     let file = if standard {
         // Resolve the SDK inside the app without writing a provider into its source tree.
         let (source, file) = if scanner {
@@ -354,6 +359,13 @@ pub(super) fn bundle(
             .arg(format!("./{file}"))
             .arg("--splitting")
             .arg(format!("--alias:{MODULES}={}", modules.display()));
+        if web::imported(&app.join("modules").join(slug))? {
+            let (module, source) = super::rust::provider(&schema, slug, &app)
+                .map_err(|why| format!("{pkg}: {why}"))?;
+            module_in_rust = Some(module);
+            fs::write(&rust, source).map_err(|e| e.to_string())?;
+            command.arg(format!("--alias:{}={}", web::IMPORT, rust.display()));
+        }
         file
     };
     let result = command
@@ -378,6 +390,12 @@ pub(super) fn bundle(
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
         if modules.canonicalize().is_ok_and(|modules| modules == path) {
             generated = Some(name);
+            continue;
+        }
+        if rust.canonicalize().is_ok_and(|rust| rust == path) {
+            // A comment can name the import too. Only the bundler knows that a script uses it.
+            assets.extend(module_in_rust.take());
+            in_rust = Some(name);
             continue;
         }
         if !path.starts_with(&app) && !module.as_ref().is_some_and(|dir| path.starts_with(dir)) {
@@ -434,16 +452,21 @@ pub(super) fn bundle(
     if has("__exact") {
         return Err(format!("{file}: __exact is reserved for generated bindings").into());
     }
+    // The bundler names an input in a comment, and in a string if a script loads it with
+    // `require()`. A generated one has a new path in each build.
+    for text in files.values_mut() {
+        *text = text
+            .split_inclusive('\n')
+            .filter(|line| !(line.starts_with("//") && line.contains(&*mark)))
+            .collect();
+        if let Some(name) = in_rust {
+            *text = text.replace(name, web::IMPORT);
+        }
+    }
     if let Some(name) = generated {
         let directory = link_modules(&app, &file, files.values(), assets)?;
         for text in files.values_mut() {
-            // The bundler names an input in a comment, and in a string if a script loads it with
-            // `require()`. The helper's path is new in each build.
-            *text = text
-                .split_inclusive('\n')
-                .filter(|line| !(line.starts_with("//") && line.contains(&*mark)))
-                .collect::<String>()
-                .replace(name, MODULES);
+            *text = text.replace(name, MODULES);
             let up = if lazy { "../" } else { "" };
             let address = format!("\"../../../{mark}/\"");
             *text = text.replace(&address, &format!("\"{up}../../../{directory}\""));
@@ -484,6 +507,7 @@ pub(super) fn bundle(
             .iter()
             .any(|op| op.requires_user_activation),
         workers,
+        runs_wasm: in_rust.is_some(),
     })
 }
 

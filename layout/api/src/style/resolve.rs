@@ -17,6 +17,12 @@ impl BoxStyle {
         self.aspect_ratio.is_some() && !self.has_unread_ratio()
     }
 
+    /// Whether the box is an image that fills the width it is given if it has a ratio alone.
+    #[inline(always)]
+    pub(crate) fn is_image_of_auto_width(&self) -> bool {
+        self.leaf_sizing.is_replaced() && self.size[0].is_auto()
+    }
+
     /// Whether the width and the height are lengths, without limits.
     pub fn has_given_sizes(&self) -> bool {
         self.size.iter().all(|size| size.is_nonneg_finite_px())

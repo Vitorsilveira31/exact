@@ -10,6 +10,7 @@ fn parent_outputs_do_not_select_fixture_builds_or_receipts() {
     for test in [
         "tests::a_pass_is_reused_until_its_package_input_changes",
         "hourly::artifact_tests::preparations_stay_with_the_generated_input_they_check",
+        "hourly::regressions_tests::cargo_admission::an_inherited_target_directory_holds_shared_device_snapshots",
     ] {
         let output = crate::test_environment::command(std::env::current_exe().unwrap())
             .args(["--exact", test, "--nocapture"])

@@ -281,9 +281,10 @@ if "ImageView.swift" in original:
             "  func resetRecycledImage() {",
         ),
         (
-            "      assetInterest = loader.loadAsset(source, pixels: size, priority: loadPriority, done: finish)",
+            "      assetInterest = loader.loadAsset(\n"
+            "        source, pixels: size, fit: fit, priority: loadPriority, done: finish)",
             "      recycleProbeRequests.append(\"\\(Int(size.width))x\\(Int(size.height))\")\n"
-            "      assetInterest = loader.loadAsset(source, pixels: size, priority: loadPriority) { [weak self] result in\n"
+            "      assetInterest = loader.loadAsset(source, pixels: size, fit: fit, priority: loadPriority) { [weak self] result in\n"
             "        if let self, let checks = findRowRecycleChecks(from: self),\n"
             "          checks.holdImageCompletion(self, result, finish: finish)\n"
             "        {\n"

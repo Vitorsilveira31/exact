@@ -24,6 +24,8 @@ mod convert;
 mod encode;
 mod ffi;
 pub use cache::{PIPELINE_CACHE_LIMIT, PipelineCacheReport, read_saved_pipeline_cache};
+#[cfg(target_os = "windows")]
+pub use ffi::OwnedWindow;
 #[cfg(any(feature = "runtime-creation", feature = "borrowed-presentation"))]
 pub use ffi::VulkanBinding;
 #[cfg(target_os = "android")]
@@ -360,7 +362,10 @@ impl<M: Mode> GraphicsQueue<M> {
     /// Registers the call's records together, or none of them. A record is checked for
     /// corruption, shape and device limits before any driver call, and a key already
     /// registered, or named twice, with another record is refused.
-    fn register(&mut self, artifacts: Vec<BakedVulkanShader>) -> Result<(), String> {
+    fn register(&mut self, mut artifacts: Vec<BakedVulkanShader>) -> Result<(), String> {
+        if !self.capabilities().contains(Capabilities::SHADER_F16) {
+            preflight::omit_half_variants(&mut artifacts)?;
+        }
         self.install(artifacts, None)
     }
 
@@ -401,7 +406,11 @@ impl<M: Mode> GraphicsQueue<M> {
             {
                 return Err("Vulkan compute shader requires 64-bit buffer atomics. Select the 32-bit reduction.".into());
             }
-            preflight::check_shader_capabilities(&artifact, self.capabilities())?;
+            preflight::check_shader_capabilities(
+                &artifact,
+                self.capabilities(),
+                self.cx.profile.half_buffers,
+            )?;
             preflight::check_shader_images(
                 &artifact,
                 self.cx.extended_storage,
@@ -435,14 +444,14 @@ impl<M: Mode> GraphicsQueue<M> {
             if self.shaders.contains_key(&key) {
                 continue;
             }
-            let local_sizes = artifact
+            let compute_checks = artifact
                 .reflection
                 .entries
                 .iter()
                 .zip(&artifact.modules)
                 .map(|(entry, words)| {
                     if entry.stage == Stages::Compute {
-                        exact_gpu_manifest::vulkan::spirv_compute_local_size(words).map(Some)
+                        preflight::ComputeChecks::new(entry, words).map(Some)
                     } else {
                         Ok(None)
                     }
@@ -484,7 +493,7 @@ impl<M: Mode> GraphicsQueue<M> {
                     },
                     artifact,
                     modules,
-                    local_sizes,
+                    compute_checks,
                 }),
             );
         }
@@ -564,9 +573,7 @@ impl<M: Mode> GraphicsQueue<M> {
 
     /// Whether compute can use atomic operations on R32Uint storage textures.
     pub fn supports_image_atomic32(&self) -> bool {
-        self.formats
-            .optimal(vk::Format::R32_UINT)
-            .contains(vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC)
+        self.formats.supports_image_atomic32()
     }
 
     /// Query sparse geometry for the format and usages used at creation.

@@ -233,9 +233,17 @@ impl Count {
 
 type Ran = (TestResult, Vec<String>);
 
-/// Runs the files of each app on one published page.
-fn browsed(
-    publish: &web_test::Publish,
+/// A test beside the text and the folder of the file that declares it.
+#[derive(Clone, Copy)]
+pub(super) struct Case<'a> {
+    pub root: &'a Path,
+    pub source: &'a str,
+    pub test: &'a TestDecl,
+}
+
+/// Publish each app once for all its files, returning rows in command order.
+fn hosted(
+    driver: Driver,
     cwd: &Path,
     files: &[&TestFile],
     findings: &mut Vec<Diagnostic>,
@@ -248,13 +256,18 @@ fn browsed(
         let members = (first..files.len()).filter(|&at| files[at].app == file.app);
         let cases = members.clone().flat_map(|at| {
             let file = files[at];
-            file.tests.iter().map(|test| web_test::Case {
+            file.tests.iter().map(|test| Case {
                 root: &file.fixtures,
                 source: &file.text,
                 test,
             })
         });
-        let mut results = web_test::run(publish, &file.app, &cases.collect::<Vec<_>>(), findings);
+        let cases: Vec<_> = cases.collect();
+        let rows: Vec<_> = match driver {
+            Driver::Web(publish) => web_test::run(publish, &file.app, &cases, findings).collect(),
+            Driver::Ios(launch) => ios_test::run(launch, &file.app, &cases, findings),
+        };
+        let mut results = rows.into_iter();
         for at in members {
             ran[at] = results.by_ref().take(files[at].tests.len()).collect();
         }
@@ -304,20 +317,20 @@ pub(super) fn malformed_target(request: &Request, message: String) -> Diagnostic
 pub(super) fn run_tests(
     request: &Request,
     build: Option<AppBuilder>,
-    web: Option<&web_test::Publish>,
+    driver: Option<Driver>,
 ) -> Outcome {
     let platforms = match platforms(request) {
         Ok(platforms) => platforms,
         Err(refusal) => return Outcome::refused(vec![refusal]),
     };
     if platforms.is_empty() {
-        let (rows, text, findings) = run_on(request, build, web, None);
+        let (rows, text, findings) = run_on(request, build, driver, None);
         return outcome(rows, text, findings);
     }
     let (mut rows, mut lines, mut findings) = (Vec::new(), Vec::new(), Vec::new());
     let several = platforms.len() > 1;
     for platform in platforms {
-        let (mut ran, text, found) = run_on(request, build, web, Some(platform));
+        let (mut ran, text, found) = run_on(request, build, driver, Some(platform));
         for row in &mut ran {
             row["platform"] = json!(platform);
         }
@@ -346,7 +359,7 @@ fn outcome(rows: Vec<Value>, text: String, findings: Vec<Diagnostic>) -> Outcome
 fn run_on(
     request: &Request,
     build: Option<AppBuilder>,
-    web: Option<&web_test::Publish>,
+    driver: Option<Driver>,
     platform: Option<&'static str>,
 ) -> (Vec<Value>, String, Vec<Diagnostic>) {
     let read = |(name, listed): (PathBuf, Result<(), Diagnostic>)| {
@@ -356,8 +369,8 @@ fn run_on(
     let files: Vec<_> = named(request).into_iter().map(read).collect();
     let read: Vec<_> = files.iter().filter_map(|(_, f)| f.as_ref().ok()).collect();
     let mut findings = Vec::new();
-    let mut browser =
-        web.map(|publish| browsed(publish, &request.cwd, &read, &mut findings).into_iter());
+    let mut hosted =
+        driver.map(|driver| hosted(driver, &request.cwd, &read, &mut findings).into_iter());
     let mut tests = read.iter().flat_map(|file| &file.tests);
     let mut builds = Builds {
         builder: build,
@@ -371,7 +384,7 @@ fn run_on(
     let mut lines = Vec::new();
     for (name, file) in files {
         let ran = file.and_then(|file| {
-            let ran = browser.as_mut().and_then(Iterator::next);
+            let ran = hosted.as_mut().and_then(Iterator::next);
             let needs_host = |test| test_driver::host_requirement_at(test).is_some();
             let build = match ran.is_some() || file.tests.iter().all(needs_host) {
                 true => None,
@@ -443,7 +456,7 @@ fn report(
     file: &TestFile,
     platform: Option<&'static str>,
     hostless: Option<&(Carrying, SuitePlan<'static>)>,
-    browser: Option<Vec<Ran>>,
+    hosted: Option<Vec<Ran>>,
     told: &mut BTreeSet<(PathBuf, String)>,
     rows: &mut Vec<Value>,
     findings: &mut Vec<Diagnostic>,
@@ -452,14 +465,14 @@ fn report(
     let mut range = contract::edits::diagnostic_ranges(name.clone(), &file.text);
     let mut count = Count::default();
     let mut unusable = BTreeSet::new();
-    let mut browser = browser.map(Vec::into_iter);
+    let mut hosted = hosted.map(Vec::into_iter);
     for test in &file.tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
         let mut inputs = Vec::new();
         let (mut result, mut said) = (TestResult::default(), vec![]);
         let mut repeated = None;
-        if let Some(rows) = &mut browser {
-            (result, inputs) = rows.next().expect("one browser result per test");
+        if let Some(rows) = &mut hosted {
+            (result, inputs) = rows.next().expect("one host result per test");
             if let Some((span, why)) = &mut result.unknown {
                 *why = format!("{name}:{span}: {why}");
             }
@@ -508,18 +521,25 @@ fn report(
             findings.push(finding);
         }
         // A launch preference can fail at the initial checkpoint, before any input.
-        let end = result.checkpoint.as_deref().filter(|_| !inputs.is_empty());
-        let trace = |checkpoint| format!("{} -> checkpoint {checkpoint}", trace(&inputs));
-        for (index, (span, why)) in result.failures.iter().enumerate() {
-            let mut finding = explain(ids::VERIFY_FALSE, repeated.as_ref().unwrap_or(why));
-            finding.range = range(*span);
-            if let Some(checkpoint) = end {
-                finding = finding.lost("The test failed.");
-                if index == 0 {
-                    finding = finding.actual(trace(checkpoint));
+        let mut traced = false;
+        let mut add = |mut finding: Diagnostic, loss: &str| {
+            if !inputs.is_empty() {
+                finding = finding.lost(loss);
+                if !traced {
+                    let mut actual = trace(&inputs);
+                    if let Some(checkpoint) = &result.checkpoint {
+                        actual.push_str(&format!(" -> checkpoint {checkpoint}"));
+                    }
+                    finding = finding.actual(actual);
+                    traced = true;
                 }
             }
             findings.push(finding);
+        };
+        for (span, why) in &result.failures {
+            let mut finding = explain(ids::VERIFY_FALSE, repeated.as_ref().unwrap_or(why));
+            finding.range = range(*span);
+            add(finding, "The test failed.");
         }
         let failures = messages(result.failures);
         let mut row = json!({
@@ -532,18 +552,10 @@ fn report(
         if let Some((span, reason)) = result.unknown {
             count.unknown += 1;
             let mut finding = explain(ids::VERIFY_INCOMPLETE, &reason);
-            if let Some(checkpoint) = end {
-                finding = finding.lost("The test did not finish.");
-                if failures.is_empty() {
-                    finding = finding.actual(trace(checkpoint));
-                }
-            } else if !inputs.is_empty() {
-                finding = finding.lost("The browser test did not finish.");
-            }
             finding.range = range(span);
-            findings.push(finding);
+            add(finding, "The test did not finish.");
             row["unknown"] = json!(reason);
-        } else if browser.is_none() && hostless.is_none() {
+        } else if hosted.is_none() && hostless.is_none() {
             count.unknown += 1;
             row["unknown"] = json!("The app did not compile.");
         } else if !failures.is_empty() {
@@ -595,6 +607,34 @@ mod tests {
     fn places(outcome: &Outcome) -> Vec<(&str, usize)> {
         let ranges = outcome.findings.iter().map(|f| f.range.as_ref().unwrap());
         ranges.map(|r| (r.file.as_str(), r.line)).collect()
+    }
+
+    #[test]
+    fn live_failures_show_the_inputs_once_without_a_checkpoint() {
+        let dir = folder(&[("app.contract", APP), ("app.test.contract", GOOD)]);
+        let request = request(dir.path(), &[]);
+        let file = TestFile::read(&request, "app.test.contract".into()).unwrap();
+        let mut result = TestResult::default();
+        let at = file.tests[0].span;
+        result.failures.push((at, "title differs".into()));
+        result.unknown = Some((at, "lost the host".into()));
+        let mut findings = Vec::new();
+        let inputs = vec!["open /".into(), "drag list 0 -80 over 300".into()];
+        report(
+            &file,
+            None,
+            None,
+            Some(vec![(result, inputs)]),
+            &mut BTreeSet::new(),
+            &mut Vec::new(),
+            &mut findings,
+        );
+        assert_eq!(findings[0].lost.as_deref(), Some("The test failed."));
+        assert_eq!(
+            findings[0].actual.as_deref(),
+            Some("open /; drag list 0 -80 over 300")
+        );
+        assert!(findings[1].actual.is_none());
     }
 
     #[test]

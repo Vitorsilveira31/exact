@@ -541,3 +541,108 @@ fn a_provider_free_app_can_share_compilers_without_a_reusable_host() {
     assert!(packages.shares_compiler_work());
     assert!(!packages.can_reuse_host());
 }
+
+fn widget_app() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("app.json"), r#"{"app":{"name":"Shelf","id":"org.example.shelf"},"host":{"macos":{"minimumOS":"14.0","widgetBundle":"Widgets"}}}"#).unwrap();
+    fs::write(
+        root.join("app.contract"),
+        "component App:\n  view:\n    text \"Shelf\"\n",
+    )
+    .unwrap();
+    let folder = root.join("Widgets");
+    let color = folder.join("Assets.xcassets/Cover.colorset");
+    fs::create_dir_all(&color).unwrap();
+    fs::write(color.join("Contents.json"), r#"{"colors":[{"idiom":"universal","color":{"color-space":"srgb","components":{"red":"1","green":"0","blue":"0","alpha":"1"}}}],"info":{"version":1,"author":"xcode"}}"#).unwrap();
+    fs::write(
+        folder.join("Bundle.swift"),
+        "@main struct BundleEntry { static func main() {} }",
+    )
+    .unwrap();
+    tmp
+}
+
+#[test]
+fn mac_widgets_require_a_dedicated_development_app() {
+    use crate::build::{compatibility::requirements, compile_presented_app, MacosAppConfig};
+    let tmp = widget_app();
+    let app = compile_presented_app(tmp.path(), None, false).unwrap();
+    let config = MacosAppConfig::defaults_for("Shelf");
+    let (shared, report) = requirements(&app, &config, tmp.path(), false);
+    assert!(!shared, "{report}");
+}
+
+#[test]
+fn widget_plan_refuses_a_host_pack() {
+    let tmp = widget_app();
+    let error = crate::build::record_signing_plan(
+        &mut serde_json::json!({}),
+        tmp.path(),
+        &Default::default(),
+        true,
+        &mut Vec::new(),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("host.macos.widgetBundle needs a dedicated build"),
+        "{error}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a release app and signs a disk image"]
+fn release_widget_bundle() {
+    use std::process::Command;
+    let tmp = widget_app();
+    let out = tmp.path().join("out");
+    let app = crate::build::build_app(
+        tmp.path(),
+        &crate::MacosBuildOptions {
+            release: true,
+            out_dir: Some(out.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let path = "Contents/PlugIns/ExactWidgets.appex";
+    let widget = app.bundle.join(path);
+    assert!(widget.join("Contents/Resources/Assets.car").is_file());
+    let image = crate::package::package_dmg(&app, &out, Some("-")).unwrap();
+    let mount = tmp.path().join("mounted");
+    assert!(Command::new("hdiutil")
+        .args(["attach", "-readonly", "-nobrowse", "-mountpoint"])
+        .arg(&mount)
+        .arg(image.dmg)
+        .status()
+        .unwrap()
+        .success());
+    let staged = mount.join(app.bundle.file_name().unwrap());
+    let verified = Command::new("codesign")
+        .args(["--verify", "--deep", "--strict"])
+        .arg(&staged)
+        .status();
+    let signature = Command::new("codesign")
+        .args(["-dvv", "--entitlements", ":-"])
+        .arg(staged.join(path))
+        .output();
+    assert!(Command::new("hdiutil")
+        .arg("detach")
+        .arg(mount)
+        .status()
+        .unwrap()
+        .success());
+    assert!(verified.unwrap().success());
+    let signature = signature.unwrap();
+    assert!(String::from_utf8_lossy(&signature.stdout).contains("com.apple.security.app-sandbox"));
+    assert!(String::from_utf8_lossy(&signature.stderr).contains("runtime"));
+    let list = Command::new("unzip")
+        .arg("-Z1")
+        .arg(app.dsym_archive.unwrap())
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&list.stdout).contains("ExactWidgets.dSYM/"));
+}

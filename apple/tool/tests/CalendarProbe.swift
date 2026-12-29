@@ -501,6 +501,34 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     }
     let before = host.turns
     scene.limits = .init(flags: 32, min: 0, max: 0)
+    enum Loss: CaseIterable { case session, reuse, page, disabled }
+    for loss in Loss.allCases {
+      wrapper.addSubview(file)
+      let presented = await openFile(from: owner)
+      switch loss {
+      case .session:
+        host.snapshot = nil
+        file.removeFromSuperview()
+      case .reuse:
+        host.views[8] = nil
+        file.tag = 9
+      case .page:
+        wrapper.removeFromSuperview()
+      case .disabled:
+        scene.flags = SceneFlag.disabled
+        file.apply(host, 8)
+      }
+      await nextTurn()
+      if presented.isBeingDismissed { await wait { self.owner.presentedViewController == nil } }
+      if owner.presentedViewController != nil { report("Files stayed open after \(loss)") }
+      file.documentPickerWasCancelled(presented)
+      host.snapshot = scene
+      scene.flags = 0
+      host.views[8] = file
+      file.tag = 8
+      owner.view.addSubview(wrapper)
+    }
+    owner.view.addSubview(file)
     let plain = await openFile(from: owner, custom: true)
     func nextTurn() async {
       await withCheckedContinuation { continuation in
@@ -598,7 +626,8 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     let directory = root.appendingPathComponent("picked")
     enum Outcome: CaseIterable {
       case delivered, removedDuringCopy, replaced, disabled, inert, refused, inputOnly
-      case failed, retry, unhandled, removedDuringFailure, replacedDuringFailure
+      case failed, retry, unhandled, removedDuringFailure, replacedDuringFailure,
+        disabledDuringFailure
     }
     for outcome in Outcome.allCases {
       let turns = host.turns
@@ -609,7 +638,9 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
       case .inputOnly: host.acceptedEvents = 1
       default: host.acceptedEvents = 2
       }
-      let fails = [.failed, .unhandled, .removedDuringFailure, .replacedDuringFailure].contains(
+      let fails = [
+        .failed, .unhandled, .removedDuringFailure, .replacedDuringFailure, .disabledDuringFailure,
+      ].contains(
         outcome)
       scene.limits = .init(flags: outcome == .unhandled ? 32 : 32 | 64 | 256, min: 0, max: 0)
       host.announcements.removeAll()
@@ -636,6 +667,12 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
       if outcome == .removedDuringFailure || outcome == .removedDuringCopy { reuseBeforeApply() }
       scene.blocked = outcome == .inert
       scene.flags = outcome == .disabled ? SceneFlag.disabled : 0
+      if outcome == .disabledDuringFailure {
+        scene.flags = SceneFlag.disabled
+        file.apply(host, 8)
+        scene.flags = 0
+        file.apply(host, 8)
+      }
       // The request holds the opening authority until the copy finishes.
       precondition(host.fileAuthority != nil)
       await wait { self.host.fileAuthority == nil }

@@ -303,6 +303,32 @@ export function coveringDescendantEdgeTests({
     }
   }
 
+  test('a measured pane keeps its style across an unrelated update', async () => {
+    await observe('decl-split-discrete', 'release', '/', {
+      prepare: page => size(page, 1024),
+      check: async page => {
+        await visit(page, 'push-detail', '/detail');
+        const result = await page.evaluate(`(() => {
+          const pane = ${node('strip')}.closest('[data-route-top=true]');
+          const bump = () => ${node('home-btn')}.click();
+          bump();
+          bump();
+          const changed = getComputedStyle(pane).opacity;
+          bump();
+          const observer = new MutationObserver(() => {});
+          observer.observe(pane, { attributeFilter: ['style'] });
+          bump();
+          const writes = observer.takeRecords().length;
+          observer.disconnect();
+          pane.style.opacity = '0.25';
+          bump();
+          return [changed, writes, getComputedStyle(pane).opacity, ${node('home-hits')}.textContent];
+        })()`);
+        assert.deepEqual(result, ['0.5', 0, '1', '5']);
+      },
+    });
+  });
+
   for (const mode of modes) {
     test(`Tab skips the column behind a fold until it reopens (${mode})`, async () => {
       for (const cold of [true, false]) await observe('folded-links', mode, '/book', {

@@ -73,6 +73,10 @@ pub enum SurfacePattern {
     TimberY = 10,
     /// Continuous grain along world Z for individually modelled boards.
     TimberZ = 11,
+    /// Square texels, sixteen to a metre at scale one, each its own shade: blocks.
+    Pixels = 12,
+    /// Light and dark squares, a metre wide at scale one: a tiled or chequered floor.
+    Tiles = 13,
 }
 
 /// GPU-animated procedural surface effect (zero per-tick CPU cost).
@@ -258,13 +262,26 @@ impl Effects {
             text.push_str(&shader!("patterns/sample.wgsl").replaced("return out;", &branches));
             apply.push_str(shader!("patterns/project.wgsl"));
         }
-        if has(TimberX) {
-            text.push_str(shader!("timber.wgsl"));
+        let squares = has(Pixels) || has(Tiles);
+        if has(TimberX) || squares {
             *text = text.replaced(
                 "var s: FxSurface;",
                 "let footprint = fwidth(world);\nvar s: FxSurface;",
             );
-            apply.push_str("if (pat >= 9u) {\ns = fx_timber(s, world * inv_s, footprint * inv_s, pat, pat_strength);\n}\n");
+        }
+        if squares {
+            apply.push_str(shader!("patterns/squares.wgsl"));
+        }
+        if has(TimberX) {
+            text.push_str(shader!("timber.wgsl"));
+            apply.push_str(if squares {
+                "if (pat >= 9u && pat < 12u) {"
+            } else {
+                "if (pat >= 9u) {"
+            });
+            apply.push_str(
+                "\ns = fx_timber(s, world * inv_s, footprint * inv_s, pat, pat_strength);\n}\n",
+            );
         }
         let at = find(text, "var strength = 1.0;").expect("surface effect strength");
         text.insert_str(

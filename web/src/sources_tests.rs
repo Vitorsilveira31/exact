@@ -9,6 +9,7 @@ fn seeded_keyed_resource_hooks_require_exactly_one_anchor() {
     let wire = |runtime| super::wire(&plan, runtime, &Default::default(), false, false);
     let wired = wire(runtime.clone()).unwrap();
     assert!(wired.contains("familyRows(resources[row?.family])"));
+    assert!(!wired.contains("before=state()"));
     assert!(!wired.contains("mutation.due=sample()"));
     assert!(!wired.contains("scan("));
     for anchor in [
@@ -289,4 +290,17 @@ component App:
         try{{decode([true])}}catch(e){{error=e.message}}
         if(error!=='expected an object, got a bool')throw Error(error);"#
     ));
+}
+
+#[test]
+fn a_gate_that_reads_an_item_answer_through_a_derive_checks_for_changes() {
+    let source = include_str!("../../apps/web-fixture/src3-items/app.contract").replace(
+        "  action remove:",
+        "  derive joined = answers.join(\",\")\n  resource next = read(joined) as shape string\n  action remove:",
+    );
+    let compiled = contract::compile(&source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let runtime = crate::mutation::plan_transaction(&plan);
+    let wired = super::wire(&plan, runtime, &Default::default(), false, false).unwrap();
+    assert!(wired.contains("before=state()"));
 }

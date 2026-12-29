@@ -229,9 +229,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let (action, args, _) = list.change(step, &|_| false);
         let context = list.list.site.context.clone();
         let missing = ActionError::Event(EventError::UnknownTarget(target));
-        Some(self.sampled(now, missing, |s| {
-            s.invoke(action, &args, context, |_, _| Ok(()))
-        }))
+        Some(self.sampled(now, missing, |s| s.invoke_input(action, &args, context)))
     }
 
     /// `None` if `key` is not Delete, and otherwise whether the list has a row to delete.
@@ -258,9 +256,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let (action, args, reached) = selection.change(step, &self.refusals(selection.list));
         let context = selection.list.site.context.clone();
         let missing = ActionError::Event(EventError::UnknownTarget(list));
-        let changed = self.sampled(now, missing, |s| {
-            s.invoke(action, &args, context, |_, _| Ok(()))
-        });
+        let changed = self.sampled(now, missing, |s| s.invoke_input(action, &args, context));
         Some((changed, reached.filter(|_| key != keys::ALL)))
     }
 

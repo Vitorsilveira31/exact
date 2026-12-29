@@ -37,6 +37,9 @@ pub(in super::super) fn native_view_payload<const SELECT: u32>(
         }
         let set = properties.carried()?;
         let hatch = column_text(set.as_ref(), PropId::Hatch)?;
+        if !hatch.with_str(|word| sites.plan.handles_hatch(word, "ios")) {
+            return None;
+        }
         let data = column_text(set.as_ref(), PropId::Dataset);
         if *hatch == "navigation-bar" {
             return data?.with_str(|dataset| Some(format!("navigation-bar\0{dataset}")));

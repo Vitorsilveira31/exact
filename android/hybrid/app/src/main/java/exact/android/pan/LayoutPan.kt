@@ -102,6 +102,7 @@ internal fun CanvasHitResult.choosePan(scene: SceneState, root: Int, dx: Float, 
     if (!dx.isFinite() || !dy.isFinite() || (dx == 0f && dy == 0f)) return null
     val horizontal = horizontalDrag(dx, dy)
     val way = panWay(dx, dy)
+    val pull = if (PULL_REFRESH) scene.pullTarget(this, dx, dy) else null
     return pans?.firstOrNull { target ->
         if (!target.live(scene, root)) return@firstOrNull false
         val closed = target.closed
@@ -113,6 +114,7 @@ internal fun CanvasHitResult.choosePan(scene: SceneState, root: Int, dx: Float, 
             when {
                 closed != 0 && node.id == target.id -> false
                 horizontal -> node.canScrollX
+                PULL_REFRESH && node === pull -> true
                 else -> node.canScrollY && (closed != 0 || dy < 0f || node.scrollY > 0.5f)
             }
         }

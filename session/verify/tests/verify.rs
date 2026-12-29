@@ -1116,22 +1116,22 @@ fn a_walk_requires_only_the_calls_that_its_platform_reaches() {
     write(
         "app.json",
         r#"{"app":{"id":"test.arms","name":"Arms"},
-            "packages":["{scope}/in-app-browser","{scope}/dictionary"]}"#,
+            "packages":["{scope}/in-app-browser","{scope}/translation"]}"#,
     );
     write(
         "app.contract",
         r#"use { openBrowser, BrowserResult } from "{scope}/in-app-browser"
-use { hasDefinition } from "{scope}/dictionary"
+use { translationStatus } from "{scope}/translation"
 type Host = { platform: string }
 component App:
   resource host = exactPage() as shape Host
   mutation page as shape BrowserResult
-  mutation known as shape bool
+  mutation known as shape string
   state wide = false
   action browse:
     send page = openBrowser(url="https://example.com")
   action find:
-    send known = hasDefinition(term="tide")
+    send known = translationStatus(source="en", target="ja")
   action widen:
     wide = !wide
   view:
@@ -1162,11 +1162,11 @@ component App:
     write("app.test.contract", ordinary);
     let on = |platform| receipt(app.path(), &Options { platform, ..Options::default() });
     for (platform, called) in
-        [(Some("macos"), "openBrowser"), (Some("ios"), "hasDefinition"), (None, "")]
+        [(Some("macos"), "openBrowser"), (Some("ios"), "translationStatus"), (None, "")]
     {
         let receipt = on(platform);
         let text = receipt.to_string();
-        for call in ["openBrowser", "hasDefinition"] {
+        for call in ["openBrowser", "translationStatus"] {
             let named = text.contains(&format!("left the calls to {call} waiting"));
             assert_eq!(named, call == called, "{platform:?}: {text}");
         }

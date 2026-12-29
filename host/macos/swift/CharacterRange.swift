@@ -122,6 +122,10 @@ private func written(_ text: NSAttributedString?, _ found: NSRange?) -> NSRange?
 /// `ShownWords` replaces this in a build with signs or pills.
 @inline(__always) private func appRange<T>(_: T, _ range: NSRange) -> NSRange { range }
 
+@inline(__always) private func columnHit<T>(_: T, _: NSAttributedString, _: CGRect, _: CGPoint)
+  -> (CTLine, CGFloat)?
+{ nil }
+
 /// The end of a pointer event's value: the character of a `text` at a window point, in the
 /// offsets that `selectionchange` gives, or -1 twice where there is none.
 func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String {
@@ -129,6 +133,13 @@ func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String {
     guard let location, let view else { return nil }
     guard let text = (view as? SceneLinkTextView)?.textView ?? view as? SceneTextView else {
       return macGlyphCharacter(view, view.convert(location, from: nil))
+    }
+    if let label = text.label, drawsColumns(label) {
+      let source = text.readerText(label)
+      let rect = label.contentRect(text.bounds)
+      guard let (line, x) = columnHit(label, source, rect, text.convert(location, from: nil))
+      else { return nil }
+      return written(source, cluster(in: line, of: source.string as NSString, at: x))
     }
     if let reader = MacParagraph.reader(text) {
       return written(

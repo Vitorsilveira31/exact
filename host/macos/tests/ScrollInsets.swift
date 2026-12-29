@@ -663,6 +663,58 @@ MainActor.assumeIsolated {
   window.contentView = root
   window.setFrame(window.frameRect(forContentRect: frame), display: false)
   checkRoundedScrollClip(root)
+  let system = NSScroller.preferredScrollerStyle
+  let alternateStyle: NSScroller.Style = system == .legacy ? .overlay : .legacy
+  let compact = SceneScrollView(nodeId: 97, frame: root.bounds)
+  root.addSubview(compact)
+  compact.setScrollerStyle(overlay: false, launch: nil)
+  precondition(compact.scrollerStyle == system)
+  compact.scrollerStyle = alternateStyle
+  precondition(compact.scrollerStyle == alternateStyle)
+  compact.setScrollerStyle(overlay: true, launch: nil)
+  compact.scrollerStyle = .legacy
+  precondition(compact.scrollerStyle == .overlay)
+  compact.resetForRecycle(oldId: 97, newId: 98, host: nil)
+  compact.scrollerStyle = .legacy
+  precondition(compact.scrollerStyle == .legacy, "recycled overlay")
+  let option = "--exact-scroller-style"
+  let follow = macScrollerLaunch([option, "system"])
+  compact.setScrollerStyle(overlay: true, launch: follow)
+  precondition(compact.scrollerStyle == system)
+  compact.scrollerStyle = alternateStyle
+  precondition(compact.scrollerStyle == alternateStyle)
+  compact.setScrollerStyle(overlay: false, launch: macScrollerLaunch([option, "overlay"]))
+  let another = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+  let legacy = macScrollerLaunch([option, "legacy"])
+  precondition(macScrollerLaunch(["--exact-snapshot-png", "frame.png"]) == nil)
+  for width: CGFloat in [420, 900] {
+    let port = SceneScrollView(nodeId: 99, frame: NSMakeRect(0, 0, width, 200))
+    let container = width == 420 ? root : another.contentView!
+    container.addSubview(port)
+    port.setScrollerStyle(overlay: true, launch: legacy)
+    port.scrollerStyle = .overlay
+    compact.scrollerStyle = .legacy
+    precondition(port.scrollerStyle == .legacy && compact.scrollerStyle == .overlay)
+    port.updateExtent(CGSize(width: width, height: 800))
+    container.layoutSubtreeIfNeeded()
+    let clip = port.contentView
+    let gutter = width - clip.bounds.width
+    precondition(gutter > 0 && clip.scrollRange.width == gutter, "outer width seed")
+    for _ in 0..<2 {
+      let measured = port.tiledGutters
+      let available = width - CGFloat(measured.x) / 2
+      port.updateExtent(CGSize(width: available, height: 800))
+      container.layoutSubtreeIfNeeded()
+    }
+    precondition(port.bounds.width == width && clip.scrollRange.width == 0)
+    precondition(port.tiledGutters.y == 0 && port.flippedDoc.frame.width == clip.bounds.width)
+    port.updateExtent(CGSize(width: 1200, height: 800))
+    container.layoutSubtreeIfNeeded()
+    precondition(clip.scrollRange.width == 1200 - clip.bounds.width)
+    precondition(CGFloat(port.tiledGutters.y) / 2 == port.bounds.height - clip.bounds.height)
+    port.removeFromSuperview()
+  }
+  compact.removeFromSuperview()
   let scroll = SceneScrollView(nodeId: 3, frame: root.bounds)
   let host = SessionView()
   scroll.host = host
@@ -738,6 +790,7 @@ MainActor.assumeIsolated {
   func checkIndicators(hidden: Bool, thin: Bool) {
     let bounds = scroll.contentView.bounds
     let indicators = scroll.scrollerInsets
+    scroll.setScrollerStyle(overlay: true, launch: nil)
     scroll.scrollerStyle = .legacy
     scroll.setIndicators(hidden: hidden, thin: thin)
     root.layoutSubtreeIfNeeded()

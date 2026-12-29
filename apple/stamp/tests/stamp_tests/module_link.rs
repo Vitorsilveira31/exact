@@ -192,6 +192,25 @@ fn a_module_that_runs_at_launch_needs_a_capable_sdk() {
 }
 
 #[test]
+fn a_notification_click_needs_a_standalone_build() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests/clicks");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(
+            !plan.module_link
+                && plan
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "reminder_path_unsupported"
+                        && r.detail.contains("`notificationclick`")),
+            "{sdk:?} {:?}",
+            plan.native_reasons
+        );
+    }
+}
+
+#[test]
 fn a_reminder_that_opens_a_page_needs_a_standalone_build() {
     let app = TempDir::new().unwrap();
     let route = Path::new(env!("CARGO_MANIFEST_DIR"))

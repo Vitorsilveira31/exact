@@ -368,3 +368,46 @@ component App:
         exact_session_free(session);
     }
 }
+
+#[test]
+fn display_corner_uses_the_fallback_until_the_window_reports_even_a_square_corner() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    view testId="box" width="env(-exact-display-corner-radius, 9px)" height=40
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let session = exact_session_create(
+            plan.as_ptr(),
+            plan.len(),
+            99,
+            402.,
+            874.,
+            16.,
+            Some(fixed_measure),
+            ptr::null_mut(),
+        );
+        assert!(!session.is_null());
+        let snap = exact_snapshot_create();
+        assert!(sync_take(session, snap));
+        let id = find_node(session, "box");
+        assert_eq!((*exact_snapshot_node(snap, id)).width, 9.);
+        for radius in [62., 0., 32.] {
+            assert_eq!(
+                exact_apple_session::exact_session_display_corner(session, radius),
+                1
+            );
+            assert!(sync_take(session, snap));
+            assert_eq!((*exact_snapshot_node(snap, id)).width, radius);
+            assert_eq!(
+                exact_apple_session::exact_session_display_corner(session, radius),
+                0
+            );
+        }
+        exact_snapshot_free(snap);
+        exact_session_free(session);
+    }
+}

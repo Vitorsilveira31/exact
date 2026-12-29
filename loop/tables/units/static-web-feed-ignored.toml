@@ -1,4 +1,4 @@
-check = "cargo test -p exact-static-web --test feed feed_hourly_hostless_product -- --ignored --nocapture"
+check = "cargo test -p exact-static-web --test all feed::feed_hourly_hostless_product -- --ignored --nocapture"
 
 gate = false
 

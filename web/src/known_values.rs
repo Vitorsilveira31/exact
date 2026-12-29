@@ -51,9 +51,9 @@ pub(crate) fn settle(plan: Plan, notes: &contract_lower::Expansions) -> Result<S
     let mut settled = HashMap::new();
     let mut places = HashMap::new();
     for code in codes {
-        let bytes = b.plan().code(code).to_vec();
-        let notes = notes.get(&bytes).map_or(&[][..], Vec::as_slice);
-        let body = Body::read(b.plan(), &bytes, notes, &mut derives);
+        let bytes = b.plan().code(code);
+        let notes = notes.get(bytes).map_or(&[][..], Vec::as_slice);
+        let body = Body::read(b.plan(), bytes, notes, &mut derives);
         if let Some(body) = body.filter(|body| body.changed) {
             let (asm, statements) = body.assemble(notes, &mut |text| b.str(text));
             settled.insert(code, b.code(asm));
@@ -68,11 +68,8 @@ pub(crate) fn settle(plan: Plan, notes: &contract_lower::Expansions) -> Result<S
     }
     let mut notes = notes.clone();
     notes.append(&mut b.expansions);
-    let mut plan = b.finish().map_err(|error| error.to_string())?;
-    plan.each_code_mut(&mut |code| *code = settled.get(code).copied().unwrap_or(*code));
-    crate::app_data::rekey_pages(&mut plan)?;
-    let regions = decided(&plan).collect();
-    let mut b = PlanBuilder::from_plan(plan);
+    b.rewrite_code(&mut |code| *code = settled.get(code).copied().unwrap_or(*code))?;
+    let regions = decided(b.plan()).collect();
     let guards = crate::baked_arms::guards(&mut b, regions);
     let mut plan = b.finish().map_err(|error| error.to_string())?;
     for (region, subject) in guards {
@@ -259,6 +256,8 @@ struct Local {
 /// A local as the body binds it. One that nothing reads is left out.
 struct Bound {
     outer: Option<usize>,
+    /// Its place among the locals in force where it is read.
+    index: usize,
     loads: usize,
     /// The items of its value, when reading that cannot refuse.
     simple: Option<Range<usize>>,
@@ -497,22 +496,22 @@ impl Body {
         self.labels += 2;
         self.push(Item::Jump(i.op, otherwise));
         let (saved, held) = (self.stack.clone(), self.locals.clone());
+        let first_inner = self.bounds.len();
         self.run(cx, at + 1..jump, base)?;
         self.arrive(jump, 0);
         self.push(Item::Jump(Opcode::Jump, done));
         self.push(Item::Label(otherwise));
         let stack = std::mem::replace(&mut self.stack, saved).len();
-        let locals = std::mem::replace(&mut self.locals, held.clone());
+        let locals = std::mem::replace(&mut self.locals, held);
         self.run(cx, other..end, base)?;
         self.end_calls(end, other);
         self.push(Item::Label(done));
-        // A choice between statements leaves no value. A side can drop a local that both can read,
-        // but one that it binds ends with it.
-        let outer = |locals: &[Local]| locals.iter().zip(&held).all(|(a, b)| a.bound == b.bound);
+        // Locals are a stack and binding IDs increase. If the top predates
+        // the choice, the whole stack is a prefix of the original one.
+        let outer = |locals: &[Local]| locals.last().is_none_or(|local| local.bound < first_inner);
         let level = [base, base + 1].contains(&stack)
             && stack == self.stack.len()
             && locals.len() == self.locals.len()
-            && locals.len() <= held.len()
             && outer(&locals)
             && outer(&self.locals);
         level.then_some(())?;
@@ -555,6 +554,7 @@ impl Body {
         self.locals.push(Local { bound, value });
         self.bounds.push(Bound {
             outer,
+            index: 0,
             loads: 0,
             simple,
             steps: Vec::new(),
@@ -703,14 +703,18 @@ impl Body {
                 }
             }
         }
+        // Each outer binding precedes its children. Number the remaining
+        // locals once instead of walking back to the root at every read.
+        for id in 0..self.bounds.len() {
+            if let Some(outer) = self.bounds[id].outer {
+                let parent = &self.bounds[outer];
+                self.bounds[id].index = parent.index + usize::from(!parent.gone);
+            }
+        }
     }
 
-    /// The place of a local among those in force where it is read.
     fn index(&self, bound: usize) -> u16 {
-        let outer = |&id: &usize| self.bounds[id].outer;
-        std::iter::successors(outer(&bound), outer)
-            .filter(|&id| !self.bounds[id].gone)
-            .count() as u16
+        self.bounds[bound].index as u16
     }
 
     /// The code to write, and each statement's place in it and in the code read.

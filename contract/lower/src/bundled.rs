@@ -4,7 +4,7 @@
 mod points;
 
 use crate::LowerError;
-use contract_syntax::{Component, Expr, File, Node, Span};
+use contract_syntax::{Component, Expr, File, Node, Span, TemplatePart};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -81,6 +81,9 @@ pub struct SvgImages {
 impl SvgImages {
     /// Collect complete paths without enumerating the app's files.
     pub fn collect(file: &File) -> Self {
+        if !may_select_svg(file) {
+            return Self::default();
+        }
         let expanded = contract_syntax::expand(file).unwrap_or_default();
         let mut scope = Scope {
             component: &expanded.root,
@@ -118,6 +121,37 @@ impl SvgImages {
         path.to_str()
             .is_some_and(|s| self.direct.get(s) == Some(&true))
     }
+}
+
+/// Expansion substitutes expressions into templates. The last nonempty
+/// literal must end in ".svg" or supply the final part of that extension.
+fn may_select_svg(file: &File) -> bool {
+    fn ending(text: &str) -> bool {
+        let n = text.len().min(4);
+        n != 0 && text.as_bytes()[text.len() - n..].eq_ignore_ascii_case(&b".svg"[4 - n..])
+    }
+
+    let candidate = |expr: &Expr| {
+        expr.walk().any(|part| match part {
+            Expr::Str(text, _) => ending(text),
+            Expr::Template(parts, _) => parts
+                .iter()
+                .any(|p| matches!(p, TemplatePart::Text(text) if ending(text))),
+            _ => false,
+        })
+    };
+    file.components.iter().any(|c| {
+        c.bindings().any(|b| candidate(&b.expr))
+            || Node::walk(&c.view).flat_map(Node::exprs).any(candidate)
+    }) || file
+        .vnext()
+        .is_some_and(|v| v.prop_defaults.values().any(candidate))
+        || file.routes.iter().flat_map(|r| &r.rows).any(|r| {
+            ending(&r.name)
+                || r.query_params
+                    .iter()
+                    .any(|q| q.default_value.as_deref().is_some_and(ending))
+        })
 }
 
 fn inside_app(root: &Path, relative: &Path) -> bool {

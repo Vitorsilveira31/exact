@@ -1,0 +1,28 @@
+component App
+  state log = "Log:"
+  state open = true
+  action lost(e: FocusEvent)
+    log = log + " -" + e.target + ">" + (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  action gained(e: FocusEvent)
+    log = log + " +" + e.target + "<" + (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  action left(e: FocusEvent)
+    if !e.within
+      open = false
+  action hear(key: string)
+    log = log + " " + key
+  action end
+    blur()
+  view
+    column gap=8 padding=12
+      column gap=8 focusin=gained focusout=lost
+        input id="first" testId="first" aria-label="First" height=40
+        textarea id="second" testId="second" aria-label="Second" height=40
+      view id="pad" testId="pad" role="group" aria-label="Pad" tabindex=0 keydown=hear height=44 background-color="-exact-fill"
+      input id="outside" testId="outside" aria-label="Outside" height=40
+      if open
+        column gap=8 focusout=left
+          input testId="name" aria-label="Name" height=40
+          input testId="city" aria-label="City" height=40
+      button "End" id="end" testId="end" press=end
+      text log testId="log"
+      text (open ? "Popup open" : "Popup closed") testId="popup"

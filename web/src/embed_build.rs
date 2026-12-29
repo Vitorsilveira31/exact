@@ -315,6 +315,9 @@ pub(crate) fn bundle_module(
     }
     let [page_port, page_bar] = crate::page_scroll::embed_scripts(plan);
     raw_body.to_mut().push_str(&page_bar);
+    if let Some(press) = crate::press_keys::held(plan, true) {
+        raw_body.to_mut().insert_str(0, &press);
+    }
     let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
     // A mount that refuses its first address still holds listeners, and the hash of the window.
     let address = match embed.history {

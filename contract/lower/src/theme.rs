@@ -753,7 +753,39 @@ pub(crate) fn check_pins(text: &str, axes: &[(String, Vec<String>)]) -> Result<(
 /// The design and its packages folded for admission and linting before lowering.
 pub fn lint_folding(file: &File) -> Option<forma::Folding> {
     let mut params = crate::params::tokens(file);
-    let unkinded = crate::params::declared(&params).1;
+    try_folding(file, &mut params).ok()?
+}
+
+/// Why the app's design file does not fold, each reason where it is written. Empty when it does,
+/// and when no reason is in that file.
+pub fn design_refusals(file: &File) -> Vec<LowerError> {
+    let (Some(source), None) = (&file.design, &file.theme) else {
+        return Vec::new();
+    };
+    let mut params = crate::params::tokens(file);
+    let Err(all) = try_folding(file, &mut params) else {
+        return Vec::new();
+    };
+    let packages: Vec<u32> = file.package_designs.iter().map(|d| d.source_id).collect();
+    let origin = Origin::File(source.source_id);
+    let refusal = |d: forma::Diagnostic| LowerError {
+        id: d.id,
+        message: crate::params::shown(&packages::unband(&d.message), &params),
+        span: token_span_in(&packages, &params, &origin, d.line, d.col),
+    };
+    let all: Vec<LowerError> = all.into_iter().map(refusal).collect();
+    match all.iter().any(|e| e.span.source_id == source.source_id) {
+        true => all,
+        false => Vec::new(),
+    }
+}
+
+/// `None` without a design. Leaves in `params` those of a kind, as the folding numbers them.
+fn try_folding(
+    file: &File,
+    params: &mut Vec<crate::params::ParamToken>,
+) -> Result<Option<forma::Folding>, Vec<forma::Diagnostic>> {
+    let unkinded = crate::params::declared(params).1;
     let mut i = 0;
     params.retain(|_| {
         i += 1;
@@ -761,21 +793,18 @@ pub fn lint_folding(file: &File) -> Option<forma::Folding> {
     });
     let design = match (&file.theme, &file.design) {
         (Some(theme), _) => Some(inline_design(theme)),
-        (None, Some(source)) => forma::parse(&source.text).ok(),
+        (None, Some(source)) => Some(forma::parse(&source.text)?),
         _ => (!params.is_empty()).then(forma::Design::default),
     };
     // Its packages' tokens too, which their views name (D11); what the
     // build refuses of them is the build's to say.
-    let design = match (design, file.design.is_some() && file.theme.is_none()) {
-        (None, true) => None,
-        (design, _) => packages::merge(design, &file.package_designs).0,
+    let Some(mut d) = packages::merge(design, &file.package_designs).0 else {
+        return Ok(None);
     };
-    design.and_then(|mut d| {
-        crate::params::add_to(&mut d, &params, &crate::params::identities(file));
-        let _profiles = crate::color_profile::lint_scope(file);
-        stand_in_profiles(&mut d);
-        forma::check_design(d, vocab_ref()).ok()
-    })
+    crate::params::add_to(&mut d, params, &crate::params::identities(file));
+    let _profiles = crate::color_profile::lint_scope(file);
+    stand_in_profiles(&mut d);
+    forma::check_design(d, vocab_ref()).map(Some)
 }
 
 /// Bind default token values and the kinds and tuple values style checks read.

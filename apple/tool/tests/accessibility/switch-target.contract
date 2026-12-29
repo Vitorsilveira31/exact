@@ -7,17 +7,21 @@ component App:
   state under = false
   state cover = false
   state presses = 0
+  state changes = 0
+  action changed(value: bool):
+    wifi = value
+    changes = changes + 1
   action pressed:
     presses = presses + 1
   view:
     column padding=50:
-      text `Count ${presses}, row ${inner ? "on" : "off"}, cover ${cover ? "on" : "off"}`
+      text `Count ${presses}/${changes}, row ${inner ? "on" : "off"}, cover ${cover ? "on" : "off"}`
       box height=640 overflow-y="auto":
         column align-items="flex-start":
           box height=40
-          input type="checkbox" switch bind=wifi press=pressed aria-label="Wi-Fi"
+          input type="checkbox" switch appearance="auto" checked=wifi change=changed press=pressed aria-label="Wi-Fi"
           box height=30
-          input type="checkbox" switch bind=above aria-label="Above"
+          input type="checkbox" switch appearance="auto" bind=above aria-label="Above"
           box height=8
           input type="checkbox" switch bind=below aria-label="Below"
           box height=30

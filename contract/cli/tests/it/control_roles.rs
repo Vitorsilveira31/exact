@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-fn app(name: &str, targets: &str, design: &str, view: &str) -> PathBuf {
+pub(super) fn app(name: &str, targets: &str, design: &str, view: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("exact3-controls-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -167,7 +167,7 @@ fn an_accent_role_says_what_to_use_instead() {
     let instead = "name the token otherwise, as in `brand.accent`";
     let view = SWITCHES.replace(" accent-color=\"accent.brand\"", "");
     let design = "  AccentColor = #0b66d6\n";
-    let said = unreachable(&app("role", "\"macos\": {}", design, &view));
+    let said = unreachable(&app("accent-role", "\"macos\": {}", design, &view));
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains(instead), "{said:?}");
     let design = "  accent.brand = #0b66d6\n";
@@ -230,7 +230,7 @@ fn one_declaration_is_one_line_naming_its_hosts() {
         "the web's selects (a browser's select takes no accent-color)",
         "Linux and Windows selects (the neutral look, as the web's, draws a closed select without the accent)",
         "iOS disabled prominent buttons (iOS draws a disabled prominent glass button grey",
-        "the web's disabled prominent buttons (a browser draws every button style as its plain button; use a background-color instead of a buttonStyle)",
+        "the web's disabled prominent buttons (a browser draws every `buttonStyle`, `filled` too, as its plain grey button; for a filled one, write `background-color`, `color` and `padding` in place of `buttonStyle`)",
         "Linux and Windows disabled prominent buttons (the neutral look draws",
     ] {
         assert!(line.contains(part), "{part} in {line}");
@@ -582,10 +582,15 @@ component App:
         };
         positions(&plan)
     };
-    let mut expected = positions(&contract::compile(favorites).unwrap());
-    expected.push("absolute".into());
-    assert_eq!(ios(), expected);
-    *expected.last_mut().unwrap() = "relative".into();
+    let expected = |position: &str| {
+        let explicit = favorites.replace(
+            r#"toolbarPlacement="sidebar""#,
+            &format!(r#"position="{position}" toolbarPlacement="sidebar""#),
+        );
+        positions(&contract::compile(&explicit).unwrap())
+    };
+    assert_eq!(ios(), expected("absolute"));
+    let expected = expected("relative");
     for attrs in [
         r#"position="relative" toolbarPlacement="sidebar""#,
         r#"toolbarPlacement="sidebar" position="relative""#,
@@ -1012,163 +1017,5 @@ fn a_selection_action_follows_the_editor_it_names() {
             8,
             "`status`, `selection` or `selection only` alone",
         );
-    }
-}
-
-#[test]
-fn bar_axis_requires_an_ios_bar_item() {
-    let view = r#"routes nav:
-  home "/"
-component App:
-  state reset = false
-  action play:
-    reset = !reset
-  view:
-    main navigationKey=`${top(nav).id}`:
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}`:
-          header:
-            h2 "Review"
-            button "12 of 40" press=play -exact-bar-axis="horizontal-only"
-          row role="toolbar" toolbarPlacement="bottom":
-            button "Play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred")
-"#;
-    let path = app("bar-axis", "", "", view);
-    let check = |host| contract::compile_path_ported_for_target(&path, host);
-    let (plan, map) = contract::compile_path_source_mapped(&path, view).unwrap();
-    for &host in contract::MODULE_TARGETS {
-        let saved = contract::check_plan_target(&plan, host, None, &path);
-        if host == "ios" {
-            check(host).unwrap();
-            saved.unwrap();
-        } else {
-            let errors = check(host).err().expect("unsupported bar axis");
-            assert!(errors[0].message.contains("-exact-bar-axis"), "{errors:?}");
-            let built = contract::check_plan_target(&plan, host, Some(&map), &path).unwrap_err();
-            assert_eq!(built[0].span.line, 13);
-            assert_eq!(saved.unwrap_err()[0].message, built[0].message);
-        }
-    }
-    for invalid in [
-        view.replace("horizontal-only", "vertical-only"),
-        view.replace("vertical-preferred", "vertcal-preferred"),
-    ] {
-        std::fs::write(&path, invalid).unwrap();
-        let errors = check("ios").err().expect("invalid bar axis");
-        assert!(
-            errors[0].message.contains(
-                r#"`-exact-bar-axis` takes "automatic", "horizontal-only" or "vertical-preferred""#
-            ),
-            "{errors:?}"
-        );
-    }
-    for invalid in [
-        view.replace("role=\"toolbar\" ", ""),
-        view.replace("header:", "text \"Before\"\n          header:"),
-        view.replace("button \"12 of 40\" press=play", "button \"12 of 40\""),
-        view.replace("button \"Play", "column:\n              button \"Play"),
-        view.replace("button \"Play", "text \"Other\"\n            button \"Play"),
-        format!("{view}          text \"After\"\n"),
-        view.replace("header:", "header appearance=\"none\":"),
-        view.replace(
-            "button \"12",
-            "dialog aria-label=\"Actions\":\n              button \"12",
-        ),
-        view.replace(
-            "button \"12",
-            "column popover=\"auto\":\n              button \"12",
-        ),
-        view.replace("header:", "column:"),
-    ] {
-        std::fs::write(&path, &invalid).unwrap();
-        let errors = check("ios").err().unwrap_or_else(|| panic!("{invalid}"));
-        assert!(
-            errors.iter().any(|e| e.message.contains("-exact-bar-axis")),
-            "{errors:?}"
-        );
-    }
-}
-
-#[test]
-fn only_an_ios_route_shows_the_title_of_its_back_control() {
-    let path = std::path::Path::new("app.contract");
-    let view = r#"type Page = { platform: string }
-routes nav:
-  home "/":
-    edit "/edit"
-component App:
-  resource page = exactPage() as shape Page
-  state draft = false
-  action cancel:
-    nav = back(nav)
-  view:
-    main navigationKey=`${top(nav).id}` navigationBack="back":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` navigationBackDisplay="text":
-          header:
-            button "Cancel" id="back" press=cancel
-            h2 "Sentence"
-          text "Body"
-"#;
-    let (plan, map) = contract::compile_path_source_mapped(path, view).unwrap();
-    for &host in contract::MODULE_TARGETS {
-        let built = contract::check_plan_target(&plan, host, Some(&map), path);
-        let saved = contract::check_plan_target(&plan, host, None, path);
-        if host == "ios" {
-            built.unwrap();
-            saved.unwrap();
-            continue;
-        }
-        let built = built.unwrap_err();
-        assert_eq!(built[0].span.line, 13);
-        assert!(built[0].message.contains("navigationBackDisplay"));
-        assert_eq!(saved.unwrap_err()[0].message, built[0].message);
-    }
-    let display = r#" navigationBackDisplay="text""#;
-    let root = (view.replace(display, "")).replace(
-        r#"navigationBack="back""#,
-        r#"navigationBack="back" navigationBackDisplay="text""#,
-    );
-    contract::compile(&root).unwrap();
-    for manual in [view, &root] {
-        contract::compile(&manual.replace(r#" navigationKey=`${top(nav).id}`"#, "")).unwrap();
-    }
-    let (prefix, _) = view.split_once("        column").unwrap();
-    let arms = format!(
-        r#"{prefix}        if page.platform == "ios":
-          column navigationKey=`${{e.id}}` navigationBackDisplay="text":
-            text "Editor"
-        else:
-          column navigationKey=`${{e.id}}`:
-            text "Editor"
-"#
-    );
-    let mut session = contract::CompileSession::new();
-    session.set_contract_overlay(path, arms);
-    for host in ["ios", "android", "macos"] {
-        let admitted = session.check_target(path, Some(host), &mut Default::default());
-        assert!(admitted.is_ok(), "{host}: {:?}", admitted.err());
-    }
-    let chosen = r#" navigationBackDisplay=(draft ? "text" : "automatic")"#;
-    contract::compile(&view.replace(display, chosen)).unwrap();
-    for (bad, reason) in [
-        (view.replace(r#"="text""#, r#"="title""#), "takes \"text\""),
-        (
-            view.replace(display, &chosen.replace("automatic", "chevron")),
-            "takes \"text\"",
-        ),
-        (
-            (view.replace(display, "")).replace("header:", &format!("header{display}:")),
-            "belongs on a route",
-        ),
-        (
-            format!(
-                "component App:\n  view:\n    main:\n      column navigationKey=\"1\"{display}\n"
-            ),
-            "belongs on a route",
-        ),
-    ] {
-        let error = contract::compile(&bad).unwrap_err().to_string();
-        assert!(error.contains(reason), "{error}");
     }
 }

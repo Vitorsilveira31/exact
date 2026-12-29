@@ -150,21 +150,20 @@ pub fn census<'a>(
     )?;
     let ledger: Ledger = parse(LEDGER, &read(root, LEDGER)?)?;
     let previous: Option<Ledger> = previous.map(|text| parse(LEDGER, text)).transpose()?;
-    let (rust, launches) = super::rust::orphans(
-        &sources,
-        &manifests,
-        commands(units.values().chain(copies.iter().map(|(_, unit)| unit))),
-    )?;
-    let web = web_orphans(
-        &sources,
-        commands(units.values().chain(copies.iter().map(|(_, unit)| unit))),
-        launches,
-    );
+    let unit_commands: Vec<&str> =
+        commands(units.values().chain(copies.iter().map(|(_, unit)| unit))).collect();
+    let mut rust = super::rust::orphans(&sources, &manifests, unit_commands.iter().copied())?;
+    if !rust.cargo.is_empty() {
+        let launched = std::mem::take(&mut rust.cargo);
+        let all = unit_commands.iter().copied().chain(launched.iter().map(String::as_str));
+        rust = super::rust::orphans(&sources, &manifests, all)?;
+    }
+    let web = web_orphans(&sources, unit_commands.iter().copied(), rust.web);
     check_ledger(
         "Rust",
         &ledger.rust,
         previous.as_ref().map(|old| old.rust.as_slice()),
-        rust,
+        rust.tests,
         &mut findings,
     );
     check_ledger(

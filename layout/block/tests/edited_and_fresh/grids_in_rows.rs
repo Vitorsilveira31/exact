@@ -88,3 +88,45 @@ fn an_item_follows_a_grid_whose_minimum_height_begins_or_ceases_to_count() {
         assert_fresh(page, &edits);
     }
 }
+
+/// 0 page > 1 grid > 2 row > 3 box > 4 grid > 5 square. The row is 60px high in each style of the
+/// outer grid, but is known before its items are sized only if it has a length. A row of 120px is
+/// given the same size either way, so its kept layout must say when the height became known, also
+/// beside what else is rare about a vertical container.
+#[test]
+fn a_flex_container_follows_when_the_height_of_its_row_becomes_known() {
+    let mut late = sized(LengthValue::Auto, px(60.));
+    late.display = Display::Grid;
+    late.justify_content = JustifyContent::FlexStart;
+    let mut known = late.clone();
+    known.grid.rows = vec![GridTrackSize::Length(px(60.))];
+    let mut inner = style(Display::Grid);
+    inner.min_size[1] = LengthValue::Percent(1.);
+    let mut square = style(Display::Block);
+    square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let rows = [
+        (
+            FlexDirection::Row,
+            WritingMode::HorizontalTb,
+            LengthValue::Auto,
+        ),
+        (FlexDirection::Row, WritingMode::HorizontalTb, px(120.)),
+        (
+            FlexDirection::Column,
+            WritingMode::VerticalRl,
+            LengthValue::Auto,
+        ),
+    ];
+    for (direction, mode, width) in rows {
+        for around in [style(Display::Block), flex(FlexDirection::Column)] {
+            let grid = node(inner.clone(), vec![node(square.clone(), vec![])]);
+            let mut row = flex(direction);
+            row.size[0] = width;
+            row.writing.mode = mode;
+            let row = node(row, vec![node(around, vec![grid])]);
+            let page = node(style(Display::Block), vec![node(late.clone(), vec![row])]);
+            let edits = [&known, &late, &known].map(|s| Edit::Style(1, s.clone()));
+            assert_fresh(page, &edits);
+        }
+    }
+}

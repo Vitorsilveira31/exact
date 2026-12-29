@@ -10,17 +10,17 @@ export function controlAppearance(publish,visit){
         input type="number" aria-label="Count" value="3" width=64 height=30 appearance="textfield"
         input type="number" aria-label="Custom" value="3" width=64 height=30 appearance="none" background-color="#eeeeee"
   `, false);
-    // One rule can name both fields.
+    // The two fields share one control number.
     const hidden = part => [...html.matchAll(new RegExp(`input([^{}]*)\\[type=number\\]::-webkit-${part}-spin-button\\{`, 'g'))]
       .flatMap(([, fields]) => fields.match(/\[data-exact-control="\d+"\]/g));
-    expect(hidden('inner')).toHaveLength(2);
+    expect(hidden('inner')).toHaveLength(1);
     expect(hidden('outer')).toEqual(hidden('inner'));
     await visit(html, async (page, url) => {
       await page.goto(url.href);
       for (const name of ['Default','Count','Custom']) {
         const field = page.getByRole('spinbutton', {name});
         expect(await field.evaluate(n=>getComputedStyle(n).width)).toBe('64px');
-        expect(await field.getAttribute('data-exact-control') === null).toBe(name === 'Default');
+        expect(await field.evaluate((el, selector) => el.matches(selector), hidden('inner')[0])).toBe(name !== 'Default');
         await field.hover({position:{x:56,y:15}});
         await page.keyboard.press('Tab');
         expect(await field.evaluate(n=>n.matches(':focus-visible'))).toBe(true);

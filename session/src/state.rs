@@ -166,7 +166,9 @@ pub(super) struct MountKey {
 }
 
 fn step_between(count: &mut u64, digest: &mut u64, (at_turn, record): &(usize, Between)) {
-    if let Some(op) = record.call() {
+    if matches!(record, Between::Reread) {
+        *digest = crate::digest_fmt(*digest, format_args!("{at_turn} reread"));
+    } else if let Some(op) = record.call() {
         *count += u64::from(matches!(op, Op::Studio { .. }));
         *digest = crate::digest_fmt(*digest, format_args!("{:?}", (at_turn, op)));
     }
@@ -292,6 +294,8 @@ pub(crate) struct State<E: Engine> {
     waited: BTreeSet<Ticket>,
     /// The numbers of the requests that `app.ts` waits for.
     requests: BTreeSet<u64>,
+    /// When the next timer of the session actor is due.
+    script_timer: Option<f64>,
     /// The unanswered calls of the session actor: the epoch each was asked in, and its source.
     actor_calls: BTreeMap<Ticket, (u64, String)>,
     asking: Option<replies::Asking>,
@@ -397,6 +401,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             scripted: BTreeSet::new(),
             waited: BTreeSet::new(),
             requests: BTreeSet::new(),
+            script_timer: None,
             actor_calls: BTreeMap::new(),
             asking: None,
             restarted: false,
@@ -711,6 +716,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             self.journal_call(op);
         }
         Ok(answer)
+    }
+
+    /// Read the data source again, in the journal's order so that a replay asks the same.
+    pub(super) fn reread(&mut self) {
+        if self.engine.reread() {
+            self.absorb(None);
+            self.between.push((self.journal.len(), Between::Reread));
+        }
     }
 
     pub(super) fn journal_call(&mut self, op: Op) {

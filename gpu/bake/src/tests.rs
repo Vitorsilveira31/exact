@@ -200,6 +200,32 @@ fn main() {
 }
 
 #[test]
+fn a_forced_early_depth_test_reaches_metal_and_vulkan() {
+    let wgsl = "@fragment @early_depth_test(force)
+        fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+            if (p.x < 8.0) { discard; }
+            return vec4f(1.0);
+        }";
+    let plain = wgsl.replace("@early_depth_test(force)", "");
+    let metal = |wgsl: &str| {
+        let source = &super::translate_metal(wgsl, &[]).unwrap().sources[0];
+        source.contains("[[early_fragment_tests]]")
+    };
+    assert_eq!((metal(wgsl), metal(&plain)), (true, false));
+
+    #[cfg(feature = "vulkan")]
+    {
+        // OpExecutionMode, its entry point, then EarlyFragmentTests.
+        let vulkan = |wgsl: &str| {
+            let shader = crate::reflect::Shader::parse(wgsl).unwrap();
+            let words = &crate::vulkan::translate_modules(&shader).unwrap()[0];
+            words.windows(3).any(|w| w[0] == 3 << 16 | 16 && w[2] == 9)
+        };
+        assert_eq!((vulkan(wgsl), vulkan(&plain)), (true, false));
+    }
+}
+
+#[test]
 fn compute_metal_translation_and_bake_and_vulkan_bake() {
     let wgsl = "
 @group(0) @binding(0) var<storage, read_write> data: array<u32>;

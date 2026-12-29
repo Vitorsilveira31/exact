@@ -18,6 +18,7 @@ pub(crate) enum OriginCollection {
 /// The envelope reader and the owned code representation compiled into its archive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OriginArchive {
+    pub widget_values: bool,
     pub list_pins: bool,
     pub list_selection: bool,
     pub markdown_runs: bool,
@@ -34,7 +35,9 @@ pub(crate) struct OriginArchive {
     pub text_language: bool,
     pub box_edges: bool,
     pub scroll_clip: bool,
+    pub scroll_zoom: bool,
     pub inset_clip: bool,
+    pub button_subtitles: bool,
     pub text_size_limit: bool,
     pub conditional_pan: bool,
     pub slider_limits: bool,
@@ -47,6 +50,7 @@ impl OriginArchive {
     pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
         let opened = open_collection(envelope)?;
         Ok(Self {
+            widget_values: false,
             markdown_runs: super::markdown_labels(opened.plan()),
             localized: exact_origin_state::time::reads_region(opened.plan()),
             wall_clock: exact_engine_origin::reads_wall_clock(&opened),
@@ -62,7 +66,9 @@ impl OriginArchive {
             text_language: exact_core_plan::text_language(opened.plan()),
             box_edges: super::box_edges(opened.plan()),
             scroll_clip: exact_core_plan::scroll_clip_margin(opened.plan()),
+            scroll_zoom: exact_core_plan::max_zoom(opened.plan()),
             inset_clip: exact_core_plan::inset::inset_clip(opened.plan()),
+            button_subtitles: exact_core_plan::button_subtitles(opened.plan()),
             text_size_limit: exact_core_plan::text_size_limit(opened.plan()),
             list_pins: exact_core_plan::lists::uses_pins(opened.plan()),
             list_selection: exact_core_plan::lists::uses_selection(opened.plan()),

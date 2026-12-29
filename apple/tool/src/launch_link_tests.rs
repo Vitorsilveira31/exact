@@ -532,6 +532,15 @@ fn the_share_extension_reads_the_slot_of_the_sign_in() {
 }
 
 #[test]
+fn only_device_extensions_require_arm64() {
+    let opts = exact_apple_stamp::plist::PlistOptions::minimal("org.example.shelf", "Shelf");
+    let device = widgets::extension_info(&opts, false);
+    let simulator = widgets::extension_info(&opts, true);
+    assert_eq!(device["UIRequiredDeviceCapabilities"], json!(["arm64"]));
+    assert!(simulator.get("UIRequiredDeviceCapabilities").is_none());
+}
+
+#[test]
 fn unsigned_product_separates_app_and_extension_grants() {
     use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 
@@ -561,7 +570,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let mut opts =
         publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
     opts.languages = vec!["en".into(), "ja".into()];
-    let info = |params| share_target::info(&json!({"params": params}), &opts, &app);
+    let info = |params| share_target::info(&json!({"params": params}), &opts, &app, false);
     let rule = |info: &serde_json::Value| {
         info["NSExtension"]["NSExtensionAttributes"]["NSExtensionActivationRule"].clone()
     };
@@ -628,6 +637,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     assert!(info.get("ExactShareParts").is_none());
     assert_eq!(rule(&info), json!({text: true}));
     assert_eq!(info["CFBundleIdentifier"], "org.example.receiver.share");
+    assert_eq!(info["UIRequiredDeviceCapabilities"], json!(["arm64"]));
     assert_eq!(info["CFBundleDevelopmentRegion"], "en");
     assert_eq!(info["CFBundleLocalizations"], json!(["en", "ja"]));
     assert_eq!(info["ExactShareGroup"], "group.org.example.receiver.share");

@@ -57,17 +57,6 @@ struct Args {
 
 components! { resources: [Args], }
 
-fn look_at(eye: Vec3, target: Vec3, up_hint: Vec3) -> Pose {
-    let back = (eye - target).normalize_or_zero();
-    let right = up_hint.cross(back).normalize_or_zero();
-    let up = back.cross(right);
-    Pose {
-        translation: eye,
-        rotation: Quat::from_columns(right, up, back),
-        scale: Vec3::ONE,
-    }
-}
-
 struct LocalShadowGame;
 
 impl Game for LocalShadowGame {
@@ -298,7 +287,7 @@ impl Game for LocalShadowGame {
         let args = *w.resource::<Args>();
         let cam = match args.scene {
             LocalScene::SpotWall | LocalScene::FadedPillar => Camera::new(
-                look_at(
+                Pose::looking_at(
                     Vec3::new(-1.2, 0.0, 2.0),
                     Vec3::new(0.0, 0.0, -3.0),
                     Vec3::Y,
@@ -316,7 +305,10 @@ impl Game for LocalShadowGame {
                     4 => (Vec3::new(1.2, 0.0, -0.5), Vec3::new(0.0, 0.0, 3.0), Vec3::Y),
                     _ => (Vec3::new(1.2, 0.0, 0.5), Vec3::new(0.0, 0.0, -3.0), Vec3::Y),
                 };
-                Camera::new(look_at(eye, target, up), Lens::perspective(1.05, 0.1))
+                Camera::new(
+                    Pose::looking_at(eye, target, up),
+                    Lens::perspective(1.05, 0.1),
+                )
             }
             LocalScene::AdjacentTileSeam => {
                 // Camera closer to Spot 0 (-20, 0, 1) than Spot 1 (0, 0, 1) is NOT needed;
@@ -324,7 +316,7 @@ impl Game for LocalShadowGame {
                 // < dist(cam, spot-1) = 11.0 (guaranteeing Spot 0 gets tile 0 and Spot 1 gets tile 1)
                 // while framing x = -3.97 (Spot 1's left tile boundary u ≈ 0.004) dead center!
                 Camera::new(
-                    look_at(
+                    Pose::looking_at(
                         Vec3::new(-11.0, 0.0, 1.0),
                         Vec3::new(-3.94, 0.0, -3.0),
                         Vec3::Y,
@@ -333,7 +325,7 @@ impl Game for LocalShadowGame {
                 )
             }
             _ => Camera::new(
-                look_at(Vec3::new(0.0, 2.0, 4.0), Vec3::ZERO, Vec3::Y),
+                Pose::looking_at(Vec3::new(0.0, 2.0, 4.0), Vec3::ZERO, Vec3::Y),
                 Lens::perspective(0.8, 0.1),
             ),
         };
@@ -1247,7 +1239,7 @@ mod a_far_spot {
         }
         fn view(_: &Read, v: &mut ViewTick) {
             v.camera(Camera::new(
-                look_at(Vec3::new(0.0, 4.0, 3.0), Vec3::new(0.6, 0.0, 0.0), Vec3::Y),
+                Pose::looking_at(Vec3::new(0.0, 4.0, 3.0), Vec3::new(0.6, 0.0, 0.0), Vec3::Y),
                 Lens::perspective(0.9, 0.1),
             ));
             v.post(Grade::default());

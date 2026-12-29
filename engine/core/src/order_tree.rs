@@ -914,7 +914,8 @@ struct TreeCursor<'a> {
 }
 
 impl TreeCursor<'_> {
-    fn next(&mut self) -> Option<SlotId> {
+    #[inline]
+    fn nth(&mut self, mut skip: usize) -> Option<SlotId> {
         while self.depth > 0 {
             let level = self.depth - 1;
             let block = self.tree.storage.block(self.blocks[level]);
@@ -923,6 +924,13 @@ impl TreeCursor<'_> {
                 continue;
             };
             self.positions[level] += 1;
+            // A hidden row also occupies one logical slot.
+            let width = entry.counts.logical_count as usize;
+            if skip != 0 && skip >= width {
+                self.remaining -= width;
+                skip -= width;
+                continue;
+            }
             match entry.target {
                 Target::Row(h) => {
                     self.remaining -= 1;
@@ -950,13 +958,18 @@ pub struct OrderCursor<'a> {
 impl Iterator for OrderCursor<'_> {
     type Item = SlotId;
     fn next(&mut self) -> Option<SlotId> {
+        self.nth(0)
+    }
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<SlotId> {
         match &mut self.kind {
             CursorKind::Slice(slice) => {
+                *slice = slice.get(n..).unwrap_or_default();
                 let (&(slot, _), rest) = slice.split_first()?;
                 *slice = rest;
                 Some(slot)
             }
-            CursorKind::Tree(cursor) => cursor.next(),
+            CursorKind::Tree(cursor) => cursor.nth(n),
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -968,6 +981,22 @@ impl Iterator for OrderCursor<'_> {
     }
 }
 impl ExactSizeIterator for OrderCursor<'_> {}
+
+#[test]
+fn skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length() {
+    let mut order = CountedOrderTree::default();
+    for n in [0, 1, 6, 32, 33, 1024] {
+        for i in order.len()..n {
+            order.insert_in_turn(i, SlotId::initial(i), i % 3).unwrap();
+        }
+        let mut cursor = order.iter();
+        let mut expected = (0..n).map(SlotId::initial);
+        for gap in [0, 2, 15, 0, 514, 32, usize::MAX, 0] {
+            assert_eq!(cursor.nth(gap), expected.nth(gap));
+            assert_eq!(cursor.len(), expected.len());
+        }
+    }
+}
 
 #[test]
 fn a_removal_span_stops_at_a_stale_generation_or_a_marker() {

@@ -14,6 +14,7 @@ pub use codec::{
     BLOCK_FRAMES, EXM1_HEADER_BYTES,
 };
 pub use scheduler::{
-    mix_pre_clamp, tick_frame_count, MusicCommand, MusicScheduler, Transition, MAX_LAYERS,
+    mix_pre_clamp, mix_sample, tick_frame_count, MusicCommand, MusicScheduler, Transition,
+    MAX_LAYERS,
 };
-pub use stream::{StreamQueue, MAX_BUFFERED_BLOCKS};
+pub use stream::{Resampler, StreamQueue, MAX_BUFFERED_BLOCKS};

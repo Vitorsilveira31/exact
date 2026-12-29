@@ -373,7 +373,6 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                 || line.contains("func captureAppListRows(")
                 || line.contains("func setAppScrollActive(")
                 || line.contains("typealias ListPlacementRow")
-                || line.contains("typealias MacGeometryClip")
                 || line.contains("func macReadingOrder(")
                 || line.contains("func followAppNamedBoxes(")
                 || line.contains("func carryMacReveal(")
@@ -453,6 +452,8 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             &swipe[..swipe.find("\n}").unwrap() + 2],
             snap,
             &scroll_links,
+            // The clip only reports what this test does not read.
+            "typealias MacGeometryClip = NSClipView",
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
             include_str!("../swift/NoScrollDrag.swift"),

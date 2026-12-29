@@ -29,6 +29,7 @@ import javax.net.ssl.SSLException
 const val HTTP_FAIL_NETWORK = 0
 const val HTTP_FAIL_REFUSED = 1
 const val HTTP_FAIL_TIMEOUT = 2
+const val HTTP_FAIL_DECODE = 3
 
 const val HTTP_FAIL_CATEGORY_TIMEOUT = "timeout"
 const val HTTP_FAIL_CATEGORY_NETWORK = "network"
@@ -153,12 +154,15 @@ internal class OwnerHttpCoordinator(
         scheduleOwner: (() -> Unit) -> Unit,
         onAfterReply: () -> Unit,
         preload: CompletableFuture<HttpReply>? = null,
+        read: ((HttpReply, (HttpReply) -> Unit) -> Unit)? = null,
     ) {
         tracker.noteInitialHttp()
         tracker.register(id, preload)
-        fun deliver(reply: HttpReply) {
+        fun give(reply: HttpReply) {
             scheduleOwner { if (deliverOnOwner(id, reply)) onAfterReply() }
         }
+        // [read] can change the reply on a thread of its own.
+        fun deliver(reply: HttpReply) = if (read == null) give(reply) else read(reply, ::give)
 
         if (preload == null) {
             try {
@@ -239,6 +243,8 @@ internal class DecodedHttpRequest(
     val headers: List<Pair<String, String>>,
     val body: ByteArray,
     val limitMs: Int,
+    /** A resource shows the reply as a picture (LLP 1162.003). */
+    val picture: Boolean = false,
 )
 
 class HttpReply(
@@ -695,12 +701,12 @@ class HttpTransport(
             repeat(length()) {
                 check(buf.remaining() >= 12) { "http frame truncated at ${buf.position()}" }
                 val id = buf.long
-                val limitMs = buf.int
+                val limit = buf.int
                 val method = text()
                 val url = text()
                 val headers = ArrayList<Pair<String, String>>()
                 repeat(length()) { headers.add(text() to text()) }
-                out.add(DecodedHttpRequest(id, method, url, headers, bytes(), limitMs))
+                out.add(DecodedHttpRequest(id, method, url, headers, bytes(), limit and Int.MAX_VALUE, limit < 0))
             }
             check(buf.remaining() == 0) { "http frame has ${buf.remaining()} bytes past its last request" }
             return out

@@ -1,0 +1,26 @@
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+
+component App:
+  state words: string[100] = range(60).map(n => `w${n}`)
+  state short = false
+  state tall = false
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  action swap:
+    words = words.map(w => w == "w1" ? "x1" : w)
+  action shorten:
+    short = !short
+  action grow:
+    tall = !tall
+  view:
+    column padding-top=80 gap=8:
+      text (seen.scroll?.visibleKeys ?? []).join(" ") testId="keys"
+      button "Swap" press=swap testId="swap"
+      button "Shorten" press=shorten testId="shorten"
+      button "Grow" press=grow testId="grow"
+      scroll width=240 height=140 overflow-x="auto" overflow-y="hidden":
+        column width=480:
+          list width=240 id="words" testId="words" listStyle="none" virtualized=true height=(short ? 99 : 100) estimated-item-height=40:
+            for w in words key=w:
+              text w height=(tall && w == "w2" ? 80 : 40)
+      text ((seen.scroll?.visibleKeys ?? []).length == 0 ? "No rows" : "Rows")

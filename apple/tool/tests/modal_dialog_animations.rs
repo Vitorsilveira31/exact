@@ -378,3 +378,44 @@ fn run_probe(
 }
 
 include!("navigation/modal_races.rs");
+
+#[test]
+#[ignore = "shows native controller views in a simulator window"]
+fn child_controllers_wait_for_dialog_placement() -> exact_apple_tool::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = repo_root();
+    let swift = root.join("apple/swift");
+    let native = root.join("apple/native-views");
+    let helpers = tmp.path().join("Helpers.swift");
+    fs::write(
+        &helpers,
+        applier_helpers::extract_applier_animation_helpers(include_str!(
+            "../../swift/Applier.swift"
+        )),
+    )?;
+    let app = build_probe_app(
+        tmp.path(),
+        "dialog-children",
+        "DialogChildren",
+        &["ALERTS", "DIALOG_COMMANDS"],
+        &[
+            &helpers,
+            &swift.join("Dialogs.swift"),
+            &swift.join("DialogPresentation.swift"),
+            &swift.join("AlertUpdate.swift"),
+            &root.join("modules/apple-runtime/ExactAppModules.swift"),
+            &native.join("NativeProviders.swift"),
+            &native.join("NativeMount.swift"),
+            &native.join("NativeViewHost.swift"),
+            &native.join("PresentationOwner.swift"),
+            &native.join("DialogPresenter.swift"),
+            &root.join("apple/tool/tests/alerts/DialogScene.swift"),
+            &root.join("apple/tool/tests/alerts/DialogChildren.swift"),
+        ],
+    )?;
+    let mut device = TestSim::acquire("dialog-children")?;
+    let (failures, log) = run_probe(&mut device, &app, "dialog-children.json", &[])?;
+    device.delete()?;
+    assert!(failures.is_empty(), "{failures:?}\n{log}");
+    Ok(())
+}

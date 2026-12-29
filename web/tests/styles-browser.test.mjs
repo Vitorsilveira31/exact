@@ -279,8 +279,8 @@ import './shadow-browser.test.mjs';
 import './keyframes-browser.test.mjs';
 
 test('SVG pattern tiles stay aligned through pan, zoom and resize', async () => {
-  const fixture = Bun.spawn(['cargo', 'test', '--locked', '-q', '-p', 'exact-static-web',
-    '--test', 'dimensions', 'svg_pattern_lengths_reach_the_tile_attributes'], {
+  const fixture = Bun.spawn(['cargo', 'test', '--locked', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'svg_pattern_lengths_reach_the_tile_attributes'], {
     cwd: root, env: {...process.env, EXACT_DIMENSION_SHEET: temp}, stdout: 'inherit', stderr: 'inherit',
   });
   expect(await fixture.exited).toBe(0);

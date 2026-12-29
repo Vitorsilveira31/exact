@@ -80,7 +80,9 @@ pub(crate) enum Live {
     Buffer(BufferDesc),
     Texture(TextureDesc, u32),
     View(Handle<Texture>, u32, u32, bool),
-    Sampler,
+    Sampler {
+        comparison: bool,
+    },
     Shader,
     Layout(Box<IndexedLayout>),
     Group(

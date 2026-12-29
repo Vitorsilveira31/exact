@@ -190,6 +190,7 @@ component App
     use exact_engine_api::{ScrollMeasurement, SegmentRect};
     let measured = ScrollMeasurement {
         frame: SegmentRect::new(-4.25, 8.5, 200., 120.),
+        gutters: [0; 2],
         phase: 0,
         content: SegmentRect::new(1., -2.5, 200., 400.5),
         adjusted: SafeAreaInsets {

@@ -29,6 +29,7 @@ pub const CAPABILITIES: exact_gpu_device::Capabilities = exact_gpu_device::Capab
 #[cfg(not(target_abi = "sim"))]
 pub const OPTIONAL_CAPABILITIES: exact_gpu_device::Capabilities = exact_gpu_device::Capabilities(
     exact_gpu_device::Capabilities::TEXTURE_COMPRESSION_ASTC.0
+        | exact_gpu_device::Capabilities::SHADER_F16.0
         | exact_gpu_device::Capabilities::INDIRECT_FIRST_INSTANCE.0,
 );
 #[cfg(target_abi = "sim")]

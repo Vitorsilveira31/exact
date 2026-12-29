@@ -19,6 +19,8 @@ pub(super) struct Parts {
     pub spaces: Vec<Piece>,
     /// By the index of a run. A label draws them, so they need no parts of its own.
     pub line_inks: Vec<(usize, [Option<u32>; 2])>,
+    /// The bytes and the address of each link of a Markdown text. A label has links of its own.
+    pub links: Vec<(std::ops::Range<usize>, String)>,
 }
 
 impl Parts {

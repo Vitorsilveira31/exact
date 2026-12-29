@@ -935,11 +935,10 @@ impl LayoutSeam {
         j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
-        if let Some(row) = self
-            .rows
-            .get_mut(id)
-            .filter(|r| r.kind.is_text() && r.text != *text)
-        {
+        if let Some(row) = self.rows.get_mut(id).filter(|r| {
+            (r.kind.is_text() || cfg!(exact_date_metrics) && r.kind == LayoutKind::Date)
+                && r.text != *text
+        }) {
             j.before_layout_text(id, &row.text)?;
             row.text = text.clone();
             if let Some(d) = driver.as_mut() {

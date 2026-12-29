@@ -623,6 +623,65 @@ fn tempfile_app(name: &str, contract: &str) -> Fixture {
 }
 
 #[test]
+#[ignore = "drives a native scroll pan, button and field on an iPhone simulator"]
+fn ios_tests_read_the_presented_title_and_edit_a_native_field() {
+    let app = tempfile_app("authored", include_str!("support/authored/app.contract"));
+    std::fs::write(
+        app.0.join("app.test.contract"),
+        include_str!("support/authored/app.test.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.0.join("wrong.test.contract"),
+        r#"test "wrong title" on web, ios
+  expect text "title" == "Changed"
+  expect text "missing" == ""
+  expect text "hidden" == "Hidden"
+  tap "clear"
+  expect text "title" == ""
+  back
+test "disabled" on ios
+  tap "disabled"
+test "wrong axis" on ios
+  tap "list" drag -80 0 over 300
+"#,
+    )
+    .unwrap();
+    let out = exact(
+        &app.0,
+        &["test", "ios", "app.test.contract", "wrong.test.contract"],
+    )
+    .unwrap();
+    assert_eq!(out["exit_code"], 1, "{out}");
+    let rows = out["result"]["tests"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert!(rows.iter().all(|row| row.get("unknown").is_none()), "{out}");
+    assert_eq!(
+        rows[0]["inputs"],
+        serde_json::json!([
+            "open /",
+            "drag list 0 -80 over 300",
+            "press clear",
+            "type draft"
+        ])
+    );
+    assert!(rows[0]["checkpoint"].is_null());
+    assert!(rows[1]["checkpoint"].is_string());
+    let lines = [2, 3, 4, 7, 9, 11];
+    assert_eq!(
+        out["findings"].as_array().unwrap().len(),
+        lines.len(),
+        "{out}"
+    );
+    for (i, line) in lines.into_iter().enumerate() {
+        let finding = &out["findings"][i];
+        assert_eq!(finding["id"], "verify.false");
+        assert_eq!(finding["range"]["file"], "wrong.test.contract");
+        assert_eq!(finding["range"]["line"], line);
+    }
+}
+
+#[test]
 #[ignore = "drives UIKit controls on an iOS simulator"]
 fn targeted_inputs_require_a_native_target() {
     let app = tempfile_app("inputs", include_str!("support/native-input.contract"));

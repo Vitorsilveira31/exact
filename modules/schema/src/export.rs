@@ -117,6 +117,18 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
         "shapes": shapes, "enums": enums, "operations": operations, "streams": streams,
         "views": views, "publishedValues": published, "targetRefusals": refusals,
     });
+    if schema.package_id == crate::local::NOTIFICATIONS {
+        if let Some(stream) = schema.streams.iter().find(|s| s.name == "actions") {
+            let crate::StreamContract::Lossless { capacity } = stream.contract else {
+                return Err("notification actions must keep every delivery".into());
+            };
+            doc["events"] = json!([{
+                "event": crate::local::NOTIFICATION_CLICK, "slice": stream.slice,
+                "raised": "activation", "on": "root", "args": ["NotificationEvent"],
+                "hold": capacity, "grants": stream.grants,
+            }]);
+        }
+    }
     for stream in schema.streams.iter().filter(|s| !s.args.is_empty()) {
         doc["streams"][&stream.name]["options"] = json!(fields(&stream.args)?);
     }

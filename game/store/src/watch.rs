@@ -234,7 +234,8 @@ mod tests {
 
     #[test]
     fn watch_mask_and_membership_law() {
-        for n in [128, 1024] {
+        let sizes: &[u32] = if cfg!(miri) { &[65] } else { &[128, 1024] };
+        for &n in sizes {
             for watches in [0, 1, 100] {
                 assert!(bounded(n, watches, false));
             }

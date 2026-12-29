@@ -12,7 +12,7 @@ import UserNotifications
 @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
   app.opened.append(route)
 }
-@MainActor func showMacWindow(_ window: NSWindow) {}
+@MainActor func showMacWindow(_ window: NSWindow) { window.title = "shown" }
 
 @main @MainActor struct Probe {
   static func deliver(_ path: String, action: String, to center: UNUserNotificationCenter) async {

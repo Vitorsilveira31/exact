@@ -138,16 +138,18 @@ pub fn sweep(a: &Placed, motion: Vec3, b: &Placed) -> Option<Touch> {
 #[track_caller]
 #[doc(hidden)]
 pub fn sweep_traced(a: &Placed, motion: Vec3, b: &Placed, steps: u32) -> (Option<Touch>, bool) {
-    let found = search(a, check_motion(motion), b, steps);
+    let found = search(a, check_motion(motion), b, steps, f64::INFINITY);
     let out = found.is_some_and(|f| f.exhausted);
     (found.map(|f| f.touch()), out)
 }
 
 pub(crate) fn swept(a: &Placed, motion: W, b: &Placed, steps: u32) -> Option<Found> {
-    search(a, motion, b, steps)
+    search(a, motion, b, steps, f64::INFINITY)
 }
 
-fn search(a: &Placed, motion: W, b: &Placed, steps: u32) -> Option<Found> {
+/// [`sweep`]'s search, which may answer nothing for a contact farther along than
+/// `limit`: it moves only forward, so it ends at the first step past there.
+pub(crate) fn search(a: &Placed, motion: W, b: &Placed, steps: u32, limit: f64) -> Option<Found> {
     let seeds = seeds(a, b);
     let r = a.radius + b.radius;
     let tol = tolerance(a, b, motion);
@@ -194,7 +196,7 @@ fn search(a: &Placed, motion: W, b: &Placed, steps: u32) -> Option<Found> {
             return None;
         }
         let next = t + (n.d - r - tol * 0.5) / closing;
-        if next > length {
+        if next > length || next > limit {
             return None;
         }
         let at = a.core.shifted(dir * next);
@@ -236,7 +238,7 @@ fn surface(a: &Placed, b: &Placed, n: W, deep: f64, seeds: u32) -> W {
 /// `max` that is not finite or below zero.
 pub fn ray(origin: Vec3, direction: Vec3, max: f32, b: &Placed) -> Option<Touch> {
     let d = check_ray(origin, direction, max);
-    cast(origin, d, max, b, STEPS).map(|f| f.touch())
+    cast(origin, d, max, b, STEPS, f64::INFINITY).map(|f| f.touch())
 }
 
 /// Validates a ray through the collision rules and returns its unit direction in wide coordinates.
@@ -260,9 +262,17 @@ pub(crate) fn check_ray(origin: Vec3, direction: Vec3, max: f32) -> W {
     unit.unwrap_or_else(|| crate::refusal::ray_direction(direction.x, direction.y, direction.z))
 }
 
-pub(crate) fn cast(origin: Vec3, dir: W, max: f32, b: &Placed, steps: u32) -> Option<Found> {
+/// Where a ray first enters `b`, to `limit` as [`search`] has it.
+pub(crate) fn cast(
+    origin: Vec3,
+    dir: W,
+    max: f32,
+    b: &Placed,
+    steps: u32,
+    limit: f64,
+) -> Option<Found> {
     let point = Placed::of(Core::Point(W::of(origin)), 0.0, b.seeds());
-    let found = swept(&point, dir * f64::from(max), b, steps)?;
+    let found = search(&point, dir * f64::from(max), b, steps, limit)?;
     Some(match found.t == 0.0 && overlaps(&point, b) {
         true => Found {
             t: 0.0,

@@ -641,3 +641,82 @@ include!("prebuilt_local_tests.rs");
 #[cfg(unix)]
 #[path = "device_inputs_tests.rs"]
 mod device_inputs;
+
+/// Stands in for `xcrun`. Swift checks every declaration and skips the function bodies, which
+/// takes two seconds instead of ten. After the app's own module, the build ends without a link.
+#[cfg(target_os = "macos")]
+const DECLARATIONS_ONLY: &str = r#"#!/bin/bash
+[[ " $* " == *" -module-name "* ]] || exec /usr/bin/xcrun "$@"
+args=() app=-typecheck
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o | -L | -Xlinker | -framework) shift ;;
+    -emit-library | -static | -O* | -l* | *.a | *.o) ;;
+    -emit-module) args+=("$1") app= ;;
+    */Links.swift) args+=("$1"); cat "$EXACT_APPLE_TOOLS/seed" >> "$1" ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+/usr/bin/xcrun "${args[@]}" $app -wmo -Xfrontend -experimental-skip-all-function-bodies || exit
+[ -z "$app" ] || { echo "error: all declarations passed" >&2; exit 1; }
+"#;
+
+/// What Swift says of the development app with `seed` at the end of its `Links.swift`. The build
+/// runs in a child process, because the variable that replaces `xcrun` holds for a whole process.
+#[cfg(target_os = "macos")]
+fn development_app_declarations(folder: &str, seed: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let tools = tempfile::tempdir().unwrap();
+    let xcrun = tools.path().join("xcrun");
+    fs::write(&xcrun, DECLARATIONS_ONLY).unwrap();
+    fs::set_permissions(&xcrun, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(tools.path().join("seed"), seed).unwrap();
+    let test = "build::prebuilt::tests::the_development_app_declares_each_name_once";
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env("EXACT_APPLE_TOOLS", tools.path())
+        .env("EXACT_DECLARATIONS_PROBE", folder)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&child.stderr).into_owned()
+}
+
+/// The development app links the optional Swift of every feature, so two files that no finished
+/// app links together meet in it. The hourly row `cli-dev-ios` compiles the bodies and links.
+#[test]
+#[cfg(target_os = "macos")]
+fn the_development_app_declares_each_name_once() {
+    if let Ok(probe) = std::env::var("EXACT_DECLARATIONS_PROBE") {
+        // Swift finds the SDK modules that it kept by the path of this folder, so the folder stays.
+        let out = products::product_directory(&probe);
+        fs::create_dir_all(&out).unwrap();
+        let action = BuildAction::RecordSwift {
+            selection: &mut String::new(),
+            archive: Some(Path::new("none.a")),
+        };
+        let app = root().join("apple/development/app.contract");
+        let host = Some(("host", &*out, &Recipe::LIVE));
+        let options = Options::development(true);
+        let built = app_product_at(options, ("host", &app), true, false, host, action, None);
+        panic!("{}", built.err().unwrap());
+    }
+    let said = development_app_declarations("declarations", "");
+    assert!(said.contains("error: all declarations passed"), "{said}");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn seeded_second_declarations_stop_the_development_app() {
+    let said = development_app_declarations(
+        "declarations-seeded",
+        "extension SceneButton { override func accessibilityActivate() -> Bool { true } }
+@MainActor func endRevealActive(_ scroll: UIScrollView) -> Bool { false }\n",
+    );
+    for refusal in [
+        "'accessibilityActivate()' has already been overridden",
+        "invalid redeclaration of 'endRevealActive'",
+    ] {
+        assert!(said.contains(refusal), "{refusal}: {said}");
+    }
+}

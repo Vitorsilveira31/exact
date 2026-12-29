@@ -15,12 +15,9 @@ extension MacSwipe {
           scroll.contentView.scrollPosition.x == row.closed - row.left
         else { return }
         let target = ExactSceneTarget(revision: scene.header.revision, node: id, generation: placed)
-        if postAppNativeEvent(
-          session, target, SceneNativeEvent.toggle.rawValue, "open,closed", scene),
-          !macCoreOffMain
-        {
-          host.take()
-        }
+        _ = postAppNativeEvent(
+          session, target, SceneNativeEvent.toggle.rawValue, "open,closed", scene)
+        if !macCoreOffMain { host.take() }
       }
       return
     }

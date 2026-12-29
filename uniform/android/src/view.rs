@@ -10,8 +10,8 @@ use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part};
 use exact_scene::{KeyframeAnim, Kind, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Again, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap, QuickSet,
-    RasterKey, Scheme, Stand, Stood, Vectors, Whole, Workers, again, lower_rest,
+    Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
+    QuickSet, RasterKey, Scheme, Stand, Stood, Vectors, Whole, Workers, again, lower_rest,
 };
 use exact_vector::shapes;
 use std::{
@@ -56,10 +56,15 @@ enum Kept {
 impl Encoded for Kept {
     fn decode(&self) -> Picture {
         match self {
-            Self::Bitmap(bitmap) => Picture::from_premultiplied(bitmap.size, bitmap.pixels()),
+            Self::Bitmap(bitmap) => {
+                Picture::from_premultiplied(bitmap.size, bitmap.pixels().into())
+            }
             Self::Png(size, file) => Picture {
                 size: *size,
-                pixels: png(file).unwrap_or_else(|| vec![0; (size[0] * size[1] * 4) as usize]),
+                pixels: match png(file) {
+                    Some(pixels) => pixels.into(),
+                    None => Bytes::zeros((size[0] * size[1] * 4) as usize),
+                },
             },
         }
     }
@@ -323,8 +328,11 @@ impl View {
             self.workers.waits(*number) && self.pictures.size(source) == Some(bitmap.size)
         });
         let number = same.unwrap_or_else(|| {
-            self.forget(source);
-            self.again();
+            // A surface lowers its page again for one that it lacks.
+            if before.is_some() {
+                self.forget(source);
+                self.again();
+            }
             self.pictures.insert(source, bitmap.size)
         });
         self.given.insert(number, source.into());
@@ -540,7 +548,7 @@ impl View {
         let Some(mut surface) = self.surfaces.remove(&node) else {
             return true;
         };
-        self.update(node, &mut surface, look);
+        self.update(node, &mut surface, look, size, at);
         let scrolled = self.scrolled(look.scale);
         let shows = node == PAGE || meets(surface.extent, at, clip);
         let places = shows.then(|| surface.tiles.places(at, clip, &scrolled));
@@ -564,7 +572,7 @@ impl View {
             let Some(mut surface) = self.surfaces.remove(&place.node) else {
                 return true;
             };
-            self.update(place.node, &mut surface, look);
+            self.update(place.node, &mut surface, look, size, at);
             // A turn or a scale can take it as far as its own size beyond its edges.
             let [left, top, right, bottom] = surface.extent;
             let (width, height) = (right - left, bottom - top);
@@ -701,7 +709,7 @@ impl View {
     /// Takes the pictures that the workers have made.
     fn take(&mut self) {
         let surfaces = &mut self.surfaces;
-        self.workers.give(|key, pixels| {
+        self.workers.give(usize::MAX, |key, pixels| {
             let asked = surfaces.values_mut();
             let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
             let Some(first) = asked.next() else { return };
@@ -773,7 +781,7 @@ impl View {
         let Some(mut surface) = self.surfaces.remove(&node) else {
             return false;
         };
-        self.update(node, &mut surface, look);
+        self.update(node, &mut surface, look, size, at);
         let scrolled = self.scrolled(look.scale);
         let mut busy = false;
         if self.roots.contains_key(&node) || reaches(surface.extent, at, size) {
@@ -815,7 +823,7 @@ impl View {
     }
 
     /// Reads and lowers a surface again if the scene or its look has changed.
-    fn update(&mut self, node: u32, surface: &mut Surface, look: Look) {
+    fn update(&mut self, node: u32, surface: &mut Surface, look: Look, size: Size, at: [i32; 2]) {
         if surface.changed {
             let others = self.surfaces.keys().copied().filter(|&other| other != PAGE);
             let part = Part {
@@ -828,7 +836,12 @@ impl View {
             }
             (surface.changed, surface.lowered) = (false, None);
         }
-        if surface.lowered != Some(look) {
+        let scrolled = |node: u32| {
+            let by = self.scrolled.get(&node).copied().unwrap_or_default();
+            by.map(|by| -(by * look.scale).round() as i32)
+        };
+        if surface.lowered != Some(look) || surface.tiles.lacks(size, at, &self.pictures, scrolled)
+        {
             self.lower(node, surface, look);
         }
     }

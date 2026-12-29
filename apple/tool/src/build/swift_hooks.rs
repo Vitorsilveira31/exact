@@ -223,7 +223,9 @@ pub(super) enum DeliveryHooks {
     View,
     Origin,
     /// An account product's start, whose scene is the account origin's.
-    Account,
+    Account {
+        script: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -397,6 +399,8 @@ pub(super) struct SwiftHooks {
     pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
+    pub popover_rect: bool,
+    pub popover_range: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -410,6 +414,8 @@ pub(super) struct SwiftHooks {
     pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    /// The plan reads the other element of a focus move.
+    pub focus_pairs: bool,
     pub access_disabled: bool,
     pub textarea: bool,
     pub field_selection: bool,
@@ -455,6 +461,8 @@ pub(super) struct SwiftHooks {
     /// An element flies between a page and the page beneath it.
     pub shared_elements: bool,
     pub drag_links: bool,
+    pub link_moves: bool,
+    pub drag_results: bool,
     pub drag_files: bool,
     pub local_drops: bool,
     pub file_drops: bool,
@@ -473,6 +481,7 @@ pub(super) struct SwiftHooks {
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,
+    pub native_controllers: bool,
     pub hatches: bool,
     pub app_modules: bool,
     pub background_calls: bool,
@@ -511,6 +520,7 @@ pub(super) struct SwiftHooks {
     pub transform: bool,
     pub uses_transform: bool,
     pub scroll_edge: bool,
+    pub scroll_zoom: bool,
     pub refresh: bool,
     pub motion: bool,
     pub shared_press: bool,
@@ -519,6 +529,9 @@ pub(super) struct SwiftHooks {
     pub drag_timelines: bool,
     pub native_tab_bar: bool,
     pub tab_placement: bool,
+    pub tab_customization: bool,
+    pub sidebar_content: bool,
+    pub compact_tabs: bool,
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
@@ -563,6 +576,9 @@ pub(super) struct SwiftHooks {
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
     pub header_default: bool,
+    pub bar_groups: bool,
+    pub bar_placement: bool,
+    pub bar_priority: bool,
     pub bar_axis: bool,
     pub back_display: bool,
     pub viewport: bool,
@@ -608,10 +624,12 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
+    pub app_socket: bool,
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,
@@ -627,6 +645,7 @@ pub(super) struct SwiftHooks {
     pub gesture_cues: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
+    pub handoff: bool,
     pub restoration_lookup: bool,
     pub back_history: bool,
     pub account_view: bool,
@@ -712,7 +731,7 @@ pub(super) fn launch_hooks(
         out += "@inline(__always) func readLaunchAudit(_ view: SessionView) {}\n";
     }
     if !transport {
-        out += r#"@inline(__always) func prepareAppTransport(_ screen: ScreenController) {}
+        out += r#"@inline(__always) func prepareAppTransport(_ screen: ScreenController, restartingAt: String? = nil) {}
 @inline(__always) func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 @inline(__always) func pumpAppTransport(_ view: SessionView) {}
 "#;
@@ -790,6 +809,16 @@ impl SwiftHooks {
             out.push_str(include_str!("../../../scroll/ChainScroll.swift"));
             scroll = "ChainScroll";
         }
+        if self.scroll_zoom {
+            let _ = writeln!(out, "typealias ZoomScrollBase = {scroll}");
+            scroll = "ZoomScroll";
+            if self.native_hints {
+                *out += super::scroll_zoom::DOUBLE_TAP;
+            }
+            if self.images {
+                *out += "@MainActor func zoomSource(_ view: UIView) -> String? { (view as? SceneImageView)?.symbolSource }\n";
+            }
+        }
         if self.scroll && self.viewport {
             let _ = writeln!(out, "typealias ViewportScrollBase = {scroll}");
             scroll = "ViewportScroll";
@@ -839,7 +868,7 @@ impl SwiftHooks {
                     "beginSnapDrag(self, scroll)",
                 );
                 *out += "}\n";
-            } else if self.scroll_timelines {
+            } else if self.scroll_timelines || self.scroll_zoom {
                 *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
@@ -1036,7 +1065,11 @@ struct HistoryPop {
         }
         let transforms = super::motion::presents_transforms(self);
         let plain = "  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if v.frame != f { v.frame = f } }\n";
-        out.push_str(swift(transforms, TRANSFORM_FRAME_VIEW_HOOK, plain));
+        out.push_str(swift(
+            transforms || self.scroll_zoom,
+            TRANSFORM_FRAME_VIEW_HOOK,
+            plain,
+        ));
         out.push_str(&frame_layer_hook(
             self.viewport || self.growing_textarea,
             transforms,

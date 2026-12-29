@@ -9,8 +9,7 @@ pub(super) struct Difference {
 /// These historical continua first attempt an out-of-domain rate on this root.
 pub(super) fn rate_bound(world: &str) -> Option<u32> {
     Some(match world {
-        "generated-4" | "generated-64" | "generated-115" | "generated-134" | "generated-518"
-        | "generated-565" => 1,
+        "generated-4" | "generated-64" | "generated-115" | "generated-518" | "generated-565" => 1,
         "generated-106" | "generated-179" | "generated-307" => 3,
         "generated-478" => 4,
         "generated-147" => 5,
@@ -48,6 +47,15 @@ pub(super) fn pinned(world: &str) -> Option<Difference> {
             &[(
                 "outcome",
                 "refused Invalid(\"nonfinite scalar\")",
+                "refused Invalid(\"quaternion\")",
+            )],
+        ),
+        "generated-134" => (
+            0,
+            "an overflowing impulse reaches no body through a kinematic one, and a rotation is refused first",
+            &[(
+                "outcome",
+                "refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }",
                 "refused Invalid(\"quaternion\")",
             )],
         ),

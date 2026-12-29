@@ -330,11 +330,12 @@ component Badge:
 
 // How many unread or open items wait behind a `link` in a grouped list. The row
 // places it at the far edge, before the chevron that it adds itself, in the
-// secondary colour. Zero draws nothing and is not spoken. Where the row is
-// narrow the title is cut and the number keeps every digit. The link's name is
-// the title and the number. An `aria-label` on the link replaces both. Write it
-// directly in the `link`, after the title. For a label that shows a zero, or a
-// pill in another colour, use `Badge`. Web, Android, iOS and macOS.
+// secondary colour. On Linux and Windows it is the badge of the platform's
+// sidebar. Zero draws nothing and is not spoken. Where the row is narrow the
+// title is cut and the number keeps every digit. The link's name is the title
+// and the number. An `aria-label` on the link replaces both. Write it directly
+// in the `link`, after the title. For a label that shows a zero, or a pill in
+// another colour, use `Badge`.
 // Call: Count(value=3)
 component Count:
   props:

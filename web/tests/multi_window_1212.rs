@@ -392,7 +392,7 @@ component NotFound
     );
     let (_d_res, out_res) = build_site("resizable-split", &resizable_app);
     assert!(out_res.contains("routeSplitSyncRail"));
-    assert!(out_res.contains("routeSplitRestore(node);if(row.text"));
+    assert!(out_res.contains("routeSplitRestore(node,row.attrs.style);if(row.text"));
     assert!(out_res.contains("routeSplitKeyPrefix='exact:pane:"));
     assert!(out_res.contains("role','separator'"));
     assert!(out_res.contains("setPointerCapture"));

@@ -90,7 +90,7 @@ impl Manifest {
     /// The refusal of `auth.kind: "password"` on a native `target` without a password sheet.
     pub(crate) fn password_refusal(&self, target: &str) -> Option<CompileError> {
         let password = self.json.pointer("/auth/kind")?.as_str()? == PASSWORD;
-        (password && !matches!(target, "linux" | "web")).then(|| CompileError {
+        (password && !matches!(target, "ios" | "macos" | "linux" | "web")).then(|| CompileError {
             pass: "target",
             id: "target-account-unsupported".into(),
             message: password_unsupported(target),
@@ -241,7 +241,7 @@ impl Manifest {
 const PASSWORD: &str = "password";
 
 fn password_unsupported(target: &str) -> String {
-    format!("app.json auth.kind `password` is not yet supported on `{target}`. It signs in on Linux. Here, sign in through the browser with `oauth2-pkce` where the target supports it")
+    format!("app.json auth.kind `password` is not yet supported on `{target}`. It signs in on iOS, macOS and Linux. Here, sign in through the browser with `oauth2-pkce` where the target supports it")
 }
 
 fn read_scopes(scopes: Option<serde_json::Value>) -> Result<Vec<String>, String> {

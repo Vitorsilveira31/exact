@@ -270,8 +270,97 @@ fn only_an_explicit_web_host_selects_browser_tests() {
             "requires a host from web"
         );
     }
-    let (out, _) = run("exact test ios", &[]);
+    let (out, _) = run("exact test android", &[]);
     assert_eq!(out.findings[0].id, "cli.host-unsupported");
+}
+
+#[test]
+fn ios_tests_refuse_other_hosts_and_unsupported_steps_before_building() {
+    let suite = br#"test "browser" on web
+  back
+test "keys" on ios
+  tap "add"
+  tap "add" hover
+test "diagonal"
+  tap "list" drag 10 -20
+"#;
+    let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
+    let (out, _) = run("exact test ios --json", files);
+    if !cfg!(target_os = "macos") {
+        assert_eq!(out.findings[0].id, "cli.host-unsupported");
+        assert!(out.findings[0].message.contains("macOS"));
+        return;
+    }
+    assert_eq!(out.exit_code, 1, "{out:?}");
+    for (i, line, why) in [
+        (0, 1, "requires a host from web"),
+        (1, 5, "hover"),
+        (2, 7, "drag"),
+    ] {
+        let row = &out.result["tests"][i];
+        assert!(row["unknown"].as_str().unwrap().contains(why));
+        assert_eq!(out.findings[i].range.as_ref().unwrap().line, line);
+        assert_eq!(row["inputs"], serde_json::json!([]));
+        assert!(row["checkpoint"].is_null());
+    }
+    let (mixed, _) = run("exact test ios --target ios", files);
+    assert_eq!(mixed.exit_code, 2);
+    assert!(mixed.findings[0].message.contains("leave out `--target`"));
+}
+
+#[test]
+fn ios_checks_allow_existing_contract_tests_outside_the_simulator_subset() {
+    let inline = br#"component App:
+  view:
+    text "Title"
+test "settle" on ios
+  clock settle
+"#;
+    let shared = br#"test "shared"
+  clock settle
+test "browser" on web
+  clock settle
+"#;
+    let files: super::Files = &[
+        ("app.contract", inline),
+        ("app.test.contract", shared),
+        (
+            "nav.test.contract",
+            include_bytes!(
+                "../../../contract/cli/tests/fixtures/duo-lab/safe-areas/nav-toolbar.test.contract"
+            ),
+        ),
+    ];
+    for name in ["app.contract", "app.test.contract", "nav.test.contract"] {
+        let (out, _) = run(&format!("exact check ios {name}"), files);
+        assert_eq!(out.exit_code, 0, "{name}: {:?}", out.findings);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_tests_locate_one_compile_error_for_the_whole_app() {
+    let suite = br#"test "one" on ios
+  back
+test "two" on ios
+  back
+"#;
+    let files: super::Files = &[
+        (
+            "app.contract",
+            b"component App:\n  view:\n    text missingValue\n",
+        ),
+        ("app.test.contract", suite),
+    ];
+    let (out, _) = run("exact test ios --json", files);
+    let errors: Vec<_> = out
+        .findings
+        .iter()
+        .filter(|f| f.message.contains("missingValue"))
+        .collect();
+    assert_eq!(errors.len(), 1, "{out:?}");
+    let range = errors[0].range.as_ref().unwrap();
+    assert_eq!((range.file.as_str(), range.line), ("app.contract", 3));
 }
 
 #[test]
@@ -863,6 +952,8 @@ expect stored secret "auth.token" none
 fail secret "auth.token" as unavailable
 emit "id" done with 1
 release emit first
+answer socket "wss://a.test/" with [at 0 "a"]
+expect sent "wss://a.test/" times == 1
 request POST "/a" {}
 fresh
 seed 1
@@ -960,10 +1051,20 @@ tap "id" mediasession "play" expect refusal
             assert!(finding.message.contains(word));
             assert!(!finding.message.contains("fixture-canary"));
         }
-        if matches!(case.steps[0], Step::Emit { .. } | Step::ReleaseEmit { .. }) {
-            assert!(["emit \"id\" done with 1", "release emit first"]
-                .iter()
-                .any(|words| finding.message.contains(words)));
+        let hostless = [
+            "emit \"id\" done with 1",
+            "release emit first",
+            "answer socket \"wss://a.test/\"",
+            "expect sent \"wss://a.test/\"",
+        ];
+        if matches!(
+            case.steps[0],
+            Step::Emit { .. }
+                | Step::ReleaseEmit { .. }
+                | Step::AnswerSocket { .. }
+                | Step::ExpectSocket { .. }
+        ) {
+            assert!(hostless.iter().any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
         }
         assert_eq!(

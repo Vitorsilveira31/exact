@@ -98,6 +98,9 @@ pub fn main() {
                         let text = std::str::from_utf8(arena(frame, *source).unwrap()).unwrap();
                         handles.insert(*handle, text);
                     }
+                    Command::CreateComputePipeline(_, desc) => {
+                        shaders.entry(handles[&desc.shader].into()).or_default();
+                    }
                     Command::CreateRenderPipeline(_, desc) => {
                         let text = handles[&desc.shader];
                         shaders

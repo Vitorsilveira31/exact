@@ -17,13 +17,11 @@ pub const SURFACE: SurfaceId = SurfaceId(1);
 /// instances from a nonzero first instance.
 pub const CAPABILITIES: Capabilities = Capabilities::BASE_INSTANCE;
 
-/// Selects the Vulkan capabilities to request at device open from `supported`:
-/// always requires `BASE_INSTANCE`, enables `TRANSIENT_ATTACHMENTS` when the
-/// adapter exposes a `LAZILY_ALLOCATED` memory type, and admits supported
-/// block-compressed texture formats (`ASTC`, `ETC2`, `BC`).
+/// Require base instance and request the optional features the adapter offers.
 pub fn select_capabilities(supported: Capabilities) -> Capabilities {
     let mut selected = Capabilities::BASE_INSTANCE;
     for optional in [
+        Capabilities::SHADER_F16,
         Capabilities::INDIRECT_FIRST_INSTANCE,
         Capabilities::TRANSIENT_ATTACHMENTS,
         Capabilities::TEXTURE_COMPRESSION_ASTC,
@@ -264,6 +262,7 @@ mod tests {
             Capabilities::BASE_INSTANCE
         );
         let tile_gpu = Capabilities::BASE_INSTANCE
+            | Capabilities::SHADER_F16
             | Capabilities::INDIRECT_FIRST_INSTANCE
             | Capabilities::TRANSIENT_ATTACHMENTS
             | Capabilities::TEXTURE_COMPRESSION_ASTC

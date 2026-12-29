@@ -118,20 +118,35 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
     let mut inputs = BTreeSet::new();
     let conditional = instructions(plan.code(code))
         .any(|i| i.is_ok_and(|i| matches!(i.op, Opcode::JumpIfFalse | Opcode::JumpIfNone)));
+    let rows = scope.pending_derives.is_some() && scope.frame_region(0).is_some();
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
-    let mut pending = vec![code];
+    let mut lexical = false;
+    let mut pending = vec![(code, 0)];
     let mut seen = BTreeSet::new();
-    while let Some(code) = pending.pop() {
-        if !seen.insert((code.offset, code.len)) {
+    while let Some((code, offset)) = pending.pop() {
+        if !seen.insert((code.offset, code.len, offset)) {
             continue;
         }
         let ops = instructions(plan.code(code))
             .map(Result::unwrap)
             .collect::<Vec<_>>();
+        // A call following a callback consumes the map or filter result.
+        let direct = !ops
+            .iter()
+            .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
         for (at, i) in ops.iter().enumerate() {
             let id = i.args[0] as u32;
+            let depth = || i.args[0] + u64::from(offset);
             let value = match i.op {
+                Opcode::LoadIndex if rows => scope.index(plan, depth()).ok_or("derive index")?,
+                Opcode::LoadItem | Opcode::LoadBound if rows => {
+                    scope.item(plan, depth()).ok_or("derive item")?
+                }
+                Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
+                    lexical = true;
+                    continue;
+                }
                 Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => "nav".into(),
                 Opcode::LoadSlot => scope.slot(
                     plan,
@@ -148,31 +163,40 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     let (_, start, _, _) = scope.component_def.unwrap();
                     format!("$p[{}]", id - start)
                 }
-                Opcode::LoadDerive
-                    if !conditional
-                        && page_derive(plan, id as usize).is_none()
-                        && !lazy_input(plan, id)
-                        && scope.component_def.is_none() =>
-                {
-                    call(plan, id, scope)?
-                }
                 Opcode::LoadDerive => {
                     let body = plan.derives[id as usize].body;
-                    if effects(plan, body).nonliteral {
-                        pending.push(body);
+                    if !effects(plan, body).nonliteral {
+                        continue;
                     }
-                    continue;
+                    if conditional
+                        || page_derive(plan, id as usize).is_some()
+                        || lazy_input(plan, id)
+                        || scope.component_def.is_some()
+                    {
+                        // A branch reads a dependency in its declaring scope. An arm
+                        // with no bound value contributes depth but no array entry.
+                        let owner = plan.derives[id as usize].owner;
+                        let offset = if rows && owner.is_some() {
+                            scope.owner_offset(plan, owner)?
+                        } else {
+                            0
+                        };
+                        pending.push((body, offset));
+                        continue;
+                    }
+                    call(plan, id, scope)?
                 }
                 op => match request_input(plan, op, id) {
                     Some(value) => value,
                     None => continue,
                 },
             };
-            inputs.insert(projected(&ops[at + 1..], value));
+            let collection = direct && matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive);
+            inputs.insert(projected(&ops[at + 1..], value, collection));
         }
     }
-    // A lexical frame is an explicit input, including a row and its index.
-    if !scope.flat {
+    // A direct reader outside a cached derive needs the whole frame.
+    if lexical && !scope.flat {
         inputs.extend(scope.values(plan));
     }
     Ok(inputs.into_iter().collect())
@@ -251,7 +275,7 @@ fn check_read(plan: &Plan, id: u32) -> bool {
 
 // A direct projection carries exactly the value read. Aliases and dynamic
 // indexing retain their whole input; unioning both branches remains sound.
-fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> String {
+fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String {
     let mut rest = ops;
     if value == "nav"
         && rest.first().is_some_and(|i| {
@@ -262,10 +286,27 @@ fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> St
         value = "routeTop()".into();
         rest = &rest[1..];
     }
-    for i in rest.iter().take_while(|i| i.op == Opcode::Field) {
+    let mut reads = rest.iter().peekable();
+    while let Some(i) = reads.next_if(|i| i.op == Opcode::Field) {
         value.push_str(&format!("?.[{}]", i.args[0]));
     }
+    if let Some(i) = reads.next_if(|i| collection && i.op == Opcode::Call) {
+        match Stdlib::from_wire(i.args[0] as u8) {
+            Some(Stdlib::Length | Stdlib::IsEmpty) => value.push_str("?.length"),
+            Some(Stdlib::First) => value.push_str("?.[0]"),
+            _ => {}
+        }
+    }
     value
+}
+
+// An instance slot needs only the key to find its value. Row reads
+// need the surrounding arrays on a joined release page.
+fn needs_frames(plan: &Plan, body: Code) -> bool {
+    plan.facts.development
+        || plan.facts.test_hooks
+        || !crate::routes::joined(plan)
+        || effects(plan, body).frames
 }
 
 pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, String> {
@@ -321,15 +362,17 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
             return Ok(format!("d{id}()"));
         }
     }
-    let joined = d.owner.is_some() && crate::routes::joined(plan);
-    let args = if joined {
-        let offset = owner.shift();
-        let slice = optional(offset != 0, || format!(".slice({offset})"));
-        if crate::expr::indexed(plan) {
-            format!("items{slice},indices{slice}")
-        } else {
-            format!("items{slice}")
+    let frames = d.owner.is_some() && needs_frames(plan, d.body);
+    let local = d.owner.is_some() && (frames || effects(plan, d.body).local_slot);
+    let args = if !frames {
+        String::new()
+    } else if crate::routes::joined(plan) {
+        let offset = owner.frame_offset(plan, 0);
+        if owner.shift() != 0 && plan.facts.flat_view.get() {
+            owner.record_inherited_rows(plan);
         }
+        let slice = optional(offset != 0, || format!(".slice({offset})"));
+        format!("items{slice}")
     } else {
         owner.values(plan).join(",")
     };
@@ -342,9 +385,45 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     }
     Ok(format!(
         "d{id}({}{}{args})",
-        if d.owner.is_none() { "''" } else { "k" },
+        if local { "k" } else { "''" },
         if args.is_empty() { "" } else { "," }
     ))
+}
+
+// Finite style probes replace some calls with literal CSS. Check the remaining
+// dN(...) calls once. A match inside quoted text can only keep an extra body.
+pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(), String> {
+    if pending.borrow().is_empty() {
+        return Ok(());
+    }
+    let calls: BTreeSet<u32> = js
+        .split('(')
+        .filter_map(|prefix| prefix.rsplit_once('d')?.1.parse().ok())
+        .collect();
+    for &id in pending.borrow().iter() {
+        if calls.contains(&id) && !plan.facts.derive_functions.borrow().contains_key(&id) {
+            define(plan, id)?;
+        }
+    }
+    Ok(())
+}
+
+// A short predicate can cost less than comparing its enclosing list.
+// An ordering can read two long strings unless one operand is numeric.
+fn row_predicate(body: &[u8]) -> bool {
+    use Opcode::*;
+    let mut numeric = false;
+    instructions(body).enumerate().all(|(at, op)| {
+        let op = op.unwrap().op;
+        let cheap = match op {
+            LoadItem | LoadIndex | Field | Bool | Number | Not | BindLocal | LoadLocal
+            | DropLocal | Jump | JumpIfFalse | Return => true,
+            Lt | Gt | Le | Ge => numeric,
+            _ => false,
+        };
+        numeric = matches!(op, Number | LoadIndex);
+        at < 64 && cheap
+    })
 }
 
 // A body needs only the names of its callees. Queue them in read order so
@@ -382,16 +461,27 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     literal_op(i.op) && !matches!(i.op, List | Record)
                         || matches!(i.op, LoadItem | LoadIndex | Field)
                 });
-        let params = optional(d.owner.is_some(), || {
+        let frames = d.owner.is_some() && needs_frames(plan, d.body);
+        let params = optional(frames, || {
             crate::shapes::environment(plan, &declared).join(",")
         });
         let comma = if params.is_empty() { "" } else { "," };
         let mut definition = format!("function d{id}(k{comma}{params}){{");
-        definition.push_if(joined, "const v=items[0];");
-        if trivial_tx {
+        definition.push_if(joined && frames, "const v=items[0];");
+        let predicate = joined
+            && frames
+            && !trivial_tx
+            && !plan.facts.development
+            && !plan.facts.test_hooks
+            && plan.type_(d.ty).kind == exact_plan::TypeKind::Bool
+            && row_predicate(plan.code(d.body));
+        if trivial_tx || predicate {
+            if predicate {
+                finite_writes::finish_derive(plan, id, &mut body, true);
+            }
             definition.push_str(&format!("return {body};"));
         } else {
-            // A plain row projection reads one value, even in a deeply nested scope.
+            // A row projection and its negation each depend on just one value.
             let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
             let direct = joined
                 && !thunk
@@ -403,23 +493,24 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     }
                     _ => false,
                 })
-                && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Return));
+                && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
             let deps = if direct {
                 definition.push_str(&format!("const $input={body};"));
                 body = "$input".into();
                 "[$input]".into()
             } else {
+                // A projection above already read its source's slots to produce $input.
+                // Other bodies can reuse one local read across every row of a list.
+                for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
+                    if plan.instance_value(slot) {
+                        if let Ok(i) = slots(plan).binary_search(&slot) {
+                            definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
+                        }
+                    }
+                }
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
             finite_writes::finish_derive(plan, id, &mut body, true);
-            // Read each visit's slot once. The body can use it for every row of a list.
-            for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
-                if plan.instance_value(slot) {
-                    if let Ok(i) = slots(plan).binary_search(&slot) {
-                        definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
-                    }
-                }
-            }
             // Without the counter, neither this derive nor one it reads takes a list step.
             if crate::expr::Helper::ListSteps.needed(plan) {
                 definition.push_str(&format!("return $derive('{id}|'+k,{},$run=>", d.unsettled));
@@ -588,8 +679,7 @@ fn indexed_range(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
 /// True when validation root `id` is provably invariant on the currently selected route.
 pub(crate) fn validator_disjoint_on_route(plan: &Plan, id: u32) -> bool {
     use crate::active;
-    let ops = active::walk(plan, vec![plan.derives[id as usize].body]);
-    !ops.iter().any(|i| match i.op {
+    !plan.any_instruction(vec![plan.derives[id as usize].body], |i| match i.op {
         Opcode::LoadSlot => {
             let slot = i.args[0] as u32;
             let writes = plan.facts.validation_writes.get_or_init(|| {
@@ -681,9 +771,11 @@ fn candidate(plan: &Plan, id: u32) -> bool {
     })
 }
 
-/// Reachable refusal triggers. Route-specific decisions stay with the caller.
+/// Reachable reads and refusal triggers. Route decisions stay with the caller.
 #[derive(Default, Copy, Clone)]
 pub(crate) struct Effects {
+    frames: bool,
+    local_slot: bool,
     pub nonliteral: bool,
     pub arithmetic: bool,
     pub resource: bool,
@@ -696,22 +788,27 @@ pub(crate) struct Effects {
 
 pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
     let mut cache = plan.facts.effects.borrow_mut();
-    *cache
-        .entry(code)
-        .or_insert_with(|| summarize(plan, vec![code]))
+    *cache.entry(code).or_insert_with(|| summarize(plan, code))
 }
 
-pub(crate) fn summarize(plan: &Plan, roots: Vec<Code>) -> Effects {
+fn summarize(plan: &Plan, code: Code) -> Effects {
     let mut e = Effects::default();
-    for i in crate::active::walk(plan, roots) {
+    for i in crate::active::walk(plan, vec![code]) {
         if literal_op(i.op) {
             continue;
         }
         e.nonliteral = true;
         match i.op {
             _ if arithmetic(&i) => e.arithmetic = true,
+            Opcode::LoadItem
+            | Opcode::LoadIndex
+            | Opcode::LoadBound
+            | Opcode::LoadParam
+            | Opcode::NativeProps => e.frames = true,
+            Opcode::LoadSlot => e.local_slot |= plan.slots[i.args[0] as usize].owner.is_some(),
             Opcode::Concat => e.concat = true,
             Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
+                Some(Stdlib::PerformanceNow) => e.frames = true,
                 Some(Stdlib::Range) => e.range = true,
                 Some(Stdlib::ToFixed) => e.to_fixed = true,
                 Some(f) => e.lengthens |= stdlib_checks_string_extent(f),

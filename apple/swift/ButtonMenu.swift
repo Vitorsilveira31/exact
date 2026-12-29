@@ -364,7 +364,9 @@ func menuElements(
   allowsGroup: Bool = true, pop: MenuSelection? = nil,
   valid: @escaping @MainActor (Snapshot) -> Bool
 ) -> [UIMenuElement] {
-  var sections: [(title: String, palette: Bool, items: [UIMenuElement])] = [("", false, [])]
+  var sections: [(title: String, palette: Bool, submenu: Bool, items: [UIMenuElement])] = [
+    ("", false, false, [])
+  ]
   for (child, parent, title) in menuRows(snapshot, menu.node) {
     guard let child else {
       let group: ExactSceneAuthored? = snapshot.row(parent, .authored)
@@ -375,7 +377,13 @@ func menuElements(
           menuHidden(snapshot, $0) || snapshot.role($0) == .menuitemradio
             || snapshot.node($0)?.kind == SceneKind.text.rawValue
         }
-      sections.append((title, radios, []))
+      let commands =
+        horizontal && !menuTitle(snapshot, parent).isEmpty
+        && snapshot.children(parent).allSatisfy {
+          menuHidden(snapshot, $0)
+            || (snapshot.role($0) != .menuitemradio && snapshot.role($0) != .menuitemcheckbox)
+        }
+      sections.append((title, radios, commands, []))
       continue
     }
     func menuState(_ scene: Snapshot) -> UInt32 {
@@ -478,7 +486,7 @@ func menuElements(
     sections[sections.count - 1].items.append(action)
   }
   let nonEmpty = sections.filter { !$0.items.isEmpty }.map { section in
-    var options: UIMenu.Options = .displayInline
+    var options: UIMenu.Options = section.submenu ? [] : .displayInline
     if #available(iOS 17, *), section.palette, section.items.count >= 2,
       section.items.allSatisfy({ $0 is UIAction && $0.image != nil && !$0.title.isEmpty })
     {

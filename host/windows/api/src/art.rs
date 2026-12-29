@@ -105,6 +105,30 @@ impl Art {
                 }
             }
         }
+        // A picture also shown by an image has already met the display limits.
+        #[cfg(feature = "modules")]
+        {
+            let mut remaining = 64 * MIB;
+            for source in copy_sources(plan) {
+                if art.pictures.contains_key(source) {
+                    continue;
+                }
+                match picture_file(root, source, remaining) {
+                    Ok(Some(bytes)) => {
+                        if let Err(reason) = exact_linux_api::copied_raster(&bytes) {
+                            refusals.push(
+                                format!("`{source}`: writeImage failed with {reason}.").into(),
+                            );
+                        } else {
+                            remaining -= bytes.len();
+                            art.pictures.insert(source.into(), bytes);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(message) => refusals.push(format!("`{source}`: {message}").into()),
+                }
+            }
+        }
         if plan
             .nodes
             .iter()
@@ -188,24 +212,105 @@ impl Art {
                     .into(),
             );
         }
-        // A link must not bring a file from outside the project into the package.
-        let root = root.canonicalize().map_err(|e| e.to_string())?;
-        let file = source.split('/').fold(root.clone(), |path, s| path.join(s));
-        let real = file
-            .canonicalize()
-            .map_err(|e| format!("cannot read this picture: {e}"))?;
-        if real != file {
-            return Err("write the picture's exact path below the project folder.".into());
-        }
-        let bytes = std::fs::read(&real).map_err(|e| e.to_string())?;
+        let bytes =
+            picture_file(root, source, *left)?.ok_or("cannot read this picture: file not found")?;
         exact_linux_api::still(&bytes, (0, 0))
             .map_err(|e| format!("Windows cannot show this picture: {e}."))?;
-        *left = left
-            .checked_sub(bytes.len())
-            .ok_or("the app's pictures exceed 16 MiB.")?;
+        *left -= bytes.len();
         self.pictures.insert(source.into(), bytes);
         Ok(())
     }
+}
+
+#[cfg(feature = "modules")]
+fn copy_sources(plan: &Plan) -> std::collections::BTreeSet<&str> {
+    use exact_core_plan::clipboard_identity::{PACKAGE_ID, WRITE_IMAGE};
+    use exact_plan::bytecode::stack::{Detail, Input, StackTypes};
+    use exact_plan::Opcode;
+    use std::collections::BTreeSet;
+    let names: BTreeSet<_> = plan
+        .modules
+        .iter()
+        .filter(|row| {
+            plan.str(row.package).strip_prefix("local/") == Some(PACKAGE_ID)
+                && plan.str(row.declared) == WRITE_IMAGE
+        })
+        .map(|row| plan.sources[row.source.0 as usize].name.0 as u64)
+        .collect();
+    let mut paths = BTreeSet::new();
+    if names.is_empty() {
+        return paths;
+    }
+    for action in plan.actions.iter() {
+        // A module send takes one record. For writeImage its sole field is source.
+        let mut types = StackTypes::<0>::default();
+        let mut sources = Vec::new();
+        let mut record = None;
+        types.trace(
+            plan,
+            &plan.code_at(action.body),
+            |step| {
+                if step.op == Opcode::LoadParam {
+                    let param = action.params.iter().nth(step.args[0] as usize)?;
+                    return Some(Input::Declared(plan.param(param).ty));
+                }
+                exact_core_link::loaded_input(plan, None, step)
+            },
+            |step, stack| {
+                if step.op == Opcode::Send && names.contains(&step.args[1]) {
+                    sources.extend(record);
+                }
+                record = if step.op == Opcode::Record {
+                    stack.last().map(|(_, detail)| *detail)
+                } else {
+                    None
+                };
+            },
+        );
+        let mut seen = BTreeSet::new();
+        while let Some(source) = sources.pop() {
+            match source {
+                Detail::Choice(i) if seen.insert(i) => {
+                    let (left, right) = types.choice(i);
+                    sources.extend([left, right]);
+                }
+                Detail::Literal(id) => {
+                    let path = plan.str(id).trim_start_matches("./");
+                    if path.starts_with("assets/") && exact_plan::is_portable_asset_path(path) {
+                        paths.insert(path);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    paths
+}
+
+/// A missing copy source fails when the app asks for it. A displayed image must exist.
+fn picture_file(root: &Path, source: &str, remaining: usize) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let file = source.split('/').fold(root, |path, s| path.join(s));
+    match file.canonicalize() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot read this picture: {e}")),
+        Ok(real) if real != file => {
+            return Err("write the picture's exact path below the project folder.".into())
+        }
+        Ok(_) => {}
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .and_then(|f| f.take(remaining as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > remaining {
+        return Err(
+            "the app exceeds its picture budget (16 MiB for display, 64 MiB for writeImage)."
+                .into(),
+        );
+    }
+    Ok(Some(bytes))
 }
 
 /// Resolve the path again when packing. A link can change after compilation.

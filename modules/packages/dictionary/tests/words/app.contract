@@ -7,11 +7,12 @@ routes nav:
 component App:
   state looks = 0
   state leaving = false
-  mutation known as shape bool
+  state word = ""
+  resource known = hasDefinition(term=word) when word != "" as shape bool
   mutation shown as shape bool then closed
   action open:
     nav = push(nav, "/card")
-    send known = hasDefinition(term="ephemeral")
+    word = "ephemeral"
   action define:
     send shown = lookUp(term="ephemeral")
   action closed:
@@ -32,6 +33,6 @@ component App:
             button "Open" press=open testId="open"
           else:
             text (looks == 0 ? "Not closed" : `Closed ${looks}`) testId="closed"
-            text (pending(known) ? "Searching" : (known ?? false) ? "Has a definition" : "Has none") testId="known"
+            text (!current(known) ? "Searching" : known ? "Has a definition" : "Has none") testId="known"
             button "Look up" press=define testId="define"
             button "Look up, then leave" press=defineAndLeave testId="leave"

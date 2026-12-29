@@ -1,11 +1,10 @@
-//! Keyboard activation uses the same click as a pointer, and a drag that selects text is no press
-//! (LLP 1172.011 E6).
+//! Button press ownership and keyboard activation of widgets (LLP 1172.011 E6).
 use crate::{
     control_emission::pick,
     plan::Plan,
     projection::{nodes, props},
 };
-use exact_kernel_style::{NodeType, PropId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{Code, EventKind, NodesId, NodesRow};
 
 pub(crate) fn widget(plan: &Plan, node: &NodesRow) -> bool {
@@ -45,6 +44,61 @@ pub(crate) fn install(root: &str) -> String {
     let mut out = crate::events::compact_script(include_str!("press-keys.js"));
     out.push_str(&format!("({root});"));
     out
+}
+
+/// A resize can put another button under the pointer even when no state changes.
+/// Siblings in a single column cannot trade places across the width of the page.
+pub(crate) fn held(plan: &Plan, embedded: bool) -> Option<String> {
+    let mut buttons = Vec::new();
+    let mut disable = false;
+    for (site, node) in plan.view_nodes() {
+        if plan.events(&node).any(|e| e == EventKind::Press)
+            && crate::regions::included(plan, node.parent, node.arm)
+            && nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "button")
+        {
+            buttons.push(site);
+            disable |= props::binding(plan, site, PropId::Disabled)
+                .is_some_and(|b| crate::active::inputs_change(plan, vec![b.expr]));
+        }
+    }
+    if buttons.is_empty() {
+        return None;
+    }
+    let (places, count) = plan.places_of(&buttons);
+    let column = || {
+        let parent = places.first()?.0?;
+        let node = plan.node(parent);
+        if places.iter().any(|p| p.0 != Some(parent))
+            || crate::mode::style(plan, &node, StyleId::FlexWrap).is_some()
+        {
+            return None;
+        }
+        let direction = crate::mode::style(plan, &node, StyleId::FlexDirection)?;
+        crate::mode::literal(plan, direction.expr)
+    };
+    let movable = || {
+        let mut changes = crate::leaving::changing(plan);
+        places.iter().any(|&(_, arm)| {
+            plan.arm_path(arm).any(|(_, region)| {
+                plan.region(region).kind == exact_plan::RegionKind::Each || changes(region)
+            })
+        })
+    };
+    (disable || count > 1 && column().as_deref() != Some("column") || movable()).then(|| {
+        let js = crate::routes::select_template(include_str!("held-press.js"), "disable", disable);
+        let capture = if embedded {
+            "{capture:true,signal:routeEmbedAc.signal}"
+        } else {
+            "1"
+        };
+        crate::events::compact_script(&js).replace("/*capture*/", capture)
+    })
+}
+
+/// Either the opening route or its continuation can be the first to need the listener.
+/// Both must watch for a disabled binding on any route in the session.
+pub(crate) fn split(plan: &Plan) -> Option<String> {
+    held(&plan.selection(), false).map(|guard| format!("if(!r._press){{r._press=1;{guard}}}"))
 }
 
 const STOPS: &[&str] = &["button", "link", "checkbox", "switch"];

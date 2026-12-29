@@ -110,6 +110,28 @@ export function probe() {{ return typeof fetch; }}"#
             "{module}"
         );
     }
+    // Only a source that app.ts does not export is the crate's.
+    let probe = "export function probe() { return 1; }";
+    let sources = r#"["app-sources"]"#;
+    for (modules, code, warnings) in [("[]", "", 1), (sources, "", 0), (sources, probe, 1)] {
+        app.write(
+            "app.ts",
+            &format!("export const grants = 'net.fetch https://api.example.test';\n{code}"),
+        );
+        app.write(
+            "app.json",
+            &format!(r#"{{"app":{{"id":"org.example.probe","name":"Probe"}},"rust":{{"module":{{"package":"probe"}}}},"modules":{modules}}}"#),
+        );
+        let report = contract::check_path(&path);
+        let found = report.diagnostics.iter();
+        let found = found.filter(|d| d.error.id == "grant-stateless-fetch");
+        assert_eq!(
+            found.count(),
+            warnings,
+            "{modules} {code}: {:?}",
+            report.diagnostics
+        );
+    }
 }
 
 #[test]
@@ -314,7 +336,7 @@ fn typescript_beside_a_read(
     }
 }
 
-const READ_IN_TYPESCRIPT: &str = "Use `lookup` from `local/cards` as a Contract resource. TypeScript can call only `async` and `present` operations.";
+const READ_IN_TYPESCRIPT: &str = "Use `lookup` from `local/cards` as a Contract resource. TypeScript can call only `async` operations.";
 
 #[test]
 fn a_namespace_import_refuses_only_the_read_it_reaches() {
@@ -364,6 +386,31 @@ fn an_export_star_refuses_only_the_read_it_reaches() {
     app("", &text).unwrap();
     let error = typescript_beside_a_read("module-star", "lookup", &[("app.ts", &text)]);
     assert_eq!(error.unwrap_err(), READ_IN_TYPESCRIPT);
+}
+
+#[test]
+fn a_present_operation_is_called_from_contract_and_not_typescript() {
+    let app = crate::diagnostics::App::new("module-present");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/cards"]}"#,
+    );
+    app.write(
+        "modules/cards/module.contract",
+        "module:\n  present choose() -> string\n",
+    );
+    let source = |import: &str, call: &str| {
+        format!("{import}component App:\n  mutation choice as shape string\n  action pick:\n    send choice = {call}()\n  view:\n    button \"Choose\" press=pick\n")
+    };
+    let direct = source("use choose from \"local/cards\"\n", "choose");
+    contract::compile_path(&app.write("app.contract", &direct)).unwrap();
+    app.write(
+        "app.ts",
+        "import {choose} from \"local/cards\";\nexport async function ask() { return await choose(); }\n",
+    );
+    let entry = app.write("app.contract", &source("", "ask"));
+    let error = contract::compile_path(&entry).unwrap_err();
+    assert_eq!(error.id, "contract-ts-press", "{error:?}");
 }
 
 #[test]
@@ -746,20 +793,47 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
 
 #[test]
 fn macos_refuses_a_presence_policy_until_the_keychain_applies_one() {
-    refuses_presence_policy("macos");
+    refuses_presence_policy("macos", "user-presence");
 }
 
 #[test]
-fn ios_refuses_a_presence_policy_until_the_keychain_applies_one() {
-    refuses_presence_policy("ios");
+fn ios_applies_a_presence_policy_but_refuses_a_choice_or_another_device() {
+    for policy in [
+        "user-presence",
+        "biometry-any",
+        "biometry-current-set apple.accessible=whenPasscodeSetThisDeviceOnly",
+        "device-credential",
+    ] {
+        let app = crate::diagnostics::App::new("secret-presence-ios-applied");
+        let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
+        app.write(
+            "app.ts",
+            &format!("import {{ read }} from \"exact:secrets\";\nexport const grants = 'secret.keep totp.entries {policy}';\nexport async function probe() {{ return await read(\"totp.entries\") ?? \"\"; }}"),
+        );
+        let mut session = contract::CompileSession::default();
+        session
+            .check_target(&path, Some("ios"), &mut Default::default())
+            .unwrap_or_else(|errors| panic!("iOS refused {policy} with {errors:?}"));
+    }
+    refuses_presence_policy("ios", "user-presence optional");
+    refuses_presence_policy("ios", "biometry-any apple.orWatch");
+    refuses_presence_policy("ios", "user-presence apple.orCompanion");
 }
 
 #[test]
 fn android_refuses_a_presence_policy_until_the_keystore_applies_one() {
-    refuses_presence_policy("android");
+    refuses_presence_policy("android", "user-presence");
 }
 
-fn refuses_presence_policy(host: &str) {
+/// `host` refuses `secret.keep totp.entries <policy>` and names the policy's first word that
+/// its store does not apply.
+fn refuses_presence_policy(host: &str, policy: &str) {
+    let named = if host == "ios" {
+        policy.split_whitespace().nth(1).unwrap()
+    } else {
+        policy.split_whitespace().next().unwrap()
+    };
+    let grant = format!("secret.keep totp.entries {policy}");
     let app = crate::diagnostics::App::new(&format!("secret-presence-{host}"));
     let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
     let source = |grants: &str| {
@@ -767,15 +841,15 @@ fn refuses_presence_policy(host: &str) {
             "import {{ read }} from \"exact:secrets\";\nexport const grants = '{grants}';\nexport async function probe() {{ return await read(\"totp.entries\") ?? \"\"; }}"
         )
     };
-    app.write("app.ts", &source("secret.keep totp.entries user-presence"));
+    app.write("app.ts", &source(&grant));
     let mut session = contract::CompileSession::default();
     let errors = session
         .check_target(&path, Some(host), &mut Default::default())
         .err()
-        .expect("a presence policy on a host whose store applies none");
+        .expect("a policy the target cannot apply");
     let e = &errors[0];
     assert!(
-        e.message.contains("user-presence") && e.message.contains("totp.entries"),
+        e.message.contains(named) && e.message.contains("totp.entries"),
         "{e:?}"
     );
     app.write("app.ts", &source("secret.keep totp.entries"));
@@ -790,12 +864,12 @@ fn refuses_presence_policy(host: &str) {
     );
     app.write(
         "app.ts",
-        "import { kept } from \"./vault.mjs\";\nexport const grants = 'secret.keep totp.entries user-presence';\nexport async function probe() { return await kept() ?? \"\"; }",
+        &format!("import {{ kept }} from \"./vault.mjs\";\nexport const grants = '{grant}';\nexport async function probe() {{ return await kept() ?? \"\"; }}"),
     );
     let mut session = contract::CompileSession::default();
     let errors = session.check_target(&path, Some(host), &mut Default::default());
     let errors = errors.err().expect("a presence policy beside a .mts file");
-    assert!(errors[0].message.contains("user-presence"), "{errors:?}");
+    assert!(errors[0].message.contains(named), "{errors:?}");
 }
 
 const SECRET_CONTRACT: &str = r#"source profile() -> string:

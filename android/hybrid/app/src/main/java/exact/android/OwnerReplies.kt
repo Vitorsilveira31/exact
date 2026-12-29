@@ -1,5 +1,8 @@
 package exact.android
 
+import exact.android.images.SOURCE_PICTURES
+import exact.android.images.readPicture
+
 /** Take the answers of workers, and a sign-out or a saved setting of other windows. */
 internal fun ExactActivity.wakeSession(h: Long): Boolean {
     val answered = APP_HTTP && wakeAppHttp(h, nowMs())
@@ -96,7 +99,8 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
             if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
         }
     }
-    val preloaded = preloadCache.take(r.method, r.url, r.headers, r.body)
+    val picture = SOURCE_PICTURES && r.picture
+    val preloaded = if (picture) null else preloadCache.take(r.method, r.url, r.headers, r.body)
     val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
         HTTP_PRIORITY_NORMAL
     } else {
@@ -108,11 +112,12 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
         url = preloadCache.rewriteOrigin(r.url),
         headers = r.headers,
         body = r.body,
-        maxBytes = API_BODY_CEILING_BYTES,
+        maxBytes = if (picture) IMAGE_BODY_CEILING_BYTES else API_BODY_CEILING_BYTES,
         priority = priority,
         limitMs = r.limitMs,
         scheduleOwner = scheduleOnOwner,
         preload = preloaded,
         onAfterReply = { drainOwner() },
+        read = if (SOURCE_PICTURES && picture) readPicture(r.id) else null,
     )
 }

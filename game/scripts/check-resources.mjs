@@ -6,6 +6,7 @@ import { access, mkdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
+import { chromiumSandboxArgs } from '../../tools/browser/launch.mjs';
 
 /** An inspection owns its helper through exit, including its timeout kill. */
 function tool(command, args, state, milliseconds = 1500) {
@@ -162,7 +163,7 @@ export async function rawBrowser(owner, executable, { args = [], temporary = tmp
   };
   const entry = owner.acquire({ name: `${name} process and signing copy`, state, limits: { release: 15000, force: 5000 },
     begin: async () => {
-      const child = state.child = startProcess([executable, '--headless', '--no-first-run', '--remote-debugging-pipe', `--user-data-dir=${profile}`, ...args], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+      const child = state.child = startProcess([executable, '--headless', '--no-first-run', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--password-store=basic', ...chromiumSandboxArgs(), ...args], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
       state.value = state;
       let buffer = '';
       state.transport = { send: message => child.stdio[3].write(JSON.stringify(message) + '\0'), close: () => destroy(child) };

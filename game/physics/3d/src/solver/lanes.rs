@@ -143,20 +143,25 @@ impl Ends {
         };
         for e in 0..2 {
             for k in 0..L {
-                let b = vels[ends[e][k] as usize];
+                let b = vels[ends[e][k] as usize].get();
                 put_w(&mut out.v[e], k, b.v);
                 put_w(&mut out.spin[e], k, b.spin);
             }
         }
         out
     }
+    /// Writes each lane's bodies, but one with no inverse mass, which no row writes.
     #[inline(always)]
-    fn store(&self, ends: &[[u32; L]; 2], len: usize, vels: &mut [BodyVel]) {
+    fn store(&self, pack: &Pack, len: usize, vels: &[BodyVel]) {
         for k in 0..len {
             for e in 0..2 {
-                let body = &mut vels[ends[e][k] as usize];
-                body.v = self.v[e].lane(k);
-                body.spin = self.spin[e].lane(k);
+                if pack.inverse[e].0[k] == 0. {
+                    continue;
+                }
+                vels[pack.ends[e][k] as usize].set(Vel {
+                    v: self.v[e].lane(k),
+                    spin: self.spin[e].lane(k),
+                });
             }
         }
     }
@@ -542,7 +547,7 @@ impl Pack {
 
     /// Warm-start impulses for this pack's rows in lanes, matching `Row::warm` bit for bit.
     #[inline(never)]
-    pub(crate) fn warm(&mut self, vels: &mut [BodyVel]) {
+    pub(crate) fn warm(&mut self, vels: &[BodyVel]) {
         if self.four_point_pack() {
             self.warm_points::<true>(vels);
         } else {
@@ -551,7 +556,7 @@ impl Pack {
     }
 
     #[inline(never)]
-    fn warm_points<const FULL: bool>(&mut self, vels: &mut [BodyVel]) {
+    fn warm_points<const FULL: bool>(&mut self, vels: &[BodyVel]) {
         #[cfg(test)]
         {
             self.whole[1] += u32::from(FULL);
@@ -573,7 +578,7 @@ impl Pack {
             }
             ends.push(self.inverse, act, sum, m);
         }
-        ends.store(&self.ends, if FULL { L } else { self.len as usize }, vels);
+        ends.store(self, if FULL { L } else { self.len as usize }, vels);
     }
 
     /// Refresh contact gaps from compact `poses`, matching `Row::relax_refresh` bit for bit:
@@ -651,8 +656,8 @@ impl Pack {
         let mut may_bounce = false;
         for k in 0..self.len as usize {
             let count = aux.counts[k] as usize;
-            let va = vels[self.ends[0][k] as usize];
-            let vz = vels[self.ends[1][k] as usize];
+            let va = vels[self.ends[0][k] as usize].get();
+            let vz = vels[self.ends[1][k] as usize].get();
             let n = self.normal.lane(k);
             let swept_rest = self.swept[k] != 0 && aux.restitution[k] > 0.;
             let slop = aux.support_slop[k];
@@ -697,7 +702,7 @@ impl Pack {
     pub(crate) fn bounce(
         &mut self,
         aux: &mut PackAux,
-        vels: &mut [BodyVel],
+        vels: &[BodyVel],
         b: &[Body],
         c: PhysicsConfig,
     ) {
@@ -706,7 +711,7 @@ impl Pack {
             let count = aux.counts[k] as usize;
             let [ia, iz] = [self.ends[0][k] as usize, self.ends[1][k] as usize];
             let (ba, bz) = (&b[ia], &b[iz]);
-            let [mut va, mut vz] = [vels[ia], vels[iz]];
+            let [mut va, mut vz] = [vels[ia].get(), vels[iz].get()];
             let n = self.normal.lane(k);
             let rest = aux.restitution[k];
             for p in 0..count {
@@ -739,7 +744,11 @@ impl Pack {
                     still = true;
                 }
             }
-            (vels[ia], vels[iz]) = (va, vz);
+            for (i, body, v) in [(ia, ba, va), (iz, bz, vz)] {
+                if body.mass.inv_mass != 0. {
+                    vels[i].set(v);
+                }
+            }
         }
         aux.may_bounce = still;
     }

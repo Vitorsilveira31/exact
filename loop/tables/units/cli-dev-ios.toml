@@ -1,0 +1,21 @@
+check = "cargo test -p exact-cli --test build_ios dev::dev_ios_once_builds_hello_and_refuses_a_repeated_override -- --exact --ignored --nocapture"
+
+builds = "The command builds the development app in a Cargo directory of its own."
+
+exclusive = ["simulator", "build:apple-catalogue", "cache:apple-resident-live"]
+
+# A cold build took 190 s and the refused one 25 s.
+hourly_seconds = 220.0
+
+unavailable_exit = 77
+
+gate = false
+platform = "macos"
+
+package = "exact-cli"
+
+paths = ["apple", "engine", "scene", "modules", "apps/hello"]
+
+requires = ["xcrun --find simctl", "xcrun --find swiftc"]
+
+reason = "`exact dev ios --once` builds Hello for a simulator that the test creates and deletes, and refuses the same app with a repeated Swift override. Only the development app links every optional feature."

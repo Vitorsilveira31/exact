@@ -12,7 +12,7 @@ function once(source, anchor, replacement) {
 }
 beforeAll(async () => {
   temp = mkdtempSync(resolve(tmpdir(), 'exact-shadow-'));
-  const child = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'shadow'], {
+  const child = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'shadow::'], {
     env: {...process.env, CARGO_INCREMENTAL:'0', EXACT_SHADOW_OUTPUT:temp}, stdout:'inherit', stderr:'inherit',
   });
   expect(await child.exited).toBe(0);

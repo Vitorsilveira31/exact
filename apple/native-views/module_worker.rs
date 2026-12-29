@@ -6,7 +6,7 @@ include!("reader.rs");
 
 use super::{
     json,
-    module::{Context, Module, Service},
+    module::{self, Context, Module, Service},
 };
 use std::{
     collections::BTreeMap,
@@ -136,9 +136,44 @@ impl Worker {
     }
 }
 
-fn run<P: Service + Default>(queue: Receiver<Job>, data_dir: &Path, calls: &Calls) {
+fn finish(calls: &Calls, ticket: u64, mut reply: Reply, result: Result<module::Json, String>) {
+    let result = result.and_then(|value| json::write(&value));
+    lock(calls).remove(&ticket);
+    match result {
+        Ok(text) => reply.send(ANSWERED, &text),
+        Err(reason) => reply.send(REFUSED, &reason),
+    }
+}
+
+struct Pending {
+    ticket: u64,
+    calls: Arc<Calls>,
+    cancelled: Arc<AtomicBool>,
+    reply: Reply,
+}
+
+impl module::Program for Mutex<Option<Pending>> {
+    fn reply(&self) -> Result<Box<dyn module::later::Reply>, String> {
+        let mut slot = self.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(Box::new(
+            slot.take().ok_or("this call has no later answer to give")?,
+        ))
+    }
+}
+
+impl module::later::Reply for Pending {
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    fn give(self: Box<Self>, result: Result<module::Json, String>) {
+        finish(&self.calls, self.ticket, self.reply, result);
+    }
+}
+
+fn run<P: Service + Default>(queue: Receiver<Job>, data_dir: &Path, calls: &Arc<Calls>) {
     let mut module = Module::<P>::default();
-    for mut job in queue {
+    for job in queue {
         let context = Context::new(data_dir, &job.cancelled);
         #[cfg(exact_streams)]
         let context = {
@@ -148,12 +183,24 @@ fn run<P: Service + Default>(queue: Receiver<Job>, data_dir: &Path, calls: &Call
             }
             context
         };
-        let result = module.call(&context, &job.operation, json::read(&job.fields));
-        let result = result.and_then(|value| json::write(&value));
-        lock(calls).remove(&job.ticket);
-        match result {
-            Ok(text) => job.reply.send(ANSWERED, &text),
-            Err(reason) => job.reply.send(REFUSED, &reason),
-        }
+        let mut call =
+            |context: &Context| module.call(context, &job.operation, json::read(&job.fields));
+        let (reply, result) = if cfg!(target_os = "macos") {
+            let slot = Mutex::new(Some(Pending {
+                ticket: job.ticket,
+                calls: calls.clone(),
+                cancelled: job.cancelled.clone(),
+                reply: job.reply,
+            }));
+            let result = call(&context.in_program(&slot));
+            // A deferred call owns the reply and keeps the ticket live for cancellation.
+            let Some(pending) = slot.into_inner().unwrap_or_else(PoisonError::into_inner) else {
+                continue;
+            };
+            (pending.reply, result)
+        } else {
+            (job.reply, call(&context))
+        };
+        finish(calls, job.ticket, reply, result);
     }
 }

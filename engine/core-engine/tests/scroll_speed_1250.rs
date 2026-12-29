@@ -1427,3 +1427,61 @@ fn trailing_overscroll_reaches_the_listener_without_moving_the_document() {
         "{writes:?}"
     );
 }
+
+#[test]
+fn visible_keys_disable_uikit_prediction_only_on_the_path_to_the_list() {
+    let plan = contract::compile(
+        r#"type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    scroll height=100 testId="ancestor":
+      list listStyle="none" virtualized=true id="words" testId="list" height=100 estimated-item-height=40:
+        for n in range(100) key=n:
+          text n.toString() height=40
+      text (seen.scroll?.visibleKeys ?? []).join(",") testId="keys"
+      scroll height=60 testId="other":
+        text "Other" height=300
+"#,
+    )
+    .unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 320.,
+            height: 200.,
+            font: 16.,
+        },
+        platform: Box::new(Fixed),
+        column: exact_kernel_style::style::metrics::Column::Ios,
+    };
+    let links = exact_core_plan::Links {
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::DYNAMIC.in_column(host.column)
+    };
+    let mut engine: CoreEngine = CoreEngine::product(&plan, 1, host, links).unwrap();
+    engine.open("/").unwrap();
+    engine.prepare_list_viewports().unwrap();
+    let rev = engine.take_revision().unwrap().unwrap();
+    let h = rev.header;
+    engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation));
+    for (name, actual) in [("ancestor", true), ("list", true), ("other", false)] {
+        let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
+            test_id: name.into(),
+        }) else {
+            panic!("{name}")
+        };
+        let node = rev.nodes.iter().find(|n| n.node == id).unwrap();
+        assert_eq!(
+            node.flags & exact_scene::flag::SCROLLCHANGES != 0,
+            actual,
+            "{name}"
+        );
+        if name == "ancestor" {
+            for (at, keys) in [(20., "0,1,2"), (21., "1,2"), (20., "0,1,2")] {
+                scroll_and_take(&mut engine, id, ScrollMotion::Offset(at));
+                assert_eq!(text_of(&mut engine, "keys"), keys);
+            }
+        }
+    }
+}

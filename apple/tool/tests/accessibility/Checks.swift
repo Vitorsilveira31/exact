@@ -84,6 +84,9 @@ final class AccessibilityChecks {
     if CommandLine.arguments.contains("--button-value") { return checkValues(host, snapshot) }
     if CommandLine.arguments.contains("--activation-point") { return checkPoints(host, snapshot) }
     if CommandLine.arguments.contains("--tab-hints") { return checkTabHints(host, snapshot) }
+    if CommandLine.arguments.contains("--sidebar-disclosure") {
+      return checkSidebar(host, snapshot)
+    }
     if CommandLine.arguments.contains("--disclosure") { return checkDisclosure(host, snapshot) }
     if reference == nil, let parent = host.superview {
       let screen = ReferenceScreen(frame: host.frame)
@@ -611,6 +614,53 @@ final class AccessibilityChecks {
       failures.append("Cherry refused activation")
       return finish()
     }
+    poll()
+  }
+
+  private func checkSidebar(_ host: SessionView, _ snapshot: Snapshot) {
+    guard #available(iOS 18.0, *) else {
+      failures.append("expanded status requires iOS 18")
+      return finish()
+    }
+    func arrow(_ view: UIView) -> UIImageView? {
+      guard !view.isHidden, view.alpha > 0 else { return nil }
+      if let image = view as? UIImageView, image.image != nil { return image }
+      return view.subviews.compactMap(arrow).first
+    }
+    host.layoutIfNeeded()
+    var next: UIControl?
+    for name in ["favorites", "recent"] {
+      let rtl = name == "recent"
+      let open = step == 0 || (rtl && step == 1)
+      guard
+        let button = host.views.values.first(where: { $0.accessibilityIdentifier == name })
+          as? UIControl,
+        button.accessibilityExpandedStatus == (open ? .expanded : .collapsed),
+        let cell = button.subviews.first(where: { $0 is UICollectionViewListCell })
+          as? UICollectionViewListCell, cell.window != nil, !cell.isHidden, cell.alpha > 0,
+        cell.accessibilityElementsHidden, !cell.isUserInteractionEnabled,
+        !cell.bounds.isEmpty, button.bounds.contains(cell.frame),
+        cell.configurationState.isExpanded == open, cell.accessories.count == 1,
+        let image = arrow(cell), !image.bounds.isEmpty,
+        (abs(image.transform.b) > 0.99) == open,
+        button.bounds.contains(image.convert(image.bounds, to: button)),
+        (image.convert(image.bounds, to: button).midX < button.bounds.midX) == rtl
+      else {
+        failures.append("missing or incorrect \(name) disclosure at step \(step)")
+        return finish()
+      }
+      if step == (rtl ? 1 : 0) { next = button }
+      if step == 2 {
+        MainActor.assumeIsolated {
+          syncSectionAccessory(button as UIView, snapshot, UInt32(button.tag), 0)
+        }
+        if cell.superview != nil { failures.append("stale indicator") }
+      }
+    }
+    guard let next else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    next.sendActions(for: .touchUpInside)
     poll()
   }
 
@@ -1189,3 +1239,5 @@ private func listRotor(_: some UIView, _: UIView, _: UInt32, _: UInt32, _: Strin
 {
   preconditionFailure("The rotor fixture must link the list reader")
 }
+
+private func syncSectionAccessory(_: some UIView, _: Snapshot, _: UInt32, _: UInt32) {}

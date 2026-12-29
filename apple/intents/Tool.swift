@@ -2,10 +2,12 @@ import AppIntents
 import UIKit
 
 private enum ToolFailure: LocalizedError {
-  case unavailable, failed
+  case unavailable, invalid, missingEntity, failed
   var errorDescription: String? {
     switch self {
     case .unavailable: "Open the app in one window and try the shortcut again."
+    case .invalid: "Check the shortcut’s input values and try again."
+    case .missingEntity: "This item is no longer available. Choose another item."
     case .failed: "The action failed."
     }
   }
@@ -21,9 +23,43 @@ private enum ToolFailure: LocalizedError {
   return host
 }
 
+private struct ToolArguments {
+  var bytes = Data()
+
+  private mutating func word(_ value: UInt64) {
+    withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) }
+  }
+
+  private mutating func text(_ value: String) {
+    word(UInt64(value.utf8.count))
+    bytes.append(contentsOf: value.utf8)
+  }
+
+  mutating func string(_ value: String) {
+    bytes.append(UInt8(ascii: "s"))
+    text(value)
+  }
+
+  mutating func number(_ value: Double) {
+    bytes.append(UInt8(ascii: "n"))
+    word(value.bitPattern)
+  }
+
+  mutating func integer(_ value: Int) {
+    bytes.append(UInt8(ascii: "i"))
+    word(UInt64(bitPattern: Int64(value)))
+  }
+
+  mutating func entity(_ value: String, rows: String) {
+    bytes.append(UInt8(ascii: "e"))
+    text(rows)
+    text(value)
+  }
+}
+
 extension ForegroundContinuableIntent {
   @MainActor fileprivate func callTool(
-    _ action: UInt32, _ result: UInt32, _ fails: UInt32, _ input: String
+    _ action: UInt32, _ result: UInt32, _ fails: UInt32, _ input: ToolArguments
   )
     async throws -> (Double, Bool)
   {
@@ -48,12 +84,16 @@ extension ForegroundContinuableIntent {
         }
         var value = 0.0
         var failed = false
-        var text = input
-        let accepted = text.withUTF8 {
+        let status = input.bytes.withUnsafeBytes {
           exact_session_tool(
-            session, action, result, fails, $0.baseAddress, $0.count, &value, &failed)
+            session, action, result, fails, $0.bindMemory(to: UInt8.self).baseAddress, $0.count,
+            &value, &failed)
         }
-        guard accepted else { return reply.resume(throwing: ToolFailure.unavailable) }
+        switch status {
+        case 1: break
+        case 2: return reply.resume(throwing: ToolFailure.missingEntity)
+        default: return reply.resume(throwing: ToolFailure.invalid)
+        }
         host.take()
         reply.resume(returning: (value, failed))
       }

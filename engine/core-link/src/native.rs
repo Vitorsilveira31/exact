@@ -350,6 +350,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FILE_SIZES,
         ACCENT_ROLES,
         THEME_MODES,
+        VISIT_VISIBLE,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
@@ -700,7 +701,10 @@ pub fn admit_ios_product(
     sites: &mut ProductGaps,
 ) -> Result<Admission, String> {
     let links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
-    let links = super::split_readers(links, archive == IosArchive::Account);
+    let mut links = super::split_readers(links, archive == IosArchive::Account);
+    if archive == IosArchive::Standalone {
+        links.native = Some(&super::NativeTables::UIKIT_WINDOW);
+    }
     admit_product(
         plan,
         AdmissionHost::UIKit,
@@ -1169,7 +1173,7 @@ pub use android::{
 pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS and macOS skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
 /// What an app can do where the host does not say when a motion ends.
-pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. Only the web runs an action when a motion ends. Here, run the action from a gated task's `after(ms, action)`, with the length that the motion declares.";
+pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web, Linux and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";
 
 /// What an app can do where the host does not report `compositionstart`.
 pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android report `compositionstart`. Linux runs `input` only after a composition ends, so it needs no flag.";

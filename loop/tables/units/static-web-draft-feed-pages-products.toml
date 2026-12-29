@@ -1,4 +1,4 @@
-check = "cargo test -p exact-static-web --test draft --test feed --test pages --test products"
+check = "cargo test -p exact-static-web --test all -- draft:: feed:: pages:: products:: --skip static_data_pages::"
 budget_ms = 3100
 
 gate = false

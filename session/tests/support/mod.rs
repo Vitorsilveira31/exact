@@ -761,6 +761,10 @@ impl exact_session::Carries for Stub {
         self.0.test_preference(name, value)
     }
 
+    fn reread(&mut self) -> bool {
+        self.0.reread()
+    }
+
     fn test_viewport(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {
         self.0.test_viewport(sample)
     }

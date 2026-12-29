@@ -64,21 +64,17 @@ pub(crate) fn live(
             !crate::routes::input(plan)
                 && !crate::routes::joined(plan)
                 && !crate::active::writable(plan).contains(&router.0)
-                && !crate::active::walk(
-                    plan,
+                && !plan.any_instruction(
                     plan.timers
                         .iter()
-                        .map(|timer| plan.action(timer.action).body)
-                        .chain(
-                            plan.eventless_actions()
-                                .map(|action| plan.action(action).body),
-                        )
+                        .map(|timer| timer.action)
+                        .chain(plan.eventless_actions())
+                        .map(|id| plan.action(id).body)
                         .collect(),
+                    |op| {
+                        op.op == exact_plan::Opcode::StoreSlot && op.args[0] == u64::from(router.0)
+                    },
                 )
-                .iter()
-                .any(|op| {
-                    op.op == exact_plan::Opcode::StoreSlot && op.args[0] == u64::from(router.0)
-                })
         });
     let mut selected = plan.unselected();
     let mut arms = if fixed_route {

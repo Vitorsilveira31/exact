@@ -31,8 +31,10 @@ impl MeasureLeaf for MonospaceLeaf {
         let per_line = (offered.raw() / adv.raw()).max(1);
         let lines = (chars.max(1) + per_line - 1) / per_line;
         let width = known[0].unwrap_or(max_w.min(offered));
-        let height = known[1].unwrap_or(LayoutUnit::from_raw(lines * font.raw()));
+        let natural = LayoutUnit::from_raw(lines * font.raw());
+        let height = known[1].unwrap_or(natural);
         let mut m = LeafMetrics::fixed([width, height]);
+        m.contributions[1] = MinMaxSizes::fixed(natural);
         m.baseline = Some(LayoutUnit::from_raw(12 * 64).min(height));
         m.contributions[0] = MinMaxSizes {
             min_content: min_w,

@@ -304,7 +304,7 @@ mod tests {
         let mut rows = Indexed::new();
         rows.insert(4, 40);
         let slot = rows.locate(&4).unwrap();
-        for key in 5..1000 {
+        for key in 5..if cfg!(miri) { 100 } else { 1000 } {
             rows.insert(key, key * 10);
         }
         rows.remove(&5);
@@ -316,7 +316,8 @@ mod tests {
     #[test]
     #[cfg(debug_assertions)]
     fn sparse_arrivals_after_a_merge_leave_the_row_storage_in_place() {
-        for n in [128, 1024] {
+        let sizes: &[usize] = if cfg!(miri) { &[128] } else { &[128, 1024] };
+        for &n in sizes {
             for packed in [false, true] {
                 let mut rows = Indexed::new();
                 let keys: Vec<_> = (0..n).collect();

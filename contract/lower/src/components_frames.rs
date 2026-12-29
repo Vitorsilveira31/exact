@@ -72,6 +72,14 @@ fn framed_placed(a: &Attr) -> bool {
     FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
 }
 
+/// Whether an element of `c` has a role that keeps `c` out of a frame.
+pub(crate) fn placed_role(c: &Component) -> bool {
+    Node::walk(&c.view).any(|n| {
+        matches!(n, Node::Element { attrs, .. }
+            if attrs.iter().any(|a| a.name == "role" && framed_placed(a)))
+    })
+}
+
 pub(crate) fn native_look(a: &Attr) -> bool {
     matches!(
         a.name.as_str(),

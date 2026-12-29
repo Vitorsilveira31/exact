@@ -17,6 +17,24 @@ component App:
 }
 
 #[test]
+fn writing_mode_opens_in_the_shared_mac_window() {
+    let p = contract::compile(
+        r#"component App:
+  view:
+    text "今日" writing-mode="vertical-rl"
+"#,
+    )
+    .unwrap();
+    for images in [false, true] {
+        let mac = apple_window(true, images);
+        mac.admit_appkit(&p).unwrap();
+        exact_core_plan::Admitted::<true, { u32::MAX }>::new(&p, mac).unwrap();
+        assert!(mac.native.unwrap().vertical_text);
+        assert!(!apple_window(false, images).native.unwrap().vertical_text);
+    }
+}
+
+#[test]
 fn admission_builds_the_theme_once_and_releases_it_between_plans() {
     for (ink, packed) in [("#124578", 0x124578ff), ("#924701", 0x924701ff)] {
         let p = plan(ink);

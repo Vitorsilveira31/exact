@@ -29,7 +29,7 @@ pub type DefaultScreen = crate::metal::MetalScreen;
 #[cfg(all(not(feature = "wgpu"), target_os = "macos"))]
 pub type DefaultSurface = crate::metal::WindowLayer;
 
-#[cfg(all(not(feature = "wgpu"), target_os = "linux"))]
+#[cfg(all(not(feature = "wgpu"), any(target_os = "linux", target_os = "windows")))]
 pub type DefaultScreen = crate::vulkan::VulkanScreen;
-#[cfg(all(not(feature = "wgpu"), target_os = "linux"))]
-pub type DefaultSurface = std::sync::Arc<winit::window::Window>;
+#[cfg(all(not(feature = "wgpu"), any(target_os = "linux", target_os = "windows")))]
+pub type DefaultSurface = crate::vulkan::WindowLayer;

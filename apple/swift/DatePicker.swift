@@ -1,5 +1,12 @@
 import UIKit
 
+@MainActor func dateConfiguration(_ title: String?) -> UIButton.Configuration {
+  var face = UIButton.Configuration.gray()
+  face.title = title
+  face.image = title == nil ? UIImage(systemName: "calendar") : nil
+  return face
+}
+
 /// Keep an empty field distinct from the month the calendar opens on.
 final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDelegate,
   UIPopoverPresentationControllerDelegate
@@ -37,10 +44,7 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
       configuration = .plain()
       return
     }
-    var face = UIButton.Configuration.gray()
-    face.title = title
-    face.image = value.valid ? nil : UIImage(systemName: "calendar")
-    configuration = face
+    configuration = dateConfiguration(title)
   }
 
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {

@@ -377,6 +377,70 @@ mod activation {
     }
 }
 
+#[test]
+fn a_seek_clock_turn_does_not_confirm_a_shown_input() {
+    let (mut session, _) = mounted_press(COUNTER);
+    assert!(session.post(Event::Clock { by_ms: Some(5.) }));
+    let raw = std::ptr::from_mut(&mut session).cast();
+    let (mut publish, mut delivered) = (false, false);
+    assert!(unsafe { captured::both::run_shown_with_delivery(raw, &mut publish, &mut delivered) });
+    assert!(publish);
+    assert!(!delivered);
+}
+
+#[test]
+fn a_due_timer_can_publish_without_delivering_the_press() {
+    let source = r#"component App
+  state expired = false
+  state sent = false
+  state divisor = 1
+  action expire
+    expired = true
+  action send
+    sent = true
+  task alarm mount
+    after(5, expire)
+  view
+    column
+      if !expired
+        button "Send" press=send testId="press"
+      text `expired:${expired} sent:${sent}`
+"#;
+    for (at, refused) in [(4., false), (5., false), (6., false), (6., true)] {
+        let failing = "divisor = 1 / (divisor - divisor)";
+        let plan = if refused {
+            source.replace("expired = true", failing)
+        } else {
+            source.to_string()
+        };
+        let (mut session, target) = mounted_press(&plan);
+        let clock = fixture_clock(&mut session, 0.);
+        let raw = std::ptr::from_mut(&mut session).cast();
+        let shown = session.engine().unwrap().engine.shown_identity();
+        assert_eq!(deadline(raw, 0.).unwrap().0.time.at_ms, 5.);
+        clock.set(at);
+        press(raw, &shown, &target);
+        clock.set(10.);
+        let mut publish = false;
+        let mut delivered = true;
+        let run = |publish: &mut bool, delivered: &mut bool| unsafe {
+            captured::both::run_shown_with_delivery(raw, publish, delivered)
+        };
+        assert_eq!(run(&mut publish, &mut delivered), !refused);
+        assert!(publish, "the host must take the timer revision");
+        let sent = at < 5. || refused;
+        assert_eq!(delivered, sent);
+        let frame = session.take().unwrap();
+        let expected = format!("expired:{} sent:{sent}", !sent);
+        assert!(std::str::from_utf8(&frame.utf8)
+            .unwrap()
+            .contains(&expected));
+        // A later callback cannot use the previous turn as its receipt.
+        assert!(run(&mut publish, &mut delivered));
+        assert!(!publish && !delivered);
+    }
+}
+
 fn refused_press(session: &mut SelectedSession, target: Target, captured: bool) -> &str {
     let shown = session.engine().unwrap().engine.shown_identity();
     let raw = (session as *mut SelectedSession).cast();
@@ -467,7 +531,9 @@ fn command_only_editor_press_requests_a_take_without_a_scene_change() {
     };
     let shown = loaded.engine.shown_identity();
     press(raw, &shown, &target);
+    assert_eq!(unsafe { captured::both::pending_inputs(raw) }, 1);
     run_press(raw);
+    assert_eq!(unsafe { captured::both::pending_inputs(raw) }, 0);
     assert!(session.take().is_none());
     assert_eq!(commands(&mut session, None), [(2, editor), (3, 0)]);
     assert!(commands(&mut session, None).is_empty());
@@ -773,7 +839,7 @@ fn a_field_completion_reports_an_aborted_commit_and_ends_the_read() {
     assert!(!unsafe { captured::both::run_shown(raw, &mut ran) } && ran);
     assert_eq!(
         session.error_output(),
-        b"turn CommitRefused; inspect the engine record"
+        br#"turn CommitRefused. NonFiniteValue { name: "changes" }"#
     );
     let mut accepted = true;
     assert!(unsafe {

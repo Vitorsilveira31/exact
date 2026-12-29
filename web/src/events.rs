@@ -1365,11 +1365,11 @@ pub(crate) fn row_wire(
 ) -> Result<(String, String), String> {
     let helper = runtime_for(kinds, multi, false, cold, routed, rows);
     let mut click = rows.click.to_owned();
+    click.push_if(rows.native_views, "if(!row.nativeView)");
     click.push_if(
-        rows.retain_events,
+        rows.retain_events || rows.native_views,
         "if(node.onclick!==(row.press?node._door:null))",
     );
-    click.push_if(rows.native_views, "if(!row.nativeView)");
     click.push_str("node.onclick=row.press?node._door:null;");
     if rows.native_views || rows.file_input || kinds.iter().any(|kind| multi || extended(*kind)) {
         click = attachment(multi, &click, rows.retain_events, rows.native_views);

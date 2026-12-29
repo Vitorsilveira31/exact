@@ -587,3 +587,79 @@ component Notes:
     );
     assert!(!message.contains("http"), "{message}");
 }
+
+#[test]
+fn linux_names_the_source_of_each_style_and_property_it_refuses() {
+    let styles = r#"style Plain:
+  border="1px solid -exact-separator"
+style Dashed:
+  border="1px dashed -exact-separator"
+"#;
+    let note = "type Note = {\n  id: string,\n  title: string,\n}\ncollection notes: Note key id origin:\n  order (id)\n";
+    let list = r#"      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          text n.title
+"#;
+    let view = r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column navigationSplit=320:
+      button "Flip" press=flip cursor="grab"
+      box border=(on ? "1px dotted -exact-separator" : "2px solid -exact-separator"):
+        text "A"
+      box class=(on ? Dashed : Plain):
+        text "B"
+"#;
+    let app = br#"{"app":{"id":"org.example.board","name":"Board"}}"#;
+    for (collection, list) in [("", ""), (note, list)] {
+        let source = format!("{styles}{collection}{view}{list}");
+        let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+        let (out, _) = run("exact check linux", files);
+        let refused = |reason: &str| {
+            let mut found = out.findings.iter().filter(|d| d.message.contains(reason));
+            let found = found.next().unwrap_or_else(|| panic!("{:?}", out.findings));
+            let related = found.related.iter().map(|other| &other.range);
+            let places = found.range.iter().chain(related);
+            let places = places.map(|range| source[range.start..range.end].to_owned());
+            places.collect::<Vec<_>>()
+        };
+        assert_eq!(refused("the pointer of the desktop"), ["cursor"]);
+        assert_eq!(refused("Without a split route"), ["navigationSplit"]);
+        // The two styles that the class chooses between, and the shorthand.
+        let borders = refused("only solid borders");
+        assert_eq!(borders, ["border", "border", "border"]);
+    }
+}
+
+#[test]
+fn linux_takes_solid_border_choices_and_words_that_ask_for_the_default() {
+    let source = r#"routes nav:
+  home "/"
+style Thin:
+  border="1px solid -exact-separator"
+style Thick:
+  border="2px solid -exact-label"
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    main navigationKey=`${top(nav).id}`:
+      column navigationKey=`${top(nav).id}` navigationSplit="none":
+        button "Flip" press=flip cursor="pointer"
+        box border=(on ? "1px solid -exact-separator" : "2px solid -exact-label") cursor=(on ? "auto" : "default"):
+          text "A"
+        box border=(on ? "1px solid -exact-separator" : "none"):
+          text "B"
+        box class=(on ? Thick : Thin):
+          text "C"
+        box class=(on ? Thick : none):
+          text "D"
+"#;
+    let app = br#"{"app":{"id":"org.example.board","name":"Board"}}"#;
+    let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+    let (out, _) = run("exact check linux", files);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}

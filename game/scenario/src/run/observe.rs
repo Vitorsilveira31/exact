@@ -1,4 +1,5 @@
 use super::*;
+use crate::why::{why_invisible, VisibilityVerdict};
 
 impl Runner {
     pub(super) fn observe<G: Game>(
@@ -133,7 +134,11 @@ impl Runner {
         let mut records = report.seen.iter().filter(|seen| look.target.matches(seen));
         let Some(first) = records.next() else {
             let mut message = format!("not drawn; report had {} records", report.seen.len());
-            if report.seen.is_empty() {
+            if let VisibilityVerdict::RejectedByProducer { producer, reason } =
+                why_invisible(&report, &look.target)
+            {
+                message += &format!("; producer `{producer}` rejected it: {reason}");
+            } else if report.seen.is_empty() {
                 message += " (a scenario draws with the producers Scenario::renderer gives it)";
             }
             return (Status::Failed, message);

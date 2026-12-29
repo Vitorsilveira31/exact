@@ -493,6 +493,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("historyswipe", "view", "historyswipe=done"),
         ("reachstart", "view", "reachstart=done"),
         ("reachend", "view", "reachend=done"),
+        ("-exact-detent-change", "view", "-exact-detent-change=got"),
         ("truncationchange", "view", "truncationchange=cut"),
         ("scrollsnapchange", "view", "scrollsnapchange=done"),
         ("text-transform", "input", "text-transform=\"uppercase\""),
@@ -593,6 +594,8 @@ fn contextual_attributes_are_refused_elsewhere() {
             "lower-keyboardgeometrychange-root"
         } else if *name == "historyswipe" {
             "lower-navigate-root"
+        } else if *name == "-exact-detent-change" {
+            "lower-attr-value"
         } else {
             "lower-attr-tag"
         };

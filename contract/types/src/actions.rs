@@ -65,6 +65,23 @@ impl<'c> Names<'c> {
     }
 }
 
+/// Find the first statement that could run after a restart. Each branch
+/// and expanded call returns to the statement following its enclosing block.
+fn after_restart(body: &[Stmt], following: Option<Span>) -> Option<Span> {
+    for (i, stmt) in body.iter().enumerate() {
+        let next = body.get(i + 1).map(Stmt::span).or(following);
+        if matches!(stmt, Stmt::Command { name, .. } if name == "restartSession") {
+            return next;
+        }
+        for block in stmt.blocks() {
+            if let Some(span) = after_restart(block, next) {
+                return Some(span);
+            }
+        }
+    }
+    None
+}
+
 /// Check an action's body, recording each statement's refusal and moving
 /// on. A lifted action's `let` may spell a root name its child never saw.
 pub(super) fn check_body(
@@ -76,6 +93,13 @@ pub(super) fn check_body(
     bindings: &calls::Bindings<'_>,
     sink: &mut Sink,
 ) -> Vec<usize> {
+    if let Some(span) = after_restart(&action.body, None) {
+        sink.push(TypeError::new(
+            "type-restart-session",
+            "This statement can run after restartSession. Move it before the restart or into a branch that keeps the session.".into(),
+            span,
+        ));
+    }
     let mut cx = Cx {
         c: names.c,
         names,

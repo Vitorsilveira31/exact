@@ -1104,7 +1104,7 @@ fn an_ios_update_keeps_the_canvas_worlds_of_the_installed_app() {
         }
         let data = bootstrap(&signed_root()).to_string().into_bytes();
         let path = bundle.path();
-        let bytes = record_ios_needs(path, Some(data), plan, path, &manifest);
+        let bytes = record_ios_needs(path, Some(data), plan, path, &manifest, false);
         let recorded: exact_delivery::DeliveryBootstrap =
             serde_json::from_slice(&bytes.unwrap().unwrap()).unwrap();
         let mut names = recorded.linked_capabilities;
@@ -1218,8 +1218,15 @@ component Status
         fs::write(app.path().join(table), r#"["app:/data"]"#).unwrap();
     }
     let bootstrap = bootstrap(&signed_root()).to_string().into_bytes();
-    let bytes =
-        record_ios_needs(app.path(), Some(bootstrap), &plan, app.path(), &manifest).unwrap();
+    let bytes = record_ios_needs(
+        app.path(),
+        Some(bootstrap),
+        &plan,
+        app.path(),
+        &manifest,
+        false,
+    )
+    .unwrap();
     let list: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes.unwrap()).unwrap();
     let names = list.linked_capabilities.iter().filter_map(|name| {
         let (name, _digest) = name.split_once('#')?;
@@ -1348,6 +1355,7 @@ fn an_ios_picture_update_needs_no_installed_drag_grants() {
                 &next,
                 bundle.path(),
                 &contract::Manifest::default(),
+                false,
             )
             .unwrap();
         }
@@ -1423,6 +1431,7 @@ fn check_read_update(mac: bool, share: bool) {
                 &plan,
                 root,
                 &contract::Manifest::default(),
+                false,
             )
             .unwrap()
             .unwrap()
@@ -1454,3 +1463,6 @@ fn check_read_update(mac: bool, share: bool) {
         .stage_update(fixture.signed(2, &update).input(), signed::SCHEMA)
         .unwrap();
 }
+
+#[path = "delivery_link_tests.rs"]
+mod links;

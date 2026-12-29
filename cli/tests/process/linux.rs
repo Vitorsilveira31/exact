@@ -1,50 +1,80 @@
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
 #[test]
-fn seeded_persist_requires_the_plain_presenter_to_verify_the_package() {
+fn seeded_the_presenter_must_verify_a_package_that_an_older_one_refuses() {
+    use exact_linux_api::Provider::{Commands, Plain, Sends};
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path();
     let cli = root.join("exact");
     fs::hard_link(env!("CARGO_BIN_EXE_exact"), &cli).unwrap();
-    let plain = exact_linux_api::Provider::Plain;
-    let presenter = root.join(plain.runner());
-    let script = format!(
-        r#"#!/bin/sh
-case "$1" in
-    --protocol) echo '{}' ;;
-    --verify) echo 'unsupported settings' >&2; exit 1 ;;
-    *) exit 2 ;;
-esac
-"#,
-        plain.protocol()
-    );
-    fs::write(&presenter, script).unwrap();
-    fs::set_permissions(&presenter, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(
         root.join("app.json"),
         r#"{"app":{"id":"org.example.counter","name":"Counter"}}"#,
     )
     .unwrap();
-    let build = |suffix: &str| {
-        let source = format!("component App:\n  state n = 0{suffix}\n  view:\n    text `${{n}}`\n");
+    let build = |source: &str| {
         fs::write(root.join("app.contract"), source).unwrap();
-        Command::new(&cli)
+        let output = Command::new(&cli)
             .current_dir(root)
             .args(["build", "linux", "--json"])
             .output()
-            .unwrap()
+            .unwrap();
+        let reply = String::from_utf8(output.stdout).unwrap();
+        (output.status.success(), reply)
     };
-    assert!(build("").status.success());
-    let refused = build(" persist");
-    assert!(!refused.status.success());
-    let reply: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
-    assert!(
-        reply["findings"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("unsupported settings"),
-        "{reply}"
-    );
+    let counter = "component App:\n  state n = 0\n  view:\n    text `${n}`\n";
+    let draft = r#"component App:
+  state formats = ""
+  action remember(s: MarkdownSelection):
+    formats = s.formats
+  view:
+    column:
+      textarea aria-label="Draft" value="**a**" markup="markdown"
+      text formats
+"#;
+    let search = r#"source found(query: string) -> string:
+  url "https://example.com/search"
+  method "POST"
+  body json
+component App:
+  mutation kept as shape string
+  view:
+    text "Search"
+"#;
+    for (provider, source, before, after) in [
+        (Plain, counter, "n = 0", "n = 0 persist"),
+        (
+            Commands,
+            draft,
+            r#"="markdown""#,
+            r#"="markdown" select=remember"#,
+        ),
+        (
+            Sends,
+            search,
+            "mutation kept as",
+            "resource kept = found(\"cats\") as",
+        ),
+    ] {
+        let presenter = root.join(provider.runner());
+        let script = format!(
+            r#"#!/bin/sh
+case "$1" in
+    --protocol) echo '{}' ;;
+    --verify) echo 'incompatible package' >&2; exit 1 ;;
+    *) exit 2 ;;
+esac
+"#,
+            provider.protocol()
+        );
+        fs::write(&presenter, script).unwrap();
+        fs::set_permissions(&presenter, fs::Permissions::from_mode(0o700)).unwrap();
+        let (built, reply) = build(source);
+        assert!(built, "{reply}");
+        let (built, reply) = build(&source.replace(before, after));
+        assert!(!built, "{reply}");
+        assert!(reply.contains("incompatible package"), "{reply}");
+    }
 }
 
 #[test]
@@ -121,7 +151,7 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
 }
 
 #[test]
-fn a_presenter_that_reports_no_failed_import_is_refused() {
+fn a_presenter_that_lacks_an_event_is_refused() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path();
     let cli = root.join("exact");
@@ -155,13 +185,15 @@ fn a_presenter_that_reports_no_failed_import_is_refused() {
     };
     let (built, reply) = build(&current);
     assert!(built, "{reply}");
-    // `gtk4-v17` is the last word of the presenters without the event.
-    let (built, reply) = build(&current.replace(word, "gtk4-v17"));
-    assert!(!built, "{reply}");
-    assert!(
-        reply.contains("install the matching Linux toolchain"),
-        "{reply}"
-    );
+    // The last presenters without a failed import and without `beforeunload`.
+    for old in ["gtk4-v17", "gtk4-v20"] {
+        let (built, reply) = build(&current.replace(word, old));
+        assert!(!built, "{old}: {reply}");
+        assert!(
+            reply.contains("install the matching Linux toolchain"),
+            "{old}: {reply}"
+        );
+    }
 }
 
 #[test]

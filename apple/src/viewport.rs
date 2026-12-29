@@ -606,6 +606,11 @@ macro_rules! viewport_entries {
         }
 
         $crate::viewport_entries!(@update $session,
+            cfg_attr($export, export_name = concat!($prefix, "display_corner")),
+            exact_session_display_corner(radius: f32) => set_display_corner(Some(radius))
+        );
+
+        $crate::viewport_entries!(@update $session,
             cfg_attr($export, export_name = concat!($prefix, "keyboard_settled")),
             exact_session_keyboard_settled(height: f32) => keyboard_settled(height)
         );

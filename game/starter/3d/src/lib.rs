@@ -193,15 +193,10 @@ fn courtyard_camera(read: &Read) -> Camera {
         .unwrap_or(Vec3::ZERO);
     let eye = Vec3::new(focus.x * 0.25 + 9.4, 4.45, focus.z * 0.25 + 10.6);
     let target = Vec3::new(focus.x * 0.35 - 0.35, 1.95, focus.z * 0.35 - 1.25);
-    let back = (eye - target).normalize_or_zero();
-    let right = Vec3::Y.cross(back).normalize_or_zero();
-    let up = back.cross(right);
-    let pose = Pose {
-        translation: eye,
-        rotation: Quat::from_columns(right, up, back),
-        scale: Vec3::splat(1.0),
-    };
-    Camera::new(pose, Lens::perspective(0.64, 0.1))
+    Camera::new(
+        Pose::looking_at(eye, target, Vec3::Y),
+        Lens::perspective(0.64, 0.1),
+    )
 }
 
 // A build selects one set of producers and shaders for both the window and the page.

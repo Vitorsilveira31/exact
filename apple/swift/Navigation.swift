@@ -1370,13 +1370,14 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
 }
 
 @MainActor func routePresentationOwner(
-  _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool, requireTop: Bool = true
+  _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool, requireTop: Bool
 ) -> UIViewController? {
   guard let page = host.controllers[entry.visit], let nav = page.navigationController,
     !requireTop || nav.topViewController === page, !host.modals.isRetiring(nav)
   else { return nil }
   let group = entry.modal_group
-  if group != 0 {
+  // The inspector keeps its sheet group until the engine acknowledges the column.
+  if group != 0 && (requireTop || mountedInspector(host) != entry.visit) {
     guard host.modals.navigation[group] === nav, nav.presentingViewController != nil,
       !starting || host.modals.dismissalOwners[group] == nil
     else { return nil }

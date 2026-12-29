@@ -24,58 +24,19 @@ mod media;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
 mod secure;
+#[cfg(not(exact_core_no_std))]
+mod values;
 mod windows;
 #[cfg(exact_native)]
 pub(crate) use kinds::native_kind;
 pub(crate) use secure::MASKED;
 #[cfg(any(exact_native, exact_engine_development))]
 pub(crate) use secure::{mask, SecureEdit};
+#[cfg(all(feature = "contact-input", not(exact_core_no_std)))]
+pub(crate) use values::markdown_selection;
+#[cfg(not(exact_core_no_std))]
+pub(crate) use values::{field_kind, mouse_hover};
 pub(crate) use windows::WindowCommit;
-
-#[cfg(not(exact_core_no_std))]
-pub(super) fn mouse_hover(bounds: Option<[f32; 4]>) -> [Value; 2] {
-    let mut record: Vec<_> = bounds
-        .unwrap_or_default()
-        .into_iter()
-        .map(|v| Value::Number(v.into()))
-        .collect();
-    record.push(Value::str("mouse"));
-    [Value::Bool(bounds.is_some()), Value::record(record)]
-}
-
-#[cfg(not(exact_core_no_std))]
-pub(super) fn field_kind(action: &FieldAction) -> EventKind {
-    use exact_engine_api::FieldAction::*;
-    match action {
-        Focus(_) => EventKind::Focus,
-        Hover(_) => EventKind::Hover,
-        #[cfg(feature = "contact-input")]
-        Contact(contact) => match contact.edge {
-            exact_engine_api::ContactEdge::Down => EventKind::Pointerdown,
-            exact_engine_api::ContactEdge::Move | exact_engine_api::ContactEdge::Over => {
-                EventKind::Pointermove
-            }
-            exact_engine_api::ContactEdge::Up => EventKind::Pointerup,
-            exact_engine_api::ContactEdge::Cancel => EventKind::Pointercancel,
-        },
-        #[cfg(feature = "contact-input")]
-        Select(_) => EventKind::Selectionchange,
-        #[cfg(feature = "context-input")]
-        ContextMenu => EventKind::Contextmenu,
-        #[cfg(feature = "intersections")]
-        Intersect { .. } => EventKind::Intersect,
-        #[cfg(feature = "intersections")]
-        Resize => EventKind::Resize,
-        Dialog(input) if input.command.is_none() => EventKind::Cancel,
-        Dialog(_) => EventKind::Press,
-        Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
-        Files(None) => EventKind::Cancel,
-        Files(Some(wire)) if wire.is_empty() => EventKind::Error,
-        Change(_) | Control(_) | Choose(_) | Files(_) => EventKind::Change,
-        Blur(_) => EventKind::Blur,
-        Submit => EventKind::Submit,
-    }
-}
 
 /// Bound the key before decoding it, even in a session without a key receiver.
 #[cfg(exact_native)]
@@ -370,7 +331,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         | E::FileError
                 )
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
-                || field_event && node.kind == Kind::Field as u32;
+                || field_event && node.kind == Kind::Field as u32
+                || crate::native::TITLE_EDITOR
+                    && kind == E::ControlChange
+                    && node.kind == Kind::Field as u32
+                    && scene.row::<exact_scene::ChromeItem>(t.node)
+                        .is_some_and(|(row, _)| row.flags & crate::native::TITLE_FIELD_FLAG != 0);
             // A view reports on its own, so another page over it does not stop the report.
             // A search can also close after its field was disabled.
             (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
@@ -476,7 +442,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let base = s.core().scene_base();
                 if !self.view.status.routed()
                     && (base.head == base.frozen.unwrap_or(base.acknowledged)
-                        || self.pending_preserves_published_input(s, base.head))
+                        || self.pending_preserves_published_input(s, base.head, Some(target.node)))
                 {
                     return Some(id);
                 }
@@ -714,33 +680,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     if !matches!(event, Event::Press { .. } | Event::MousePress { .. }) {
                         return Verdict::AppRefused;
                     }
+                    // A checkbox edit can hide the control or cover it before its press.
+                    #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
+                    if matches!(
+                        self.view.sites.site(session.core(), id),
+                        Some((Kind::Checkbox, _))
+                    ) && self.visible_mount(id).is_none()
+                    {
+                        return Verdict::Dropped;
+                    }
+                    #[cfg(all(
+                        exact_dynamic_host,
+                        not(any(exact_core_no_std, target_os = "android", target_os = "ios"))
+                    ))]
+                    if self.admitted.links().windows_events()
+                        && (session.handler(id, EventKind::Press).is_some()
+                            || matches!(
+                                self.view.sites.site(session.core(), id),
+                                Some((Kind::Button | Kind::Pressable, _))
+                            ))
+                    {
+                        return self.display_press(id, event, writes);
+                    }
                     if session.handler(id, EventKind::Press).is_none() {
-                        let href_and_target = session.reader().get(id).and_then(|row| {
-                            let target = carried::target_prop(&row.properties).unwrap_or_default();
-                            let href = row.properties.owned(StringProperty::Href).ok().flatten()?;
-                            Some((href, target))
-                        });
-                        let empty_link =
-                            matches!(&href_and_target, Some((href, _)) if href.is_empty());
-                        if let Some((href, link_target)) = href_and_target.filter(|_| !empty_link) {
-                            if let Some(verdict) = self.open_link_target(&href, &link_target) {
-                                return verdict;
-                            }
-                            // A target that opens no window here navigates in place.
-                            if href.starts_with('/') && !href.starts_with("//") {
-                                return self.navigate_link(id, &href, None, writes);
-                            }
-                        }
-                        #[cfg(all(exact_native, exact_invokers, not(exact_core_no_std)))]
-                        if !self.authored_test() && self.idle_invoker(id).is_some() {
-                            return Verdict::Accepted;
-                        }
-                        #[cfg(not(exact_core_no_std))]
-                        if SELECT & exact_core_plan::CARRIED != 0 {
-                            let session = self.session.as_mut().expect("mounted target");
-                            if let Some((cmd, id)) = carried::dialog_command_of(session, id) {
-                                return carried::run_dialog_command_button(session, &cmd, &id);
-                            }
+                        if let Some(verdict) = self.press_default(id, writes) {
+                            return verdict;
                         }
                         #[cfg(not(exact_core_product))]
                         if let Some(verdict) = self.dispatch_hostless_control(
@@ -752,13 +716,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ) {
                             return verdict;
                         }
-                        if empty_link {
-                            return Verdict::Dropped;
-                        }
                     }
                     #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                     if let Event::MousePress { release, .. } = *event {
-                        return self.deliver_mouse(id, release, writes);
+                        return self.deliver_press(id, id, Some(release), writes);
                     }
                     (EventKind::Press, None)
                 };
@@ -797,6 +758,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 result.map_or_else(|v| v, |_| Verdict::Accepted)
             }
             Event::Shown { .. } => Verdict::Dropped,
+            #[cfg(feature = "motion-results")]
+            Event::MotionEnd {
+                revision,
+                ticket,
+                finished,
+            } => {
+                let outcome = if *finished { "finished" } else { "cancelled" };
+                let ran = self.finish_motion(*revision, (*ticket).into(), outcome, writes);
+                ran.unwrap_or(Verdict::Dropped)
+            }
             Event::Observed { record, .. } if record.session != self.view.scene.session() => {
                 Verdict::WrongSession
             }
@@ -1007,7 +978,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::LocalEnter
             | NativeEvent::LocalOver
             | NativeEvent::LocalLeave => {
-                if request != 0 {
+                if request != 0 && !cfg!(any(test, exact_drag_results)) {
                     return Verdict::AppRefused;
                 }
                 let delivery = |event| {
@@ -1029,7 +1000,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }) else {
                     return Verdict::Dropped;
                 };
-                self.deliver_action(id, event, Some(payload), writes)
+                let verdict = self.deliver_action(id, event, Some(payload), writes);
+                #[cfg(any(test, exact_drag_results))]
+                if request != 0 && event == EventKind::Drop && verdict == Verdict::Accepted {
+                    self.window
+                        .drops
+                        .record(request, crate::transfer::operation(value).1);
+                }
+                verdict
+            }
+            #[cfg(any(test, exact_drag_results))]
+            NativeEvent::DragEnd if request == 0 && !value.is_empty() => {
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let Some(record) = self.window.drops.ended(value) else {
+                    return Verdict::AppRefused;
+                };
+                self.deliver_action(id, event_kind, Some(record), writes)
             }
             NativeEvent::DragStart | NativeEvent::DragEnd => {
                 if request != 0 || !value.is_empty() {

@@ -609,7 +609,7 @@
       ],
       "infrastructure": false,
       "find": "        let next = hint(spec.node)\n",
-      "replace": "        let next = hint(spec.node)\n        if session.seeded(\"omit-replacement\"), next != nil, let visible, visible.indices.contains(index), visible[index].accessibilityHint != nil { continue }\n"
+      "replace": "        let next = hint(spec.node)\n        if session.seeded(\"omit-replacement\"), next != nil, let visible, visible.indices.contains(index), visible[index]?.accessibilityHint != nil { continue }\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -617,8 +617,8 @@
         "misses-removed-scroll-ancestor"
       ],
       "infrastructure": false,
-      "find": "      var scrolls = Set((geometry + removed).compactMap(scrollAncestor))\n    #endif\n",
-      "replace": "      var scrolls = Set(\n        (geometry + removed).compactMap {\n          seeded(\"misses-removed-scroll-ancestor\")\n            ? (placement($0)?.0 as? UIScrollView).map { UInt32($0.tag) } : scrollAncestor($0)\n        })\n    #endif\n"
+      "find": "      var scrolls = Set((geometry + removed).compactMap(scrollAncestor))\n",
+      "replace": "      var scrolls = Set(\n        (geometry + removed).compactMap {\n          seeded(\"misses-removed-scroll-ancestor\")\n            ? (placement($0)?.0 as? UIScrollView).map { UInt32($0.tag) } : scrollAncestor($0)\n        })\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -848,8 +848,8 @@
         "skips-entry-view"
       ],
       "infrastructure": false,
-      "find": "    while !fixedTextRoot(self) && parent == nil && at >= 0 {\n      if let view = views[UInt32(at)] {\n        parent = view\n        anchor = at\n      } else {\n        if let node = snapshot.node(at) {\n          frame.origin = CGPoint(\n",
-      "replace": "    while !fixedTextRoot(self) && parent == nil && at >= 0 {\n      if let view = views[UInt32(at)], !seeded(\"skips-entry-view\") {\n        parent = view\n        anchor = at\n      } else {\n        if let node = snapshot.node(at), !seeded(\"skips-entry-geometry\") {\n          frame.origin = CGPoint(\n"
+      "find": "    while !fixedTextRoot(self) && parent == nil && at >= 0 {\n      if let view = views[UInt32(at)] {\n        parent = view\n        anchor = at\n      } else if let pane = sidebarParent(self, UInt32(at)) {\n        parent = pane\n      } else {\n        if let node = snapshot.node(at) {\n          frame.origin = CGPoint(\n",
+      "replace": "    while !fixedTextRoot(self) && parent == nil && at >= 0 {\n      if let view = views[UInt32(at)], !seeded(\"skips-entry-view\") {\n        parent = view\n        anchor = at\n      } else if let pane = sidebarParent(self, UInt32(at)) {\n        parent = pane\n      } else {\n        if let node = snapshot.node(at), !seeded(\"skips-entry-geometry\") {\n          frame.origin = CGPoint(\n"
     },
     {
       "file": "ChromeReadout.swift",
@@ -1464,8 +1464,8 @@
         "field-drops-authored-focus"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    if let target = snapshot.nativeTarget(id) { nativeInput(target, kind) }\n",
-      "replace": "    #endif\n    if kind == .focus && seeded(\"field-drops-authored-focus\") { return }\n    if let target = snapshot.nativeTarget(id) { nativeInput(target, kind) }\n"
+      "find": "    let target = hears ? snapshot.nativeTarget(id) : nil\n",
+      "replace": "    if kind == .focus && seeded(\"field-drops-authored-focus\") { return }\n    let target = hears ? snapshot.nativeTarget(id) : nil\n"
     },
     {
       "file": "Field.swift",
@@ -1654,7 +1654,7 @@
       "replace": "      if !marked { textInputDidChangeSelection(input) }\n      if repeated && !seeded(\"field-repeats-composition-end\") { return }\n    }\n"
     },
     {
-      "file": "FieldSubmit.swift",
+      "file": "../keyboard/FieldAccessory.swift",
       "seeds": [
         "field-keeps-focused-accessory"
       ],
@@ -1663,14 +1663,14 @@
       "replace": "  func updateFieldAccessory(_ field: UITextField, refreshing: Bool) -> Bool {\n    if refreshing && (!field.isFirstResponder || seeded(\"field-keeps-focused-accessory\")) {\n      return false\n"
     },
     {
-      "file": "FieldSubmit.swift",
+      "file": "../keyboard/FieldAccessory.swift",
       "seeds": [
         "field-accessory-on-text",
         "field-accessory-without-submit"
       ],
       "infrastructure": false,
-      "find": "    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,\n      field.textContentType != .oneTimeCode, pad, submits\n    else {\n",
-      "replace": "    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,\n      field.textContentType != .oneTimeCode, pad || seeded(\"field-accessory-on-text\"), submits || seeded(\"field-accessory-without-submit\")\n    else {\n"
+      "find": "    let padSubmit = field.traitCollection.userInterfaceIdiom == .phone && pad && submits\n",
+      "replace": "    let padSubmit = field.traitCollection.userInterfaceIdiom == .phone && (pad || seeded(\"field-accessory-on-text\")) && (submits || seeded(\"field-accessory-without-submit\"))\n"
     },
     {
       "file": "FieldSubmit.swift",

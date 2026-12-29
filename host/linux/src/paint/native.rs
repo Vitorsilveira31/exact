@@ -77,7 +77,7 @@ pub trait Native {
     }
 
     /// Draw on another grid from here on.
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "poses")]
     fn set_grid(&mut self, _grid: Grid) {}
 
     /// A separate surface takes the whole face.

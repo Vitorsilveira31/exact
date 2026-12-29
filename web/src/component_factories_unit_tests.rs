@@ -678,3 +678,39 @@ if (JSON.stringify(t2) !== JSON.stringify(['picked:second:b', 'Alpha', 'Toggle',
         shop_plan.component_use_actions.len(),
     );
 }
+
+/// The page clock cannot find the timers of a kept slot.
+#[test]
+fn a_page_keeps_the_state_of_its_timed_component_apart_from_the_instance() {
+    let timed = |page: &str, root: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet{root}
+component Home:
+  view:
+    column:
+      text "Home"{page}
+component Clock:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  task clock mount:
+    every(1000, beat)
+  view:
+    text `${{beats}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        let def = plan.component_def_timers[0].def;
+        let slots = plan.local_slots(plan.component_def(def).arm);
+        super::kept_apart(&plan, slots[0].0).unwrap()
+    };
+    assert!(timed("\n      Clock()", ""));
+    let rows = "\n      for id in [1, 2] key=id:\n        column:\n          Clock()";
+    assert!(!timed("", rows));
+}

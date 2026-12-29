@@ -2093,13 +2093,13 @@ refused = '{"type":"object","required":["checkpoint"],"additionalProperties":fal
 [[operation]]
 verb = "test"
 summary = "Run Contract tests in fresh sessions."
-description = "Reports failures, replies and checkpoints."
+description = "iOS needs a Mac with Xcode."
 handler = "crate::ops::test"
 target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
-hosts = ["web"]
+hosts = ["web", "ios"]
 without_host = "runs hostless"
 args = [
-    { name = "target", type = "string", required = false, many = true, omit_if_absent = true, help = "Run as ios, macos, tvos, android, web, linux or windows. Repeatable." },
+    { name = "target", type = "string", required = false, many = true, omit_if_absent = true, help = "Hostless. Repeat for ios, macos, tvos, android, web, linux or windows." },
 ]
 side_effects = ["writes-files", "spawns"]
 progress = "none"
@@ -2425,26 +2425,27 @@ output = '{"type":"object","required":["capabilities"],"properties":{"capabiliti
 
 [[operation]]
 verb = "check"
-summary = "Check Contract files and host admission or emit editor grammars."
+summary = "Check Contract and hosts or emit editor grammars."
 description = """
-Checks the entry and imports. Omit the host to check configured hosts and
-add --strict for preview. Use --stdin with --stdin-as for editor buffers."""
+Checks imports and configured hosts by default. Use --strict for preview
+and --stdin with --stdin-as for editor buffers."""
 handler = "crate::ops::check::run"
 hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "checks Contract and configured hosts"
-target = { name = "path", required = false, help = "Contract file or app folder (default app.contract)." }
+target = { name = "path", required = false, help = "File or app folder (default app.contract)." }
 flags = [
-  { name = "release", help = "Check release requirements for data providers, streams and packaging. Compile app.ts in release mode." },
-  { name = "unsigned", help = "Check an unsigned device build." },
-  { name = "stdin", help = "Read Contract from stdin." },
-  { name = "overlays-stdin", help = "Read web editor buffers as JSON from stdin." },
+  { name = "release", help = "Check release providers, streams and packaging. Compile app.ts for release." },
+  { name = "unsigned", help = "Unsigned device build." },
+  { name = "stdin", help = "Contract on stdin." },
+  { name = "overlays-stdin", help = "Read web buffers as JSON on stdin." },
   { name = "grammar-textmate", help = "Emit TextMate grammar JSON." },
   { name = "grammar-treesitter", help = "Emit Tree-sitter grammar.js." },
 ]
 args = [
   { name = "sdk", type = "string", required = false, help = "iOS SDK for dataActor." },
   { name = "profile", type = "string", required = false, help = "Distribution profile for dataActor." },
-  { name = "host-pack", type = "string", required = false, help = "Host pack that has to hold the app." },
+  { name = "host-pack", type = "string", required = false, help = "Required host pack." },
+  { name = "jobs", type = "integer", required = false, min = 1, max = 9223372036854775807, help = "Web thread limit including the active caller (max 8)." },
   { name = "stdin-as", type = "string", required = false, help = "Virtual path for relative imports." },
 ]
 side_effects = []
@@ -2539,7 +2540,7 @@ output = '''
 
 [[operation]]
 verb = "build"
-summary = "Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages."
+summary = "Build for web, desktop or mobile."
 description = """
 For play or app-store use --release, --store-input, --expect and a fresh --out.
 --plan checks offline without signing and exits zero even if blocked.
@@ -2569,7 +2570,7 @@ args = [
   { name = "bundle-id", type = "string", required = false, help = "Set CFBundleIdentifier." },
   { name = "version", type = "string", required = false, help = "Debian version or CFBundleShortVersionString." },
   { name = "build-number", type = "string", required = false, help = "Linux build number or CFBundleVersion." },
-  { name = "notary-profile", type = "string", required = false, help = "Notarize a direct macOS release with this Keychain profile and verify the stapled ticket." },
+  { name = "notary-profile", type = "string", required = false, help = "Keychain profile for Mac notarization and ticket verification." },
   { name = "sign-identity", type = "string", required = false, help = "macOS release identity or iOS development certificate fingerprint." },
   { name = "provisioning-profile", type = "string", required = false, help = "iOS development profile path for --sign-identity." },
   { name = "device", type = "string", required = false, help = "Check the iPhone UDID against the profile." },
@@ -2652,13 +2653,13 @@ output = '''
 
 [[operation]]
 verb = "keys"
-summary = "Create an offline trust root and release keys."
-description = "Keep the new directory private and outside the app. Copy only delivery.json into the build. Back up root.pk8 offline."
+summary = "Create a trust root and release keys."
+description = "Keep keys private outside the app. Back up root.pk8 offline. Ship only delivery.json."
 handler = "crate::ops::signing::keys"
 hosts = []
 target = { name = "config", required = true, help = "Bootstrap JSON without root_text or root_version." }
 args = [
-  { name = "out", type = "string", required = true, help = "New directory for unencrypted keys." },
+  { name = "out", type = "string", required = true, help = "New folder for unencrypted keys." },
 ]
 side_effects = ["writes-files"]
 progress = "none"
@@ -2668,17 +2669,17 @@ output = '''{"type":"object","required":["bootstrap"],"properties":{"bootstrap":
 
 [[operation]]
 verb = "sign"
-summary = "Sign an approved update manifest offline."
-description = "Verify the digest and the signed result, advance the sequence and write update.json beside the manifest. Use exact push to publish."
+summary = "Sign an update manifest offline."
+description = "Verify, reserve the sequence and write update.json beside the manifest."
 handler = "crate::ops::signing::sign"
 hosts = []
 target = { name = "manifest", required = true, help = "Unsigned manifest.json." }
 args = [
-  { name = "keys", type = "string", required = true, help = "Private release directory from exact keys." },
-  { name = "bootstrap", type = "path", required = true, help = "The build's delivery.json." },
-  { name = "sha256", type = "string", required = true, help = "Approved manifest SHA-256 in lowercase hex." },
-  { name = "sequence", type = "integer", required = true, min = 1, max = 9223372036854775807, help = "Sequence above the last signed release." },
-  { name = "commit", type = "string", required = true, help = "Source revision for this manifest." },
+  { name = "keys", type = "string", required = true, help = "Release folder from exact keys." },
+  { name = "bootstrap", type = "path", required = true, help = "Bundled delivery.json." },
+  { name = "sha256", type = "string", required = true, help = "Approved SHA-256 in lowercase hex." },
+  { name = "sequence", type = "integer", required = true, min = 1, max = 9223372036854775807, help = "Higher than the last signed sequence." },
+  { name = "commit", type = "string", required = true, help = "Source revision." },
 ]
 side_effects = ["writes-files"]
 progress = "none"
@@ -2690,23 +2691,28 @@ output = '''{"type":"object","required":["update","sequence"],"properties":{"upd
 verb = "push"
 summary = "Check, stage or publish local updates."
 description = """
-Check before signing. Mobile decoding stays pending."""
+Use --against to build and sign a Mac update from source. Mobile decoding stays pending."""
 handler = "crate::ops::release::push"
-hosts = []
+hosts = ["macos"]
+without_host = "uses app.json or prepared files"
 flags = [
-  { name = "check", help = "Compare a pair or signed set." },
-  { name = "publish", help = "Switch to a checked set." },
-  { name = "stage", help = "Verify and stage a signed candidate." },
+  { name = "check", help = "Check only." },
+  { name = "publish", help = "Publish a checked set." },
+  { name = "stage", help = "Stage a signed update." },
 ]
 args = [
+  { name = "against", type = "string", required = false, omit_if_absent = true, help = "Shipped .app or its delivery.json." },
+  { name = "keys", type = "string", required = false, omit_if_absent = true, help = "Release keys folder." },
+  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Next sequence." },
+  { name = "commit", type = "string", required = false, omit_if_absent = true, help = "Source revision." },
   { name = "set", type = "path", required = false, help = "Release set JSON." },
   { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Check expressions and selected styles for RECORD_SHA256:EXECUTABLE." },
-  { name = "fleet-sha256", type = "string", required = false, help = "Pin this digest and require all routes." },
-  { name = "profile", type = "string", required = false, help = "Policy check only." },
+  { name = "fleet-sha256", type = "string", required = false, help = "Require the entire pinned fleet." },
+  { name = "profile", type = "string", required = false, help = "Policy check or direct for Mac." },
   { name = "bootstrap", type = "path", required = false, help = "Binary delivery.json." },
-  { name = "recovery", type = "path", required = false, help = "Prior state, modules or signed update.json." },
-  { name = "candidate", type = "path", required = false, help = "Next state, modules, manifest or signed update.json." },
-  { name = "expect", type = "string", required = false, help = "Comparison digest from --check." },
+  { name = "recovery", type = "path", required = false, help = "Prior state, modules or update.json." },
+  { name = "candidate", type = "path", required = false, help = "New state, modules, manifest or update.json." },
+  { name = "expect", type = "string", required = false, help = "Digest from --check." },
   { name = "out", type = "string", required = false, help = "Stage or local origin." },
 ]
 side_effects = ["writes-files"]
@@ -2721,11 +2727,13 @@ output = '''
   "anyOf": [
     {"required":["state","target","bootstrap_sha256","bootstrap_provenance","plan_decoding","recovery","release","manifest_sha256","manifest_bytes","comparison"]},
     {"required":["profile","admitted","published","verdict"]},
+    {"required":["state","target","manifest_sha256","manifest_bytes","bootstrap_provenance","plan_decoding","sequence"]},
     {"required":["state","changed","excluded","fleet_sha256","comparison","bootstrap_provenance","plan_decoding"]}
   ],
   "properties": {
     "profile": {"type":"string"}, "admitted": {"type":"boolean"}, "published": {"enum":[false]}, "verdict": {"type":"string"},
     "state": { "enum": ["checked", "staged", "published", "unchanged"] },
+    "sequence":{"type":["integer","null"]},
     "changed":{"type":"integer"}, "excluded":{"type":"integer"}, "fleet_sha256":{"type":"string"},
     "target": { "type": "string" },
     "bootstrap_sha256": { "type": "string" },
@@ -2871,18 +2879,17 @@ description = """
 `new NAME` adds modules/NAME and updates app.json.
 `install NAME` providers
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
-iOS scenes
+iOS reading-editor, scenes
 Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture
-Linux process
-Mac desktop-accessibility, shortcut-holds, system-audio
+Mac/Linux process
+Mac desktop-accessibility, login-item, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
-Android/web microphone
-iOS/Android/web audio, midi
+Apple/Android/web audio, microphone, speech-synthesis
+iOS/Android/web midi
 Apple/web gamepad, reading-text
-Apple/Android/web speech-synthesis
 `inspect HOST` lists members and grants."""
 handler = "crate::ops::module::run"
 hosts = []
