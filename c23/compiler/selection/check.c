@@ -1,0 +1,292 @@
+// cli/src/ops/check.rs
+#include "check.h"
+#include "check-mobile.h"
+#include "check-diagnostics.h"
+#include "check-hosts.h"
+#include "../driver/check-target.h"
+#include "../lower/lower.h"
+#include "../web/decorations.h"
+#include "../web/cli.h"
+#include <stdio.h>
+
+struct check_options {
+    struct slice_list argv;
+    struct slice host, entry, stdin_as;
+    bool json, strict, input;
+};
+
+static struct json range_for(struct slice_slice_map files, struct slice file, struct syntax_span span) {
+    const struct slice *text = slice_slice_map_get(files, file);
+    if (!span.line || !text)
+        return json_null();
+    struct size_size_pair_option bytes = edits_span_byte_range(*text, span);
+    if (!bytes.some)
+        return json_null();
+    file = check_display_path(file);
+    size_t start = bytes.value.first;
+    uint32_t column = 1;
+    for (size_t i = start; i && text->at[i - 1] != '\n'; i--)
+        column += slice_is_boundary(*text, i - 1);
+    return OBJECT({TEXT("file"), json_text(file)}, {TEXT("start"), json_u64(start)},
+                  {TEXT("end"), json_u64(bytes.value.second)}, {TEXT("line"), json_u64(span.line)},
+                  {TEXT("column"), json_u64(column)});
+}
+
+static struct json finding(const struct compile_error *error, const struct check_report *report) {
+    struct slice file = error->file.some ? error->file.value : report->file;
+    struct json_list related = {};
+    EACH (site, error->related) {
+        struct slice path = site->file.some ? site->file.value : file;
+        struct json range = range_for(report->files, path, site->span);
+        if (range.kind != JSON_NULL)
+            PUSH(&related, OBJECT({TEXT("range"), range}, {TEXT("note"), json_text(site->note)}));
+    }
+    struct slice message = error->message;
+    struct json actual = json_null(), expected = json_null(), empty = json_array((struct json_list){});
+    struct json fixes = empty;
+    bool module = slice_is(error->pass, "module-warning");
+    if (module || slice_is(error->pass, "mobile-warning")) {
+        if (error->id.length)
+            actual = json_text(error->id);
+        if (module) {
+            struct json action = OBJECT({TEXT("kind"), json_text(TEXT("command"))},
+                                        {TEXT("argv"), json_texts(TEXTS(TEXT("exact"), TEXT("dev"), TEXT("ios")))});
+            struct json fix = OBJECT(
+                {TEXT("title"), json_text(TEXT("On a Mac, a CLI built from an Exact checkout links this app whole and opens it"))},
+                {TEXT("applicability"), json_text(TEXT("none"))}, {TEXT("action"), action});
+            fixes = json_array(LIST_OF(struct json_list, fix));
+        }
+    } else if (slice_in(error->pass, "admission", "admission-note")) {
+        struct slice hint = slice_is(error->pass, "admission") ? check_mobile_hint(error->id) : message;
+        actual = json_text(error->id);
+        if (hint.length)
+            expected = json_text(hint);
+    } else if (error->id.length) {
+        struct slice code = format("[{}]", error->id);
+        actual = json_text(code);
+        message = format("{} {}", code, message);
+    }
+    bool warning = module || slice_in(error->pass, "warning", "mobile-warning");
+    struct slice id = warning ? TEXT("check.warning") : TEXT("check.finding");
+    return OBJECT({TEXT("id"), json_text(id)}, {TEXT("class"), json_text(TEXT("finding"))},
+                  {TEXT("severity"), json_text(warning ? TEXT("warning") : TEXT("error"))},
+                  {TEXT("message"), json_text(message)},
+                  {TEXT("range"), range_for(report->files, file, error->span)}, {TEXT("actual"), actual},
+                  {TEXT("lost"), json_null()}, {TEXT("expected"), expected}, {TEXT("host_fact"), json_null()},
+                  {TEXT("related"), json_array(related)}, {TEXT("consequences"), empty}, {TEXT("fixes"), fixes},
+                  {TEXT("doc"), json_text(format("diag/REFERENCE.md#{}", id))});
+}
+
+static struct json receipt(const struct check_options *options, int64_t started) {
+    struct json buffer = options->stdin_as.length ? json_text(options->stdin_as) : json_null();
+    struct json args = OBJECT({TEXT("host-pack"), json_null()}, {TEXT("profile"), json_null()},
+                              {TEXT("sdk"), json_null()}, {TEXT("stdin-as"), buffer});
+    struct json flags = OBJECT({TEXT("grammar-textmate"), json_bool(false)},
+                               {TEXT("grammar-treesitter"), json_bool(false)},
+                               {TEXT("help"), json_bool(false)}, {TEXT("json"), json_bool(true)},
+                               {TEXT("overlays-stdin"), json_bool(false)}, {TEXT("release"), json_bool(false)},
+                               {TEXT("stdin"), json_bool(options->input)}, {TEXT("strict"), json_bool(options->strict)},
+                               {TEXT("unsigned"), json_bool(false)});
+    struct json input = OBJECT({TEXT("args"), args}, {TEXT("flags"), flags},
+                               {TEXT("host"), options->host.length ? json_text(options->host) : json_null()},
+                               {TEXT("target"), options->entry.length ? json_text(options->entry) : json_null()});
+    return OBJECT({TEXT("tool"), json_text(TEXT("exact"))}, {TEXT("version"), json_text(TEXT("0.1.0"))},
+                  {TEXT("argv"), json_texts(options->argv)}, {TEXT("input"), input},
+                  {TEXT("elapsed_ms"), json_u64((clock_monotonic() - started) / 1000000)});
+}
+
+static int check_source(struct slice host, struct slice path, struct slice source, bool strict,
+                        struct json_list *findings, struct json_list *holes) {
+    struct slice_option target = {host.length != 0, host};
+    struct compile_session session = compile_session_for_target(target);
+    struct check_report report = compile_session_check_path_source_for_target(&session, path, source, target);
+    bool web = slice_is(host, "web");
+    bool preview = !host.length && strict;
+    bool admit = host.length || preview;
+    EACH (item, report.diagnostics) {
+        const struct compile_error *error = &item->error;
+        bool undescribed = described_undescribed(error->id).some;
+        if (!slice_is(error->pass, "warning") &&
+            (preview || (!undescribed && !slice_is(error->id, "app-auth-source-secret"))))
+            admit = false;
+    }
+    EACH (item, report.diagnostics) {
+        if (web && admit && described_undescribed(item->error.id).some)
+            continue;
+        struct json diagnostic = finding(&item->error, &report);
+        check_diagnostic_details(item, &report, &diagnostic, holes);
+        PUSH(findings, diagnostic);
+    }
+    if (!admit)
+        return report.ok ? 0 : 1;
+
+    // Admission and publication must see the same editor buffer as the language check.
+    slice_slice_map_put(&session.contract_overlays, path, source);
+    struct slice canonical;
+    if (path_canonical(path, &canonical, nullptr))
+        slice_slice_map_put(&session.contract_overlays, canonical, source);
+    if (web)
+        return web_check_site(path, &session, findings);
+    struct port_compiled compiled = {};
+    struct compile_error_list errors = {};
+    bool ok = compile_session_check_target_files(&session, path, &report.files, &compiled, &errors);
+    if (ok && !preview) {
+        struct plan *plan = compiled.kind == PORT_COMPILED_ORDINARY ? &compiled.ordinary.first
+                                                                     : &compiled.collection.plan.plan;
+        struct slice message = {};
+        const struct source_map *map = compiled.kind == PORT_COMPILED_ORDINARY ? &compiled.ordinary.second
+                                                                                : &compiled.collection.map;
+        if (slice_in(host, "ios", "android")) {
+            ok = check_mobile_host(plan, map, host, &message, &errors);
+            struct compile_error_list warnings = {};
+            check_mobile_warnings(plan, map, host, ok && report.ok, strict, &warnings);
+            if ((warnings.count || errors.count) && map->sources) {
+                const struct sources_sources *sources = map->sources;
+                for (uint32_t i = 0; i < sources->paths.count && i < sources->texts.count; i++)
+                    slice_slice_map_put(&report.files, sources->paths.at[i], sources->texts.at[i]);
+            }
+            EACH (warning, warnings)
+                PUSH(findings, finding(warning, &report));
+        } else {
+            ok = check_field_decorations(plan, host, &message);
+        }
+        if (!ok && message.length)
+            PUSH(&errors, {.message = message});
+    }
+    EACH (error, errors)
+        PUSH(findings, finding(error, &report));
+    return ok && report.ok ? 0 : 1;
+}
+
+int check_one_host(struct slice host, struct slice path, struct slice source, bool strict,
+                   struct json_list *findings) {
+    struct json_list holes = {};
+    return check_source(host, path, source, strict, findings, &holes);
+}
+
+static struct slice parse_options(struct check_options *options, int argc, char **argv) {
+    options->argv = TEXTS(TEXT("exact"), TEXT("check"));
+    for (int i = 0; i < argc; i++)
+        PUSH(&options->argv, slice_of(argv[i]));
+    for (int i = 0; i < argc; i++) {
+        struct slice arg = slice_of(argv[i]);
+        if (slice_is(arg, "--json"))
+            options->json = true;
+        else if (slice_is(arg, "--strict"))
+            options->strict = true;
+        else if (slice_is(arg, "--stdin"))
+            options->input = true;
+        else if (slice_is(arg, "--stdin-as") && i + 1 < argc)
+            options->stdin_as = slice_of(argv[++i]);
+        else if (!options->host.length && !options->entry.length &&
+                 slice_in(arg, "ios", "macos", "android", "linux", "windows", "web"))
+            options->host = arg;
+        else if (!options->entry.length && arg.length && arg.at[0] != '-')
+            options->entry = arg;
+        else
+            return format("Unexpected argument {}", arg);
+    }
+    if (options->stdin_as.length && !options->input)
+        return TEXT("Add --stdin to check the text on stdin as the --stdin-as file, or omit --stdin-as to check a saved file.");
+    return (struct slice){};
+}
+
+static struct slice check_stdin(struct slice *source) {
+    const uint32_t limit = 16 * 1024 * 1024;
+    struct u8_list bytes = {};
+    while (bytes.count <= limit) {
+        uint8_t block[8192];
+        size_t n = limit + 1 - bytes.count;
+        size_t got = fread(block, 1, n > sizeof block ? sizeof block : n, stdin);
+        if (!got) {
+            if (ferror(stdin))
+                return format("cannot read stdin: {}", file_error_last().text);
+            break;
+        }
+        struct u8_list chunk = {block, (uint32_t)got, (uint32_t)got};
+        EXTEND(&bytes, chunk);
+    }
+    if (bytes.count > limit)
+        return format("cannot read stdin: stdin exceeds {} byte limit", limit);
+    *source = text_of_bytes(bytes);
+    if (!text_is_utf8(*source))
+        return TEXT("cannot read stdin: invalid UTF-8");
+    return (struct slice){};
+}
+
+int check_contract(int argc, char **argv) {
+    int64_t started = clock_monotonic();
+    struct check_options options = {};
+    struct slice issue = parse_options(&options, argc, argv);
+    struct slice path = options.entry.length ? options.entry : TEXT("app.contract");
+    if (options.stdin_as.length)
+        path = options.stdin_as;
+    else if (path_is_directory(path))
+        path = path_join(path, TEXT("app.contract"));
+    bool json = options.json;
+    struct json_list findings = {}, holes = {};
+    struct slice source = {}, cwd;
+    struct file_error io = {};
+    struct slice file = directory_current(&cwd, nullptr) ? path_join(cwd, path) : path;
+    int status = 2;
+    if (!issue.length && options.input)
+        issue = check_stdin(&source);
+    if (!issue.length && !options.input && !file_read_text(file, &source, &io)) {
+        issue = format("{}: {}", file, io.text);
+        status = 1;
+    }
+    if (issue.length) {
+        struct check_report report = {.file = path};
+        struct compile_error error = {.message = issue};
+        if (status == 1)
+            error.id = TEXT("contract-unreadable");
+        struct json diagnostic = finding(&error, &report);
+        if (status == 2) {
+            json_set(&diagnostic, TEXT("id"), json_text(TEXT("cli.argument-malformed")));
+            json_set(&diagnostic, TEXT("class"), json_text(TEXT("usage")));
+            json_set(&diagnostic, TEXT("doc"), json_text(TEXT("diag/REFERENCE.md#cli.argument-malformed")));
+            if (options.input)
+                json_set(&diagnostic, TEXT("expected"), json_text(TEXT("UTF-8 text of at most 16 MiB")));
+        }
+        PUSH(&findings, diagnostic);
+    } else {
+        status = check_source(options.host, file, source, options.strict, &findings, &holes);
+        if (!options.host.length)
+            check_configured(file, source, &findings, &status);
+    }
+    uint32_t count = 0;
+    EACH (item, findings) {
+        struct json severity = json_member(item, TEXT("severity"));
+        count += severity.kind == JSON_STRING && slice_is(severity.string, "error");
+        if (options.strict && !status && severity.kind == JSON_STRING && slice_is(severity.string, "warning"))
+            status = 1;
+        if (!json) {
+            struct json message = json_member(item, TEXT("message"));
+            struct json range = json_member(item, TEXT("range"));
+            struct json file = json_member(&range, TEXT("file"));
+            if (file.kind == JSON_STRING)
+                print_error(format("{}:{}:{} ", file.string, json_print(json_member(&range, TEXT("line"))),
+                                   json_print(json_member(&range, TEXT("column")))));
+            print_error(format("{}\n", message.string));
+        }
+    }
+    if (!json) {
+        if (!status)
+            print(TEXT("OK\n"));
+        return status;
+    }
+    struct json empty = json_array((struct json_list){});
+    struct json result = OBJECT({TEXT("errors"), json_u64(count)}, {TEXT("file"), json_text(path)},
+                                {TEXT("grammar"), json_null()}, {TEXT("holes"), json_array(holes)},
+                                {TEXT("ok"), json_bool(!count)});
+    if (status == 2)
+        result = json_null();
+    const struct slice verdicts[] = {TEXT("pass"), TEXT("findings"), TEXT("usage"), TEXT("environment"), TEXT("internal")};
+    struct json report = OBJECT({TEXT("envelope"), json_u64(1)}, {TEXT("verb"), json_text(TEXT("check"))},
+                                {TEXT("verdict"), json_text(verdicts[status])},
+                                {TEXT("exit_code"), json_u64(status)}, {TEXT("result"), result},
+                                {TEXT("findings"), json_array(findings)}, {TEXT("artifacts"), empty},
+                                {TEXT("next"), empty}, {TEXT("receipt"), receipt(&options, started)});
+    print(format("{}\n", json_print_pretty(report)));
+    return status;
+}

@@ -1,0 +1,28 @@
+// Copies, equality and order of the types of scroll-placement.h, which includes this.
+struct policy policy_clone(struct policy x);
+bool policy_equal(struct policy a, struct policy b);
+int policy_compare(struct policy a, struct policy b);
+struct scroll_placement_payload scroll_placement_payload_clone(struct scroll_placement_payload x);
+bool scroll_placement_payload_equal(struct scroll_placement_payload a, struct scroll_placement_payload b);
+int scroll_placement_payload_compare(struct scroll_placement_payload a, struct scroll_placement_payload b);
+struct scroll_placement_request scroll_placement_request_clone(struct scroll_placement_request x);
+bool scroll_placement_request_equal(struct scroll_placement_request a, struct scroll_placement_request b);
+int scroll_placement_request_compare(struct scroll_placement_request a, struct scroll_placement_request b);
+struct scroll_placement_geometry scroll_placement_geometry_clone(const struct scroll_placement_geometry *x);
+bool scroll_placement_geometry_equal(const struct scroll_placement_geometry *a, const struct scroll_placement_geometry *b);
+int scroll_placement_geometry_compare(const struct scroll_placement_geometry *a, const struct scroll_placement_geometry *b);
+struct scroll_placement_turn scroll_placement_turn_clone(const struct scroll_placement_turn *x);
+bool scroll_placement_turn_equal(const struct scroll_placement_turn *a, const struct scroll_placement_turn *b);
+int scroll_placement_turn_compare(const struct scroll_placement_turn *a, const struct scroll_placement_turn *b);
+struct report report_clone(struct report x);
+bool report_equal(struct report a, struct report b);
+int report_compare(struct report a, struct report b);
+struct ack ack_clone(struct ack x);
+bool ack_equal(struct ack a, struct ack b);
+int ack_compare(struct ack a, struct ack b);
+struct planner planner_clone(const struct planner *x);
+bool planner_equal(const struct planner *a, const struct planner *b);
+int planner_compare(const struct planner *a, const struct planner *b);
+struct scroll_placement_request_option scroll_placement_request_option_clone(struct scroll_placement_request_option x);
+bool scroll_placement_request_option_equal(struct scroll_placement_request_option a, struct scroll_placement_request_option b);
+int scroll_placement_request_option_compare(struct scroll_placement_request_option a, struct scroll_placement_request_option b);

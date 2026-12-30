@@ -1,0 +1,58 @@
+#ifndef EXACT_SELECTION_CONTRACT_TEST_H
+#define EXACT_SELECTION_CONTRACT_TEST_H
+#include "../core-engine/core-engine.h"
+#include "../syntax/syntax.h"
+
+struct contract_test {
+    struct core_engine_core_engine *engine;
+    const struct plan *plan;
+    const struct source_map *map;
+    double now;
+    struct contract_test_fetch *fetch;
+    struct contract_test_streams *streams;
+    struct contract_test_layouts *layouts;
+    struct contract_test_viewport *viewport;
+    struct test_record *record;
+    struct test_calls *calls;
+    struct contract_test_result *result;
+    const struct syntax_span *active;
+    bool report;
+    bool before_data;
+    bool unknown;
+};
+
+struct contract_test_result {
+    struct syntax_span_slice_pair_list failures, assertions;
+    struct slice_list inputs, unusable;
+    struct json_list injected;
+    struct slice checkpoint;
+    bool report;
+    struct slice unknown;
+};
+
+struct root_settings *contract_test_settings(void);
+bool contract_test_stored(struct root_settings *settings, const struct plan *plan,
+                          const struct test_steps_step *step, struct slice *error);
+void contract_test_fetch_reload(struct contract_test *t);
+void contract_test_stream_reload(struct contract_test *t);
+bool contract_test_viewport_launch(struct contract_test *t, struct test_steps_step_list launch, struct slice *error);
+bool contract_test_preference_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
+bool contract_test_viewport_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
+bool contract_test_layout_prepare(struct contract_test *t, struct core_plan_links *links,
+                                  struct unlaid_list *unlaid, struct slice *error);
+struct slice contract_test_host_requirement(const struct test_decl *test, struct syntax_span *span);
+bool contract_test_run(struct plan *plan, struct source_map *map, struct slice streams, const struct ast_file *file,
+                       const struct test_decl *test, struct contract_test_result *result,
+                       struct syntax_span *span, struct slice *error);
+int contract_test_cli(int argc, char **argv);
+struct scene_metrics contract_test_measure(void *, const struct text_measure_request *request);
+bool contract_test_layout(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
+bool contract_test_state(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
+bool contract_test_tree(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
+bool contract_test_fetch_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
+bool contract_test_fetch_pump(struct contract_test *t, struct api_work_data_capability_list work,
+                              bool *changed, struct slice *error);
+void contract_test_fetch_stream(struct contract_test *t, struct api_work_data_capability request);
+void contract_test_fetch_input(struct contract_test *t);
+bool contract_test_fetch_finish(struct contract_test *t, struct slice *error);
+#endif

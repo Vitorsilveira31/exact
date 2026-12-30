@@ -1,0 +1,28 @@
+// Copies, equality and order of the types of plan-analysis.h, which includes this.
+struct build_authority build_authority_clone(struct build_authority x);
+bool build_authority_equal(struct build_authority a, struct build_authority b);
+int build_authority_compare(struct build_authority a, struct build_authority b);
+struct device_device device_device_clone(const struct device_device *x);
+bool device_device_equal(const struct device_device *a, const struct device_device *b);
+int device_device_compare(const struct device_device *a, const struct device_device *b);
+struct viewport_fold viewport_fold_clone(struct viewport_fold x);
+bool viewport_fold_equal(struct viewport_fold a, struct viewport_fold b);
+int viewport_fold_compare(struct viewport_fold a, struct viewport_fold b);
+struct preferences preferences_clone(const struct preferences *x);
+bool preferences_equal(const struct preferences *a, const struct preferences *b);
+int preferences_compare(const struct preferences *a, const struct preferences *b);
+struct opcode_viewport_reads_constant_pair_list opcode_viewport_reads_constant_pair_list_clone(struct opcode_viewport_reads_constant_pair_list x);
+bool opcode_viewport_reads_constant_pair_list_equal(struct opcode_viewport_reads_constant_pair_list a, struct opcode_viewport_reads_constant_pair_list b);
+int opcode_viewport_reads_constant_pair_list_compare(struct opcode_viewport_reads_constant_pair_list a, struct opcode_viewport_reads_constant_pair_list b);
+struct viewport_reads_read viewport_reads_read_clone(const struct viewport_reads_read *x);
+bool viewport_reads_read_equal(const struct viewport_reads_read *a, const struct viewport_reads_read *b);
+int viewport_reads_read_compare(const struct viewport_reads_read *a, const struct viewport_reads_read *b);
+struct viewport_reads_constant viewport_reads_constant_clone(const struct viewport_reads_constant *x);
+bool viewport_reads_constant_equal(const struct viewport_reads_constant *a, const struct viewport_reads_constant *b);
+int viewport_reads_constant_compare(const struct viewport_reads_constant *a, const struct viewport_reads_constant *b);
+struct device_device_list device_device_list_clone(struct device_device_list x);
+bool device_device_list_equal(struct device_device_list a, struct device_device_list b);
+int device_device_list_compare(struct device_device_list a, struct device_device_list b);
+struct opcode_viewport_reads_constant_pair opcode_viewport_reads_constant_pair_clone(const struct opcode_viewport_reads_constant_pair *x);
+bool opcode_viewport_reads_constant_pair_equal(const struct opcode_viewport_reads_constant_pair *a, const struct opcode_viewport_reads_constant_pair *b);
+int opcode_viewport_reads_constant_pair_compare(const struct opcode_viewport_reads_constant_pair *a, const struct opcode_viewport_reads_constant_pair *b);

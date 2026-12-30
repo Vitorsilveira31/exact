@@ -1,0 +1,388 @@
+// session/src/test_faults.rs and state/replies.rs
+#include "contract-test-calls.h"
+#include "contract-test-record.h"
+#include "../core-engine/data/events.h"
+#include "../js-value/js-value.h"
+#include "../model/verdict.h"
+
+struct call_answer {
+    struct slice source;
+    struct data_capability capability;
+    struct api_reply reply;
+    bool injected;
+};
+LIST(call_answers, struct call_answer);
+
+struct call_rule {
+    struct api_reply reply;
+    struct u32_option left;
+    struct syntax_span unmet;
+    struct slice word;
+};
+
+struct call_deferral {
+    struct call_answers held;
+    struct syntax_span unmet;
+};
+
+MAP(call_rules, struct slice, struct call_rule, slice_order);
+MAP(call_deferrals, struct slice, struct call_deferral, slice_order);
+
+struct test_calls {
+    struct call_rules rules;
+    struct call_deferrals deferred;
+    struct call_answers opening;
+};
+
+static struct slice account_default(struct slice name) {
+    if (slice_is(name, "exactAccount"))
+        return TEXT("{\"state\":\"signed-out\",\"subject\":\"\",\"error\":\"\"}");
+    if (slice_is(name, "exactSignIn"))
+        return TEXT("{\"ok\":false,\"code\":\"cancelled\",\"message\":\"Offline test\",\"retryable\":false}");
+    if (slice_is(name, "exactSignOut"))
+        return TEXT("{\"ok\":true,\"code\":\"\",\"message\":\"\"}");
+    return (struct slice){};
+}
+
+static const struct sources_row *source(const struct plan *plan, struct slice name) {
+    EACH (row, plan->sources)
+        if (slice_equal(plan_str(plan, row->name), name))
+            return row;
+    return nullptr;
+}
+
+// A separate source wins over an exported alias. Two modules with the
+// same exported name require the unambiguous names used by the plan.
+static struct slice planned(const struct plan *plan, struct slice name) {
+    if (source(plan, name))
+        return name;
+    if (slice_is(name, "share") && source(plan, SHARE_SEND))
+        return SHARE_SEND;
+    struct slice alias = {};
+    EACH (m, plan->modules) {
+        if (!slice_equal(plan_str(plan, m->declared), name))
+            continue;
+        struct slice next = plan_str(plan, plan_source(plan, m->source)->name);
+        if (alias.length && !slice_equal(alias, next))
+            return name;
+        alias = next;
+    }
+    return alias.length ? alias : name;
+}
+
+static struct slice exported(const struct plan *plan, struct slice name) {
+    if (slice_equal(name, SHARE_SEND) && !source(plan, TEXT("share")))
+        return TEXT("share");
+    EACH (m, plan->modules) {
+        struct slice alias = plan_str(plan, m->declared);
+        if (slice_equal(plan_str(plan, plan_source(plan, m->source)->name), name)
+            && slice_equal(planned(plan, alias), name))
+            return alias;
+    }
+    return name;
+}
+
+static struct slice_list declared(const struct plan *plan) {
+    struct slice_list names = {};
+    EACH (m, plan->modules) {
+        struct slice package = plan_str(plan, m->package);
+        if (!m->live && (slice_starts(package, TEXT("local/"))
+                         || (m->send && slice_starts(package, TEXT("@exact/")))))
+            PUSH(&names, plan_str(plan, plan_source(plan, m->source)->name));
+    }
+    EACH (row, plan->sources) {
+        struct slice name = plan_str(plan, row->name);
+        if (account_default(name).length || slice_equal(name, SHARE_SEND))
+            PUSH(&names, name);
+    }
+    return names;
+}
+
+bool contract_test_check_calls(const struct plan *plan, struct test_steps_step_list steps, struct slice *error) {
+    EACH (step, steps) {
+        struct slice word, name;
+        switch (step->kind) {
+        case TEST_STEPS_STEP_ANSWER_CALL:
+            word = TEXT("answer call");
+            name = step->answer_call.source;
+            if (slice_is(name, "exactActivities")) {
+                bool declared = false;
+                struct host_facts facts = {.activities_json = {true, step->answer_call.body}};
+                EACH (resource, plan->resources) {
+                    if (!slice_equal(plan_str(plan, resource->source), name))
+                        continue;
+                    declared = true;
+                    if (!host_facts_project_activities(plan, resource->ty, &facts).some) {
+                        struct syntax_span span = step->answer_call.span;
+                        *error = format("{}:{}: answer source {:?} needs every field that the app declares "
+                                        "except `linked`, with its type", span.line, span.col, name);
+                        return false;
+                    }
+                }
+                if (declared)
+                    continue;
+            }
+            break;
+        case TEST_STEPS_STEP_FAIL_CALL:
+            word = TEXT("fail call");
+            name = step->fail_call.source;
+            break;
+        case TEST_STEPS_STEP_DEFER_CALL:
+            word = TEXT("defer call");
+            name = step->defer_call.source;
+            break;
+        case TEST_STEPS_STEP_RELEASE_CALL:
+            word = TEXT("release call");
+            name = step->release_call.source;
+            break;
+        default:
+            continue;
+        }
+        struct slice_list names = declared(plan);
+        if (slice_list_has(names, planned(plan, name)))
+            continue;
+        EACH (item, names)
+            *item = exported(plan, *item);
+        struct syntax_span span = test_steps_step_span(step);
+        struct slice list = names.count ? slice_join(names, TEXT(", ")) : TEXT("none");
+        *error = format("{}:{}: {} names undeclared app source {:?}; declared app sources: {}",
+                        span.line, span.col, word, name, list);
+        return false;
+    }
+    return true;
+}
+
+static bool answer_json(const struct plan *plan, struct slice name, struct slice json,
+                        struct api_reply *reply, struct slice *error) {
+    const struct sources_row *row = source(plan, name);
+    if (!row) {
+        *error = format("No source declared for {}", name);
+        return false;
+    }
+    struct js_value_shape shape;
+    struct plan_value value;
+    TRY(js_value_shape_from_plan(plan, row->ty, &shape, error));
+    TRY(decode_from_json_text(json, &shape, &value, error));
+    *reply = (struct api_reply){.kind = API_REPLY_CALLED, .called = {.ok = true, .value = plan_value_to_bytes(&value)}};
+    return true;
+}
+
+static struct slice call_kind(enum api_call_failure_kind kind) {
+    switch (kind) {
+    case API_CALL_FAILURE_KIND_UNKNOWN_SOURCE:
+        return TEXT("UnknownSource");
+    case API_CALL_FAILURE_KIND_BAD_ARGUMENTS:
+        return TEXT("BadArguments");
+    case API_CALL_FAILURE_KIND_UNAVAILABLE:
+        return TEXT("Unavailable");
+    }
+    UNREACHABLE("test call failure");
+}
+
+static void unmet(struct contract_test *t, const struct call_rule *rule) {
+    if (rule && rule->unmet.line)
+        PUSH(&t->result->failures, {rule->unmet,
+            format("line {}: `{}` matched no release", rule->unmet.line, rule->word)});
+}
+
+static struct call_rule fail_call(const struct test_steps_step *step, struct slice name) {
+    const auto fault = step->fail_call;
+    struct api_call_failure failure = {};
+    struct slice word;
+    if (fault.kind.kind == CALL_FAILURE_ERROR) {
+        struct slice code = fault.kind.error;
+        failure.kind = API_CALL_FAILURE_KIND_UNAVAILABLE;
+        failure.message = format("[js:runtime] {}: Error: {}", fault.source, code);
+        failure.source_code = (struct slice_option){true, code};
+        word = format("error {:?}", code);
+    } else {
+        switch (fault.kind.kind_) {
+        case CALL_FAILURE_KIND_UNKNOWN_SOURCE:
+            failure.kind = API_CALL_FAILURE_KIND_UNKNOWN_SOURCE;
+            word = TEXT("unknown-source");
+            break;
+        case CALL_FAILURE_KIND_BAD_ARGUMENTS:
+            failure.kind = API_CALL_FAILURE_KIND_BAD_ARGUMENTS;
+            word = TEXT("bad-arguments");
+            break;
+        case CALL_FAILURE_KIND_UNAVAILABLE:
+            failure.kind = API_CALL_FAILURE_KIND_UNAVAILABLE;
+            word = TEXT("unavailable");
+            break;
+        }
+        failure.message = format("{}: the verification world returned {}", name, call_kind(failure.kind));
+    }
+    return (struct call_rule){
+        .reply = {.kind = API_REPLY_CALLED, .called.error = failure},
+        .left = {true, fault.times}, .unmet = fault.span,
+        .word = format("fail call {:?} as {} times {}", fault.source, word, fault.times)};
+}
+
+static struct test_calls *calls(struct contract_test *t) {
+    if (!t->calls)
+        t->calls = NEW(struct test_calls);
+    return t->calls;
+}
+
+static bool deliver(struct contract_test *t, struct call_answer answer, struct slice *error) {
+    if (!core_engine_core_engine_accepts_reply(t->engine, &answer.capability))
+        return true;
+    uint32_t first = t->engine->log.turns.count;
+    uint64_t ticket = answer.capability.info.ticket;
+    enum verdict verdict = core_engine_core_engine_deliver(t->engine, &answer.capability, answer.reply);
+    if (!verdict_delivered(verdict) && verdict != VERDICT_DELAYED) {
+        *error = format("the door refused the test reply: {}", session_verdict_debug(verdict));
+        return false;
+    }
+    struct slice kind = answer.reply.called.ok ? (struct slice){} : call_kind(answer.reply.called.error.kind);
+    contract_test_called(t, first, ticket, &answer.reply, kind, answer.injected);
+    return true;
+}
+
+static void idle_deferral(struct contract_test *t, struct slice name, struct syntax_span span) {
+    if (span.line) {
+        struct slice why = format("line {}: `defer call {:?}` held no reply. Put it before the step that makes "
+                                  "the call. A call that app.ts makes itself is not held.", span.line, name);
+        PUSH(&t->result->failures, {span, why});
+    }
+}
+
+static bool defer_call(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
+    struct test_calls *c = calls(t);
+    bool adding = step->kind == TEST_STEPS_STEP_DEFER_CALL;
+    struct slice target = adding ? step->defer_call.source : step->release_call.source;
+    struct slice name = planned(t->plan, target);
+    struct call_deferral *rule = call_deferrals_get(c->deferred, name);
+    if (adding) {
+        if (rule) {
+            *error = format("Already deferring `call {:?}`. Use `release call {:?}` first.", target, target);
+            return false;
+        }
+        call_deferrals_put(&c->deferred, name, (struct call_deferral){.unmet = step->defer_call.span});
+        return true;
+    }
+    if (!rule) {
+        *error = format("No deferral for `call {:?}`. Use `defer call {:?}` first.", target, target);
+        return false;
+    }
+    RETAIN(r, &rule->held, core_engine_core_engine_accepts_reply(t->engine, &r->capability));
+    struct u32_option times = step->release_call.times;
+    uint32_t count = times.some ? times.value : rule->held.count;
+    if (count > rule->held.count) {
+        *error = format("`release call {:?} times {}` found {} pending", target, count, rule->held.count);
+        return false;
+    }
+    for (uint32_t i = 0; i < count; i++)
+        TRY(deliver(t, rule->held.at[i], error));
+    if (!times.some) {
+        idle_deferral(t, target, rule->unmet);
+        call_deferrals_remove(&c->deferred, name, nullptr);
+    } else if (count) {
+        REMOVE(&rule->held, 0, count);
+    }
+    return true;
+}
+
+bool contract_test_call_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
+    if (step->kind == TEST_STEPS_STEP_DEFER_CALL || step->kind == TEST_STEPS_STEP_RELEASE_CALL)
+        return defer_call(t, step, error);
+    struct call_rule rule = {};
+    struct slice name;
+    if (step->kind == TEST_STEPS_STEP_FAIL_CALL) {
+        name = planned(t->plan, step->fail_call.source);
+        rule = fail_call(step, name);
+    } else {
+        const auto answer = step->answer_call;
+        name = planned(t->plan, answer.source);
+        struct slice why;
+        if (!answer_json(t->plan, name, answer.body, &rule.reply, &why)) {
+            struct slice message = format("{}:{}: answer call {:?}: {}", answer.span.line, answer.span.col,
+                                          answer.source, why);
+            PUSH(&t->result->failures, {answer.span, message});
+            return true;
+        }
+    }
+    struct test_calls *c = calls(t);
+    unmet(t, call_rules_get(c->rules, name));
+    call_rules_put(&c->rules, name, rule);
+    return true;
+}
+
+static bool inject(struct contract_test *t, struct call_answer answer, struct slice name, struct slice *error) {
+    struct call_deferral *rule = call_deferrals_get(t->calls->deferred, name);
+    if (!rule)
+        return deliver(t, answer, error);
+    rule->unmet = (struct syntax_span){};
+    // A deferral accepts the fixture now. Only the delivery turn waits for release.
+    if (answer.injected) {
+        struct slice kind = answer.reply.called.ok ? (struct slice){} : call_kind(answer.reply.called.error.kind);
+        contract_test_called(t, t->engine->log.turns.count, answer.capability.info.ticket, &answer.reply,
+                             kind, true);
+        answer.injected = false;
+    }
+    PUSH(&rule->held, answer);
+    return true;
+}
+
+static bool answer_call(struct contract_test *t, const struct api_call_data_capability *call, struct slice *error) {
+    if (!core_engine_core_engine_accepts_reply(t->engine, &call->capability))
+        return true;
+    struct test_calls *c = calls(t);
+    struct call_rule *rule = call_rules_get(c->rules, call->source);
+    struct call_answer answer = {.source = call->source, .capability = call->capability};
+    if (rule && (!rule->left.some || rule->left.value)) {
+        answer.reply = api_reply_clone(&rule->reply);
+        answer.injected = true;
+        if (rule->left.some)
+            rule->left.value--;
+        rule->unmet = (struct syntax_span){};
+    } else {
+        struct slice json = account_default(call->source);
+        if (json.length) {
+            TRY(answer_json(t->plan, call->source, json, &answer.reply, error));
+        } else {
+            struct slice name = exported(t->plan, call->source);
+            struct slice why = format("No double for {:?}. Add an answer call or fail call step.", name);
+            PUSH(&t->result->failures, {*t->active, why});
+            answer.reply = (struct api_reply){.kind = API_REPLY_CALLED,
+                .called.error = {.kind = API_CALL_FAILURE_KIND_UNAVAILABLE, .message = why}};
+        }
+    }
+    if (t->before_data && answer.injected) {
+        PUSH(&c->opening, answer);
+        return true;
+    }
+    return inject(t, answer, call->source, error);
+}
+
+bool contract_test_call_pump(struct contract_test *t, bool *changed, struct slice *error) {
+    if (!t->before_data && t->calls && t->calls->opening.count) {
+        struct call_answers ready = TAKE(&t->calls->opening);
+        *changed = true;
+        EACH (answer, ready)
+            TRY(inject(t, *answer, answer->source, error));
+    }
+    struct api_call_data_capability_list issued = core_engine_core_engine_take_test_calls(t->engine);
+    *changed |= issued.count != 0;
+    EACH (call, issued)
+        TRY(answer_call(t, call, error));
+    return true;
+}
+
+void contract_test_call_reload(struct contract_test *t) {
+    if (t->calls) {
+        t->calls->opening.count = 0;
+        EACH (rule, t->calls->deferred)
+            idle_deferral(t, rule->key, rule->value.unmet);
+        t->calls->deferred.count = 0;
+    }
+}
+
+void contract_test_call_finish(struct contract_test *t) {
+    if (!t->calls)
+        return;
+    EACH (rule, t->calls->rules)
+        unmet(t, &rule->value);
+    EACH (rule, t->calls->deferred)
+        idle_deferral(t, rule->key, rule->value.unmet);
+}

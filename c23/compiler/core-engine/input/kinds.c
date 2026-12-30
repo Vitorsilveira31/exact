@@ -1,0 +1,149 @@
+// engine/core-engine/src/input/kinds.rs
+#include "../core-engine.h"
+
+#if EXACT_NATIVE
+static struct event_kind_option some_kind(enum event_kind kind) {
+    return (struct event_kind_option){true, kind};
+}
+
+// kinds.rs:26-98
+// Intrinsic measurements update layout without invoking a handler.
+struct event_kind_option kinds_native_kind(enum native_event kind) {
+    switch (kind) {
+    case NATIVE_EVENT_ACTIVATE:
+        return some_kind(EVENT_KIND_PRESS);
+    case NATIVE_EVENT_CLOSE:
+        return some_kind(EVENT_KIND_CLOSE);
+    case NATIVE_EVENT_TOGGLE:
+        return some_kind(EVENT_KIND_TOGGLE);
+    case NATIVE_EVENT_REQUEST_CLOSE:
+    case NATIVE_EVENT_FILE_CANCEL:
+        return some_kind(EVENT_KIND_CANCEL);
+    case NATIVE_EVENT_NAVIGATE:
+        return some_kind(EVENT_KIND_NAVIGATE);
+    case NATIVE_EVENT_KEY:
+        return some_kind(EVENT_KIND_KEY);
+    case NATIVE_EVENT_HOVER_ENTER:
+    case NATIVE_EVENT_HOVER_LEAVE:
+        return some_kind(EVENT_KIND_HOVER);
+    case NATIVE_EVENT_POINTER_DOWN:
+        return some_kind(EVENT_KIND_POINTERDOWN);
+    case NATIVE_EVENT_POINTER_MOVE:
+        return some_kind(EVENT_KIND_POINTERMOVE);
+    case NATIVE_EVENT_POINTER_UP:
+        return some_kind(EVENT_KIND_POINTERUP);
+    case NATIVE_EVENT_WHEEL:
+        return some_kind(EVENT_KIND_WHEEL);
+    case NATIVE_EVENT_HISTORY_SWIPE:
+        return some_kind(EVENT_KIND_HISTORYSWIPE);
+    case NATIVE_EVENT_SWIPE_RIGHT:
+        return some_kind(EVENT_KIND_SWIPERIGHT);
+    case NATIVE_EVENT_SWIPE_LEFT:
+        return some_kind(EVENT_KIND_SWIPELEFT);
+    case NATIVE_EVENT_DETENT_RELEASE:
+        return some_kind(EVENT_KIND_DETENTRELEASE);
+    case NATIVE_EVENT_HEIGHT_RELEASE:
+        return some_kind(EVENT_KIND_HEIGHTRELEASE);
+    case NATIVE_EVENT_TRANSFORM_RELEASE:
+        return some_kind(EVENT_KIND_TRANSFORMRELEASE);
+    case NATIVE_EVENT_TRANSFORM_GEOMETRY:
+        return some_kind(EVENT_KIND_TRANSFORMGEOMETRY);
+    case NATIVE_EVENT_DOUBLE_TAP:
+        return some_kind(EVENT_KIND_DBLCLICK);
+    case NATIVE_EVENT_LONG_PRESS:
+        return some_kind(EVENT_KIND_LONGPRESS);
+    case NATIVE_EVENT_PAN:
+        return some_kind(EVENT_KIND_PAN);
+    case NATIVE_EVENT_PAN_CANCEL:
+        return some_kind(EVENT_KIND_PANCANCEL);
+    case NATIVE_EVENT_PAN_RELEASE:
+        return some_kind(EVENT_KIND_PANRELEASE);
+    case NATIVE_EVENT_REORDER_DROP:
+        return some_kind(EVENT_KIND_REORDERDROP);
+    case NATIVE_EVENT_FOCUS:
+        return some_kind(EVENT_KIND_FOCUS);
+    case NATIVE_EVENT_BLUR:
+        return some_kind(EVENT_KIND_BLUR);
+    case NATIVE_EVENT_CONTEXTMENU:
+        return some_kind(EVENT_KIND_CONTEXTMENU);
+    case NATIVE_EVENT_DRAG_START:
+        return some_kind(EVENT_KIND_DRAGSTART);
+    case NATIVE_EVENT_DRAG_END:
+        return some_kind(EVENT_KIND_DRAGEND);
+    case NATIVE_EVENT_LOCAL_DROP:
+    case NATIVE_EVENT_LOCAL_DROP_PREVIEWED:
+        return some_kind(EVENT_KIND_DROP);
+    case NATIVE_EVENT_LOCAL_ENTER:
+        return some_kind(EVENT_KIND_DRAGENTER);
+    case NATIVE_EVENT_LOCAL_OVER:
+        return some_kind(EVENT_KIND_DRAGOVER);
+    case NATIVE_EVENT_LOCAL_LEAVE:
+        return some_kind(EVENT_KIND_DRAGLEAVE);
+    case NATIVE_EVENT_SELECTION_CHANGE:
+        return some_kind(EVENT_KIND_SELECTIONCHANGE);
+    case NATIVE_EVENT_CONTROL_INPUT:
+    case NATIVE_EVENT_RANGE_REPLACEMENT:
+    case NATIVE_EVENT_MARKED_INPUT:
+        return some_kind(EVENT_KIND_INPUT);
+    case NATIVE_EVENT_CONTROL_CHANGE:
+        return some_kind(EVENT_KIND_CHANGE);
+    case NATIVE_EVENT_LOAD:
+        return some_kind(EVENT_KIND_LOAD);
+    case NATIVE_EVENT_IMAGE_ERROR:
+        return some_kind(EVENT_KIND_ERROR);
+    case NATIVE_EVENT_MESSAGE:
+        return some_kind(EVENT_KIND_MESSAGE);
+    case NATIVE_EVENT_INTRINSIC_SIZE:
+    case NATIVE_EVENT_REVEAL_END:
+    case NATIVE_EVENT_RANGE_COMMIT:
+        return (struct event_kind_option){};
+    case NATIVE_EVENT_SUBMIT:
+        return some_kind(EVENT_KIND_SUBMIT);
+    case NATIVE_EVENT_PASTE:
+        return some_kind(EVENT_KIND_PASTE);
+    case NATIVE_EVENT_REFRESH:
+        return some_kind(EVENT_KIND_REFRESH);
+    case NATIVE_EVENT_COMPOSITION_START:
+        return some_kind(EVENT_KIND_COMPOSITIONSTART);
+    case NATIVE_EVENT_COMPOSITION_END:
+        return some_kind(EVENT_KIND_COMPOSITIONEND);
+    case NATIVE_EVENT_ATOM_PRESS:
+        return some_kind(EVENT_KIND_ATOMPRESS);
+    case NATIVE_EVENT_PLAY:
+        return some_kind(EVENT_KIND_PLAY);
+    case NATIVE_EVENT_PAUSE:
+        return some_kind(EVENT_KIND_PAUSE);
+    case NATIVE_EVENT_ENDED:
+        return some_kind(EVENT_KIND_ENDED);
+    case NATIVE_EVENT_MEDIA_ERROR:
+        return some_kind(EVENT_KIND_ERROR);
+    case NATIVE_EVENT_TIME_UPDATE:
+        return some_kind(EVENT_KIND_TIMEUPDATE);
+    case NATIVE_EVENT_DURATION_CHANGE:
+        return some_kind(EVENT_KIND_DURATIONCHANGE);
+    case NATIVE_EVENT_PICTURE_ENTER:
+        return some_kind(EVENT_KIND_ENTERPICTUREINPICTURE);
+    case NATIVE_EVENT_PICTURE_LEAVE:
+        return some_kind(EVENT_KIND_LEAVEPICTUREINPICTURE);
+    case NATIVE_EVENT_PICTURE_ERROR:
+        return some_kind(EVENT_KIND_PICTUREINPICTUREERROR);
+    case NATIVE_EVENT_SCROLL_DRAG_START:
+        return some_kind(EVENT_KIND_SCROLLDRAGSTART);
+    case NATIVE_EVENT_SCROLL_DRAG_END:
+        return some_kind(EVENT_KIND_SCROLLDRAGEND);
+    case NATIVE_EVENT_DOCUMENT_SCROLL:
+        return some_kind(EVENT_KIND_SCROLL);
+    case NATIVE_EVENT_SCROLL_SNAP_CHANGE:
+        return some_kind(EVENT_KIND_SCROLLSNAPCHANGE);
+    case NATIVE_EVENT_ACCESSIBILITY_FOCUS:
+        return some_kind(EVENT_KIND_ACCESSIBILITYFOCUSCHANGE);
+#if EXACT_GEOMETRY_OBSERVERS
+    case NATIVE_EVENT_RESIZE:
+        return some_kind(EVENT_KIND_RESIZE);
+    case NATIVE_EVENT_INTERSECT:
+        return some_kind(EVENT_KIND_INTERSECT);
+#endif
+    }
+    UNREACHABLE("native event");
+}
+#endif

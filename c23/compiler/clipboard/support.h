@@ -1,0 +1,28 @@
+// Copies, equality and order of the types of clipboard.h, which includes this.
+struct exact_clipboard_buffer exact_clipboard_buffer_clone(const struct exact_clipboard_buffer *x);
+bool exact_clipboard_buffer_equal(const struct exact_clipboard_buffer *a, const struct exact_clipboard_buffer *b);
+int exact_clipboard_buffer_compare(const struct exact_clipboard_buffer *a, const struct exact_clipboard_buffer *b);
+struct sanitize_error sanitize_error_clone(const struct sanitize_error *x);
+bool sanitize_error_equal(const struct sanitize_error *a, const struct sanitize_error *b);
+int sanitize_error_compare(const struct sanitize_error *a, const struct sanitize_error *b);
+struct sanitize_tag sanitize_tag_clone(const struct sanitize_tag *x);
+bool sanitize_tag_equal(const struct sanitize_tag *a, const struct sanitize_tag *b);
+int sanitize_tag_compare(const struct sanitize_tag *a, const struct sanitize_tag *b);
+struct clipboard_writer clipboard_writer_clone(const struct clipboard_writer *x);
+bool clipboard_writer_equal(const struct clipboard_writer *a, const struct clipboard_writer *b);
+int clipboard_writer_compare(const struct clipboard_writer *a, const struct clipboard_writer *b);
+struct sanitize_tag_size_pair sanitize_tag_size_pair_clone(const struct sanitize_tag_size_pair *x);
+bool sanitize_tag_size_pair_equal(const struct sanitize_tag_size_pair *a, const struct sanitize_tag_size_pair *b);
+int sanitize_tag_size_pair_compare(const struct sanitize_tag_size_pair *a, const struct sanitize_tag_size_pair *b);
+struct sanitize_tag_size_pair_option sanitize_tag_size_pair_option_clone(struct sanitize_tag_size_pair_option x);
+bool sanitize_tag_size_pair_option_equal(struct sanitize_tag_size_pair_option a, struct sanitize_tag_size_pair_option b);
+int sanitize_tag_size_pair_option_compare(struct sanitize_tag_size_pair_option a, struct sanitize_tag_size_pair_option b);
+struct exact_clipboard_status_x11 exact_clipboard_status_x11_clone(const struct exact_clipboard_status_x11 *x);
+bool exact_clipboard_status_x11_equal(const struct exact_clipboard_status_x11 *a, const struct exact_clipboard_status_x11 *b);
+int exact_clipboard_status_x11_compare(const struct exact_clipboard_status_x11 *a, const struct exact_clipboard_status_x11 *b);
+struct clipboard_writer_option clipboard_writer_option_clone(struct clipboard_writer_option x);
+bool clipboard_writer_option_equal(struct clipboard_writer_option a, struct clipboard_writer_option b);
+int clipboard_writer_option_compare(struct clipboard_writer_option a, struct clipboard_writer_option b);
+struct exact_clipboard_status_list exact_clipboard_status_list_clone(struct exact_clipboard_status_list x);
+bool exact_clipboard_status_list_equal(struct exact_clipboard_status_list a, struct exact_clipboard_status_list b);
+int exact_clipboard_status_list_compare(struct exact_clipboard_status_list a, struct exact_clipboard_status_list b);

@@ -1,0 +1,21 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 110
+PointerAlignment: Right
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: true
+ForEachMacros: [EACH, EACH_BACK]
+SpaceBeforeParens: ControlStatements
+SortIncludes: Never
+ReflowComments: false
+BreakBeforeBinaryOperators: NonAssignment
+Cpp11BracedListStyle: true
+AlignAfterOpenBracket: Align
+PenaltyReturnTypeOnItsOwnLine: 1000
+IndentCaseLabels: false
+IndentGotoLabels: false
+MaxEmptyLinesToKeep: 1
+AlignEscapedNewlines: Right
