@@ -3,7 +3,10 @@
 #include "../core-engine/core-engine.h"
 #include "../syntax/syntax.h"
 
+struct compiled_collection;
+
 struct contract_test {
+    struct test_collection *collection;
     struct core_engine_core_engine *engine;
     const struct plan *plan;
     const struct source_map *map;
@@ -41,7 +44,8 @@ bool contract_test_viewport_step(struct contract_test *t, const struct test_step
 bool contract_test_layout_prepare(struct contract_test *t, struct core_plan_links *links,
                                   struct unlaid_list *unlaid, struct slice *error);
 struct slice contract_test_host_requirement(const struct test_decl *test, struct syntax_span *span);
-bool contract_test_run(struct plan *plan, struct source_map *map, struct slice streams, const struct ast_file *file,
+bool contract_test_run(struct plan *plan, struct source_map *map, const struct compiled_collection *source,
+                       struct slice streams, const struct ast_file *file,
                        const struct test_decl *test, struct contract_test_result *result,
                        struct syntax_span *span, struct slice *error);
 int contract_test_cli(int argc, char **argv);

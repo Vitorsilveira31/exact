@@ -280,19 +280,23 @@ static bool run_file(struct suite *suite, struct slice name, struct slice path, 
     EACH (test, file.tests)
         needs_engine |= !contract_test_host_requirement(test, span).length;
     struct port_compiled *compiled = needs_engine ? build(suite, entry) : nullptr;
+    struct compiled_collection *collection = compiled && compiled->kind == PORT_COMPILED_COLLECTION
+        ? &compiled->collection : nullptr;
+    struct plan *plan = !compiled ? nullptr : collection ? &collection->plan.plan : &compiled->ordinary.first;
+    struct source_map *map = !compiled ? nullptr : collection ? &collection->map : &compiled->ordinary.second;
     struct slice streams = {};
     if (compiled) {
-        if (compiled->kind != PORT_COMPILED_ORDINARY || queries_has_app_sources(&compiled->ordinary.first)) {
-            *error = TEXT("A Contract test with a collection or an app source needs a host");
+        if (queries_has_app_sources(plan)) {
+            *error = TEXT("A Contract test with an app source needs a host");
             return false;
         }
         *span = (struct syntax_span){};
-        TRY(contract_test_check_calls(&compiled->ordinary.first, file.launch, error));
+        TRY(contract_test_check_calls(plan, file.launch, error));
         EACH (test, file.tests)
-            TRY(contract_test_check_calls(&compiled->ordinary.first, test->steps, error));
-        const struct sources_sources *sources = compiled->ordinary.second.sources;
+            TRY(contract_test_check_calls(plan, test->steps, error));
+        const struct sources_sources *sources = map->sources;
         if (sources && sources->manifest.some)
-            TRY(selected_streams_for_build(&sources->manifest.value, &compiled->ordinary.first, true,
+            TRY(selected_streams_for_build(&sources->manifest.value, plan, true,
                                            &streams, error));
         TRY(resolve_addresses(file.launch, sources, span, error));
         EACH (test, file.tests)
@@ -307,7 +311,7 @@ static bool run_file(struct suite *suite, struct slice name, struct slice path, 
         if (unavailable)
             result.unknown = TEXT("The app did not compile.");
         if (!result.unknown.length
-            && !contract_test_run(&compiled->ordinary.first, &compiled->ordinary.second, streams,
+            && !contract_test_run(plan, map, collection, streams,
                                   &file, test, &result, span, &why)) {
             if (!why.length)
                 why = TEXT("The engine refused the test");

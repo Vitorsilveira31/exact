@@ -1,6 +1,7 @@
 // session/src/test_driver.rs. No device or delivery thread participates in a test.
 #include "contract-test-streams.h"
 #include "contract-test-record.h"
+#include "contract-test-collection.h"
 #include "contract-test-calls.h"
 #include "assets.h"
 #include "../core-engine/development-state.h"
@@ -13,6 +14,7 @@ static bool pump(struct contract_test *t, struct slice *error) {
     for (uint32_t turns = 0; turns < 65536; turns++) {
         struct api_work_data_capability_list work = core_engine_core_engine_take_work(t->engine);
         bool changed = false;
+        TRY(contract_test_collection_pump(t, &changed, error));
         TRY(contract_test_fetch_pump(t, work, &changed, error));
         TRY(contract_test_call_pump(t, &changed, error));
         TRY(contract_test_stream_turn(t, &changed, error));
@@ -253,6 +255,7 @@ static bool start_test(struct contract_test *t, const struct test_boot *boot, st
         *error = model_refusal_text(&refusal);
         return false;
     }
+    TRY(contract_test_collection_open(t, error));
     return pump(t, error);
 }
 
@@ -285,7 +288,8 @@ static bool run_steps(struct contract_test *t, struct test_boot *boot, struct te
     return contract_test_fetch_finish(t, error);
 }
 
-bool contract_test_run(struct plan *plan, struct source_map *map, struct slice streams, const struct ast_file *file,
+bool contract_test_run(struct plan *plan, struct source_map *map, const struct compiled_collection *source,
+                       struct slice streams, const struct ast_file *file,
                        const struct test_decl *test, struct contract_test_result *result,
                        struct syntax_span *span, struct slice *error) {
     *span = test->span;
@@ -303,16 +307,25 @@ bool contract_test_run(struct plan *plan, struct source_map *map, struct slice s
     }
     EACH (step, parts.second)
         settings |= step->kind == TEST_STEPS_STEP_RELOAD;
-    if (settings)
+    if (settings && !source)
         boot.settings = contract_test_settings();
     EACH (step, launch) {
         if (step->kind == TEST_STEPS_STEP_STORED) {
             *span = test_steps_step_span(step);
+            if (source) {
+                *error = format("{}:{}: stored {} is unsupported for collection apps",
+                                span->line, span->col, step->stored.name);
+                return false;
+            }
             TRY(contract_test_stored(boot.settings, plan, step, error));
         }
     }
     *span = test->span;
-    struct contract_test t = {.plan = plan, .map = map, .report = result->report, .result = result, .active = span};
+    struct test_collection *collection = nullptr;
+    if (source)
+        TRY(contract_test_collection_prepare(source, &collection, &boot.plan, error));
+    struct contract_test t = {.plan = boot.plan, .map = map, .report = result->report, .result = result,
+                              .active = span, .collection = collection};
     bool ok = run_steps(&t, &boot, parts.second, result, span, error);
     contract_test_call_finish(&t);
     contract_test_record(&t, result);

@@ -86,7 +86,7 @@ struct metal_uploads {
 };
 
 struct world_metal {
-    void *layer, *device, *queue, *scaler, *flights[FLIGHT_COUNT];
+    void *layer, *device, *queue, *scaler, *no_depth, *flights[FLIGHT_COUNT];
     struct metal_uploads uploads[FLIGHT_COUNT];
 #if GAME_METAL_COMPUTE
     void *clamp, *scratch[FLIGHT_COUNT];

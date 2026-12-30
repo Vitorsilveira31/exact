@@ -72,6 +72,7 @@ void world_metal_close(struct world_metal *gpu) {
             dispatch_async_f(dispatch_get_main_queue(), gpu->layer, release_layer);
     }
     RELEASE(gpu->scaler);
+    RELEASE(gpu->no_depth);
     RELEASE(gpu->queue);
     RELEASE(gpu->device);
     free(gpu);
@@ -94,6 +95,16 @@ const char *world_metal_open(struct world_metal **out, void *layer, uint32_t wid
     if (!gpu->queue) {
         world_metal_close(gpu);
         return "Metal device or command queue unavailable";
+    }
+    // Metal Simulator requires a concrete state even for passes without a depth attachment.
+    void *descriptor = GET(objc_getClass("MTLDepthStencilDescriptor"), "new");
+    if (descriptor) {
+        gpu->no_depth = object_arg(gpu->device, SEL_FOR("newDepthStencilStateWithDescriptor:"), descriptor);
+        RELEASE(descriptor);
+    }
+    if (!gpu->no_depth) {
+        world_metal_close(gpu);
+        return "Metal depth state allocation failed";
     }
     if (!supports(gpu->device, SEL_FOR("supportsTextureSampleCount:"), 4)) {
         world_metal_close(gpu);

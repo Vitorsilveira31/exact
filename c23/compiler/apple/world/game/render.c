@@ -108,7 +108,7 @@ static bool begin_pass(struct world_metal *gpu, void *command, const struct game
     return true;
 }
 
-static bool bind_pipeline(struct pass *pass, const struct resource *pipeline) {
+static bool bind_pipeline(struct world_metal *gpu, struct pass *pass, const struct resource *pipeline) {
     if (!pipeline || pipeline->pipeline.samples != pass->samples || pipeline->pipeline.format != pass->format
         || pipeline->pipeline.depth != pass->depth)
         return false;
@@ -116,7 +116,8 @@ static bool bind_pipeline(struct pass *pass, const struct resource *pipeline) {
     set_object(pass->encoder, SEL_FOR("setRenderPipelineState:"), pipeline->native);
     set_integer(pass->encoder, SEL_FOR("setFrontFacingWinding:"), pipeline->pipeline.clockwise ? 0 : 1);
     set_integer(pass->encoder, SEL_FOR("setCullMode:"), pipeline->pipeline.cull);
-    set_object(pass->encoder, SEL_FOR("setDepthStencilState:"), pipeline->pipeline.depth_state);
+    void *depth = pipeline->pipeline.depth_state;
+    set_object(pass->encoder, SEL_FOR("setDepthStencilState:"), depth ? depth : gpu->no_depth);
 #if EXACT_WORLD_PLANT_LIFE
     set_bias(pass->encoder, SEL_FOR("setDepthBias:slopeScale:clamp:"), 0, pipeline->pipeline.bias_slope, 0);
 #endif
@@ -362,7 +363,7 @@ static bool draw(struct pass *pass, const struct game_command *cmd) {
 static bool render_step(struct world_metal *gpu, struct pass *pass, const struct game_command *cmd) {
     switch (cmd->op) {
     case GAME_SET_PIPELINE:
-        return bind_pipeline(pass, metal_resource(gpu, GAME_RENDER_PIPELINE, cmd->handle));
+        return bind_pipeline(gpu, pass, metal_resource(gpu, GAME_RENDER_PIPELINE, cmd->handle));
     case GAME_SET_BIND_GROUP: {
         if (cmd->group_index >= GROUP_COUNT)
             return false;

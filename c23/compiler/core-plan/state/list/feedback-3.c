@@ -575,7 +575,9 @@ bool state_session_measure_window(struct state_session *self, struct slot_id id,
         struct mounted_region *installed_region = &installed->region.value;
         if (change.windows.second.some)
             mounted_region_install_region(installed_region, change.windows.second.value);
-        struct forest_payload *payload = (struct forest_payload *)mounted_region_program(installed_region).at;
+        if (installed_region->program.kind != ANY_FOREST_PAYLOAD)
+            UNREACHABLE("window registry");
+        struct forest_payload *payload = installed_region->program.at;
         forest_changes_install(change.windows.first, &payload->windows);
     } else {
         struct list_list_mut_instances_instances_plan_value_mut_pair_option window =

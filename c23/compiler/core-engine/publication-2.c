@@ -587,11 +587,12 @@ bool publication_sites_row_with_site(struct publication_sites *self,
         publication_side(row_table_side(SCENE_TABLE_FORM_CONTROL), sides, &control);
     }
 #endif
-#if !EXACT_CORE_PRODUCT || EXACT_FILE_CANCEL
-    struct nodes_row cancel_node = plan_node(self->plan, site.declaration);
-    bool cancel = kind == SCENE_KIND_FILE && sites_handles(self->plan, &cancel_node, EVENT_KIND_CANCEL);
-#else
     bool cancel = false;
+#if !EXACT_CORE_PRODUCT || EXACT_FILE_CANCEL
+    if (kind == SCENE_KIND_FILE) {
+        struct nodes_row cancel_node = plan_node(self->plan, site.declaration);
+        cancel = sites_handles(self->plan, &cancel_node, EVENT_KIND_CANCEL);
+    }
 #endif
 #if !EXACT_CORE_PRODUCT || EXACT_SWITCH_CONTROL
     bool switch_press = kind == SCENE_KIND_SWITCH && site.press;
