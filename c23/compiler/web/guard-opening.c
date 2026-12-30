@@ -7,6 +7,7 @@
 #include "markdown.h"
 #include "editor.h"
 #include "development.h"
+#include "tx-lazy.h"
 
 // The opening stack includes the pages below this one and the root of each tab.
 // A guard on any one of them can redirect the first paint.
@@ -49,7 +50,8 @@ void web_initial_paint(const struct web_projection *context, struct builder *res
     // A component that keeps a browser reading must see the sampled value at
     // mount. A second unguarded paint could race a view requested by the first.
     struct slice start;
-    if (asks && resources->length && slice_strip_suffix(built(resources), TEXT("paint(state);"), &start)) {
+    if ((asks || web_shared_guard_views(context)) && resources->length
+        && slice_strip_suffix(built(resources), TEXT("paint(state);"), &start)) {
         put(out, start);
         *resources = (struct builder){};
     }

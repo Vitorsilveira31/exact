@@ -70,8 +70,10 @@ bool web_action_depends(struct web_projection *context, struct plan_code code, b
             continue;
         if (step->value.op == OPCODE_LOAD_BOUND || step->value.op == OPCODE_LOAD_ITEM
             || step->value.op == OPCODE_LOAD_INDEX) {
-            for (const struct web_scope *scope = context->scope; scope; scope = scope->caller)
-                changing |= scope->item_js.length != 0;
+            const struct web_scope *scope = context->scope;
+            for (uint32_t i = 0; scope && i < step->value.args.at[0]; ++i)
+                scope = scope->caller;
+            changing |= scope && scope->item_js.length;
         }
         if (step->value.op == OPCODE_LOAD_RESOURCE || step->value.op == OPCODE_CURRENT_RESOURCE
             || step->value.op == OPCODE_PENDING_MORE_RESOURCE || step->value.op == OPCODE_HAS_MORE_RESOURCE
@@ -882,8 +884,14 @@ bool web_live_node(struct web_projection *context, uint32_t site, struct slice t
         TRY(web_decoration_binding(context, row, node, decorations, error));
         needed = true;
     }
-    if (!needed)
+    if (!needed) {
+        if (context->scope && context->scope->reader_table) {
+            context->scope->reader_table->capture = true;
+            web_attribute(&context->page.markup, TEXT("data-k"),
+                          format("m{}-0:{}", site, context->scope->row_key));
+        }
         return true;
+    }
     bool redraw = web_symbol_changes(context, site);
     if (redraw && row->handlers.len)
         put_format(&live->listeners, "n{}.$bindSymbol=()=>{{", node);
@@ -926,14 +934,6 @@ static bool adjacent_panes(const struct web_projection *context) {
 
 // The unselected arm lives in a template. Moving its DOM nodes preserves their registered
 // handlers. Only the selected arm evaluates bindings on a turn, including nested conditions.
-bool web_region_changes(struct web_projection *context, uint32_t region) {
-    const struct regions_row *row = plan_region(context->plan, region);
-    return context->actions
-           && (web_action_depends(context, row->subject, false)
-               || (row->kind == REGION_KIND_EACH
-                   && (web_action_depends(context, row->key, false) || web_window_region(context->plan, row).active)));
-}
-
 bool web_live_when(struct web_projection *context, struct web_scope *scope, bool initial,
                    bool (*emit)(void *data, uint32_t arm, struct slice *error), void *data,
                    struct slice *error) {
@@ -957,7 +957,7 @@ bool web_live_when(struct web_projection *context, struct web_scope *scope, bool
         put_format(&live->nodes,
                    "const r{}={}.querySelector('[data-k=\"r{}\"]'),z{}={}.querySelector('[data-k=\"z{}\"]');", id,
                    root, id, id, root, id);
-    put_format(&live->nodes, "let q{}={};", id, initial ? TEXT("true") : TEXT("false"));
+    struct slice shared = web_tx_branch(context, id, initial);
     put_format(&live->values, "const b{}=", id);
     if (guard.length)
         put_format(&live->values, "{}?", guard);
@@ -973,8 +973,8 @@ bool web_live_when(struct web_projection *context, struct web_scope *scope, bool
     put_format(&live->updates, "if(b{}!==null&&q{}!==b{}){{swap(r{},z{});q{}=b{};}}", id, id, id, id, id, id,
                id);
     struct builder *html = &context->page.markup;
-    put_format(html, "<template data-k=\"r{}\">", id);
-    live->root = format("r{}.content", id);
+    put_format(html, "<template data-k=\"r{}\"{}>", id, shared.length && initial ? TEXT(" data-exact-shown") : TEXT(""));
+    live->root = shared.length && !initial ? shared : format("r{}.content", id);
     live->guard = condition(id, !initial);
     uint32_t preloads = context->page.preloads.count;
     uint32_t hide = 1 - show;
@@ -982,22 +982,23 @@ bool web_live_when(struct web_projection *context, struct web_scope *scope, bool
         context->page.hidden++;
         bool ok = name.length && (!own || web_shell_views(context)) && !hide
                       ? web_deferred_view(context, id, row->arms.start, name, false, emit, data, error)
-                      : web_hidden_view(context, row, hide, id, emit, data, error);
+                      : web_development_view(context, row, hide, id, false, emit, data, error);
         context->page.hidden--;
         if (!ok)
             return false;
     }
     context->page.preloads.count = preloads;
     put(html, TEXT("</template>"));
-    live->root = root;
+    live->root = shared.length && initial ? shared : root;
     live->guard = condition(id, initial);
     size_t visible = html->length;
     if (initial && name.length && web_shell_views(context))
         TRY(web_deferred_view(context, id, row->arms.start, name, true, emit, data, error));
     else if (show < row->arms.len)
-        TRY(emit(data, row->arms.start + show, error));
+        TRY(web_development_view(context, row, show, id, true, emit, data, error));
     if (initial)
         web_region_visible(context, name, visible);
+    live->root = root;
     put_format(html, "<template data-k=\"z{}\"></template>", id);
     if (web_leaves_copies(context))
         put_format(&live->values, "if(b{}!==null&&q{}!==b{}){{$exit.keep(r{},b{});"

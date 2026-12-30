@@ -1,5 +1,8 @@
 // web/src/js_value.rs, expr_ops.rs, expr_helpers.rs, expr_calls.rs and texts.rs
 #include "emit-expr.h"
+#include "value-types.h"
+#include "paint-parts.h"
+#include "../lower/dataset.h"
 #include "action-body.h"
 #include "development.h"
 #include "module-views.h"
@@ -103,13 +106,20 @@ static bool live_dataset(struct slice_list pairs, struct slice *js, struct slice
     for (uint32_t i = 0; i < pairs.count; i += 2) {
         struct json key;
         struct slice name;
-        if (!json_parse(pairs.at[i], &key, error) || !json_is_text(&key, &name)
-            || !slice_in(name, "exact-gesture", "exact-pan", "exact-pan-start", "exact-block-handles", "markdown-source",
-                         "markdown-preview", "markdown-links", "markdown-tables", "markdown-source-selection")) {
+        if (!json_parse(pairs.at[i], &key, error) || !json_is_text(&key, &name) || !dataset_is_word(name)) {
             *error = TEXT("Use the full web publisher for changing dataset");
             return false;
         }
-        put_format(&fields, "'data-{}':{},", name, pairs.at[i + 1]);
+        if (part_colors_property(name).some)
+            continue;
+        if (web_data_reserved(name) && !dataset_part_for_key(name)
+            && !slice_in(name, "exact-gesture", "exact-pan", "markdown-source", "markdown-preview",
+                         "markdown-links", "markdown-tables", "markdown-source-selection")) {
+            *error = format("data-{} is reserved by the web host; choose another data word", name);
+            return false;
+        }
+        put_format(&fields, "'data-{}':(x=>typeof x==='boolean'||Number.isFinite(x)?String(x):x)({}),", name,
+                   pairs.at[i + 1]);
     }
     put(&fields, TEXT("})"));
     *js = built(&fields);
@@ -899,7 +909,7 @@ static bool derive(struct web_emitter *em, uint32_t id, uint32_t depth, struct w
     em->scope = saved;
     if (ok && em->context->actions && numeric_derive(plan, row->ty, code)) {
         u32_set_add(&em->context->actions->checks, row->ty);
-        derived.js = format("check{}({})", row->ty, derived.js);
+        derived.js = format("check{}({})", web_check_id(plan, row->ty), derived.js);
     }
     if (ok)
         *value = typed(plan, row->ty, derived.js);

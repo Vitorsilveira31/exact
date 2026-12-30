@@ -130,8 +130,8 @@ struct slice check_mobile_hint(struct slice key) {
     return (struct slice){};
 }
 
-static bool engine_check(const struct plan *plan, const struct source_map *map, struct slice host,
-                         struct slice *error, struct compile_error_list *errors) {
+bool check_engine_host(const struct plan *plan, const struct source_map *map, struct slice host,
+                       struct slice *error, struct compile_error_list *errors) {
     struct core_plan_links_admission_host_pair target = scrolling_target_links(host, plan);
     struct code_scan scan = {};
     struct vm_admission admission = {};
@@ -1410,7 +1410,7 @@ bool check_mobile_host(struct plan *plan, const struct source_map *map, struct s
         TRY(check_controls(plan, false, error));
     uint32_t before = errors->count;
     if (!origin)
-        TRY(engine_check(plan, map, host, error, errors));
+        TRY(check_engine_host(plan, map, host, error, errors));
     const struct manifest *app =
         map && map->sources && map->sources->manifest.some ? &map->sources->manifest.value : nullptr;
     struct json manifest = app ? app->json : json_null();

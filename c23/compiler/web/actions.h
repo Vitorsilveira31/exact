@@ -21,7 +21,6 @@ struct slice web_plain_attribute(uint16_t id, struct slice tag);
 bool web_mount(struct web_projection *context, struct web_scope *scope, struct slice *error);
 bool web_actions_begin(struct web_projection *context, struct slice *error);
 void web_press_keys(struct web_projection *context);
-bool web_region_changes(struct web_projection *context, uint32_t region);
 bool web_live_rows(struct web_projection *context, struct web_scope *scope, uint32_t initial_count,
                    bool (*emit)(void *data, uint32_t arm, struct slice *error), void *data,
                    bool (*initial)(void *data, struct slice *error), struct slice *error);

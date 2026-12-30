@@ -1,5 +1,6 @@
 // web/src/lowering.rs
 #include "action-body.h"
+#include "value-types.h"
 #include "../base/command.h"
 #include "dialogs.h"
 #include "emit-expr.h"
@@ -33,7 +34,7 @@ static bool store(struct web_body *body, uint32_t slot, uint32_t start, uint32_t
         u32_set_add(&live->slots, slot);
     struct builder *out = &live->bodies;
     u32_set_add(&live->checks, row->ty);
-    put_format(out, "w[{}]=check{}(", local, row->ty);
+    put_format(out, "w[{}]=check{}(", local, web_check_id(plan, row->ty));
     TRY(web_emit_range_locals(page, body->code, start, end, locals, out, error));
     put(out, TEXT(");"));
     return web_mutation_store(page, slot, out, error);

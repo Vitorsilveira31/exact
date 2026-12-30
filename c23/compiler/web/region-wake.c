@@ -287,9 +287,27 @@ struct slice web_region_capture(const struct web_projection *context, struct sli
     put(&out, TEXT("{const s=document.currentScript,r=s.parentNode;let w=250,t,o;"));
     if (press.length) {
         link_guard(context, &out);
-        put(&out, TEXT("let detach;const press=()=>import(regionPress),address=location.pathname+location.search,"
+        put(&out, TEXT("let detach,pending;const press=()=>import(regionPress),address=location.pathname+location.search,"
                        "moved=()=>address!==location.pathname+location.search,"
-                       "back=()=>{if(moved())location.reload()};addEventListener('popstate',back);"));
+                       "back=()=>{if(!pending&&moved())location.reload()};addEventListener('popstate',back);"));
+        // Navigation commits before a route module arrives. If a fragment
+        // supersedes the transfer, it belongs to the document still on screen.
+        put(&out, TEXT("function visit(e){if(e.hashChange){const saved=pending;if(saved)"
+                       "navigation.addEventListener('navigatesuccess',()=>{"
+                       "if(e.signal.aborted||pending!==saved)return;pending=null;"
+                       "history.replaceState(history.state,'',address+new URL(e.destination.url).hash);"
+                       "if(saved.state!==undefined)navigation.updateCurrentEntry({state:saved.state})"
+                       "},{once:true,signal:e.signal});return}"
+                       "if(!e.canIntercept||e.sourceElement||e.downloadRequest!==null||"
+                       "e.navigationType==='reload'||e.navigationType==='traverse'||e.destination.sameDocument)return;"
+                       "const url=new URL(e.destination.url),path=url.pathname;if(url.origin!==location.origin||"));
+        web_external_paths(context, &out);
+        put(&out, TEXT(")return;const saved=pending={state:pending?.state??navigation.currentEntry.getState()};"
+                       "e.intercept({focusReset:'manual',scroll:'manual',async handler(){"
+                       "try{const m=await press();e.signal.throwIfAborted();const page=m.request(path);"
+                       "if(!page)return location.reload();await page;e.signal.throwIfAborted();await d()}"
+                       "catch(error){if(!e.signal.aborted&&pending===saved)location.reload();throw error}}})}"
+                       "globalThis.navigation?.addEventListener('navigate',visit);"));
     }
     put(&out, TEXT("const go=e=>{w=e?250:w;d()},d="));
     if (press.length) {
@@ -304,7 +322,7 @@ struct slice web_region_capture(const struct web_projection *context, struct sli
                    "a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),"
                    "n=a&&a.closest('button,[role]:not([role=img])')||a||t;"));
     put(&out, web_hold_point(mouse.offsets));
-    put(&out, TEXT("d.held.push([n,d.values(),e])}"));
+    put(&out, TEXT("d.held.push([n,d.values(),e])}return "));
     if (context->plan->route_guards.count)
         put(&out, TEXT("document.body.exactStart="));
     put(&out, TEXT("o||=("));
@@ -313,7 +331,9 @@ struct slice web_region_capture(const struct web_projection *context, struct sli
     // in the same turn so a press can retire the frame before delivery.
     put(&out, TEXT(").then(activate=>{"));
     if (press.length)
-        put(&out, TEXT("detach?.();removeEventListener('popstate',back);if(moved())return location.reload();"));
+        put(&out, TEXT("detach?.();removeEventListener('popstate',back);"
+                       "globalThis.navigation?.removeEventListener('navigate',visit);"
+                       "if(!pending&&moved())return location.reload();"));
     put(&out, TEXT("const held=d.held,now=d.values();"
                    "r.removeEventListener('click',d,true);d.held=null;s.remove();clearTimeout(t);"
                    "activate();"

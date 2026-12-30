@@ -12,6 +12,7 @@
 #include "development.h"
 #include "tx-lazy.h"
 #include "list-window.h"
+#include "paint-parts.h"
 
 enum field_feature {
     FIELD_INPUT = 1,
@@ -197,6 +198,15 @@ bool web_field_listener(struct web_projection *context, uint32_t site, uint32_t 
 
 bool web_field_binding(struct web_projection *context, const struct nodes_row *row, uint32_t node, uint32_t value,
                        struct builder *out) {
+    if (row->node_type == GENERATED_NODE_TYPE_CONTROL
+        && slice_is(sites_literal_text(context->plan, row, GENERATED_PROP_ID_TYPE).value, "range")
+        && web_fills_slider(&context->page)) {
+        put_format(out, "if(n{}.value!==v{}){{n{}.value=v{};document.body._rangePaint?.(n{});}}",
+                   node, value, node, value, node);
+        if (context->authored_inert || web_inert_covered(context).length)
+            put_format(out, "n{}.model=n{}.value;", node, node);
+        return true;
+    }
     if (!managed_text_field(context->plan, row) && !calendar_field(context->plan, row))
         return false;
     context->page.fields |= FIELD_MODEL;

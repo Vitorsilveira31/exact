@@ -1,5 +1,7 @@
 // web/src/markup.rs, markup_tree.rs and read_atoms.rs
 #include "markdown.h"
+#include "development.h"
+#include "emit-expr.h"
 #include "reader-layout.h"
 #include "events.h"
 #include "../core-link/theme-batch.h"
@@ -220,6 +222,7 @@ bool web_markdown(struct web_projection *context, uint32_t site, struct slice so
         web_escape(&context->page.markup, source);
         return true;
     }
+    uint32_t start = context->page.markup.length;
     struct atoms atoms = atoms_parse(kinds, faces);
     resolve_faces(context->plan, &atoms);
     struct style_analysis analysis = style_analyze_for_pieces(source, &atoms, false);
@@ -236,5 +239,23 @@ bool web_markdown(struct web_projection *context, uint32_t site, struct slice so
         fixed_paragraph(&context->page.markup, built(&paragraph), source, runs, layout.structured);
     context->page.markdown_inside |= layout.markers.inside;
     context->page.markdown_outside |= layout.markers.outside;
+    const struct web_scope *scope = context->scope;
+    // A node with its own live binding already uses the action's DOM key.
+    if (scope && scope->reader_table && scope->reader_table->capture) {
+        struct builder *table = &scope->reader_table->rows;
+        if (table->length)
+            put_byte(table, ',');
+        put_byte(table, '[');
+        TRY(web_emit_value(plan_value_str(scope->row_key), table, error));
+        put_format(table, ",[{{key:'m{}-0'", site);
+        if (context->page.hidden || web_development(context)) {
+            struct slice body = slice_from(built(&context->page.markup), start);
+            put(table, TEXT(",html:"));
+            TRY(web_emit_value(plan_value_str(body), table, error));
+            if (context->page.hidden)
+                context->page.markup.length = start;
+        }
+        put(table, TEXT("}]]"));
+    }
     return true;
 }

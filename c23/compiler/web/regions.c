@@ -480,6 +480,54 @@ static struct slice data_launch(struct web_projection *context, struct slice pat
     return script;
 }
 
+// The cold listener can fetch the destination while the user holds a link.
+// Keep the route order and encoded segment boundaries of the main router.
+static struct slice press_module(struct web_projection *context) {
+    const struct web_regions *r = context->regions;
+    const struct plan *plan = context->plan;
+    struct json_list rows = {};
+    struct json missing = json_null();
+    EACH (route, plan->routes) {
+        const struct slice *file = slice_slice_map_get(r->templates, plan_str(plan, route->name));
+        if (!file)
+            continue;
+        if (route->notfound) {
+            missing = json_text(*file);
+            continue;
+        }
+        struct json_list parts = {};
+        EACH (part, slice_split(plan_str(plan, route->pattern), TEXT("/")))
+            PUSH(&parts, slice_starts(*part, TEXT(":")) ? json_null() : json_text(*part));
+        PUSH(&rows, JSON_LIST(json_array(parts), json_text(*file)));
+    }
+    struct builder out = {};
+    put_format(&out, "const regionContinuation={},rows={},missing={};",
+               json_print(json_text(r->continuation)), json_print(json_array(rows)), json_print(missing));
+    put(&out, TEXT("export default async function(page,name,initial,shape){"
+                   "const [m]=await Promise.all([import(regionContinuation),import(page)]);"
+                   "return m.default(name,initial,shape)}"
+                   "export function request(path){let parts;try{parts=path.split('/').map(decodeURIComponent)}"
+                   "catch{return}const file=rows.find(([p])=>p.length===parts.length&&"
+                   "p.every((s,i)=>s===null||s===parts[i]))?.[1]||missing;"
+                   "if(file)return import(file)}"
+                   "export function listen(r,local,open){"
+                   "function warm(e){if(!e.isTrusted||!e.isPrimary&&e.type==='pointerdown'||"
+                   "e.type==='keydown'&&e.key!=='Enter'||navigator.connection?.saveData)return;"
+                   "const a=e.target.closest?.('a[href]');"
+                   "if(!a||a.origin!==location.origin||!local(e,a)||a.closest('[inert],[hidden]')||"
+                   "!a.checkVisibility())return;request(a.pathname)?.catch(()=>{})}"
+                   "function door(e){if(!r.isConnected||!e.canIntercept||e.hashChange"
+                   "||e.downloadRequest!==null||e.navigationType==='reload')return;"
+                   "if(e.navigationType==='traverse'){if(e.destination.sameDocument)open();return}"
+                   "const a=e.sourceElement?.closest('a[href]');"
+                   "if(!a||!r.contains(a)||!e.cancelable||a.origin!==location.origin"
+                   "||a.href!==e.destination.url||!local(e,a))return;"
+                   "e.preventDefault();open(a)}"
+                   "const events=m=>{navigation[m]('navigate',door);r[m]('keydown',warm);r[m]('pointerdown',warm)};"
+                   "events('addEventListener');return ()=>events('removeEventListener')}"));
+    return built(&out);
+}
+
 static void integrity(const struct web_projection *context, struct json *map, struct slice path, bool single) {
     const struct slice *file = slice_slice_map_get(context->assets.files, path);
     struct u8_x32 hash = sha256(*file);
@@ -538,24 +586,8 @@ bool web_regions_publish(struct web_projection *context, struct slice *error) {
                                      manifest, extra);
         r->continuation = script_file(context, source);
     }
-    if (r->capture) {
-        struct slice source = format("const regionContinuation={};"
-                                     "export default async function(page,name,initial,shape){{"
-                                     "const [m]=await Promise.all([import(regionContinuation),import(page)]);"
-                                     "return m.default(name,initial,shape)}}"
-                                     "export function listen(r,local,open){{"
-                                     "function door(e){{if(!r.isConnected||!e.canIntercept||e.hashChange"
-                                     "||e.downloadRequest!==null||e.navigationType==='reload')return;"
-                                     "if(e.navigationType==='traverse'){{if(e.destination.sameDocument)open();return}}"
-                                     "const a=e.sourceElement?.closest('a[href]');"
-                                     "if(!a||!r.contains(a)||!e.cancelable||a.origin!==location.origin"
-                                     "||a.href!==e.destination.url||!local(e,a))return;"
-                                     "e.preventDefault();open(a)}}"
-                                     "navigation.addEventListener('navigate',door);"
-                                     "return ()=>navigation.removeEventListener('navigate',door)}}",
-                                     json_print(json_text(r->continuation)));
-        r->press = script_file(context, source);
-    }
+    if (r->capture)
+        r->press = script_file(context, press_module(context));
     struct json imports = OBJECT({TEXT("regions/"), json_text(TEXT("/regions/"))});
     struct json all = json_object();
     if (r->data)

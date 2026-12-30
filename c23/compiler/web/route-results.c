@@ -1,5 +1,6 @@
 // web/src/route_results.rs and route-results.js
 #include "routes.h"
+#include "value-types.h"
 #include "action-body.h"
 #include "emit-expr.h"
 #include "instances.h"
@@ -70,7 +71,7 @@ bool web_route_result_note(struct web_projection *page, uint32_t action, struct 
         editor_frame(page, slot, out);
         uint32_t ty = plan_param(plan, receiver->params.start)->ty;
         u32_set_add(&live->checks, ty);
-        put_format(out, "receive:(s,w,p,$slot)=>{{check{}(p[0]);", ty);
+        put_format(out, "receive:(s,w,p,$slot)=>{{check{}(p[0]);", web_check_id(plan, ty));
         TRY(web_action_body(page, result->receiver.value, error));
         put_byte(out, '}');
     }

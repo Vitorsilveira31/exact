@@ -162,11 +162,33 @@ bool web_sample_item(const struct web_projection *context, const struct regions_
     return false;
 }
 
+// A baked record can shift the type table without changing a scalar action.
+// Reserve the first four check numbers for types with a single runtime shape.
+uint32_t web_check_id(const struct plan *plan, uint32_t ty) {
+    const struct types_row *type = plan_type(plan, ty);
+    switch (type->kind) {
+    case TYPE_KIND_NUMBER:
+        return 0;
+    case TYPE_KIND_BOOL:
+        return 1;
+    case TYPE_KIND_UNIT:
+        return 2;
+    case TYPE_KIND_STRING:
+        if (!type->fields.len)
+            return 3;
+        break;
+    default:
+        break;
+    }
+    return 4 + ty;
+}
+
 // Each slot write checks the same structure as plan_value_conforms, including
 // declared list limits inside records. A type shared across actions needs one check.
 static bool validator(const struct plan *plan, uint32_t ty, struct u32_set *seen, size_t depth,
                       struct builder *out, struct slice *error) {
-    if (!u32_set_add(seen, ty))
+    uint32_t id = web_check_id(plan, ty);
+    if (!u32_set_add(seen, id))
         return true;
     if (depth > MAX_SITE_DEPTH) {
         *error = TEXT("State exceeds the plan nesting limit");
@@ -185,7 +207,7 @@ static bool validator(const struct plan *plan, uint32_t ty, struct u32_set *seen
         for (uint32_t i = 0; i < type->fields.len; i++)
             TRY(validator(plan, plan_field(plan, type->fields.start + i)->ty, seen, depth + 1, out, error));
     }
-    put_format(out, "function check{}(x){{", ty);
+    put_format(out, "function check{}(x){{", id);
     switch (type->kind) {
     case TYPE_KIND_NUMBER:
         put(out, TEXT("if(!Number.isFinite(x))throw RangeError('non-finite number');"));
@@ -213,21 +235,21 @@ static bool validator(const struct plan *plan, uint32_t ty, struct u32_set *seen
         }
         break;
     case TYPE_KIND_OPTION:
-        put_format(out, "if(x!==null)check{}(x);", type->elem.value);
+        put_format(out, "if(x!==null)check{}(x);", web_check_id(plan, type->elem.value));
         break;
     case TYPE_KIND_LIST: {
         struct u32_option maximum = plan_list_maximum(plan, ty);
         put_format(out,
                    "if(!Array.isArray(x)||x.length>{})throw RangeError('invalid list');"
                    "for(const item of x)check{}(item);",
-                   maximum.some ? maximum.value : (uint32_t)MAX_LISTS, type->elem.value);
+                   maximum.some ? maximum.value : (uint32_t)MAX_LISTS, web_check_id(plan, type->elem.value));
         break;
     }
     case TYPE_KIND_RECORD:
         put_format(out, "if(!Array.isArray(x)||x.length!=={})throw TypeError('invalid record');",
                    type->fields.len);
         for (uint32_t i = 0; i < type->fields.len; i++)
-            put_format(out, "check{}(x[{}]);", plan_field(plan, type->fields.start + i)->ty, i);
+            put_format(out, "check{}(x[{}]);", web_check_id(plan, plan_field(plan, type->fields.start + i)->ty), i);
         break;
     }
     put(out, TEXT("return x}"));

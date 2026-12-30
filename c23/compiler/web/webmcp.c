@@ -1,5 +1,6 @@
 // web/src/webmcp.rs and contract/cli/src/agent_manifest.rs (LLP 1213.001)
 #include "webmcp.h"
+#include "value-types.h"
 #include "action-body.h"
 #include "development.h"
 #include "emit-expr.h"
@@ -48,7 +49,7 @@ static bool clause(struct web_projection *context, struct builder *rows, struct 
         enum type_kind kind = plan_type(context->plan, row->ty)->kind;
         if (kind == TYPE_KIND_NUMBER || kind == TYPE_KIND_STRING) {
             u32_set_add(&context->actions->checks, row->ty);
-            put_format(&context->actions->values, "check{}({});", row->ty, built(&expression));
+            put_format(&context->actions->values, "check{}({});", web_check_id(context->plan, row->ty), built(&expression));
         }
     }
     put_format(rows, ",{}:()=>{{const s=state;return ", name);

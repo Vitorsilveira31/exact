@@ -151,6 +151,13 @@ static const struct slice_slice_slice_triple PAINT_PARTS_1[] = {
 };
 static const struct slice_slice_slice_triple_list PAINT_PARTS = {(void *)PAINT_PARTS_1, 15, 0};
 
+const struct slice_slice_slice_triple *dataset_part_for_key(struct slice key) {
+    EACH (part, PAINT_PARTS)
+        if (slice_equal(part->second, key))
+            return part;
+    return nullptr;
+}
+
 static bool dataset_check_custom_literals(struct slice name, const struct expr *value, struct slice *error);
 static struct slice_syntax_span_pair_list dataset_attr_words(
     const struct ast_file *file, struct slice_option (*pick)(void *context, const struct ast_attr *),

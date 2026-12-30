@@ -407,6 +407,10 @@ uint8_t native_tables_handlers(const struct plan *plan, bool selection) {
 // The reader of the native tables' properties, in the shape that `native_tables_binding_for` takes.
 static uint8_t native_tables_support_reader(void *context, uint16_t prop) {
     (void)context;
+#if EXACT_SCENE_ADMISSION
+    if (prop == GENERATED_PROP_ID_HEAD_TITLE)
+        return TITLE;
+#endif
     return support_native_reader(prop);
 }
 #endif

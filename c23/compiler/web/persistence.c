@@ -1,5 +1,6 @@
 // web/src/web_persist.rs and web_settings.rs (LLP 1116 D5)
 #include "persistence.h"
+#include "value-types.h"
 #include "development.h"
 #include "account.h"
 #include "resources.h"
@@ -222,9 +223,9 @@ bool web_persistence_runtime(struct web_projection *context, struct u32_set slot
             records = true;
             put(&rows, TEXT(",v=>v?.[0]==="));
             TRY(quote(&rows, shape.value, error));
-            put_format(&rows, "?check{}(v[1]):undefined", slot->ty);
+            put_format(&rows, "?check{}(v[1]):undefined", web_check_id(plan, slot->ty));
         } else
-            put_format(&rows, ",check{}", slot->ty);
+            put_format(&rows, ",check{}", web_check_id(plan, slot->ty));
         bool window = false;
         if (choice) {
             struct json scope = json_member(choice, TEXT("scope"));

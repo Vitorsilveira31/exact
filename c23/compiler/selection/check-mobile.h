@@ -3,6 +3,8 @@
 #include "../driver/driver.h"
 
 struct slice check_mobile_hint(struct slice key);
+bool check_engine_host(const struct plan *plan, const struct source_map *map, struct slice host,
+                       struct slice *error, struct compile_error_list *errors);
 void check_mobile_locations(const struct source_map *map, const struct plan *plan,
                             const struct admission_site_set *sites, struct compile_error *issue);
 void check_mobile_warnings(const struct plan *plan, const struct source_map *map, struct slice host,

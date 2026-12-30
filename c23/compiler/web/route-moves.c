@@ -1,5 +1,6 @@
 // web/src/route_moves.rs and route-page.js
 #include "routes.h"
+#include "value-types.h"
 #include "regions.h"
 #include "publish.h"
 #include "route-requests.h"
@@ -182,7 +183,7 @@ void web_visit_history(const struct web_projection *context, struct u32_list ord
     const struct plan *plan = context->plan;
     put(out, TEXT("const visitChecks={"));
     EACH (slot, order)
-        put_format(out, "{}:check{},", *slot, plan_slot(plan, *slot)->ty);
+        put_format(out, "{}:check{},", *slot, web_check_id(plan, plan_slot(plan, *slot)->ty));
     put_format(out, "}},visitKey='{}',visitNav={},visitSlots=[", scope, plan->router.value);
     EACH (slot, order)
         put_format(out, "{},", *slot);
@@ -814,6 +815,16 @@ struct slice_option web_cold_outlet(struct web_projection *context) {
         || plan->query_params.count || plan->route_params.count || context->client_shell
         || context->window_mode || context->split)
         return absent;
+    // A navigate handler alone cannot fire on a document without a link.
+    // Keep the session on request routes and on views that display a reader.
+    if (web_regions_data(context) && !context->separate.count && !plan->route_windows.count
+        && !core_plan_binds_property(plan, GENERATED_PROP_ID_HREF) && plan->locales.count <= 1
+        && !web_view_reads_address(context)) {
+        EACH (route, plan->routes)
+            if (route->render == RENDER_POLICY_BUILD && web_route_entry(context, plan_str(plan, route->name))
+                && cold_group(context, context->tree->root, 0))
+                return (struct slice_option){.some = true};
+    }
     EACH (route, plan->routes)
         if (route->render != RENDER_POLICY_BUILD)
             return absent;

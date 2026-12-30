@@ -627,7 +627,7 @@ static bool inherits_ink(const struct plan *plan, const struct nodes_row *node) 
 }
 
 // web/src/data_names.rs
-static bool reserved_word(struct slice word) {
+bool web_data_reserved(struct slice word) {
     return dataset_reserved(word)
            || slice_in(word, "control-blank", "control-press", "preview-origins", "gesture-slot", "head",
                        "head-title", "head-status", "head-description", "head-image", "head-canonical",
@@ -640,8 +640,8 @@ static bool reserved_word(struct slice word) {
                        "world-pressed", "x");
 }
 
-static bool dataset(struct builder *out, struct builder *custom, struct slice value, bool preview,
-                    struct slice *error) {
+static bool dataset(struct web_projection *context, uint32_t site, struct builder *out, struct builder *custom,
+                    struct slice value, struct slice *error) {
     struct json fields;
     if (!json_parse(value, &fields, error) || fields.kind != JSON_OBJECT) {
         *error = TEXT("dataset needs a record of text values");
@@ -653,6 +653,11 @@ static bool dataset(struct builder *out, struct builder *custom, struct slice va
             *error = TEXT("dataset needs a record of text values");
             return false;
         }
+        struct slice_option property = part_colors_property(name);
+        if (property.some) {
+            TRY(web_part_color(context, site, property.value, text, error));
+            continue;
+        }
         if (slice_starts(name, TEXT("--"))) {
             TRY(dataset_custom_name(name, error));
             if (text.length && dataset_custom_value(text))
@@ -663,9 +668,10 @@ static bool dataset(struct builder *out, struct builder *custom, struct slice va
             *error = format("data-{} needs lowercase words separated by hyphens", name);
             return false;
         }
-        bool fit = preview && slice_is(name, "exact-frame-sizing") && slice_is(text, "content-height");
-        if (!fit && reserved_word(name)
-            && !slice_in(name, "exact-gesture", "exact-pan", "exact-pan-start", "exact-block-handles")) {
+        const struct slice_slice_slice_triple *part = dataset_part_for_key(name);
+        if (part)
+            TRY(web_part_rule(context, part, text, error));
+        else if (web_data_reserved(name) && !slice_in(name, "exact-gesture", "exact-pan")) {
             *error = format("data-{} is reserved by the web host; choose another data word", name);
             return false;
         }
@@ -760,6 +766,7 @@ static bool anchor_scope(const struct web_projection *context, const struct node
 }
 
 bool web_anchor_runtime(struct web_projection *context, struct slice *error) {
+    web_slider_runtime(&context->page);
     if (!context->page.named_positions)
         return true;
     static const char anchors[] = {
@@ -1037,6 +1044,10 @@ bool web_open_node(struct web_projection *context, uint32_t site, bool run, stru
     // images need the source's intrinsic size before emitting style declarations.
     bool share = !canvas && web_css_share(context, node);
     struct builder live_css = {};
+    struct builder attributes = {};
+    struct plan_value_option data = property(props, GENERATED_PROP_ID_DATASET);
+    if (data.some)
+        TRY(dataset(context, site, &attributes, &custom, plan_value_text(&data.value), error));
     if (!img)
         TRY(web_node_styles(context, node, *tag, templated, &css, share ? &live_css : nullptr, error));
     EACH (prop, props) {
@@ -1073,7 +1084,7 @@ bool web_open_node(struct web_projection *context, uint32_t site, bool run, stru
         if (filter && id == GENERATED_PROP_ID_FE)
             continue;
         if (id == GENERATED_PROP_ID_DATASET) {
-            TRY(dataset(out, &custom, plan_value_text(&prop->value), preview, error));
+            put(out, built(&attributes));
             continue;
         }
         if ((markdown || (area && web_editor_site(plan, node)))

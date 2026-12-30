@@ -6,6 +6,13 @@ struct web_ink {
     bool carries, reads, slots, pin, layer;
 };
 
+bool web_part_rule(struct web_projection *context, const struct slice_slice_slice_triple *part,
+                   struct slice value, struct slice *error);
+bool web_part_color(struct web_projection *context, uint32_t site, struct slice property,
+                    struct slice value, struct slice *error);
+bool web_data_reserved(struct slice word);
+bool web_fills_slider(const struct web_page *page);
+void web_slider_runtime(struct web_page *page);
 void web_ink_prepare(struct web_projection *context);
 void web_ink_pin(struct web_projection *context, uint32_t site, uint32_t node, uint32_t value,
                  struct builder *values, struct builder *updates, struct slice guard, bool *needed);

@@ -37,6 +37,15 @@ static struct support_lower_option column_lower(uint16_t id) {
                                          {.kind = SUPPORT_LOWER_COLUMN, .column = {id, COLUMNS_KIND_STR}}};
 }
 
+// The shared tables omit the optional scene_nodes and scene_readers rows
+// from tables/admission.in. Name and ordinal lookups must agree on them.
+#if EXACT_COMPILER || (EXACT_NATIVE && EXACT_SCENE_ADMISSION)
+#define SCENE_METADATA 1
+static struct support_lower_option head_lower(void) {
+    return (struct support_lower_option){true, {.kind = SUPPORT_LOWER_NODE, .node = LAYOUT_KIND_METADATA}};
+}
+#endif
+
 static enum columns_kind carried_kind(uint8_t kind) {
     switch (kind) {
     case 0:
@@ -86,6 +95,10 @@ struct properties_field_option support_lower_field(struct support_lower self, bo
 
 // support.rs:70-78
 struct columns_kind_option support_carried(uint16_t prop) {
+#if SCENE_METADATA
+    if (prop == GENERATED_PROP_ID_HEAD_TITLE)
+        return (struct columns_kind_option){true, COLUMNS_KIND_STR};
+#endif
     uint32_t low = 0, high = SUPPORT_CARRIED.count;
     while (low < high) {
         uint32_t mid = low + (high - low) / 2;
@@ -168,13 +181,6 @@ struct slice_option support_named(struct properties_field field) {
 
 // support.rs:167-261
 struct support_lower_option support_lookup_for(struct slice key, bool uikit, enum admission_host host) {
-#if EXACT_COMPILER
-    // The scene_nodes and scene_readers rows from tables/admission.in.
-    if (slice_is(key, "node.Head"))
-        return (struct support_lower_option){true, {.kind = SUPPORT_LOWER_NODE, .node = LAYOUT_KIND_METADATA}};
-    if (slice_is(key, "prop.headTitle"))
-        return column_lower(GENERATED_PROP_ID_HEAD_TITLE);
-#endif
     bool appkit = host == ADMISSION_HOST_APP_KIT;
     bool apple = uikit || appkit;
     bool canvas = host == ADMISSION_HOST_ANDROID_CANVAS;
@@ -276,6 +282,10 @@ bool support_moves_no_box(struct slice key) {
 
 // support.rs:282-288
 struct support_lower_option support_binding(enum binding_kind kind, uint16_t id) {
+#if SCENE_METADATA
+    if (kind == BINDING_KIND_PROP && id == GENERATED_PROP_ID_HEAD_TITLE)
+        return column_lower(id);
+#endif
     const struct u16_list *rows = kind == BINDING_KIND_PROP ? &PROP_RULES : &STYLE_RULES;
     if (id >= rows->count)
         return (struct support_lower_option){};
@@ -304,6 +314,10 @@ struct slice_option support_style_name(uint16_t id) {
 
 // support.rs:306-310
 struct support_lower_option support_node(uint8_t id) {
+#if SCENE_METADATA
+    if (id == GENERATED_NODE_TYPE_HEAD)
+        return head_lower();
+#endif
     if (id >= NODE_RULES.count)
         return (struct support_lower_option){};
     return support_row(NODE_RULES.at[id]);
@@ -311,6 +325,12 @@ struct support_lower_option support_node(uint8_t id) {
 
 // support.rs:314-332
 struct support_lower_option support_lookup(struct slice key) {
+#if SCENE_METADATA
+    if (slice_is(key, "node.Head"))
+        return head_lower();
+    if (slice_is(key, "prop.headTitle"))
+        return column_lower(GENERATED_PROP_ID_HEAD_TITLE);
+#endif
     struct slice name = {};
     if (slice_strip_prefix(key, TEXT("stdlib."), &name)) {
         struct stdlib_option f = stdlib_from_name(name);

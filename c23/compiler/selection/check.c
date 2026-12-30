@@ -136,20 +136,22 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
         struct slice message = {};
         const struct source_map *map = compiled.kind == PORT_COMPILED_ORDINARY ? &compiled.ordinary.second
                                                                                 : &compiled.collection.map;
+        struct compile_error_list warnings = {};
         if (slice_in(host, "ios", "android")) {
             ok = check_mobile_host(plan, map, host, &message, &errors);
-            struct compile_error_list warnings = {};
             check_mobile_warnings(plan, map, host, ok && report.ok, strict, &warnings);
-            if ((warnings.count || errors.count) && map->sources) {
-                const struct sources_sources *sources = map->sources;
-                for (uint32_t i = 0; i < sources->paths.count && i < sources->texts.count; i++)
-                    slice_slice_map_put(&report.files, sources->paths.at[i], sources->texts.at[i]);
-            }
-            EACH (warning, warnings)
-                PUSH(findings, finding(warning, &report));
         } else {
             ok = check_field_decorations(plan, host, &message);
+            if (ok && slice_is(host, "macos"))
+                ok = check_engine_host(plan, map, host, &message, &errors) && !errors.count;
         }
+        if ((warnings.count || errors.count) && map->sources) {
+            const struct sources_sources *sources = map->sources;
+            for (uint32_t i = 0; i < sources->paths.count && i < sources->texts.count; i++)
+                slice_slice_map_put(&report.files, sources->paths.at[i], sources->texts.at[i]);
+        }
+        EACH (warning, warnings)
+            PUSH(findings, finding(warning, &report));
         if (!ok && message.length)
             PUSH(&errors, {.message = message});
     }

@@ -34,6 +34,7 @@
 #include "closure.h"
 #include "embed.h"
 #include "app-data.h"
+#include "host-sources.h"
 #include "modules.h"
 #include "app-esm.h"
 #include "routes.h"
@@ -561,6 +562,28 @@ bool web_compile_publication(struct slice contract, struct port_compiled *compil
     return compile_publication(contract, compiled, directory, nullptr, error);
 }
 
+// A data bake can stamp a device sample on a host resource. The browser
+// answers the original declaration when it activates each document.
+static bool specialize(struct plan *plan, const struct source_map *map, const struct manifest *manifest,
+                       struct slice directory, struct web_build *build, struct slice *error) {
+    struct resources_row_list rows = plan->resources;
+    struct u32_u32_map declarations = {};
+    for (uint32_t i = 0; i < rows.count; ++i)
+        if (web_host_source(plan_str(plan, rows.at[i].source)))
+            u32_u32_map_put(&declarations, rows.at[i].name.value, i);
+    TRY(web_specialize_data(plan, map, manifest, directory, build, error));
+    for (uint32_t i = 0; i < plan->resources.count; ++i) {
+        struct resources_row *row = &plan->resources.at[i];
+        const uint32_t *prior = u32_u32_map_get(declarations, row->name.value);
+        if (prior) {
+            row->initial = rows.at[*prior].initial;
+            row->initial_args = rows.at[*prior].initial_args;
+            row->reader = rows.at[*prior].reader;
+        }
+    }
+    return true;
+}
+
 bool web_compile_site(struct slice contract, struct web_build *build, struct slice *error) {
     if (build->recording && build->recording->app_source_maps)
         build->recording->source_maps = json_object();
@@ -579,7 +602,7 @@ bool web_compile_site(struct slice contract, struct web_build *build, struct sli
                                      .recording = build->recording};
     struct web_markdown_rows rows = {};
     TRY(web_markdown_inspect(&readers, &rows, &build->findings, error));
-    TRY(web_specialize_data(&compiled.ordinary.first, &compiled.ordinary.second, manifest, directory, build, error));
+    TRY(specialize(&compiled.ordinary.first, &compiled.ordinary.second, manifest, directory, build, error));
     TRY(web_markdown_answers(&readers, rows, &build->findings, error));
     TRY(documents(&compiled.ordinary.first, &compiled.ordinary.second, manifest, sources, directory, build, error));
     return true;

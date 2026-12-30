@@ -6,15 +6,17 @@
 #include "provenance.h"
 #include "resources.h"
 #include "regions.h"
+#include "tx-lazy.h"
 #include "../base/outside.h"
 
 // The guard can redirect before the first paint. Ship the dormant view with
 // its listeners and install it in the template before looking up its nodes.
-bool web_hidden_view(struct web_projection *context, const struct regions_row *row, uint32_t hide, uint32_t id,
-                     bool (*emit)(void *, uint32_t, struct slice *), void *data, struct slice *error) {
-    if (hide || !web_development(context) || !context->plan->route_guards.count
+bool web_development_view(struct web_projection *context, const struct regions_row *row, uint32_t arm, uint32_t id,
+                          bool visible, bool (*emit)(void *, uint32_t, struct slice *), void *data, struct slice *error) {
+    bool shared = !context->actions->template && web_shared_guard_views(context);
+    if (arm || (visible && !shared) || !web_development(context) || !context->plan->route_guards.count
         || !web_region_guard(context, row, context->scope).length)
-        return emit(data, row->arms.start + hide, error);
+        return emit(data, row->arms.start + arm, error);
     struct builder *html = &context->page.markup;
     struct builder *nodes = &context->actions->nodes;
     struct builder parent = *nodes;
@@ -23,11 +25,14 @@ bool web_hidden_view(struct web_projection *context, const struct regions_row *r
     TRY(emit(data, row->arms.start, error));
     struct slice view = slice_from(built(html), start);
     if (view.length) {
+        if (shared)
+            put_format(&parent, "if(!q{})", id);
         put_format(&parent, "r{}.innerHTML=", id);
         TRY(web_emit_value(plan_value_str(view), &parent, error));
         put_byte(&parent, ';');
     }
-    html->length = start;
+    if (!visible)
+        html->length = start;
     put(&parent, built(nodes));
     *nodes = parent;
     return true;

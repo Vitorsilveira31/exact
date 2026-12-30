@@ -77,6 +77,11 @@ struct web_page {
     struct web_early_controls *cold;
 };
 
+struct web_reader_table {
+    struct builder rows;
+    bool capture;
+};
+
 struct web_scope {
     const struct web_scope *caller;
     uint32_t use_id;
@@ -89,6 +94,7 @@ struct web_scope {
     uint32_t instance_base;
     uint32_t mounted_arm;
     struct u32_list instance_slots;
+    struct web_reader_table *reader_table;
 };
 
 struct web_selection {

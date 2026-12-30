@@ -127,6 +127,39 @@ static bool fill(struct web_projection *context, uint32_t id, bool run, size_t d
     return true;
 }
 
+static bool reader_rows(const struct web_projection *context, const struct regions_row *region) {
+    if (!context->actions || context->actions->template)
+        return false;
+    struct schedule_group arm = {.kind = SCHEDULE_GROUP_ARM, .arm = region->arms.start};
+    struct packed_site_list sites = topology_children(context->tree, arm);
+    if (sites.count != 1)
+        return false;
+    struct schedule_site site = packed_site_unpack(sites.at[0]);
+    if (site.kind != SCHEDULE_SITE_NODE)
+        return false;
+    const struct nodes_row *node = &context->plan->nodes.at[site.node];
+    if (node->node_type != GENERATED_NODE_TYPE_TEXT || node->handlers.len)
+        return false;
+    struct slice_option markup = sites_literal_text(context->plan, node, GENERATED_PROP_ID_MARKUP);
+    return markup.some && slice_is(markup.value, "markdown");
+}
+
+// Keep the reader's checked HTML and occurrence keys in one table. A hidden
+// template can mount from the table without retaining the resource answer.
+static void reader_table(struct web_projection *context, uint32_t region, struct slice rows) {
+    struct web_actions *live = context->actions;
+    struct builder *out = &live->nodes;
+    put_format(out, "{{const rowMarkdown{}=[{}];", region, rows);
+    put_format(out, "const r={};", slice_is(live->root, "document") ? TEXT("document.body") : live->root);
+    put(out, TEXT("function patch(root,rows){const nodes=new Map;"
+                  "for(const n of root.querySelectorAll('[data-k^=m]'))nodes.set(n.dataset.k,n);"
+                  "for(const [n,child] of rows.flatMap(([id,children])=>"
+                  "children.map(c=>[nodes.get(c.key+':'+id),c]))){"
+                  "if(!n)continue;if(child.html!==undefined&&n.innerHTML!==child.html)n.innerHTML=child.html;"
+                  "n.removeAttribute('data-k')}}"));
+    put_format(out, "patch(r,rowMarkdown{});}}", region);
+}
+
 static bool list_rows(struct web_projection *context, const struct regions_row *region,
                       struct web_scope *scope, struct plan_value_list items, bool run, size_t depth,
                       struct slice *error) {
@@ -135,7 +168,8 @@ static bool list_rows(struct web_projection *context, const struct regions_row *
     uint32_t visible = web_window_begin(html, window, items.count);
     struct slice_u32_map occurrences = {};
     struct slice_list markers = {};
-    bool mark = window.active || (context->plan->handlers.count && web_field_rows(context));
+    bool reader = visible && !run && !window.active && reader_rows(context, region);
+    bool mark = reader || window.active || (context->plan->handlers.count && web_field_rows(context));
     // As in core_regions_region_visit, validate every key before projecting the first row.
     for (uint32_t i = 0; i < items.count; i++) {
         scope->item = items.at[i];
@@ -165,7 +199,11 @@ static bool list_rows(struct web_projection *context, const struct regions_row *
             PUSH(&markers, format("{}:{}", raw, ordinal));
         }
     }
+    struct web_reader_table table = {};
+    if (reader)
+        scope->reader_table = &table;
     for (uint32_t i = 0; i < visible; i++) {
+        table.capture = false;
         scope->item = items.at[i];
         scope->index = i;
         if (mark)
@@ -176,6 +214,9 @@ static bool list_rows(struct web_projection *context, const struct regions_row *
         if (window.active)
             put(html, TEXT("</div>"));
     }
+    scope->reader_table = nullptr;
+    if (table.rows.length)
+        reader_table(context, scope->region.value, built(&table.rows));
     if (window.active && visible)
         put(html, TEXT("</div>"));
     return true;
@@ -200,6 +241,22 @@ static bool emit_rows(void *data, struct slice *error) {
     return list_rows(view->context, region, view->scope, view->items, view->run, view->depth, error);
 }
 
+static bool changes(struct web_projection *context, const struct regions_row *region,
+                    const struct web_scope *scope) {
+    if (!context->actions)
+        return false;
+    if (web_action_depends(context, region->subject, false))
+        return true;
+    if (region->kind != REGION_KIND_EACH)
+        return false;
+    // A key reads the new item at depth zero. In a visit, the enclosing
+    // stack can change while the keyed rows of a baked document stay fixed.
+    context->scope = scope;
+    bool changing = web_action_depends(context, region->key, false);
+    context->scope = scope->caller;
+    return changing || web_window_region(context->plan, region).active;
+}
+
 static bool branch(struct web_projection *context, uint32_t id, bool run, size_t depth, struct slice *error) {
     const struct regions_row *region = &context->plan->regions.at[id];
     struct plan_value subject;
@@ -217,7 +274,7 @@ static bool branch(struct web_projection *context, uint32_t id, bool run, size_t
     if (region->kind == REGION_KIND_MATCH && subject.kind == PLAN_VALUE_OPTION) {
         if (subject.option)
             scope.item = *subject.option;
-        else if (web_region_changes(context, id))
+        else if (changes(context, region, &scope))
             TRY(web_sample_item(context, region, &scope.item, error));
         return web_live_when(context, &scope, subject.option != nullptr, emit_frame, &view, error);
     }
@@ -226,7 +283,7 @@ static bool branch(struct web_projection *context, uint32_t id, bool run, size_t
         if (visit)
             subject.list = LIST_OF(struct plan_value_list, visit->item);
         view.items = subject.list;
-        if (!web_region_changes(context, id)) {
+        if (!changes(context, region, &scope)) {
             if (!context->actions && web_inactive_tab(context, &scope))
                 return true;
             return emit_rows(&view, error);

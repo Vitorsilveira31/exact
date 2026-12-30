@@ -13,6 +13,6 @@ static inline bool web_test_hooks(const struct web_projection *context) {
 
 bool web_development_session(struct web_projection *context, struct builder *runtime,
                              struct builder *settle, struct slice *error);
-bool web_hidden_view(struct web_projection *context, const struct regions_row *row, uint32_t hide, uint32_t id,
-                     bool (*emit)(void *, uint32_t, struct slice *), void *data, struct slice *error);
+bool web_development_view(struct web_projection *context, const struct regions_row *row, uint32_t arm, uint32_t id,
+                          bool visible, bool (*emit)(void *, uint32_t, struct slice *), void *data, struct slice *error);
 #endif

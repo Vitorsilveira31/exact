@@ -1,5 +1,6 @@
 // contract/lower/src/part_colors.rs
 #include "lower.h"
+#include "dataset.h"
 
 static const struct slice_slice_pair COLORS_1[] = {
     {TEXT("::selection color"), TEXT("exact-selection-color")},
@@ -8,6 +9,13 @@ static const struct slice_slice_pair COLORS_1[] = {
     {TEXT("scrollbar-color"), TEXT("exact-scrollbar-color")},
 };
 static const struct slice_slice_pair_list COLORS = {(void *)COLORS_1, 4, 0};
+
+struct slice_option part_colors_property(struct slice key) {
+    EACH (row, COLORS)
+        if (slice_equal(row->second, key))
+            return (struct slice_option){true, row->first};
+    return (struct slice_option){};
+}
 
 // part_colors.rs:16-18
 struct slice_option part_colors_key(struct slice name) {

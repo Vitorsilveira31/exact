@@ -4,6 +4,122 @@
 #include "emit-expr.h"
 #include "route-scroll.h"
 #include "live-styles.h"
+#include "sdui.h"
+
+static void part_css(struct web_page *page, struct slice rule) {
+    if (!slice_contains(built(&page->look_css), rule))
+        put(&page->look_css, rule);
+}
+
+static void color_rule(struct web_page *page, struct slice owner, struct slice property, struct slice css) {
+    struct slice name;
+    if (slice_strip_prefix(property, TEXT("::backdrop "), &name))
+        part_css(page, format("dialog{}::backdrop{{{}:{}}}", owner, name, css));
+    else if (slice_strip_prefix(property, TEXT("::selection "), &name)) {
+        // A nested editor inherits each unmodified color from the nearest selection theme.
+        struct slice var = format("--exact-selection-{}", name);
+        part_css(page,
+                 format("@media (forced-colors:none){{{}{{{}:{}}}:where({},{} *)::selection{{{}:var({})}}}}",
+                        owner, var, css, owner, owner, name, var));
+    } else
+        part_css(page, format("@media (forced-colors:none){{{}{{scrollbar-color:{}}}}}", owner, css));
+}
+
+bool web_part_color(struct web_projection *context, uint32_t site, struct slice property, struct slice value,
+                    struct slice *error) {
+    const struct plan *plan = context->plan;
+    const struct nodes_row *node = &plan->nodes.at[site];
+    struct bindings_row binding = {.kind = BINDING_KIND_STYLE, .id = GENERATED_STYLE_ID_TEXT_COLOR};
+    struct slice_list colors = {}, rules = {};
+    TRY(part_colors_components(property, value, &colors, error));
+    bool same = true;
+    uint32_t count = plan->theme_slices.count ? context->tuples : 1;
+    for (uint32_t i = 0; i < count; ++i) {
+        struct builder css = {};
+        if (!colors.count)
+            put(&css, TEXT("auto"));
+        EACH (color, colors) {
+            struct slice leaf;
+            TRY(web_style_value(context, node, binding, plan_value_str(*color), i, &leaf, error));
+            if (css.length)
+                put_byte(&css, ' ');
+            put(&css, leaf);
+        }
+        same &= !i || slice_equal(built(&css), rules.at[0]);
+        PUSH(&rules, built(&css));
+    }
+    u32_set_add(&context->look_sites, site);
+    struct slice owner = format("[data-exact-control=\"{}\"]", site);
+    if (same)
+        color_rule(&context->page, owner, property, rules.at[0]);
+    else {
+        u32_set_add(&context->page.mode_controls, site);
+        for (uint32_t i = 0; i < count; ++i) {
+            struct slice target = format("{}:where([data-exact-control-mode=\"{}\"])", owner, i);
+            color_rule(&context->page, target, property, rules.at[i]);
+        }
+    }
+    return true;
+}
+
+bool web_part_rule(struct web_projection *context, const struct slice_slice_slice_triple *part,
+                   struct slice value, struct slice *error) {
+    struct slice name = part->first, key = part->second, property = part->third;
+    struct web_page *page = &context->page;
+    if (!dataset_part_value(property, value)) {
+        *error = format("invalid {}", name);
+        return false;
+    }
+    if (slice_in(property, "frame-sizing", "-exact-block-handles", "-exact-pan-start"))
+        return true;
+    struct slice attr = format("[data-{}=\"{}\"]", key, value);
+    if (slice_in(property, "box-shadow", "transition")) {
+        bool hover = slice_starts(name, TEXT(":hover"));
+        struct slice pointer = hover ? TEXT(" and (any-hover:hover)") : TEXT("");
+        struct slice motion =
+            slice_is(property, "transition") ? TEXT("(prefers-reduced-motion:no-preference) and ") : TEXT("");
+        struct slice state = hover                                 ? TEXT(":enabled:where(:hover)")
+                             : slice_starts(name, TEXT(":active")) ? TEXT(":enabled:active")
+                                                                   : TEXT("");
+        EACH (pseudo, TEXTS(TEXT("::-webkit-slider-thumb"), TEXT("::-moz-range-thumb")))
+            part_css(page, format("@media {}(forced-colors:none){}{{input{}{}{}{{{}:{}}}}}", motion, pointer,
+                                  attr, state, *pseudo, property, value));
+    } else if (slice_starts(name, TEXT("::slider-"))) {
+        static const char base[] = {
+#embed "../../../web/src/slider.css"
+        };
+        if (!slice_contains(built(&page->look_css), TEXT("input[type=range]:is([data-exact-slider-"))) {
+            struct slice css = slice_trim((struct slice){base, sizeof base});
+            if (!web_custom_properties(context->plan))
+                css = slice_replace(css, TEXT("--exact-range-"), TEXT("--"));
+            put(&page->look_css, css);
+        }
+        bool pixels = slice_in(property, "width", "height") && !slice_ends(value, TEXT("px"));
+        part_css(page, format("input{}{{--{}:{}{}}}", attr, key, value, pixels ? TEXT("px") : TEXT("")));
+    } else if (slice_starts(name, TEXT("::color-swatch "))) {
+        struct slice input = format("input[type=color]{}", attr);
+        part_css(page, format("{}::-webkit-color-swatch-wrapper{{padding:0}}", input));
+        EACH (pseudo, TEXTS(TEXT("::-webkit-color-swatch"), TEXT("::-moz-color-swatch")))
+            part_css(page, format("{}{}{{{}:{}{}}}", input, *pseudo, property, value,
+                                  slice_ends(value, TEXT("px")) ? TEXT("") : TEXT("px")));
+    } else
+        part_css(page, format("dialog{}::backdrop{{{}:{}}}", attr, property, value));
+    return true;
+}
+
+bool web_fills_slider(const struct web_page *page) {
+    return slice_contains(built(&page->look_css), TEXT("input[data-exact-slider-fill="));
+}
+
+void web_slider_runtime(struct web_page *page) {
+    if (!web_fills_slider(page))
+        return;
+    static const char source[] = {
+#embed "../../../web/src/slider.js"
+    };
+    put_format(&page->markup, "<script>{}document.currentScript.remove();</script>",
+               ((struct slice){source, sizeof source}));
+}
 
 static bool themed_color(const struct plan *plan, const struct bindings_row *binding, bool *varies) {
     struct plan_value_list choices = {};
