@@ -88,6 +88,21 @@ void web_data_exports(const struct web_projection *context, struct slice name, s
     put_byte(module, ';');
 }
 
+// Store runs of plain labels as their already-escaped text. Other elements
+// need the full fragment, including the keys used to attach listeners.
+static struct json labels(struct slice markup) {
+    struct slice rest = markup;
+    struct json_list lines = {};
+    while (rest.length) {
+        struct slice line;
+        if (!slice_strip_prefix(rest, TEXT("<div>"), &rest)
+            || !slice_split_once(rest, TEXT("</div>"), &line, &rest) || slice_contains(line, TEXT("<")))
+            return json_text(markup);
+        PUSH(&lines, json_text(line));
+    }
+    return json_array(lines);
+}
+
 static void capture(struct web_projection *context, struct slice name, struct slice key, struct slice markup) {
     if (!context->route_views)
         context->route_views = allocate(sizeof *context->route_views);
@@ -95,7 +110,7 @@ static void capture(struct web_projection *context, struct slice name, struct sl
     struct json *views = slice_json_map_entry(&context->route_views->groups, name, &inserted);
     if (inserted)
         *views = json_object();
-    json_set(views, key, json_text(markup));
+    json_set(views, key, web_region_language(context) ? labels(markup) : json_text(markup));
 }
 
 // Keep the handlers in their lexical scope. A module supplies the dormant DOM only
@@ -134,7 +149,10 @@ bool web_deferred_view(struct web_projection *context, uint32_t id, uint32_t arm
     for (uint32_t i = 0; i < 6; ++i)
         bytes += part[i].length;
     bool required = slice_list_has(context->separate, name);
-    if (separate && !required && (!part[0].length || (bytes < 1024 && !web_data_has_views(context, name)))) {
+    // A pending language table can update the document while a link waits
+    // for its target. Load the target through the same route transaction.
+    bool inline_view = bytes < 1024 && !web_data_has_views(context, name) && !web_region_language(context);
+    if (separate && !required && (!part[0].length || inline_view)) {
         if (visible)
             put_format(&live->nodes, "const $root{}={};", id, root);
         for (uint32_t i = 0; i < 6; ++i)

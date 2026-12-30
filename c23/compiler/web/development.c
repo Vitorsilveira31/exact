@@ -344,6 +344,8 @@ static bool host_session(struct web_projection *context, struct builder *out, st
                       "if(!hostStarted)hostStart();return {Ok:'/'}}"));
     }
     TRY(host_inspector(context, out, error));
+    if (!context->recording->embed && !context->recording->has_fragment)
+        put(out, TEXT("document.currentScript?.remove();"));
     put(out, slice_replace(state, TEXT("const held=read()"), TEXT("const held=state")));
     put(out, TEXT("open:hostOpen,frame(){const active=hostRequests();return {"
                   "at:{applied:hostApplied,presented:hostPresented},url:hostURL(),verdict:hostVerdict,input:hostInput,"

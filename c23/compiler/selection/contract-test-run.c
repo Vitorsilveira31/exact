@@ -193,6 +193,8 @@ static bool start_test(struct contract_test *t, const struct test_boot *boot, st
     struct syntax_span opening = *span;
     bool reload = t->engine != nullptr;
     if (reload) {
+        if (t->collection)
+            t->collection->ticket = 0;
         contract_test_record(t, result);
         contract_test_call_reload(t);
         contract_test_fetch_reload(t);
@@ -255,6 +257,8 @@ static bool start_test(struct contract_test *t, const struct test_boot *boot, st
         *error = model_refusal_text(&refusal);
         return false;
     }
+    if (t->collection)
+        TRY(pump(t, error));
     TRY(contract_test_collection_open(t, error));
     return pump(t, error);
 }

@@ -10,6 +10,61 @@ bool web_host_source(struct slice source) {
     return slice_in(source, "exactPage", "exactViewport", "exactTime", "exactGeometry", "exactNativeChain");
 }
 
+bool web_viewport_source(const struct plan *plan) {
+    EACH (row, plan->resources)
+        if (slice_is(plan_str(plan, row->source), "exactViewport"))
+            return true;
+    return false;
+}
+
+struct viewport_uses {
+    const struct plan *plan;
+    struct slice_set *fields;
+};
+
+// A projection selects one field. Passing the record to another expression
+// keeps all of its fields, including those read only by a component.
+static void viewport_uses(void *raw, struct plan_code code) {
+    struct viewport_uses *uses = raw;
+    const struct plan *plan = uses->plan;
+    const struct types_row *record = nullptr;
+    EACH (step, bytecode_instructions(plan_code(plan, code))) {
+        if (!step->ok)
+            return;
+        struct bytecode_instruction op = step->value;
+        if (record) {
+            for (uint32_t i = 0; i < record->fields.len; i++) {
+                if (op.op == OPCODE_FIELD && op.args.at[0] != i)
+                    continue;
+                const struct fields_row *field = plan_field(plan, record->fields.start + i);
+                slice_set_add(uses->fields, plan_str(plan, field->name));
+            }
+            record = nullptr;
+        }
+        if (op.op == OPCODE_LOAD_RESOURCE) {
+            const struct resources_row *row = plan_resource(plan, op.args.at[0]);
+            if (slice_is(plan_str(plan, row->source), "exactViewport"))
+                record = plan_type(plan, row->ty);
+        }
+    }
+}
+
+void web_host_select(const struct plan *plan, struct web_watches *watches) {
+    if (!web_viewport_source(plan))
+        return;
+    watches->selected = true;
+    struct viewport_uses uses = {plan, &watches->viewport_fields};
+    plan_each_code(plan, viewport_uses, &uses);
+    EACH (handler, plan->handlers)
+        watches->order_scroll |= handler->event == EVENT_KIND_SCROLL;
+}
+
+bool web_language_read(const struct web_projection *context, struct u32_set slots) {
+    const struct plan *plan = context->plan;
+    return context->page.commands.locale || (plan->locale.some && u32_set_has(slots, plan->locale.value))
+           || (plan->format.some && u32_set_has(slots, plan->format.value)) || web_clock_language(plan);
+}
+
 bool web_clock_language(const struct plan *plan) {
     if (plan->locales.count < 2)
         return false;
@@ -237,12 +292,20 @@ bool web_host_answer(const struct plan *plan, const struct resources_row *row, s
         struct plan_value item = {};
         if (i)
             put_byte(sample, ',');
+        uint32_t start = sample->length;
         if (!scalar(plan, field->ty, name, fields, &item, sample)
             && !(viewport && composite(plan, field->ty, name, &item, sample))) {
             *error = format("Check the name and type of {}().{} against the web host fields", source, name);
             return false;
         }
+        if (row->gate.len && slice_is(source, "exactTime") && slice_in(name, "resolvedLocale", "direction"))
+            item = plan_value_str(TEXT(""));
         PUSH(&defaults, item);
+        if (viewport && watches->selected && !slice_set_has(watches->viewport_fields, name)) {
+            sample->length = start;
+            TRY(web_emit_value(item, sample, error));
+            continue;
+        }
         slice_set_add(&watches->fields, name);
     }
     put_byte(sample, ']');
@@ -279,18 +342,26 @@ void web_host_observe(const struct web_watches *watches, struct builder *script)
 #define EMBED(code) put(script, (struct slice){code, sizeof code})
     put(script, TEXT("const $events=new AbortController(),$close=[];"
                      "function $watch(t,e,f=$changed){t.addEventListener(e,f,{signal:$events.signal})}"
-                     "function $changed(){if(!$owner.isConnected){$events.abort();"
-                     "for(const v of $close)v.close();return}"
+                     "function $stopWatching(){if($events.signal.aborted)return;"
+                     "$events.abort(null);for(const v of $close)v.close()}"
+                     "$watch(window,'pagehide',e=>{if(!e.persisted)$stopWatching()});"
+                     "$watch($owner,'exact-retire',$stopWatching);"
+                     "function $changed(){if(!$owner.isConnected)return $stopWatching();"
                      "if($sample())paint(state)}"
-                     "function $sample(){let changed=false;for(const r of resources){"
+                     "function $sample(){if($events.signal.aborted)return false;"
+                     "let changed=false;for(const r of resources){"
                      "if(!r.sample)continue;if(!r.gate(state)){r.key=null;continue}"
                      "const v=r.sample(),key=JSON.stringify(v);"
                      "if(key!==r.key){r.value=v;r.key=key;changed=true}}return changed}"
-                     "$watch(window,'pageshow');"));
+                     "$watch(window,'pageshow',e=>{if(e.persisted)for(const v of $close)v.refresh?.();$changed()});"));
     if (watches->viewport)
         put(script, TEXT("let $viewportFrame=null;"
                          "function $viewportChanged(){if($viewportFrame===null)"
                          "$viewportFrame=requestAnimationFrame(()=>{$viewportFrame=null;$changed()})}"));
+    // A resize may drop the scroller. Let its last queued report read the still-mounted rows first.
+    if (watches->viewport && watches->order_scroll)
+        put(script, TEXT("function viewportAfterScroll(){if($viewportFrame!==null&&!$events.signal.aborted){"
+                         "cancelAnimationFrame($viewportFrame);$viewportFrame=null;$viewportChanged()}}"));
     if (HAS("width") || HAS("height") || HAS("segments"))
         put(script, TEXT("$watch(window,'resize',$viewportChanged);"));
     if (HAS("pointer") || HAS("hover") || HAS("anyHover") || HAS("anyPointer") || HAS("prefersContrast")
@@ -367,7 +438,8 @@ void web_host_observe(const struct web_watches *watches, struct builder *script)
                          "$minute=setTimeout($tick,60000-Date.now()%60000)}"
                          "for(const [t,e]of [[window,'focus'],[window,'pageshow'],[document,'visibilitychange']])"
                          "t.addEventListener(e,$tick,{signal:$events.signal});"
-                         "window.addEventListener('pagehide',()=>clearTimeout($minute),{signal:$events.signal});"
+                         "$close.push({close:()=>clearTimeout($minute)});"
+                         "$watch(window,'pagehide',()=>clearTimeout($minute));"
                          "$minute=setTimeout($tick,60000-Date.now()%60000);"));
 #undef EMBED
 #undef HAS

@@ -200,6 +200,8 @@ static struct slice document(const struct web_projection *context, const struct 
         web_guard_head(context, &out);
     web_scheme_head(&page->commands, &out);
     put(&out, TEXT("</head><body"));
+    if (context && context->window_mode)
+        web_attribute(&out, TEXT("data-exact-mode"), web_window_words(context, 0));
     struct slice markup = built(&page->markup);
     if (app_head.length && !slice_contains(markup, TEXT(" id=\"exact-root\"")))
         web_attribute(&out, TEXT("id"), TEXT("exact-root"));
@@ -384,7 +386,8 @@ static bool documents(const struct plan *plan, const struct source_map *map, con
             }
         } else {
             TRY(web_tx_document(&context, pages.count, route->second, &activations, error));
-            html = document(&context, &context.page, title, language, base && base->rtl, app_head, faces,
+            struct slice initial = context.page.commands.locale && base ? plan_str(plan, base->name) : language;
+            html = document(&context, &context.page, title, initial, base && base->rtl, app_head, faces,
                             config.start, viewport, preconnect);
         }
         web_route_report_end(&context, app_head);
@@ -428,6 +431,19 @@ static bool documents(const struct plan *plan, const struct source_map *map, con
         TRY(web_game(&context, error));
     build->local_workers = context.local_workers;
     TRY(web_regions_publish(&context, error));
+    if (build->recording) {
+        build->recording->assets = BOX(context.assets.fingerprints);
+        build->recording->enumerated_urls = entries.enumerated;
+        web_closure_finish(&context);
+        if (map && sources) {
+            const struct plan *projected = context.plan;
+            if (fragment || embed)
+                context.plan = recorded_plan;
+            TRY(web_record_inputs(&context, map, error));
+            context.plan = projected;
+        }
+        TRY(web_provenance_publish(&context, error));
+    }
     TRY(web_offline_finish(&context.assets, &config, error));
     if (!embed)
         TRY(web_head_policies(&context, pages, build, error));
@@ -440,16 +456,6 @@ static bool documents(const struct plan *plan, const struct source_map *map, con
     web_route_modal_notes(&context, &build->findings);
     build->files = context.assets.files;
     build->statuses = context.head_statuses;
-    if (build->recording) {
-        build->recording->assets = BOX(context.assets.fingerprints);
-        build->recording->enumerated_urls = entries.enumerated;
-        web_closure_finish(&context);
-        if (fragment || embed)
-            context.plan = recorded_plan;
-        if (map && sources)
-            TRY(web_record_inputs(&context, map, error));
-        TRY(web_provenance_publish(&context, build, error));
-    }
     return true;
 }
 

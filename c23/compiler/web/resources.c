@@ -1168,6 +1168,7 @@ bool web_resources_prepare(struct web_projection *page, struct web_resources *ou
         return true;
     struct builder *js = &out->script;
     struct web_watches watches = {};
+    web_host_select(plan, &watches);
     bool http = false, keyed = false, shared = false, contextual = false;
     bool stream_arguments = false;
     const struct json *streams = web_has_streams(page) ? json_get(&page->manifest->json, TEXT("event_streams")) : nullptr;

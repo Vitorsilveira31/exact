@@ -225,10 +225,10 @@ bool web_host_sites(const struct web_projection *page, struct builder *script, s
     return true;
 }
 
-bool web_provenance_publish(const struct web_projection *page, struct web_build *build, struct slice *error) {
+bool web_provenance_publish(struct web_projection *page, struct slice *error) {
     if (!web_development(page))
         return true;
-    if (slice_slice_map_has(build->files, TEXT("provenance.json"))) {
+    if (slice_slice_map_has(page->assets.files, TEXT("provenance.json"))) {
         *error = TEXT("Move the route or asset that collides with provenance.json");
         return false;
     }
@@ -237,7 +237,7 @@ bool web_provenance_publish(const struct web_projection *page, struct web_build 
     SORT(&rows, by_path);
     struct builder out = {};
     put(&out, TEXT("{\"version\":1,\"inputs_sha256\":"));
-    json_put(&out, json_text(web_publication_key(build->recording)));
+    json_put(&out, json_text(web_publication_key(page->recording)));
     put(&out, TEXT(",\"elements\":{"));
     for (uint32_t i = 0; i < rows.count; ++i) {
         if (i)
@@ -247,6 +247,6 @@ bool web_provenance_publish(const struct web_projection *page, struct web_build 
         put(&out, rows.at[i].second);
     }
     put(&out, TEXT("}}"));
-    slice_slice_map_put(&build->files, TEXT("provenance.json"), built(&out));
+    slice_slice_map_put(&page->assets.files, TEXT("provenance.json"), built(&out));
     return true;
 }

@@ -530,7 +530,9 @@ static bool listener(struct web_projection *context, const struct handlers_row *
     else if (handler->event == EVENT_KIND_KEYCAPTURE)
         put(out, TEXT("],e))},true);"));
     else if (handler->event == EVENT_KIND_SCROLL && !window_listener && !page_listener)
-        put(out, TEXT("],e))})},{passive:true})}"));
+        put(out, web_viewport_source(context->plan)
+                     ? TEXT("],e))});viewportAfterScroll()},{passive:true})}")
+                     : TEXT("],e))})},{passive:true})}"));
     else
         put(out, TEXT("],e))});"));
     if (context->plan->nodes.at[site].node_type == GENERATED_NODE_TYPE_WEB_VIEW)
@@ -1123,6 +1125,7 @@ bool web_live_rows(struct web_projection *context, struct web_scope *scope, uint
     put_format(&live->updates, "row{}?.();", id);
     struct web_actions *row = allocate(sizeof *row);
     row->writable = live->writable;
+    row->hydration = live->hydration;
     row->root = TEXT("root");
     row->template = true;
     web_instances_child(&row->timers, &live->timers, &row->nodes);
@@ -1227,7 +1230,8 @@ bool web_actions_finish(struct web_projection *context, struct slice *error) {
     if (!live
         || (!live->tools.count && !web_development(context) && !live->listeners.length && !live->child_handlers
             && !live->route_dynamic && !context->window_mode
-            && !live->timers.active && !live->resources.script.length && !live->languages
+            && !live->timers.active && !live->resources.script.length
+            && !(live->languages && web_language_read(context, live->slots))
             && !context->worlds && !context->page.draws && !web_list_windows(context->plan)
             && !web_modules_enabled(context) && !live->hydration.count
             && !web_editor_enabled(context->plan) && !web_media_active(context) && !live->gestures

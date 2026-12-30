@@ -5,6 +5,7 @@
 #include "development.h"
 #include "emit-expr.h"
 #include "head-policy.h"
+#include "host-sources.h"
 #include "region-wake.h"
 #include "route-loading.h"
 #include "route-requests.h"
@@ -37,6 +38,12 @@ struct slice web_region_version(const struct web_projection *context) {
 
 bool web_regions_data(const struct web_projection *context) {
     return context->regions && context->regions->data;
+}
+
+bool web_region_language(const struct web_projection *context) {
+    const struct plan *plan = context->plan;
+    return context->regions && context->regions->capture && plan->locales.count > 1
+           && (plan->locale.some || plan->format.some || web_clock_language(plan));
 }
 
 bool web_region_deferred_navigation(const struct web_projection *context) {
@@ -501,7 +508,8 @@ static struct slice press_module(struct web_projection *context) {
         PUSH(&rows, JSON_LIST(json_array(parts), json_text(*file)));
     }
     struct builder out = {};
-    put_format(&out, "const regionContinuation={},rows={},missing={};",
+    // The static host reads the continuation from the first statement alone.
+    put_format(&out, "const regionContinuation={};const rows={},missing={};",
                json_print(json_text(r->continuation)), json_print(json_array(rows)), json_print(missing));
     put(&out, TEXT("export default async function(page,name,initial,shape){"
                    "const [m]=await Promise.all([import(regionContinuation),import(page)]);"
@@ -578,9 +586,12 @@ bool web_regions_publish(struct web_projection *context, struct slice *error) {
                                      "$routeView=(name,key)=>import(regionPaths[name]).then(m=>m.views[key]);{}}}", body);
         r->continuation = script_file(context, source);
     } else if (r->data) {
-        struct slice extra = web_data_has_views(context, (struct slice){})
-                                 ? TEXT(",(name,key)=>import(regionPaths[name]).then(m=>m.views[key])")
-                                 : (struct slice){};
+        struct slice extra = {};
+        if (web_data_has_views(context, (struct slice){}))
+            extra = web_region_language(context)
+                        ? TEXT(",(name,key)=>import(regionPaths[name]).then(m=>{const v=m.views[key];"
+                               "return Array.isArray(v)?'<div>'+v.join('</div><div>')+'</div>':v})")
+                        : TEXT(",(name,key)=>import(regionPaths[name]).then(m=>m.views[key])");
         struct slice source = format("const regionPaths={};export default async function(name,initial,shape){{"
                                      "const page=await import(regionPaths[name]);return ()=>page.default(initial,shape{})}}",
                                      manifest, extra);

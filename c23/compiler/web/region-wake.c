@@ -352,7 +352,9 @@ struct slice web_region_capture(const struct web_projection *context, struct sli
                    "addEventListener(type,go,{once:true})}})};d.values=()=>"));
     put(&out, inputs(context->plan));
     put(&out, TEXT(";d.held=[];r.addEventListener('click',d,1);"));
-    if (press.length)
+    // A translated document needs the reader's language before the first
+    // interaction. Use the same activation promise when a press arrives early.
+    if (press.length && !web_region_language(context))
         // Install the shared navigation listener after parsing. The current page and
         // continuation load together only when the user opens a link or acts.
         put(&out, TEXT("if(globalThis.navigation&&globalThis.NavigateEvent&&'sourceElement'in NavigateEvent.prototype)"

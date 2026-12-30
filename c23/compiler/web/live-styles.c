@@ -64,6 +64,18 @@ bool web_command_mode(struct web_projection *context, struct plan_code code, uin
     return true;
 }
 
+struct slice web_window_words(const struct web_projection *context, uint32_t tuple) {
+    struct builder words = {};
+    for (uint32_t i = 0; i < context->axis_values.count; i++) {
+        if (i)
+            put_byte(&words, ' ');
+        struct slice_list axis = context->axis_values.at[i];
+        uint32_t value = tuple / context->axis_steps.at[i] % axis.count;
+        put_format(&words, "{}={}", plan_str(context->plan, context->plan->axes.at[i].name), axis.at[value]);
+    }
+    return built(&words);
+}
+
 bool web_mode_helpers(struct web_projection *context, struct builder *out, struct slice *error) {
     if (context->page.motion_css) {
         // Motion keeps the author's units. The caller assigns a single property with setProperty.

@@ -1,5 +1,6 @@
 // web/src/sources.rs and the view commit boundary.
 #include "actions.h"
+#include "action-body.h"
 #include "development.h"
 #include "dialogs.h"
 #include "scroll.h"
@@ -132,6 +133,12 @@ void web_turn(struct web_projection *context, const struct web_timers *timers, b
         put(out, TEXT("$sounds.leave();"));
     if (commands->scheme_cookie.length)
         put(out, TEXT("releaseScheme(previousScheme);"));
+    if (context->actions->languages || commands->locale) {
+        put(out, TEXT("if(turn.retryTexts"));
+        if (blur)
+            put(out, TEXT("&&!routeBlur.field"));
+        put(out, TEXT(")queueMicrotask(()=>turn.retryTexts?.());"));
+    }
     put(out, TEXT("return 'Accepted'}catch(error){"));
     if (commands->scheme_cookie.length)
         put(out, TEXT("schemeNext=previousScheme;"));

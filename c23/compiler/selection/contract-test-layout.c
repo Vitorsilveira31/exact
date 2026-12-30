@@ -1,5 +1,6 @@
 // session/src/{state/layout,test_driver/layout}.rs
 #include "contract-test.h"
+#include "contract-test-collection.h"
 #include "manifest.h"
 #include "../base/file.h"
 #include "../driver/driver.h"
@@ -736,6 +737,8 @@ bool contract_test_layout_prepare(struct contract_test *t, struct core_plan_link
         bool ignoring = attempt >= 2;
         struct core_plan_links candidate =
             test_links(plan, ios ? METRICS_COLUMN_IOS : METRICS_COLUMN_WEB, ignoring);
+        if (t->collection && t->collection->account && candidate.data)
+            candidate.data = BOX(source_links_with_accounts(candidate.data));
         candidate = core_plan_links_with_clipboard_writer(candidate, slice_is(writer, "1"));
         struct code_scan scan = {};
         struct vm_admission admission = {};

@@ -401,11 +401,28 @@ bool web_media_runtime(struct web_projection *context, struct builder *out, stru
     TRY(web_alternative(&text, TEXT("media.background"), media->background, error));
     text = slice_replace(text, TEXT("/*media.sounds*/"), media->sounds ? TEXT("el.localName==='audio'||")
                                                                      : TEXT(""));
-    // A hidden arm keeps its player in a template. Pause it until the same nodes return.
-    if (context->plan->regions.count)
-        text = slice_replace(text, TEXT("el.isConnected ? mediaSyncPlayback(el, st)"),
-                             TEXT("el.isConnected || el.getRootNode().nodeType===11 ? mediaSyncPlayback(el, st)"));
     put(out, TEXT("const $player=((r,focusById)=>{"));
+    if (context->plan->regions.count) {
+        // A hidden arm retains its nodes in a template. Release the player and its
+        // listeners, but keep the source nodes that the arm's bindings update.
+        if (media->listed) {
+            text = slice_replace(text, TEXT("node.replaceChildren();"),
+                                 TEXT("if(node.childElementCount&&node.getRootNode().nodeType===11)"
+                                      "node._mediaSources=[...node.childNodes];node.replaceChildren();"));
+            text = slice_replace(text, TEXT("const st = mediaState(el);"),
+                                 TEXT("if(el._mediaSources){el.append(...el._mediaSources);"
+                                      "delete el._mediaSources;el.load()}const st = mediaState(el);"));
+        }
+        if (media->listed || media->parts || media->metadata || media->picture || commands) {
+            put(out, TEXT("function mediaListen(el,st,type,fn,opts){"
+                          "if(opts===true)opts={capture:true};"
+                          "if(!opts?.signal)opts={...opts,signal:(st.listeners?" "?=new AbortController).signal};"
+                          "el.addEventListener(type,fn,opts)}"));
+            text = slice_replace(text, TEXT("el.addEventListener("), TEXT("mediaListen(el,st,"));
+            text = slice_replace(text, TEXT("mediaStates.delete(node);"),
+                                 TEXT("st.listeners?.abort();mediaStates.delete(node);"));
+        }
+    }
     compact_script(out, text);
     put(out, TEXT("\naddEventListener('pagehide',e=>{if(!e.persisted)mediaDestroyAll()});"
                   "return{sync:mediaSync,sweep:mediaSyncAll,error:mediaErrorCode"));

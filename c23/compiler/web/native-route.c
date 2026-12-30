@@ -193,6 +193,12 @@ static struct json boot(struct proof *proof, const struct web_route_page *page) 
         if (slice_equal(page->url, plan_str(plan, row->from_pattern)))
             return unproved(TEXT("route redirect"));
     proof->persisted = web_persistence_slots(plan);
+    if (plan->locales.count > 1) {
+        if (plan->locale.some)
+            u32_set_add(&proof->written, plan->locale.value);
+        if (plan->format.some)
+            u32_set_add(&proof->written, plan->format.value);
+    }
     struct json refused = persisted_inputs(proof);
     if (refused.kind)
         return refused;

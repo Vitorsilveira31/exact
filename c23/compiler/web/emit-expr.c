@@ -4,6 +4,7 @@
 #include "paint-parts.h"
 #include "../lower/dataset.h"
 #include "action-body.h"
+#include "actions.h"
 #include "development.h"
 #include "module-views.h"
 #include "modules.h"
@@ -289,7 +290,20 @@ void web_emit_languages(const struct web_projection *context, struct u32_set slo
     }
     put(out, TEXT("const $tags=JSON.parse("));
     quoted(out, json_print(json_texts(names)));
-    put(out, language && !picker ? TEXT("),$baseLang=document.documentElement.lang;") : TEXT(");"));
+    bool inside = context->recording && (context->recording->embed || context->recording->has_fragment);
+    bool base_override = language && !picker && !inside;
+    put_byte(out, ')');
+    if (base_override)
+        put(out, TEXT(",$baseLang=document.documentElement.lang"));
+    if (inside && language && !picker && context->manifest) {
+        const struct json *lang = json_get(&context->manifest->json, TEXT("lang"));
+        if (lang && lang->kind == JSON_STRING && names.count && !slice_equal(lang->string, names.at[0])) {
+            put(out, TEXT(",$baseLang="));
+            quoted(out, lang->string);
+            base_override = true;
+        }
+    }
+    put_byte(out, ';');
     if (rtl.count) {
         put(out, TEXT("const $textsDirection=l=>JSON.parse("));
         quoted(out, json_print(json_texts(rtl)));
@@ -297,9 +311,22 @@ void web_emit_languages(const struct web_projection *context, struct u32_set slo
     } else if (clock)
         put(out, TEXT("const $textsDirection=()=> 'ltr';"));
     bool loads = plan->locales.count > 1 && h && h->used[STDLIB_T];
+    bool gated = clock;
+    if (clock) {
+        EACH (row, plan->resources) {
+            if (slice_is(plan_str(plan, row->source), "exactTime") && !row->gate.len)
+                gated = false;
+        }
+    }
     if (loads)
         put(out, TEXT("let $wanted;async "));
-    put(out, TEXT("function $textsSelect(){const p=navigator.languages;let l=$tags[0];for(let t of "));
+    put(out, TEXT("function $textsSelect(){"));
+    // A field's blur handler can run inside an uncommitted history change.
+    if (web_route_blur(context))
+        put(out, TEXT("if(routeBlur.field){queueMicrotask($textsSelect);return}"));
+    if (locale || formats || clock)
+        put(out, TEXT("turn.retryTexts=null;"));
+    put(out, TEXT("const p=navigator.languages;let l=$tags[0];for(let t of "));
     if (picker)
         put(out, TEXT("$textsChoice?[$textsChoice]:"));
     put(out, TEXT("p?.length?p:[navigator.language])"
@@ -314,6 +341,9 @@ void web_emit_languages(const struct web_projection *context, struct u32_set slo
                       "catch(error){delete $texts[l];console.error('Exact texts did not load',l,error);return}}"
                       "if($wanted!==l||!document.body?.isConnected)return;"));
     if (locale || formats || clock) {
+        if (gated)
+            put(out, TEXT("if(!resources.some(r=>r.source==='exactTime'&&r.gate(state))){"
+                          "turn.retryTexts=$textsSelect;return}"));
         if (clock)
             put(out, TEXT("if(($sample.locale??$tags[0])!==l){"));
         else
@@ -326,7 +356,7 @@ void web_emit_languages(const struct web_projection *context, struct u32_set slo
                 put_format(out, "state[{}]=l;", plan->format.value);
             put(out, TEXT("}else "));
         }
-        put(out, TEXT("turn(saved=>{"));
+        put(out, TEXT("if(turn(saved=>{"));
         if (loads)
             put(out, TEXT("if($wanted!==l)return;"));
         put(out, TEXT("const s=saved.slice();"));
@@ -342,15 +372,27 @@ void web_emit_languages(const struct web_projection *context, struct u32_set slo
                           "$sample.locale=locale;$sample.direction=direction;$sample();throw error}"));
         else
             put(out, TEXT("paint(s);"));
-        put(out, TEXT("$textsShown(l)})}else $textsShown(l)"));
+        put(out, TEXT("$textsShown(l)})==='CommitRefused')turn.retryTexts=$textsSelect;}"));
+        if (picker && !inside)
+            put(out, TEXT("else if(document.documentElement.lang!==l)$textsShown(l)"));
     } else
         put(out, TEXT("$textsShown(l)"));
-    put(out, TEXT("}function $textsShown(l){const n=document.documentElement;"));
+    put(out, TEXT("}function $textsShown(l){"));
+    // Mount scripts scope document.body to the app. A shadow root carries
+    // its language and direction on its host.
+    if (inside)
+        put(out, TEXT("const r=document.body,n=r instanceof ShadowRoot?r.host:r;"));
+    else
+        put(out, TEXT("const n=document.documentElement;"));
     if (language)
-        put(out, picker ? TEXT("n.lang=l;") : TEXT("n.lang=l===$tags[0]?$baseLang:l;"));
+        put(out, base_override ? TEXT("n.lang=l===$tags[0]?$baseLang:l;") : TEXT("n.lang=l;"));
     if (rtl.count)
         put(out, TEXT("n.dir=$textsDirection(l);"));
+    else if (inside)
+        put(out, TEXT("n.dir='ltr';"));
     put_byte(out, '}');
+    if (inside)
+        put(out, TEXT("$textsShown($tags[0]);"));
     if (web_development(context))
         put(out, TEXT("if(!globalThis.exactSessionCold){"));
     put(out, TEXT("addEventListener('languagechange',$textsSelect);queueMicrotask($textsSelect);"));
@@ -839,9 +881,10 @@ static bool whole(struct web_emitter *em, struct plan_code code, struct web_expr
     return block(em, body, 0, body.ops.count, locals, nullptr, depth, nullptr, out);
 }
 
-// web/src/derive.rs::arithmetic. A text interpolation can otherwise hide a
-// non-finite derive by converting it to a string before the turn checks it.
-static bool numeric_derive(const struct plan *plan, uint32_t ty, struct plan_code code) {
+// A comparison or interpolation can hide a non-finite result before the turn
+// checks its writes. Runtime slot initializers can produce one before the derive runs.
+static bool numeric_derive(const struct web_emitter *em, uint32_t ty, struct plan_code code) {
+    const struct plan *plan = em->plan;
     const struct types_row *type = plan_type(plan, ty);
     if (type->kind == TYPE_KIND_OPTION && type->elem.some)
         type = plan_type(plan, type->elem.value);
@@ -851,6 +894,12 @@ static bool numeric_derive(const struct plan *plan, uint32_t ty, struct plan_cod
         if (!step->ok)
             continue;
         enum opcode op = step->value.op;
+        if (op == OPCODE_LOAD_SLOT) {
+            uint32_t id = step->value.args.at[0];
+            const struct slots_row *slot = plan_slot(plan, id);
+            if (slot->owner.some || slot->late || u32_set_has(em->context->actions->hydration, id))
+                return true;
+        }
         if (op == OPCODE_ADD || op == OPCODE_SUB || op == OPCODE_MUL || op == OPCODE_DIV
             || op == OPCODE_REM || op == OPCODE_CALL_FN)
             return true;
@@ -907,7 +956,7 @@ static bool derive(struct web_emitter *em, uint32_t id, uint32_t depth, struct w
     struct web_expression derived;
     bool ok = whole(em, code, (struct web_expression_list){}, depth + 1, &derived);
     em->scope = saved;
-    if (ok && em->context->actions && numeric_derive(plan, row->ty, code)) {
+    if (ok && em->context->actions && numeric_derive(em, row->ty, code)) {
         u32_set_add(&em->context->actions->checks, row->ty);
         derived.js = format("check{}({})", web_check_id(plan, row->ty), derived.js);
     }

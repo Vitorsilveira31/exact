@@ -2,6 +2,7 @@
 #include "list-window.h"
 #include "projection.h"
 #include "emit-expr.h"
+#include "host-sources.h"
 #include "routes.h"
 
 static const struct bindings_row *prop(const struct plan *plan, const struct nodes_row *node,
@@ -503,7 +504,7 @@ bool web_window_listener(const struct plan *plan, uint32_t site, enum event_kind
 
 struct web_window_selection {
     bool exits, retire;
-    bool element, document, measured, fixed, start, end, scroll, fragments, hold, padded;
+    bool element, document, measured, fixed, start, end, scroll, after_scroll, fragments, hold, padded;
     bool recycle, no_recycle, keep, estimate, pages, baked, routes, heights, sections, gaps, images;
 };
 
@@ -540,6 +541,8 @@ static bool branch(struct web_window_selection flags, struct slice key) {
         return flags.measured || flags.scroll;
     if (slice_is(key, "scroll"))
         return flags.scroll;
+    if (slice_is(key, "after-scroll"))
+        return flags.after_scroll;
     if (slice_is(key, "holds-end"))
         return flags.hold;
     if (slice_in(key, "fragments", "fragment-children"))
@@ -901,6 +904,7 @@ bool web_window_runtime(const struct web_projection *context, bool baked, bool e
     if (!windowed)
         return true;
     flags.routes = context->route_history;
+    flags.after_scroll = flags.scroll && web_viewport_source(plan);
     flags.heights = flags.routes && flags.measured;
     static const char rows[] = {
 #embed "../../../web/src/list-window.js"

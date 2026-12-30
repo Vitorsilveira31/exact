@@ -86,7 +86,7 @@ static void change(struct test_collection *store, struct plan_value_list *rows, 
     uint32_t at;
     bool present = place(*rows, store->key, key, &at);
     if (!present) {
-        if (op == COLLECTION_OPERATION_ADD || (op == COLLECTION_OPERATION_PUT && !preview))
+        if (op == COLLECTION_OPERATION_ADD || (op == COLLECTION_OPERATION_PUT && (!preview || store->projected)))
             INSERT(rows, at, value);
         else if (op == COLLECTION_OPERATION_SET && !preview)
             reject(store, TEXT("KeyMissing"), format("no row has this key at write {}. Use add or put", store->points));
@@ -127,6 +127,17 @@ static bool apply_point(struct test_collection *store, const struct plan *plan, 
         for (uint32_t i = 0; i < fields.len; i++)
             if (!valid_field(plan, fields.start + i, &value.record.at[i]))
                 return false;
+        if (store->stamp) {
+            size_t field = store->order.index;
+            double prior = -INFINITY;
+            EACH (row, store->staged)
+                prior = fmax(prior, row->record.at[field].number);
+            double stamp = fmax(value.record.at[field].number, nextafter(prior, INFINITY));
+            if (!isfinite(stamp))
+                return false;
+            value.record = COPY(value.record);
+            value.record.at[field].number = stamp;
+        }
         key = plan_value_as_str(&value.record.at[store->key]);
         break;
     case COLLECTION_OPERATION_SET: {
@@ -240,7 +251,7 @@ static bool capture(void *context, const struct plan *plan, uint32_t id, struct 
         PUSH(writes, {named.pending, {.kind = PLAN_VALUE_BOOL, .bool_ = true}});
         PUSH(writes, {named.result, {.kind = PLAN_VALUE_OPTION}});
     }
-    PUSH(writes, {store->window, contract_test_window(store->preview, store->limit)});
+    PUSH(writes, {store->window, contract_test_window(store, store->preview)});
     return true;
 }
 

@@ -13,6 +13,7 @@ bool web_command_mode(struct web_projection *context, struct plan_code code, uin
                       uint32_t locals, struct bytecode_instruction command, struct builder *out,
                       struct slice *error);
 bool web_mode_helpers(struct web_projection *context, struct builder *out, struct slice *error);
+struct slice web_window_words(const struct web_projection *context, uint32_t tuple);
 bool web_style_value(struct web_projection *context, const struct nodes_row *node, struct bindings_row binding,
                      struct plan_value value, uint32_t tuple, struct slice *css, struct slice *error);
 bool web_svg_region(const struct nodes_row *node, enum generated_style_id id);

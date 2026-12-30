@@ -1,5 +1,6 @@
 // session/src/test_faults.rs, test_driver/fetch.rs and state/replies.rs
 #include "contract-test-record.h"
+#include "contract-test-collection-served.h"
 #include "contract-test-request.h"
 #include "../model/verdict.h"
 
@@ -20,6 +21,7 @@ LIST(fetch_fixtures, struct fetch_fixture);
 struct test_response {
     uint32_t request;
     struct api_reply reply;
+    bool served;
 };
 LIST(test_responses, struct test_response);
 
@@ -148,11 +150,17 @@ static bool arm(struct contract_test_fetch *f, const struct test_steps_step *ste
     return true;
 }
 
+static bool accepts(struct contract_test *t, const struct test_response *response) {
+    const struct data_capability *cap = &t->fetch->issued.at[response->request].capability;
+    return response->served ? t->collection->served->ticket == cap->info.ticket
+                            : core_engine_core_engine_accepts_reply(t->engine, cap);
+}
+
 static bool respond(struct contract_test *t, struct test_response response, bool releasing,
                     struct slice *error) {
     const struct api_work_data_capability *request = &t->fetch->issued.at[response.request];
     const struct data_capability *cap = &request->capability;
-    if (!core_engine_core_engine_accepts_reply(t->engine, cap))
+    if (!accepts(t, &response))
         return true;
     if (!releasing) {
         struct fetch_deferral *best = nullptr;
@@ -166,17 +174,21 @@ static bool respond(struct contract_test *t, struct test_response response, bool
         }
     }
     uint32_t first = t->engine->log.turns.count;
-    enum verdict result = core_engine_core_engine_deliver(t->engine, cap, response.reply);
-    if (verdict_delivered(result) || result == VERDICT_DELAYED) {
-        struct slice failure = response.reply.kind == API_REPLY_FAILED
-            ? failure_name(response.reply.failed.kind) : (struct slice){};
-        contract_test_injected(t, first, cap->info.ticket, &response.reply, failure);
-        return true;
+    if (response.served) {
+        TRY(contract_test_served_deliver(t, cap->info.ticket, &response.reply, error));
+    } else {
+        enum verdict result = core_engine_core_engine_deliver(t->engine, cap, response.reply);
+        if (!verdict_delivered(result) && result != VERDICT_DELAYED) {
+            *error = releasing ? format("Could not release the reply to request {} ({})", cap->info.ticket,
+                                        session_verdict_debug(result))
+                               : format("the door refused the test reply: {}", session_verdict_debug(result));
+            return false;
+        }
     }
-    *error = releasing ? format("Could not release the reply to request {} ({})", cap->info.ticket,
-                                session_verdict_debug(result))
-                       : format("the door refused the test reply: {}", session_verdict_debug(result));
-    return false;
+    struct slice failure = response.reply.kind == API_REPLY_FAILED
+        ? failure_name(response.reply.failed.kind) : (struct slice){};
+    contract_test_injected(t, first, cap->info.ticket, &response.reply, failure);
+    return true;
 }
 
 static bool defer(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
@@ -194,8 +206,7 @@ static bool defer(struct contract_test *t, const struct test_steps_step *step, s
             *error = format("Already deferring `{}`. Use `release {}` first.", word, word);
             return false;
         }
-        RETAIN(r, &d->pending,
-               core_engine_core_engine_accepts_reply(t->engine, &f->issued.at[r->request].capability));
+        RETAIN(r, &d->pending, accepts(t, r));
         struct u32_option times = step->release_fetch.times;
         uint32_t count = times.some ? times.value : d->pending.count;
         if (count > d->pending.count) {
@@ -220,12 +231,47 @@ static bool defer(struct contract_test *t, const struct test_steps_step *step, s
     return true;
 }
 
-static bool observe(struct contract_test *t, const struct api_work_data_capability *request,
+// As in session/src/state/replies.rs, a missing credential stops a release
+// before a test response can consume it. The runner never reads host secrets.
+static struct slice unsigned_request(struct contract_test *t, struct slice_slice_pair_list headers) {
+    EACH (header, headers) {
+        if (!slice_contains(header->second, TEXT("\1")))
+            continue;
+        struct state_state *state = mounted_state_as_mut(&t->engine->session.value.state);
+        struct book *book = state ? state->data : nullptr;
+        struct slice_option seal = book ? book->account_seal(book->self) : (struct slice_option){};
+        struct slice_list parts = slice_split(header->second, TEXT("\1"));
+        struct slice name;
+        if (!seal.some || parts.count < 3 || !slice_strip_prefix(parts.at[1], seal.value, &name) || !name.length)
+            return format("the header `{}` carries a credential handle this session did not seal, "
+                          "so nothing was sent", header->first);
+        return format("the kept secret `{}` its header `{}` names is absent, so nothing was sent", name, header->first);
+    }
+    return (struct slice){};
+}
+
+static bool observe(struct contract_test *t, const struct api_work_data_capability *request, bool served,
                     struct slice *error) {
+    struct slice why = unsigned_request(t, request->headers);
+    if (why.length) {
+        if (!core_engine_core_engine_accepts_reply(t->engine, &request->capability))
+            return true;
+        struct api_reply reply = {.kind = API_REPLY_FAILED,
+                                  .failed = {.kind = API_FAILURE_KIND_REFUSED, .message = why}};
+        uint32_t first = t->engine->log.turns.count;
+        enum verdict verdict = core_engine_core_engine_deliver(t->engine, &request->capability, reply);
+        if (!verdict_delivered(verdict) && verdict != VERDICT_DELAYED) {
+            *error = format("the door refused the test reply: {}", session_verdict_debug(verdict));
+            return false;
+        }
+        contract_test_delivery(t, first, format("failed Refused {:?}", why),
+            format("Deliver({}, Some(Failed {{ kind: Refused, message: {:?} }}))", request->capability.info.ticket, why));
+        return true;
+    }
     struct contract_test_fetch *f = t->fetch;
     uint32_t index = f->issued.count;
     PUSH(&f->issued, *request);
-    if (!core_engine_core_engine_accepts_reply(t->engine, &request->capability))
+    if (!served && !core_engine_core_engine_accepts_reply(t->engine, &request->capability))
         return true;
     struct fetch_fixture *best = nullptr;
     bool answers = false;
@@ -243,7 +289,7 @@ static bool observe(struct contract_test *t, const struct api_work_data_capabili
                         request->method, request->url);
         return false;
     }
-    struct test_response response = {index, api_reply_clone(&best->reply)};
+    struct test_response response = {index, api_reply_clone(&best->reply), served};
     if (response.reply.kind == API_REPLY_FAILED) {
         enum api_failure_kind kind = response.reply.failed.kind;
         response.reply.failed.message = kind == API_FAILURE_KIND_NETWORK
@@ -276,8 +322,14 @@ bool contract_test_fetch_pump(struct contract_test *t, struct api_work_data_capa
             TRY(respond(t, *response, false, error));
     }
     EACH (request, work)
-        TRY(observe(t, request, error));
+        TRY(observe(t, request, false, error));
     return true;
+}
+
+bool contract_test_served_fetch(struct contract_test *t, struct api_work_data_capability work, struct slice *error) {
+    if (!t->fetch)
+        t->fetch = NEW(struct contract_test_fetch);
+    return observe(t, &work, true, error);
 }
 
 // The stream schedule owns the reply. Its HTTP request still counts.

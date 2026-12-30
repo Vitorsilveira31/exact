@@ -6,6 +6,7 @@ void web_regions_prepare(struct web_projection *context, struct slice_slice_pair
                          bool wrote_notfound);
 void web_regions_launch(struct web_projection *context, struct slice path);
 bool web_regions_data(const struct web_projection *context);
+bool web_region_language(const struct web_projection *context);
 bool web_region_deferred_navigation(const struct web_projection *context);
 struct slice web_region_press(const struct web_projection *context);
 void web_region_navigation(struct web_projection *context, struct builder *out);
