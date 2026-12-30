@@ -4,6 +4,13 @@ ANDROID_APPS ?= ../../apps
 ANDROID_JOBS ?= 2
 # Set to 1 to let system Back select the first tab from a secondary tab root.
 ANDROID_BACK_TO_FIRST_TAB ?= 0
+# Local replay uses a separate APK. ANDROID_ORIGIN is the optional FROM=TO
+# prefix pair read by ExactPreloadCache for preload and ordinary requests.
+export ANDROID_ALLOW_CLEARTEXT ?= 0
+ifneq ($(origin ANDROID_ORIGIN),undefined)
+override ANDROID_ORIGIN := $(value ANDROID_ORIGIN)
+export ANDROID_ORIGIN
+endif
 WORLD_C ?= $(if $(WORLD_ARCHIVE),0,$(if $(filter chronobounce vector-swarm plant-life,$(APP)),1,0))
 # Sequential builds with identical engine switches can share the compiled objects.
 ANDROID_PROFILE_DIR ?= $(OUT)/profiles/$(APP)
@@ -81,19 +88,45 @@ android-app: $(ANDROID_CORE_LINK) $(EXACT_C)
 	@$(if $(and $(filter 1,$(words $(ANDROID_BACK_TO_FIRST_TAB))),$(filter 0 1,$(ANDROID_BACK_TO_FIRST_TAB))),:,echo 'Set ANDROID_BACK_TO_FIRST_TAB to 0 or 1' >&2; exit 2)
 	@set -eu; exec 3>&1; root="$(abspath ../..)"; export EXACT_ROOT="$$root"; \
 	app_dir="$(abspath $(ANDROID_APPS)/$(APP))"; output="$(abspath $(OUT))/apps/$(APP)"; \
-	storage="$(abspath $(ANDROID_APK))"; out_apk="$$output/$(APP).apk"; \
+	storage="$(abspath $(ANDROID_APK))"; profile=release; out_apk="$$output/$(APP).apk"; \
+	allow_cleartext="$$ANDROID_ALLOW_CLEARTEXT"; origin_set=0; \
+	case "$$allow_cleartext" in \
+		0) ;; \
+		1) \
+			if test "$${ANDROID_PROFILE:-local}" != local || test -n "$${ANDROID_PLAY_INPUT:-}"; then \
+				echo "Release and Play builds do not allow local HTTP or origin rewrites" >&2; exit 2; \
+			fi; \
+			profile=local; out_apk="$$output/$(APP)-local.apk" ;; \
+		*) echo "Set ANDROID_ALLOW_CLEARTEXT to 0 or 1" >&2; exit 2 ;; \
+	esac; \
+	if test "$${ANDROID_ORIGIN+x}" = x; then \
+		if test "$$allow_cleartext" != 1; then \
+			echo "ANDROID_ORIGIN requires ANDROID_ALLOW_CLEARTEXT=1 for local development" >&2; exit 2; \
+		fi; \
+		origin_from=$${ANDROID_ORIGIN%%=*}; origin_to=$${ANDROID_ORIGIN#*=}; \
+		case "$$ANDROID_ORIGIN" in \
+			*[[:space:][:cntrl:]]*) ;; \
+			*=*) if test -n "$$origin_from" && test -n "$$origin_to"; then origin_set=1; fi ;; \
+		esac; \
+		if test "$$origin_set" != 1; then \
+			echo "ANDROID_ORIGIN takes FROM=TO with two nonempty URL prefixes" >&2; exit 2; \
+		fi; \
+	fi; \
 	mkdir -p "$$storage" "$$output"; \
 	stage=$$(mktemp -d "$$output/.stage.XXXXXX"); trap 'rm -rf "$$stage"' EXIT; \
 	mkdir -p "$$stage/assets" "$$stage/classes" "$$stage/dex" "$$stage/unstripped" "$$stage/lib/arm64-v8a"; \
 	host_tmp=$${TMPDIR:-/tmp}; export TMPDIR="$$stage"; recipe="$$root/android/hybrid/build.sh"; \
 	$(android_selections); \
 	"$(EXACT_C)" plan android "$$app_dir/app.contract" "$$stage/assets/app.plan"; \
+	if test "$$origin_set" = 1; then \
+		printf '%s\n%s\n' "$$origin_from" "$$origin_to" > "$$stage/assets/exact-origin.txt"; \
+	fi; \
 	build_tools="$(ANDROID_BUILD_TOOLS)" android_jar="$(ANDROID_JAR)" r8_jar="$(R8_JAR)"; \
 	ndk="$(ANDROID_NDK)" ndk_host="$(notdir $(patsubst %/,%,$(dir $(NDK_BIN))))"; \
 	require_ndk() { test -x "$$clang" || { echo "Missing $$clang" >&2; exit 1; }; }; \
 	require_build_tools() { test -x "$$build_tools/$$1"; }; \
 	$(android_tools); \
-	installed=0 profile=release use_core=1 world_game= allow_cleartext=0 play_input= pkg_override= export_kit=; \
+	installed=0 use_core=1 world_game= play_input= pkg_override= export_kit=; \
 	all_features=0 force_tier2=0 back_to_first_tab=$(ANDROID_BACK_TO_FIRST_TAB); \
 	. "$(ANDROID_HYBRID)/kotlin.sh"; require_kotlin; \
 	. "$(ANDROID_HYBRID)/delivery.sh"; \

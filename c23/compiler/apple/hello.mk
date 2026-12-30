@@ -104,10 +104,16 @@ IOS_PLAN := $(OUT)/hello-ios.plan
 else
 IOS_PLAN := $(IOS_HOST)/hello.plan
 IOS_PLAN_INPUTS := $(wildcard $(IOS_SOURCE)/*.contract $(IOS_SOURCE)/*.forma \
-                    $(IOS_SOURCE)/modules/*/module.contract $(IOS_SOURCE)/rust/answers.json)
+                    $(IOS_SOURCE)/modules/*/module.contract)
+# Validate the snapshot even when a provider edit and its last build
+# share the same timestamp on versions of Make with second precision.
+ifneq ($(wildcard $(IOS_SOURCE)/rust),)
+IOS_PLAN_INPUTS += force
+endif
 $(IOS_PLAN): $(IOS_SOURCE)/app.contract $(IOS_MANIFEST) $(IOS_PLAN_INPUTS) $(EXACT_C)
 	@mkdir -p $(@D)
-	$(EXACT_C) plan ios $< $@
+	$(EXACT_C) plan ios $< $@.new
+	@if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; fi
 endif
 
 IOS_LINK_FILES := $(addprefix $(IOS_HOST)/,Bridge.h Links.h Links.swift $(if $(filter tier2,$(IOS_PRODUCT)),ExglWire.swift))
@@ -216,7 +222,7 @@ ios-hello ios-app: $(IOS_HOST)/executable $(IOS_PLAN) $(IOS_MODULE_FILES)
 	streams=$$("$(EXACT_C)" mobile event-streams "$(IOS_PLAN)" "$(IOS_SOURCE)"); \
 	"$(EXACT_C)" mobile gen-launch-exls "$(IOS_PLAN)" "$$bundle/launch.exls" "$$streams" >/dev/null; \
 	"$(EXACT_C)" mobile bake-vectors-ios "$(IOS_PLAN)" "$$bundle/vectors.bin" >/dev/null; \
-	case "$(IOS_APP)" in \
+	case "$(IOS_PROFILE)" in \
 	    apple-list) "$(EXACT_C)" mobile list-fixtures "$(IOS_SOURCE)" "$$bundle/fixtures.json" ;; \
 	    notes) printf '[]' > "$$bundle/fixtures.json" ;; \
 	esac; \

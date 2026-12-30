@@ -215,6 +215,19 @@ provider inventory and manifest. It uses the SDK tools to check alignment
 and signatures. For comparison, set `ANDROID_TOOL` to an existing Rust
 `exact-android-tool` and `ANDROID_CORE_LINK` to an existing `exact-core-link`.
 
+To test Notes against a local server, forward its port from the emulator
+and replace the URL prefix for preload and runtime requests.
+
+```sh
+adb reverse tcp:43192 tcp:43192
+make -C c23/compiler -j4 android-app APP=notes ANDROID_ALLOW_CLEARTEXT=1 \
+  ANDROID_ORIGIN=https://notes.example=http://127.0.0.1:43192
+```
+
+This writes `c23/build/android-port/apps/notes/notes-local.apk`. The local
+APK allows HTTP. The prefix replacement is optional and requires
+`ANDROID_ALLOW_CLEARTEXT=1`. Release and Play builds reject these options.
+
 ChronoBounce, Vector Swarm and Plant Life use C23 for the simulation,
 the JNI host and the Vulkan backend in `libexact_surface.so`. The build
 uses the NDK's `glslc` and SPIRV-Tools 2025.1. Set `EXACT_SPIRV_VAL` to
