@@ -1,6 +1,10 @@
 // cli/src/parse.rs and cli/src/ops/{help,version,operations}.rs handlers
 #include "cli-builtin.h"
 #include "cli-help.h"
+#include "cli-fix.h"
+#include "cli-explain.h"
+#include "cli-governs.h"
+#include "cli-feedback.h"
 #include "../base/file.h"
 
 // ---- The command line ---------------------------------------------------------
@@ -347,6 +351,60 @@ static bool has_flag(struct slice_list argv, struct u32_list flags, struct slice
     return false;
 }
 
+
+static bool declared_option(const struct cli_op_spec *op, struct slice word) {
+    if (!slice_starts(word, TEXT("--")))
+        return slice_is(word, "-h");
+    struct slice body = slice_from(word, 2);
+    uint32_t eq = slice_find(body, TEXT("="), 0);
+    if (eq != NONE)
+        body.length = eq;
+    struct slice_list names = flag_names(op);
+    for (uint32_t i = 0; i < names.count; i++)
+        if (slice_equal(names.at[i], body))
+            return true;
+    if (op)
+        EACH (a, op->args)
+            if (slice_equal(a->name, body))
+                return true;
+    return false;
+}
+
+static bool private_argument_name(struct slice name) {
+    return slice_in(name, "sign-identity", "provisioning-profile", "device", "text");
+}
+
+static bool list_has(struct slice_list list, struct slice item) {
+    for (uint32_t i = 0; i < list.count; i++)
+        if (slice_equal(list.at[i], item))
+            return true;
+    return false;
+}
+
+struct cli_value_token {
+    uint32_t first, last;
+    const struct cli_arg_spec *spec;
+    struct slice value;
+    bool has_value;
+};
+LIST(cli_value_token_list, struct cli_value_token);
+
+static struct json arg_refusal(const struct cli_op_spec *op, const struct cli_line *line,
+                               uint32_t first, uint32_t last, const struct id *id,
+                               struct slice message, struct slice expected) {
+    struct json diagnostic = refusal(id, message, line_span(line, first, last));
+    set_expected(&diagnostic, expected);
+    struct builder joined = {};
+    for (uint32_t i = first; i <= last && i < line->argv.count; i++) {
+        if (i > first)
+            put_byte(&joined, ' ');
+        put(&joined, line->argv.at[i]);
+    }
+    set_actual(&diagnostic, format("`{}`", built(&joined)));
+    add_fix(&diagnostic, help_fix(true, op->verb));
+    return diagnostic;
+}
+
 // ---- Parsed request -------------------------------------------------------------
 
 struct cli_request {
@@ -357,6 +415,7 @@ struct cli_request {
     struct slice target;
     struct slice_list more;
     struct json input;
+    struct json args;
     bool flag_json, flag_strict, flag_help;
     struct slice_list argv;
     struct cli_line line;
@@ -403,8 +462,38 @@ static struct cli_parse_result parse_command(int argc, char **argv) {
         }
     }
     struct u32_list flags = {}, words = {};
+    struct cli_value_token_list values = {};
+    uint32_t verb_words_count = 0;
+    if (matched)
+        verb_words_count = slice_split(matched->verb, TEXT(" ")).count;
     for (uint32_t i = 1; i < count; i++) {
         struct slice a = argv_list.at[i];
+        bool named = false;
+        if (matched && at0 && i > at0 && slice_starts(a, TEXT("--"))) {
+            struct slice body = slice_from(a, 2);
+            uint32_t eq = slice_find(body, TEXT("="), 0);
+            struct slice name = eq != NONE ? (struct slice){body.at, eq} : body;
+            const struct cli_arg_spec *spec = nullptr;
+            EACH (candidate, matched->args)
+                if (!candidate->positional && slice_equal(candidate->name, name))
+                    spec = candidate;
+            if (spec) {
+                named = true;
+                struct cli_value_token token = {.first = i, .last = i, .spec = spec};
+                if (eq != NONE) {
+                    token.has_value = true;
+                    token.value = slice_from(a, 3 + eq);
+                } else if (i + 1 < count && !declared_option(matched, argv_list.at[i + 1])) {
+                    token.has_value = true;
+                    token.value = argv_list.at[i + 1];
+                    token.last = ++i;
+                }
+                PUSH(&values, token);
+            }
+        }
+        if (named)
+            continue;
+        (void)verb_words_count;
         if (a.length > 1 && a.at[0] == '-')
             PUSH(&flags, i);
         else
@@ -438,6 +527,7 @@ static struct cli_parse_result parse_command(int argc, char **argv) {
     }
     result.has_verb = true;
     result.verb = op->verb;
+    struct json parsed_args = json_object();
 
     struct u32_list rest = {};
     for (uint32_t i = word_start; i < words.count; i++)
@@ -494,6 +584,15 @@ static struct cli_parse_result parse_command(int argc, char **argv) {
             PUSH(&result.errors,
                  missing_argument(op, &line, format("<{}>", op->target.name)));
     }
+    EACH (a, op->args) {
+        if (!a->positional || !rest.count)
+            continue;
+        uint32_t at = rest.at[0];
+        PUSH(&values, ((struct cli_value_token){at, at, a, argv_list.at[at], true}));
+        if (rest.count > 1)
+            memmove(rest.at, rest.at + 1, (rest.count - 1) * sizeof *rest.at);
+        rest.count--;
+    }
     struct slice_list more = {};
     if (op->has_target && op->target.many) {
         for (uint32_t i = 0; i < rest.count; i++)
@@ -534,6 +633,80 @@ static struct cli_parse_result parse_command(int argc, char **argv) {
         if (!declared_flag)
             PUSH(&result.errors, unknown_flag_diagnostic(op, &line, *at));
     }
+    if (words.count) {
+        struct slice_list present = {};
+        EACH (tok, values) {
+            const struct cli_arg_spec *spec = tok->spec;
+            struct slice name = spec->name;
+            bool seen = list_has(present, name);
+            if (seen && !spec->many) {
+                PUSH(&result.errors,
+                     arg_refusal(op, &line, tok->first, tok->last, &CLI_UNEXPECTED_ARGUMENT,
+                                 format("`--{}` is given twice", name),
+                                 format("`--{} <{}>`", name, spec->kind)));
+                continue;
+            }
+            if (!seen)
+                PUSH(&present, name);
+            if (!json_get(&parsed_args, name))
+                json_set(&parsed_args, name, json_null());
+            if (!tok->has_value) {
+                struct slice message = tok->last + 1 < line.argv.count
+                                           ? format("`--{}` needs a value; `{}` is an option", name,
+                                                    line.argv.at[tok->last + 1])
+                                           : format("`--{}` needs a value", name);
+                PUSH(&result.errors,
+                     arg_refusal(op, &line, tok->first, tok->last, &CLI_MISSING_ARGUMENT, message,
+                                 format("`--{} <{}>`", name, spec->kind)));
+                continue;
+            }
+            struct slice value = tok->value;
+            bool valid = true;
+            struct slice want = {};
+            struct json converted = json_null();
+            if (slice_is(spec->kind, "integer")) {
+                int64_t number = 0;
+                if (!slice_i64(value, &number)
+                    || (spec->ranged && (number < spec->minimum || number > spec->maximum))) {
+                    valid = false;
+                    want = spec->ranged ? format("an integer from {} to {}", spec->minimum,
+                                                  spec->maximum)
+                                        : TEXT("an integer");
+                } else
+                    converted = json_i64(number);
+            } else if (slice_is(spec->kind, "path")) {
+                if (!path_is_file(path_join(cli_cwd(), value))) {
+                    valid = false;
+                    want = TEXT("a file that exists");
+                } else
+                    converted = json_text(value);
+            } else
+                converted = json_text(value);
+            if (valid) {
+                if (spec->many) {
+                    struct json *slot = json_get(&parsed_args, name);
+                    if (slot && slot->kind == JSON_ARRAY)
+                        PUSH(&slot->array, converted);
+                    else
+                        json_set(&parsed_args, name, JSON_LIST(converted));
+                } else
+                    json_set(&parsed_args, name, converted);
+            } else {
+                struct slice shown = tok->first == tok->last ? value : line.argv.at[tok->last];
+                PUSH(&result.errors,
+                     arg_refusal(op, &line, tok->first, tok->last, &CLI_ARGUMENT_MALFORMED,
+                                 format("`--{}` takes {}, not `{}`", name, want, shown), want));
+            }
+        }
+        EACH (spec, op->args) {
+            if (list_has(present, spec->name))
+                continue;
+            json_set(&parsed_args, spec->name, json_null());
+            if (!asked_help && spec->required)
+                PUSH(&result.errors,
+                     missing_argument(op, &line, format("`--{}`", spec->name)));
+        }
+    }
     if (result.errors.count) {
         result.ok = false;
         return result;
@@ -557,8 +730,43 @@ static struct cli_parse_result parse_command(int argc, char **argv) {
     EACH (name, final_names)
         json_set(&flags_json, *name, json_bool(has_flag(argv_list, flags, *name)));
     struct json args_json = json_object();
-    EACH (a, final_op->args)
-        json_set(&args_json, a->name, json_null());
+    if (!(asked_help && words.count)) {
+        EACH (entry, parsed_args.object) {
+            struct slice name = entry->key;
+            const struct cli_arg_spec *spec = nullptr;
+            EACH (a, op->args)
+                if (slice_equal(a->name, name))
+                    spec = a;
+            if (spec && spec->omit_if_absent && !json_get(&parsed_args, name) == false) {
+                // Present values were set above; absence is the stored null from a malformed
+                // occurrence, which Rust also counts as given, so only skip true absences.
+            }
+            bool absent = false;
+            {
+                bool found = false;
+                EACH (a, op->args)
+                    found |= slice_equal(a->name, name);
+                // parsed_args holds every declared name by now (null when absent); a stored
+                // null from an absent argument must be omitted only when omit_if_absent kept it.
+                absent = entry->value.kind == JSON_NULL && spec != nullptr;
+                (void)found;
+            }
+            if (spec && spec->omit_if_absent && absent) {
+                // Distinguish absence by checking that no value token named it.
+                bool named = false;
+                EACH (tok, values)
+                    named |= slice_equal(tok->spec->name, name);
+                if (!named)
+                    continue;
+            }
+            struct json value = entry->value;
+            if (spec && slice_is(name, "text") && value.kind != JSON_NULL)
+                value = json_text(TEXT("[redacted]"));
+            else if (spec && private_argument_name(name))
+                value = json_null();
+            json_set(&args_json, name, value);
+        }
+    }
     struct json input = json_object();
     json_set(&input, TEXT("host"), final_has_host ? json_text(final_host) : json_null());
     json_set(&input, TEXT("target"), final_has_target ? json_text(final_target) : json_null());
@@ -575,6 +783,7 @@ static struct cli_parse_result parse_command(int argc, char **argv) {
         .target = final_target,
         .more = more,
         .input = input,
+        .args = (asked_help && words.count) ? json_object() : parsed_args,
         .flag_json = has_flag(argv_list, flags, TEXT("json")),
         .flag_strict = has_flag(argv_list, flags, TEXT("strict")),
         .flag_help = has_flag(argv_list, flags, TEXT("help")),
@@ -633,18 +842,117 @@ static struct cli_outcome describe(const struct cli_request *request) {
     return outcome;
 }
 
+
+static struct cli_outcome run_explain(const struct cli_request *request) {
+    struct cli_explain_result found = cli_explain_run(request->has_target, request->target);
+    if (found.found)
+        return cli_outcome_new(found.result, found.text);
+    uint32_t at = target_at(&request->line, true, request->target);
+    struct json diagnostic =
+        refusal(&EXPLAIN_UNKNOWN_ID, format("no diagnostic has the id `{}`", request->target),
+                line_token(&request->line, at));
+    set_expected(&diagnostic,
+                 slice_starts(request->target, TEXT("web."))
+                     ? TEXT("a diagnostic id; the static web build's `web.*` ids are in "
+                            "web/REFERENCE.md#refusals")
+                     : TEXT("a diagnostic id"));
+    set_actual(&diagnostic, format("`{}`", request->target));
+    suggest(&diagnostic, &request->line, at, nearest(request->target, cli_explain_ids()));
+    add_fix(&diagnostic,
+            cli_fix_command(TEXT("List the ids"), APPLICABILITY_MACHINE_APPLICABLE,
+                            TEXTS(TEXT("exact"), TEXT("explain"))));
+    struct json_list findings = {};
+    PUSH(&findings, diagnostic);
+    return cli_outcome_refused(findings);
+}
+
+static bool argv_has_flag(const struct cli_request *request, struct slice name) {
+    EACH (word, request->argv) {
+        if (!slice_starts(*word, TEXT("--")))
+            continue;
+        struct slice body = slice_from(*word, 2);
+        uint32_t eq = slice_find(body, TEXT("="), 0);
+        if (eq != NONE)
+            body.length = eq;
+        if (slice_equal(body, name))
+            return true;
+    }
+    return false;
+}
+
+static struct cli_outcome run_fix(const struct cli_request *request) {
+    struct cli_fix_request fix = {
+        .cwd = cli_cwd(),
+        .target = request->target,
+        .dry_run = argv_has_flag(request, TEXT("dry-run")),
+        .argv = request->argv,
+    };
+    struct cli_fix_result out = {};
+    cli_fix_run(&fix, &out);
+    struct cli_outcome outcome = {.result = out.result, .text = out.text};
+    EACH (finding, out.findings)
+        PUSH(&outcome.findings, cli_fix_diagnostic_json(finding));
+    EACH (item, out.next)
+        PUSH(&outcome.next, ((struct cli_next){item->argv, item->why, item->applicability}));
+    EACH (item, out.artifacts)
+        PUSH(&outcome.artifacts,
+             ((struct cli_artifact){item->path, item->revision, item->bytes}));
+    return outcome;
+}
+
+static struct cli_outcome run_feedback(const struct cli_request *request) {
+    struct cli_feedback_request feedback =
+        cli_feedback_request_new(cli_cwd(), request->has_target ? request->target : (struct slice){});
+    EACH (spec, request->op->args) {
+        const struct json *value = json_get(&request->args, spec->name);
+        if (!value || value->kind == JSON_NULL)
+            continue;
+        if (slice_is(spec->kind, "integer")) {
+            int64_t number = value->kind == JSON_SIGNED ? value->negative : (int64_t)value->whole;
+            cli_feedback_request_set_integer(&feedback, spec->name, number);
+        } else if (value->kind == JSON_STRING)
+            cli_feedback_request_set_string(&feedback, spec->name, value->string);
+    }
+    const struct slice names[] = {TEXT("surface"), TEXT("include-surface"), TEXT("yes")};
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+        if (argv_has_flag(request, names[i]))
+            cli_feedback_request_set_flag(&feedback, names[i]);
+    return cli_feedback_run(&feedback);
+}
+
 // ---- Entry points ---------------------------------------------------------------
 
 bool cli_builtin_wants(int argc, char **argv) {
     if (argc < 2)
         return true;
-    struct slice first = slice_of(argv[1]);
-    if (first.length > 1 && first.at[0] == '-')
-        return !slice_is(first, "--static-web");
+    uint32_t at = 0;
+    for (int i = 1; i < argc; i++) {
+        struct slice word = slice_of(argv[i]);
+        if (!(word.length > 1 && word.at[0] == '-')) {
+            at = (uint32_t)i;
+            break;
+        }
+    }
+    if (!at)
+        return true;
+    struct slice first = slice_of(argv[at]);
     if (slice_in(first, "plan", "build", "select", "mobile", "module", "test", "check", "site",
-                 "site-game"))
+                 "site-game", "macos-stage"))
         return false;
-    return true;
+    const struct cli_table *table = cli_table();
+    const struct cli_op_spec *matched = nullptr;
+    EACH (op, table->operations) {
+        struct slice_list words = slice_split(op->verb, TEXT(" "));
+        bool fits = at + words.count <= (uint32_t)argc;
+        for (uint32_t k = 0; fits && k < words.count; k++)
+            fits = slice_equal(slice_of(argv[at + k]), words.at[k]);
+        if (fits && (!matched || op->verb.length > matched->verb.length))
+            matched = op;
+    }
+    if (!matched)
+        return true;
+    return slice_in(matched->verb, "help", "version", "ops", "explain", "fix", "governs",
+                    "feedback");
 }
 
 int cli_builtin_run(int argc, char **argv) {
@@ -675,16 +983,32 @@ int cli_builtin_run(int argc, char **argv) {
         if (slice_is(op_verb, "version")) {
             outcome.result = cli_version_result();
             outcome.text = cli_version_text();
-        } else {
+        } else if (slice_is(op_verb, "help") || slice_is(op_verb, "ops"))
             outcome = describe(&parsed.request);
-            // A refused target is a plan finding, though the verb itself is help or ops.
-            if (outcome.findings.count && !slice_is(op_verb, "help"))
-                (void)op_verb;
-        }
+        else if (slice_is(op_verb, "explain"))
+            outcome = run_explain(&parsed.request);
+        else if (slice_is(op_verb, "fix"))
+            outcome = run_fix(&parsed.request);
+        else if (slice_is(op_verb, "governs"))
+            outcome = cli_governs_run(
+                parsed.request.has_target
+                    ? (struct slice_option){true, parsed.request.target}
+                    : (struct slice_option){},
+                cli_cwd());
+        else if (slice_is(op_verb, "feedback"))
+            outcome = run_feedback(&parsed.request);
+        else
+            outcome = describe(&parsed.request);
     }
     receipt.elapsed_ms = cli_elapsed_ms(started);
     struct cli_envelope envelope =
         cli_envelope_new(has_verb, verb, outcome, receipt, strict);
+    if (parsed.ok)
+        cli_feedback_record_cli_exit(cli_cwd(), verb,
+                                     parsed.request.has_host
+                                         ? (struct slice_option){true, parsed.request.host}
+                                         : (struct slice_option){},
+                                     &envelope);
     int status = cli_emit(&envelope, json);
     arena_end(arena);
     return status;
