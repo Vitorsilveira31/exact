@@ -1032,7 +1032,9 @@ int cli_builtin_run(int argc, char **argv) {
         else
             outcome = describe(&parsed.request);
     }
-    if (parsed.ok && slice_is(parsed.request.op->verb, "lsp") && !parsed.request.flag_json) {
+    if (parsed.ok && slice_is(parsed.request.op->verb, "lsp") && parsed.request.flag_json)
+        outcome = cli_outcome_new(cli_lsp_capabilities(false), (struct slice){});
+    else if (parsed.ok && slice_is(parsed.request.op->verb, "lsp") && !parsed.request.flag_json) {
         struct cli_lsp_result served = cli_lsp_run(cli_cwd(), false);
         if (served.served) {
             arena_end(arena);
