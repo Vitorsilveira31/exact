@@ -35,4 +35,14 @@ struct cli_outcome cli_session_outcome_or_refused(struct session_client *client,
                                                  struct cli_outcome outcome,
                                                  struct json diagnostic);
 struct cli_outcome cli_session_open_verb(const struct cli_session_params *params);
+bool cli_session_call_answer(struct session_client *client, struct json op, struct json *answer,
+                             struct json *diagnostic);
+bool cli_session_host_answer(const struct json *value, struct json *answered,
+                             struct json *diagnostic);
+bool cli_session_settle_effects(struct session_client *client, uint64_t from,
+                                struct cli_outcome *out, struct json *after,
+                                struct json *diagnostic);
+struct cli_outcome cli_session_set_token_verb(const struct cli_session_params *params);
+struct cli_outcome cli_session_undo_verb(const struct cli_session_params *params);
+struct cli_outcome cli_session_set_style_verb(const struct cli_session_params *params);
 #endif

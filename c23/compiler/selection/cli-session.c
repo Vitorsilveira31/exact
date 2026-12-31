@@ -314,7 +314,7 @@ static bool member_u64(const struct json *object, struct slice key, uint64_t *ou
 
 // ---- Host records --------------------------------------------------------------
 
-static bool host_answer(const struct json *value, struct json *answered, struct json *diagnostic) {
+bool cli_session_host_answer(const struct json *value, struct json *answered, struct json *diagnostic) {
     const struct json *result =
         value && value->kind == JSON_OBJECT ? json_get(value, TEXT("result")) : nullptr;
     const struct json *ok = variant_payload(result, TEXT("Ok"));
@@ -354,7 +354,7 @@ static bool on_record(struct session_client *client, struct slice host, struct j
         }
         host_value = inner;
     }
-    return host_answer(host_value, answered, diagnostic);
+    return cli_session_host_answer(host_value, answered, diagnostic);
 }
 
 static struct json released_of(const struct json *work) {
@@ -783,7 +783,7 @@ static struct cli_outcome verb_close(const struct cli_session_params *params) {
                 struct slice host = pair->array.at[0].kind == JSON_STRING ? pair->array.at[0].string
                                                                           : (struct slice){};
                 struct json answered = {}, host_diag = {};
-                if (host_answer(&pair->array.at[1], &answered, &host_diag)) {
+                if (cli_session_host_answer(&pair->array.at[1], &answered, &host_diag)) {
                     if (answered.kind == JSON_STRING && slice_is(answered.string, "closed"))
                         PUSH(&closed, host);
                     else {
@@ -1618,7 +1618,7 @@ static bool ask_selection(const struct cli_session_params *params, struct sessio
     const struct json *host_value = variant_payload(&answer, TEXT("host"));
     if (host_value) {
         struct json answered = {}, host_diag = {};
-        if (!host_answer(host_value, &answered, &host_diag)) {
+        if (!cli_session_host_answer(host_value, &answered, &host_diag)) {
             *diagnostic = host_diag;
             return false;
         }
@@ -1858,5 +1858,22 @@ struct cli_outcome cli_session_run(const struct cli_session_params *params) {
         return verb_reopen(params);
     if (slice_is(verb, "open"))
         return cli_session_open_verb(params);
+    if (slice_is(verb, "set-token"))
+        return cli_session_set_token_verb(params);
+    if (slice_is(verb, "set-style"))
+        return cli_session_set_style_verb(params);
+    if (slice_is(verb, "undo"))
+        return cli_session_undo_verb(params);
     return refused_one(internal_diag(TEXT("this session verb is not ported yet")));
+}
+
+bool cli_session_call_answer(struct session_client *client, struct json op, struct json *answer,
+                             struct json *diagnostic) {
+    return client_call(client, op, answer, diagnostic);
+}
+
+bool cli_session_settle_effects(struct session_client *client, uint64_t from,
+                                struct cli_outcome *out, struct json *after,
+                                struct json *diagnostic) {
+    return settle(client, from, false, 0, out, after, diagnostic);
 }

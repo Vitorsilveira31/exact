@@ -67,6 +67,23 @@ LIST(session_reached_list, struct session_reached);
 LIST(session_read_list, struct session_read);
 LIST(session_selection_record_list, struct session_selection_record);
 
+struct session_edit {
+    uint32_t point;
+    struct slice id;
+    struct slice file;
+    struct slice before_text;
+    struct slice after_text;
+    struct slice was;
+    struct slice written;
+    uint32_t start;
+    bool barrier;
+    int head;
+    int previous;
+    int undid;
+    struct json record;
+};
+LIST(session_edit_list, struct session_edit);
+
 struct session_host {
     struct slice name;
     enum session_host_kind kind;
@@ -86,6 +103,7 @@ struct session_host {
     bool live;
     struct slice live_name;
     bool closed;
+    struct session_edit_list edits;
 };
 
 LIST(session_host_list, struct session_host *);
@@ -111,6 +129,7 @@ struct session_hosts {
     struct session_open_work_list work;
     uint64_t sent;
     bool closing;
+    uint64_t edit_serial;
 };
 
 struct session_hosts *session_hosts_new(struct slice app, struct slice dir);

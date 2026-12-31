@@ -21,5 +21,19 @@ bool session_web_begin_replay(struct session_host *host, struct slice *error);
 bool session_web_finish_replay(struct session_host *host, bool accept, struct slice *error);
 void session_web_close(struct session_host *host);
 struct slice session_host_revision_of(struct slice design, struct slice source);
+struct slice session_web_design_file(struct session_host *host);
+struct slice session_web_design_text(struct session_host *host);
+
+struct web_edit_result {
+    bool edited;
+    struct json answer;
+    struct json diff;
+    struct slice design;
+};
+bool session_web_edit_token(struct session_host *host, const struct json *record,
+                            struct web_edit_result *out, struct slice *error);
+bool session_web_undo_token(struct session_host *host, const struct json *record,
+                            struct slice before_design, struct web_edit_result *out,
+                            struct slice *error);
 
 #endif

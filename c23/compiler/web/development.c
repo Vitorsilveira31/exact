@@ -230,7 +230,8 @@ static bool host_inspector(struct web_projection *context, struct builder *out, 
                   "node._hostStyleOwner=hostStyleOwner;node._hostStyleRevision=hostStyleRevision;"
                   "node._hostStyleSuffix=''}"
                   "function hostTexts(node,out=[]){if(!node||node.hidden||node.inert)return out;"
-                  "if('value'in node)out.push(String(node.value));"
+                  "if(node.localName==='input'||node.localName==='textarea'||node.localName==='select')out.push(String(node.value));"
+                  "else if(node.hasAttribute&&node.hasAttribute('value'))out.push(String(node.getAttribute('value')));"
                   "for(const child of node.childNodes)if(child.nodeType===3)out.push(child.data);"
                   "else if(child.nodeType===1)hostTexts(child,out);return out}"
                   "function hostProperty("));

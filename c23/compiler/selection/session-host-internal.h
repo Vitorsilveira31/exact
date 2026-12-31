@@ -18,6 +18,8 @@ struct slice debug_vec_ints(const struct json *values);
 struct slice debug_texts(const struct json *values);
 bool hosts_get(struct session_hosts *hosts, struct slice name, struct session_host **out,
                struct session_refused *refused);
+bool host_reached(struct session_hosts *hosts, struct session_host *host,
+                  struct session_reached *out, struct slice *error);
 struct json send_simple(struct session_hosts *hosts, struct session_host *host,
                         const struct json *record);
 const struct json *answer_err(const struct json *answer);
@@ -28,5 +30,9 @@ void remember_work(struct session_host *host, const struct json *work);
 uint64_t publish_sent(struct session_host *host, struct session_sent sent, uint32_t reached);
 bool hosts_selection(struct session_hosts *hosts, struct slice host, const struct json *query,
                      struct json *answer, struct session_refused *refused);
+bool hosts_edit_token(struct session_hosts *hosts, struct slice host, const struct json *record,
+                      struct json *answer, struct session_refused *refused);
+bool hosts_undo(struct session_hosts *hosts, struct slice host, struct slice expect,
+                struct json *answer, struct session_refused *refused);
 
 #endif

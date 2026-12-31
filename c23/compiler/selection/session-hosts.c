@@ -338,7 +338,7 @@ struct json json_record_name(struct slice name) { return json_text(name); }
 
 // ---- Reached observation --------------------------------------------------------
 
-static bool host_reached(struct session_hosts *hosts, struct session_host *host,
+bool host_reached(struct session_hosts *hosts, struct session_host *host,
                          struct session_reached *out, struct slice *error) {
     struct json url_record = json_record_name(TEXT("url"));
     struct json url_answer = send_simple(hosts, host, &url_record);
@@ -1322,8 +1322,46 @@ bool session_hosts_handle(struct session_hosts *hosts, const struct json *op, st
         *checkpoint = cp.length ? cp : checkpoint_of_host(hosts, host->string);
         return true;
     }
-    if (slice_is(key, "edit_host_token") || slice_is(key, "undo_host")
-        || slice_is(key, "edit_style")) {
+    if (slice_is(key, "edit_host_token")) {
+        const struct json *host = json_get(body, TEXT("host"));
+        if (!host || host->kind != JSON_STRING) {
+            *refused = (struct session_refused){.refused = true, .code = TEXT("malformed"),
+                                                .message = TEXT("invalid host edit request")};
+            return true;
+        }
+        const struct json *request_record = json_get(body, TEXT("record"));
+        struct json fields = json_object();
+        if (json_get(body, TEXT("name")))
+            json_set(&fields, TEXT("name"), *json_get(body, TEXT("name")));
+        if (json_get(body, TEXT("value")))
+            json_set(&fields, TEXT("value"), *json_get(body, TEXT("value")));
+        if (json_get(body, TEXT("range")))
+            json_set(&fields, TEXT("range"), *json_get(body, TEXT("range")));
+        struct json record = OBJECT({TEXT("set_token"), fields});
+        if (request_record && request_record->kind == JSON_OBJECT
+            && json_get(request_record, TEXT("set_token")))
+            record = json_clone(*request_record);
+        if (!hosts_edit_token(hosts, host->string, &record, answer, refused))
+            return true;
+        *checkpoint = checkpoint_of_host(hosts, host->string);
+        return true;
+    }
+    if (slice_is(key, "undo_host")) {
+        const struct json *host = json_get(body, TEXT("host"));
+        if (!host || host->kind != JSON_STRING) {
+            *refused = (struct session_refused){.refused = true, .code = TEXT("malformed"),
+                                                .message = TEXT("invalid host edit request")};
+            return true;
+        }
+        const struct json *expect = json_get(body, TEXT("expect"));
+        struct slice expect_text = expect && expect->kind == JSON_STRING ? expect->string
+                                                                         : (struct slice){};
+        if (!hosts_undo(hosts, host->string, expect_text, answer, refused))
+            return true;
+        *checkpoint = checkpoint_of_host(hosts, host->string);
+        return true;
+    }
+    if (slice_is(key, "edit_style")) {
         const struct json *host = json_get(body, TEXT("host"));
         struct slice host_name = host && host->kind == JSON_STRING ? host->string : (struct slice){};
         if (!host_name.length) {
@@ -1332,7 +1370,7 @@ bool session_hosts_handle(struct session_hosts *hosts, const struct json *op, st
             return true;
         }
         struct json diagnostic = cli_diagnostic_new(&SESSION_REFUSED,
-                                                    TEXT("host source edits are not ported yet"));
+                                                    TEXT("host style edits are not ported yet"));
         json_set(&diagnostic, TEXT("lost"), json_text(TEXT("Nothing ran.")));
         cli_diagnostic_add_fix(&diagnostic,
                                cli_fix_command(TEXT("Read the rule for session.refused"),
