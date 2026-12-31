@@ -31,12 +31,19 @@ typedef struct {
     char *name, *pattern, *detents, *component;
     int parent, tab, window;
     bool build, never;
+    Position hide_tab_bar;
     char *pattern_text, *match_path, *param, *empty;
     int width, min_width, min_pane, max_pane, pane_node, empty_node;
 } RouteDecl;
 static void enumerate_pages(RouteDecl *route);
 static void emit_build_pages(void);
 static RouteDecl routes[256];
+typedef struct {
+    RouteDecl source;
+    int line, target;
+} RedirectDecl;
+static RedirectDecl redirects[256];
+static int redirect_count;
 static int route_count, tab_count, roots[EX_ROWS], tab_context = -1;
 static bool client_routes, retains_route;
 static bool tabbed, fragment_read, stack_read, depth_read;
@@ -47,7 +54,7 @@ static char *guard_pending, *guard_id, *guard_target, *guard_test;
 static RouteDecl *guard_route, *guard_redirect;
 static bool resetting;
 static void window_mode(RouteDecl *r) {
-    if (!web_target || !take("window")) return;
+    if (!take("window")) return;
     need("=");
     if (take("reuse")) r->window=1;
     else if (take("single")) r->window=2;
@@ -60,6 +67,12 @@ static char *active_stack = "(&model.tabs[model.nav.selected])";
 static QueryDecl *route_query(const RouteDecl *route, const char *key) {
     for (int i=0; i<route->queries; ++i)
         if (eq(route->query[i].name,key)) return &route->query[i];
+    return NULL;
+}
+
+static QueryDecl *route_capture(const RouteDecl *route,const char *key) {
+    for (int i=0;i<route->capture_count;++i)
+        if (eq(route->captures[i].name,key)) return route->captures+i;
     return NULL;
 }
 
@@ -97,7 +110,7 @@ static void route_captures(RouteDecl *route) {
         n=strcspn(at,"/");
         route_kind(param,format("%.*s",(int)n,at));
         at+=n;
-        if (param->choices || param->negative || param->boolean) typed_routes=true;
+        if (param->choices || param->integer || param->boolean) typed_routes=true;
     }
 }
 
@@ -113,9 +126,10 @@ static int path_dots(const char *s, size_t n) {
     return n ? 0 : count;
 }
 
-// Compare the serialized path, as exact-location does. Queries and fragments
-// do not affect which route owns a location.
-static char *location_path(const char *url) {
+#include "route-path.h"
+
+// Keep type annotations verbatim when serializing a route pattern.
+static char *serialized_path(const char *url,bool pattern) {
     static const char hex[]="0123456789ABCDEF";
     char clean[CAP], result[3*CAP+2];
     int n=0, out=0;
@@ -132,7 +146,7 @@ static char *location_path(const char *url) {
         if (!dots || !s[size]) result[out++]='/';
         if (!dots) for (size_t j=0;j<size;++j) {
             unsigned char c=s[j];
-            if (c<0x21 || c>0x7e || strchr("\"<>`^{}|",c)) {
+            if (!(pattern && *s==':') && (c<0x21 || c>0x7e || strchr("\"<>`^{}|",c))) {
                 result[out++]='%';
                 result[out++]=hex[c>>4];
                 result[out++]=hex[c&15];
@@ -144,20 +158,48 @@ static char *location_path(const char *url) {
     return format("%.*s",out,result);
 }
 
-// A parameter absorbs any one nonempty segment. A literal cannot cover
-// all the values of a parameter in a later pattern.
-static bool covers_path(const char *pattern,const char *path) {
+// Queries and fragments do not affect which route owns a location.
+static char *location_path(const char *url) {
+    char *path=serialized_path(url,false), key[CAP];
+    return route_path_key(key,path,false) ? format("%s",key) : path;
+}
+
+// Pattern keys contain validated escapes. A path() argument is already text.
+static bool literal_matches(const char *segment,size_t n,const char *text) {
+    for (size_t i=0;i<n;++i) {
+        unsigned char c=segment[i];
+        if (c=='%') {
+            c=16*nav_hex(segment[i+1])+nav_hex(segment[i+2]);
+            i+=2;
+        }
+        if (c!=(unsigned char)*text++) return false;
+    }
+    return !*text;
+}
+
+// A route must cover the whole second pattern to shadow it. For path()
+// narrow that pattern by known arguments. Redirects need only intersect.
+static bool path_match(const char *pattern,const char *path,bool overlap,const char *const *values) {
     if (!pattern || !path) return false;
     while (*pattern && *path) {
         ++pattern; ++path;
         size_t a=strcspn(pattern,"/"), b=strcspn(path,"/");
-        if (*pattern==':' ? !b : a!=b || memcmp(pattern,path,a)) return false;
+        if (*pattern==':' || (overlap && *path==':')) {
+            if (!a || !b) return false;
+        } else if (values && *path==':') {
+            if (!*values || !literal_matches(pattern,a,*values)) return false;
+        } else if (a!=b || memcmp(pattern,path,a)) return false;
+        if (values && *path==':') ++values;
         pattern+=a; path+=b;
     }
     return !*pattern && !*path;
 }
 
-static void validate_route(RouteDecl *r) {
+static bool covers_path(const char *pattern,const char *path) {
+    return path_match(pattern,path,false,NULL);
+}
+
+static void validate_pattern(RouteDecl *r) {
     const char *path=r->pattern_text;
     if (path) {
         if ((unsigned char)path[strlen(path)-1]<=' ') fail("route-pattern: trailing space");
@@ -170,7 +212,17 @@ static void validate_route(RouteDecl *r) {
                     fail("route-pattern: invalid literal in '%s'",r->name);
             s+=n;
         }
-        r->match_path=location_path(path);
+        char key[CAP];
+        if (!route_path_key(key,path,true)) fail("route-pattern: invalid path in '%s'",r->name);
+        r->match_path=format("%s",key);
+    }
+}
+
+static void validate_route(RouteDecl *r) {
+    validate_pattern(r);
+    if (r->pattern_text) {
+        char *pattern=serialized_path(r->pattern_text,true);
+        if (!eq(pattern,r->pattern_text)) r->pattern=data_string(pattern,(int)strlen(pattern));
         for (RouteDecl *earlier=routes;earlier<r;++earlier)
             if (!earlier->param && covers_path(earlier->match_path,r->match_path))
                 fail("route-shadowed: '%s' already matches '%s'",earlier->name,r->name);
@@ -228,7 +280,9 @@ static void route_queries(RouteDecl *route) {
         ++query_count;
         QueryDecl *query=&queries[parameter_count++];
         query->name=name();
-        if (route_query(route,query->name)) fail("duplicate query parameter '%s'",query->name);
+        if (route_query(route,query->name)) fail("route-pattern: duplicate query parameter '%s'",query->name);
+        if (route_capture(route,query->name))
+            fail("route-pattern: query '%s' shadows a path capture in '%s'",query->name,route->name);
         space();
         if (*p==':' && !end()) {
             need(":");
@@ -242,15 +296,30 @@ static void route_queries(RouteDecl *route) {
     } while (take("&"));
 }
 
+static void route_chrome(RouteDecl *route,int member) {
+    if (!route) fail("lower-chrome-non-route: chrome requires a route component");
+    int field=block(member);
+    while (indent==field) {
+        char *key=name();
+        need("=");
+        if (eq(key,"tab-bar")) {
+            if (take("false")) route->hide_tab_bar=position();
+            else if (take("true")) route->hide_tab_bar=(Position){0};
+            else fail("lower-chrome-tab-bar-literal: expected true or false");
+        } else if (eq(key,"bar")) need("\"none\"");
+        else if (eq(key,"scroll-edge")) need("primary");
+        else fail("unsupported chrome field '%s'",key);
+        next();
+    }
+}
+
 // Match the outlet's declared props, without inserting query defaults
 // into the visit URL or changing a direct searchParam read.
 static Expr outlet_argument(const RouteDecl *route,char *key,Type type,Expr fallback) {
     char *visit=route->width ? format("nav_recent(%s,\"%s\")",active_stack,route->name)
                              : format("nav_top(%s)",active_stack);
     Type text=id_type(type) && !numeric_id(type) ? type : STRING;
-    QueryDecl *param=NULL;
-    for (int i=0;i<route->capture_count;++i)
-        if (eq(route->captures[i].name,key)) param=route->captures+i;
+    QueryDecl *param=route_capture(route,key);
     bool query=!param;
     if (query) param=route_query(route,key);
     if (param) {
@@ -310,6 +379,9 @@ static Expr route_path(void) {
         }
     }
     RouteDecl *decl=named_route(route);
+    // Each capture needs at least three bytes (/:x). Inherited captures
+    // depend on the current visit and remain unknown at compile time.
+    const char *values[CAP/3+1]={0};
     while (take(",")) {
         space();
         char *start=p,*key=alpha(*p) ? name() : NULL;
@@ -326,12 +398,17 @@ static Expr route_path(void) {
             if (count) fail("path parameters must precede query arguments");
             p=start;
             if (positional==decl->capture_count) fail("too many path parameters");
-            char *arg=path_value(decl->captures+positional++,expression(0));
+            Expr value=expression(0);
+            char *arg=path_value(decl->captures+positional,value);
+            values[positional++]=path_literal(value);
             args=format("%s%s,",args,arg);
         }
     }
     need(")");
     if (positional!=decl->capture_count) fail("missing path parameter");
+    for (const RouteDecl *prior=routes;prior<decl;++prior)
+        if (!prior->param && path_match(prior->match_path,decl->match_path,false,values))
+            fail("route-unknown: path to '%s' is reserved for '%s'",decl->name,prior->name);
     char *call=owner ? format("nav_relative(%s,\"%s\",",owner,outlet_route->name) : "nav_path(";
     return (Expr){STRING,format("%s%s,route_table,%s,(const char*[]){%sNULL},%s)",
         call,buffer(),route,args,count ? format("(const char*[]){%sNULL}",query) : "NULL")};
@@ -377,6 +454,59 @@ static void split_declaration(RouteDecl *r) {
     }
 }
 
+static void redirect_decl(void) {
+    if (redirect_count==256) fail("too many redirects");
+    RedirectDecl *redirect=&redirects[redirect_count++];
+    redirect->line=line;
+    RouteDecl *source=&redirect->source;
+    source->pattern=string();
+    char path[CAP];
+    if (!decoded_bytes(source->pattern,path) || path[0]!='/')
+        fail("route-redirect: a redirect must start with /");
+    source->pattern_text=format("%s",path);
+    route_captures(source);
+    need("->");
+    source->name=name();
+    while (take(".")) source->name=format("%s.%s",source->name,name());
+    if (take("status")) {
+        need("=");
+        int status=integer();
+        if (status!=301 && status!=302 && status!=307 && status!=308)
+            fail("route-redirect: expected 301, 302, 307 or 308");
+    }
+    validate_pattern(source);
+    if (!eq(path,source->match_path))
+        source->pattern=data_string(source->match_path,(int)strlen(source->match_path));
+    next();
+}
+
+// Resolve after fragment expansion. Disjoint sources and destinations
+// guarantee that a single substitution reaches a declared route.
+static void validate_redirects(void) {
+    int after=line;
+    for (int i=0;i<redirect_count;++i) {
+        const RouteDecl *source=&redirects[i].source;
+        line=redirects[i].line;
+        for (int j=0;j<i;++j)
+            if (path_match(source->match_path,redirects[j].source.match_path,true,NULL))
+                fail("route-redirect: overlapping redirects");
+        int target=-1;
+        for (int j=0;j<route_count;++j) {
+            if (!routes[j].match_path) continue;
+            if (path_match(source->match_path,routes[j].match_path,true,NULL))
+                fail("route-redirect: overlaps route '%s'",routes[j].name);
+            if (eq(source->name,routes[j].name)) target=j;
+        }
+        if (target<0) fail("route-redirect: unknown route '%s'",source->name);
+        redirects[i].target=target;
+        for (int j=0;j<routes[target].capture_count;++j) {
+            const char *key=routes[target].captures[j].name;
+            if (!route_capture(source,key)) fail("route-redirect: missing capture '%s'",key);
+        }
+    }
+    line=after;
+}
+
 static void route_block(int level, int parent,bool fragment) {
     enter();
     while (indent == level) {
@@ -396,8 +526,9 @@ static void route_block(int level, int parent,bool fragment) {
             restore(after);
             continue;
         }
-        if (shop_app && take("redirect")) {
-            string();need("->");name();next();continue;
+        if (take("redirect")) {
+            redirect_decl();
+            continue;
         }
         if (route_count == 256) fail("too many routes");
         int index = route_count++;
@@ -495,6 +626,7 @@ static void parse_routes(void) {
     int level=block(0);
     index_route_fragments(level);
     route_block(level,-1,false);
+    validate_redirects();
     if (!tabbed) tab_count = 1;
     if (!route_count) fail("route-pattern: missing root");
     for (int i=0;i<tab_count;++i)
@@ -575,15 +707,28 @@ static void emit_routes(void) {
         printf("%d,", roots[i]);
     printf("};\nstatic const RouteTable route_table={routes,roots,%d,%d,%d};\n", route_count, tab_count,
            tabbed);
+    if (redirect_count) {
+        puts("static const RouteRedirect route_redirects[EX_ROUTE_REDIRECTS]={");
+        for (int i=0;i<redirect_count;++i) {
+            RouteDecl *source=&redirects[i].source;
+            printf("{{.pattern=%s",source->pattern);
+            if (typed_routes) {
+                printf(",.rules=");
+                emit_constraints(source);
+            }
+            printf("},%d},\n",redirects[i].target);
+        }
+        puts("};");
+    }
 }
 
 // Test data sources may return the built-in records. Preserve field order,
 // including the first occurrence of each capture (contract/types/src/routes.rs).
 static Type oracle_entry, oracle_router, oracle_files;
 static void oracle_route_shapes(void) {
-    if (!test_oracle || !router || entry_shape) return;
+    if (!test_oracle || !router || oracle_entry) return;
     char *save=p;
-    bool route=take("Entry") || take("Router");
+    bool route=take_stack_entry() || take("Router");
     p=save;
     if (!route) return;
     Shape params={.name="Params"};
@@ -606,7 +751,6 @@ static void oracle_route_shapes(void) {
                                     .types={STRING,ARRAY|oracle_entry}});
     oracle_router=imported_shape((Shape){.name="Router",.count=3,.fields={"tab","tabs","next"},
                                         .types={STRING,ARRAY|tab,NUMBER}});
-    entry_shape=true;
 }
 static Expr oracle_shared_files(Expr entry,char *name) {
     if (!oracle_entry || entry.type!=oracle_entry) fail("expected a source Entry");
@@ -675,6 +819,38 @@ static void check_location(const char *start,const char *end,const char *value) 
         if (covers_path(routes[i].match_path,address)) return;
     fail("route-no-match: no declared route for '%s'",raw);
 }
+static char *open_window_command(void) {
+    if (!router) fail("[type-open-window] declare routes before using openWindow");
+    char *address=NULL, *reuse=NULL;
+    need("(");
+    if (!take(")")) {
+        do {
+            space();
+            char *start=p, *key=alpha(*p) ? name() : NULL;
+            space();
+            if (key && *p=='=' && p[1]!='=') {
+                if (!eq(key,"reuse") || reuse)
+                    fail("[type-open-window] expected a single reuse option");
+                ++p;
+                Expr option=expression(0);
+                if (option.type!=BOOL) fail("[type-open-window] reuse must be a boolean");
+                reuse=option.code;
+            } else {
+                p=start;
+                if (address) fail("[type-open-window] expected a single location");
+                Expr location=expression(0);
+                if (!string_type(location.type)) fail("[type-open-window] location must be a string");
+                address=location.code;
+                check_location(start,p,address);
+            }
+        } while (take(","));
+        need(")");
+    }
+    if (!address) fail("[type-open-window] supply a location to openWindow");
+    if (check_only && eq(target,"windows")) fail("Windows does not run the command `openWindow` yet");
+    effects_used=window_commands=true;
+    return format("request_window(%s,%s);",address,reuse ? reuse : "-1");
+}
 static char *nav_operation(void) {
     char *op = name();
     // web/src/route_moves.rs includes reset among the history operations.
@@ -723,39 +899,54 @@ static char *nav_operation(void) {
     return format("%snav_apply(route_table,&pending.nav,pending.tabs,%s,%s);", load, verb, arg);
 }
 
-static char *nav_statement(void){
-    need("=");
+static int preview_slot(const Binding *b) {
+    if (!b || b->value.type != STACK || strncmp(b->value.code, "(&preview", 9)) return -1;
+    return atoi(b->value.code + 9);
+}
+
+// An arm may select a previously computed router or perform a new move.
+// Only a whole identifier denotes a router. A field access starts a test.
+static char *nav_value(void) {
     space();
-    char *at=p;
-    char *op=name();
-    p=at;
-    Binding *local_nav=lookup(op);
-    if (oracle_router_value(local_nav)) {
-        need(op);
-        return install_router(local_nav);
+    char *start = p;
+    if (alpha(*p)) {
+        char *op = name();
+        Binding *local_nav = lookup(op);
+        space();
+        bool call = *p == '(';
+        if (end() || *p == ':') {
+            if (oracle_router_value(local_nav)) return install_router(local_nav);
+            int saved = saved_router(local_nav);
+            if (saved >= 0) {
+                if (web_target) return restore_router(saved);
+                return format("pending.nav=model.s%d;for(int j=0;j<%d;++j)pending.tabs[j]=model.savedTabs%d[j];",
+                              saved,tab_count,saved);
+            }
+            int slot = preview_slot(local_nav);
+            if (slot >= 0)
+                return format("pending.nav=preview%d_nav;for(int j=0;j<%d;++j)pending.tabs[j]=preview%d[j];",
+                              slot,tab_count,slot);
+        }
+        p = start;
+        if (call && ((web_target && eq(op,"reset")) || eq(op,"go") || eq(op,"push") ||
+                     eq(op,"back") || eq(op,"open") || eq(op,"select") || eq(op,"replace")))
+            return nav_operation();
     }
-    int saved=saved_router(local_nav);
-    if (saved>=0) {
-        need(op);
-        if (web_target) return restore_router(saved);
-        return format("pending.nav=model.s%d;for(int j=0;j<%d;++j)pending.tabs[j]=model.savedTabs%d[j];",
-                      saved,tab_count,saved);
-    }
-    if (local_nav && local_nav->value.type==STACK && !strncmp(local_nav->value.code,"(&preview",9)) {
-        int slot=atoi(local_nav->value.code+9);
-        need(op);
-        return format("pending.nav=preview%d_nav;for(int j=0;j<%d;++j) pending.tabs[j]=preview%d[j];",
-                      slot,tab_count,slot);
-    }
-    if((web_target && eq(op,"reset")) || eq(op,"go") || eq(op,"push") || eq(op,"back") || eq(op,"open") || eq(op,"select") || eq(op,"replace"))
-        return nav_operation();
-    char *cond=as(expression(-1),BOOL);
+    enter();
+    char *cond = as(expression(-1),BOOL);
     need("?");
-    char *yes=nav_operation();
+    char *yes = nav_value();
     need(":");
-    char *no=nav_operation();
+    char *no = nav_value();
+    --depth;
     return format("if(%s){%s}else{%s}",cond,yes,no);
 }
+
+static char *nav_statement(void) {
+    need("=");
+    return nav_value();
+}
+
 // Fold slice(0, visits.map(...id).indexOf(id)).at(-1) to a direct
 // search on the existing stack, retaining its original visit IDs.
 static Expr stack_predecessor(Expr x) {
@@ -780,7 +971,7 @@ static Expr route_call(char *id) {
     if (!take(router)) {
         Binding *target=lookup(name());
         if (oracle_router_value(target)) stack=format("oracle_route(route_table,%s,NULL,NULL)",target->value.code);
-        else if (target && target->value.type==STACK && (eq(id,"top") || saved_router(target)>=0))
+        else if (target && target->value.type==STACK && (eq(id,"top") || saved_router(target)>=0 || preview_slot(target)>=0))
             stack=target->value.code;
         else fail("expected navigation value");
     }
@@ -794,19 +985,44 @@ static Expr route_call(char *id) {
     return (Expr){NUMBER, format("%s->count", stack)};
 }
 
+// Navigation and scalar lists share the callback scope, including action
+// locals and values captured from enclosing callbacks.
+typedef struct NumericMap {
+    struct NumericMap *outer;
+    int first, count;
+    bool track_loads, loads;
+    Binding *captures[32];
+    char *params, *args, *item, *first_capture, *direct_lookup, *borrowed_rows;
+} NumericMap;
+static NumericMap *numeric_map;
+static int numeric_count;
+static void add_numeric_helper(char *body);
+static void bind_iteration(char *item, Expr input, char *index, char *offset);
+
 static Expr route_member(Expr x) {
     char *field = name();
-    if (x.type == TAB) {
+    Type record = x.type & ~OPTIONAL;
+    if (record == TAB) {
         if (eq(field, "stack")) return (Expr){STACK, x.code};
         if (eq(field, "name")) return (Expr){STRING, format("(%s)->name", x.code)};
     }
-    if (x.type == ENTRY) {
+    if (record == ENTRY) {
         if (eq(field, "params")) {
-            need(".");
-            char *span=format("nav_parameter(%s,%s,\"%s\",1)",buffer(),x.code,name());
+            need(x.type & OPTIONAL ? "?." : ".");
+            char *key = name();
+            bool known = false;
+            for (int i = 0; i < route_count && !known; ++i)
+                for (int j = 0; j < routes[i].capture_count; ++j)
+                    if (eq(key, routes[i].captures[j].name)) known = true;
+            if (!known) fail("type-unknown-field: unknown member Params.%s", key);
+            char *span = format("nav_parameter(%s,%s,\"%s\",1)", buffer(), x.code, key);
             return (Expr){STRING,location_string(span)};
         }
-        if (eq(field, "id")) return (Expr){NUMBER, format("(%s)->id", x.code)};
+        if (eq(field, "id")) {
+            char *id = format("(%s)->id", x.code);
+            if (numeric_map && numeric_map->item == x.code) numeric_map->direct_lookup = id;
+            return (Expr){NUMBER, id};
+        }
         if (eq(field,"url") || eq(field,"fragment")) route_address_read=true;
         if (eq(field, "name") || eq(field, "tab") || eq(field, "url") || eq(field,"fragment"))
             return (Expr){STRING, format("(%s)->%s", x.code, field)};
@@ -835,19 +1051,142 @@ static void visit_predicates(char **conditions,char *stack) {
     need(")");
 }
 
-static Expr stack_map(Expr x) {
+static Expr route_callback(NumericMap *map, Expr item, char *offset) {
     need("(");
-    bool paren = take("(");
-    char *id = name();
-    if (paren) need(")");
+    bool parens = take("(");
+    char *label = name(), *index = parens && take(",") ? name() : NULL;
+    if (parens) need(")");
     need("=>");
-    need(id);
-    need(".");
-    if (take("id")) {
-        need(")");
-        return (Expr){VISIT_IDS,x.code};
-    }
-    need("url");
+    numeric_map = map;
+    bind_iteration(label, item, index, offset);
+    Expr value = expression(0);
+    numeric_map = map->outer;
+    bound = map->first;
     need(")");
-    return (Expr){LIST, format("nav_urls(%s,%s)", list_buffer(), x.code)};
+    return value;
+}
+
+static Expr route_result(Expr source, NumericMap *map, Type type, char *body) {
+    int id = numeric_count;
+    char *out = type == LIST ? "List *out," : "";
+    char *arg = type == LIST ? format("%s,", list_buffer()) : "";
+    add_numeric_helper(format("static %s visits%d(%sconst NavStack *tabs%s){%s}",
+                              ctype_name(type), id, out, map->params, body));
+    return (Expr){type, format("visits%d(%s%s%s)", id, arg, source.code, map->args)};
+}
+
+static Expr map_visits(Expr source, NumericMap *map, Expr value, char *walk, char *end) {
+    if (value.type == NUMBER || value.type == BOOL) {
+        char *body = format("Numbers out={0};%s"
+                            "if(out.count==(int)(sizeof out.items/sizeof *out.items)){overflow=1;return out;}"
+                            "out.items[out.count++]=%s;%sreturn out;", walk, value.code, end);
+        return route_result(source, map, value.type == BOOL ? BOOLS : NUMBERS, body);
+    }
+    char *body = format("out->count=0;%slist_push(out,%s);%sreturn out;", walk, as(value, STRING), end);
+    return route_result(source, map, LIST, body);
+}
+
+static Expr stack_map(Expr source) {
+    NumericMap map = {.outer=numeric_map, .first=bound, .params="", .args=""};
+    map.item = "entry";
+    Expr value = route_callback(&map, (Expr){ENTRY, map.item}, "((double)i)");
+    // A membership test can scan the stack in place. Other consumers
+    // receive a normal number list, including locals used by later actions.
+    if (map.direct_lookup == value.code) {
+        char *start = p;
+        bool membership = take(".") && take("includes");
+        p = start;
+        if (membership) return (Expr){VISIT_IDS, source.code};
+    }
+    return map_visits(source, &map, value,
+                      "for(int i=0;i<tabs->count && !overflow;++i){"
+                      "const Visit *entry=tabs->entries+i;(void)entry;", "}");
+}
+
+// Filtering and flattening change the callback index, but each entry keeps
+// its original visit ID and tab. Count across stacks, in declaration order.
+static char *route_index(char **walk, int id) {
+    *walk = format("[[maybe_unused]] int row%d=-1;%s++row%d;", id, *walk, id);
+    return format("((double)row%d)", id);
+}
+
+static Expr route_sequence(Expr source) {
+    stack_read = true;
+    NumericMap map = {.outer=numeric_map, .first=bound, .params="", .args=""};
+    Expr item = {TAB, "tab"};
+    char *walk = "", *end = "", *index = "((double)i)";
+    char *stack = source.type == STACK ? "tabs" : NULL;
+    if (!stack) {
+        walk = format("for(int i=0;i<%d && !overflow;++i){const NavStack *tab=tabs+i;(void)tab;", tab_count);
+        end = "}";
+    }
+    int rows = 0;
+    for (;;) {
+        if (stack) {
+            walk = format("%sconst NavStack *stack=%s;for(int j=0;j<stack->count && !overflow;++j){"
+                          "const Visit *entry=stack->entries+j;(void)entry;", walk, stack);
+            end = format("}%s", end);
+            item = (Expr){ENTRY, "entry"};
+            index = route_index(&walk, rows++);
+            stack = NULL;
+        }
+        // The caller already consumed find on a single stack.
+        if (source.type == STACK) break;
+        if (take("filter")) {
+            char *test = as(route_callback(&map, item, index), BOOL);
+            walk = format("%sif(!(%s))continue;", walk, test);
+            index = route_index(&walk, rows++);
+        } else if (take("map")) {
+            Expr value = route_callback(&map, item, index);
+            if (value.type != STACK || item.type != TAB)
+                return map_visits(source, &map, value, walk, end);
+            need(".");
+            need("flat");
+            need("(");
+            need(")");
+            stack = value.code;
+        } else break;
+        need(".");
+    }
+    if (source.type == TABS) {
+        if (take("length"))
+            return route_result(source, &map, NUMBER, format("int n=0;%s++n;%sreturn n;", walk, end));
+        bool every = take("every");
+        if (every || take("some")) {
+            char *test = as(route_callback(&map, item, index), BOOL);
+            return route_result(source, &map, BOOL,
+                                format("%sif(%s(%s))return %d;%sreturn %d;", walk, every ? "!" : "",
+                                       test, !every, end, every));
+        }
+    }
+    char *test;
+    if (source.type == TABS && take("at")) {
+        need("(");
+        numeric_map = &map;
+        char *position = as(expression(0), NUMBER);
+        numeric_map = map.outer;
+        need(")");
+        walk = format("int at=list_position(%s);if(at<0){%s++at;%s}%s", position, walk, end, walk);
+        test = format("%s==at", index);
+    } else {
+        if (source.type == TABS) need("find");
+        test = as(route_callback(&map, item, index), BOOL);
+    }
+    if (take(".")) {
+        bool some = take("isSome");
+        if (!some) need("isNone");
+        need("(");
+        need(")");
+        return route_result(source, &map, BOOL,
+                            format("%sif(%s)return %d;%sreturn %d;", walk, test, some, end, !some));
+    }
+    need("?.");
+    Expr value = route_member((Expr){item.type | OPTIONAL, item.code});
+    if (value.type != STRING && value.type != NUMBER) fail("expected a route field");
+    if (builder_count == 256) fail("too many options");
+    int site = builder_count++;
+    const char *tag = value.type == NUMBER ? "J_NUMBER,.number" : "J_STRING,.text";
+    char *body = format("%sif(%s){objects[%d].root=(Json){.kind=%s=%s};"
+                        "return &objects[%d].root;}%sreturn NULL;", walk, test, site, tag, value.code, site, end);
+    return route_result(source, &map, value.type | OPTIONAL, body);
 }

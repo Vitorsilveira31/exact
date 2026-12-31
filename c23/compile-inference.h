@@ -5,7 +5,7 @@ typedef struct { int level; char *name; Type type; } InferenceScope;
 
 static Type view_reference(InferenceScope *locals, int size) {
     space();
-    if (take("parseId")) return read_id();
+    if (take_id_form("parseId")) return read_id();
     if (!alpha(*p)) return OPEN_VALUE;
     char *key=name();
     Binding *binding=lookup(key);
@@ -42,7 +42,7 @@ static void skip_inference_literal(void) {
 // More complex expressions are constrained at the assignment itself.
 static Type incoming_item(void) {
     space();
-    if (!take("parseId")) return view_reference(NULL,0);
+    if (!take_id_form("parseId")) return view_reference(NULL,0);
     Type t=read_id();
     if (!take("(")) return OPEN_VALUE;
     int nesting=1;

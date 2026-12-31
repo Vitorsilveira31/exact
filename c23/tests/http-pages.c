@@ -39,7 +39,67 @@ static void reply(const char *after,int status,const char *body) {
     int i=request(after);
     assert(ex_respond_status(i,ex_request_token(i),status,body,(int)strlen(body)));
 }
+#ifdef CHECK_PAGE_FAILURES
+static void error_text(const char *expected) {
+    const char *actual=ex_text(node("tail-error"));
+    if (strcmp(actual,expected)) fprintf(stderr,"tail error expected '%s', got '%s'\n",expected,actual);
+    assert(!strcmp(actual,expected));
+}
+static void failure_details(void) {
+    ex_init();
+    tap("open-feed");
+    reply("",503,"{}"); error_text("");
+    tap("retry");
+    reply("",200,"{\"items\":[\"a\"],\"next\":\"b\"}");
+    tap("more"); error_text("");
+    reply("b",200,"{\"items\":[0]}");
+    error_text("shape|items.page: unexpected response shape|");
+    tap("retry"); error_text("");
+    reply("b",200,"{\"items\":[\"bad\"],\"next\":\"b\"}");
+    tap("more"); request(NULL);
+    error_text("pagination|non-advancing pagination cursor|");
+    tap("retry"); error_text("");
+    reply("b",200,"{\"items\":[\"b\"],\"next\":\"c\"}");
+    tap("more");
+    reply("c",0,""); error_text("offline|Network error|");
+    tap("retry"); error_text("");
+    reply("c",-1,""); error_text("timeout|the request took too long|");
+    tap("retry"); error_text("");
+    reply("c",503,"{}"); error_text("error|items.page: HTTP 503 from https://items.example|");
+    // Each item fits, but the projected label exceeds the output buffer.
+    char item[221], body[1200];
+    memset(item,'x',sizeof item-1);
+    item[sizeof item-1]=0;
+    snprintf(body,sizeof body,"{\"items\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"]}",item,item,item,item,item);
+    tap("retry");
+    reply("c",200,body);
+    view("a,b","failed more"); error_text("error|ValueTooLarge|");
+    tap("reload"); error_text(""); view("a,b","pending");
+    reply("",503,"{}"); error_text(""); view("a,b","failed");
+    tap("retry");
+    reply("",200,body); error_text(""); view("a,b","failed");
+    tap("retry");
+    reply("",200,"{\"items\":[\"x\"],\"next\":\"b\"}");
+    view("x","still"); error_text("");
+    tap("more");
+    int slot=request("b"), token=ex_request_token(slot);
+    tap("reload");
+    assert(!ex_respond_status(slot,token,503,"{}",2));
+    reply("",200,"{\"items\":[\"y\"],\"next\":\"z\"}");
+    view("y","pending"); error_text("");
+    reply("z",200,"{\"items\":[\"z\"],\"next\":\"next\"}");
+    view("y,z","still"); error_text("");
+    tap("more"); reply("next",0,""); error_text("offline|Network error|");
+    tap("open-feed"); request(NULL);
+    tap("open-feed"); view("","pending"); error_text("");
+    reply("",200,"{\"items\":[\"fresh\"]}");
+    view("fresh","still"); error_text("");
+}
+#endif
 int main(void) {
+#ifdef CHECK_PAGE_FAILURES
+    failure_details();
+#endif
     ex_init();
     request(NULL);
     tap("open-feed"); view("","pending");

@@ -239,7 +239,8 @@ static void emit_calls(void) {
     resolve_calls(0);
     collect_change_inputs();
     if (link_count) check_action_graph();
-    if (!forward_count && !live_list && !remote_mutations && !fieldbook && !service_count && !oracle_mutations) return;
+    bool completions = live_list || remote_mutations || fieldbook || service_count || oracle_mutations || shop_app || item_code_used;
+    if (!forward_count && !completions) return;
     for (int j = 0; j < action_count; ++j) {
         Action *a = &actions[j];
         printf("static void act%d(", j);
@@ -250,7 +251,7 @@ static void emit_calls(void) {
     }
     for (int j = 0; j < forward_count; ++j)
         printf("#define invoke%d act%td\n", j, forwards[j].callee - actions);
-    if (!live_list && !remote_mutations && !fieldbook && !service_count && !oracle_mutations) return;
+    if (!completions) return;
     puts("static void complete_action(int n){switch(n){");
     for (int j = 0; j < mutation_count; ++j)
         if (then_action[j]) {

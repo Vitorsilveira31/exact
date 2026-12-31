@@ -63,6 +63,7 @@ static const char *origin_kind(Type t) {
     return NULL;
 }
 
+static bool statement_verb(const char *word);
 static void origin_decl(void) {
     if (!target || !eq(target,"linux")) fail("device collections require the Linux host");
     if (origin.name) fail("expected one device collection");
@@ -101,7 +102,7 @@ static void origin_decl(void) {
     char *saved=p;
     for (char *q=cursor;q<limit;q+=strlen(q)+1) {
         p=q;
-        if (!take("write")) continue;
+        if (!statement_verb("write")) continue;
         char *id=name();
         if (eq(id,origin.name) && take(".")) { origin.anonymous=true; continue; }
         need("=");

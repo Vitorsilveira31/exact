@@ -38,6 +38,13 @@ def check_views(app):
     }
 
 
+def reject(compiler, invalid, source, before, after, error):
+    assert before in source
+    invalid.write_text(source.replace(before, after, 1))
+    result = run([compiler, invalid], capture_output=True, text=True)
+    assert result.returncode == 1 and error in result.stderr, (after, result.stderr)
+
+
 def check_rejections(compiler, invalid):
     source = FIXTURE.read_text()
     for before, after, error in [
@@ -62,23 +69,69 @@ def check_rejections(compiler, invalid):
         ('sort: Sort = "asc"', 'sort: Sort = "up"', "type mismatch"),
         ('level = "high"', 'level = "bad"', "type mismatch"),
     ]:
-        assert before in source
-        invalid.write_text(source.replace(before, after, 1))
-        result = run([compiler, invalid], capture_output=True, text=True)
-        assert result.returncode == 1 and error in result.stderr, (after, result.stderr)
+        reject(compiler, invalid, source, before, after, error)
+
+
+def build(compiler, source, tmp):
+    cc = shlex.split(os.environ.get("HOSTCC", "cc"))
+    flags = shlex.split(os.environ.get("CFLAGS", "-std=c23 -Wall -Wextra"))
+    (tmp / "app.h").write_bytes(check_output([compiler, source]))
+    app = tmp / "app"
+    run([*cc, *flags, "-I", tmp, ROOT / "exact.c", ROOT / "headless.c",
+         "-o", app, "-lm"], check=True)
+    return app
+
+
+def check_payload_lists(compiler, tmp):
+    source = """\
+enum Snapshot = Hidden | Shown(flags: bool[], hints: bool[]?, scores: number[]) | Waiting
+
+component App:
+  state choice = Snapshot.Shown([true, false], some([false, true]), [3, 7])
+  derive flags = match choice { case Hidden => [], case Waiting => [], case Shown(items, _, _) => items }
+  derive hints = match choice {
+    case Shown(_, detail, _) => match detail { case none => [], case some(values) => values },
+    case _ => [],
+  }
+  derive scores = match choice { case Hidden => [], case Shown(_, _, marks) => marks, case _ => [] }
+  action hide():
+    choice = Snapshot.Hidden
+  action reset():
+    choice = Snapshot.Shown([false], none, [6])
+  view:
+    column:
+      text(`[${flags.join(",")}]`, testId="flags")
+      text(`[${hints.join(",")}]`, testId="hints")
+      text(`[${scores.join(",")}]`, testId="scores")
+      button("hide", press=hide, testId="hide")
+      button("reset", press=reset, testId="reset")
+"""
+    path = tmp / "lists.contract"
+    path.write_text(source)
+    app = build(compiler, path, tmp)
+    assert render(app) == {"flags": "[true,false]", "hints": "[false,true]", "scores": "[3,7]"}
+    assert render(app, "hide") == {"flags": "[]", "hints": "[]", "scores": "[]"}
+    assert render(app, "reset") == {"flags": "[false]", "hints": "[]", "scores": "[6]"}
+    nested = "case Waiting => match choice { case Hidden => [], case _ => [] }"
+    path.write_text(source.replace("bool[]?", "option<bool[]>").replace("case Waiting => []", nested))
+    check_output([compiler, path])
+    for field in ("flags: bool", "hints: bool", "scores: number"):
+        reject(compiler, path, source, field+"[]", field+"[1]", "type-argument")
+    for before, after, expected in [
+        ("[true, false]", "[1, 2]", "bool[]"),
+        ("[false, true]", "[3, 4]", "bool[]"),
+        ("[3, 7]", "[false, false]", "number[]"),
+        ("case Waiting => []", 'case Waiting => ["wrong"]', "string[]"),
+    ]:
+        reject(compiler, path, source, before, after, f"expected {expected}")
 
 
 def main(compiler):
-    cc = shlex.split(os.environ.get("HOSTCC", "cc"))
-    flags = shlex.split(os.environ.get("CFLAGS", "-std=c23 -Wall -Wextra"))
     with TemporaryDirectory() as directory:
         tmp = Path(directory)
-        (tmp / "app.h").write_bytes(check_output([compiler, FIXTURE]))
-        app = tmp / "app"
-        run([*cc, *flags, "-I", tmp, ROOT / "exact.c", ROOT / "headless.c",
-             "-o", app, "-lm"], check=True)
-        check_views(app)
+        check_views(build(compiler, FIXTURE, tmp))
         check_rejections(compiler, tmp / "invalid.contract")
+        check_payload_lists(compiler, tmp)
     print("variants: 0 failures")
 
 

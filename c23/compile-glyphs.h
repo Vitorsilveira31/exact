@@ -1,4 +1,4 @@
-// The Android host reads only the literal image paths used by this app.
+// Emit only the symbol assets used by this app.
 // Use the same role precedence as kernel/schema/build/names.rs.
 static const Json *symbol_table(void) {
     static Document schema;
@@ -59,6 +59,22 @@ static void collect_glyph(const char *code) {
 static void attach_glyph(const char *node,const char *code,bool changing) {
     char value[CAP];
     if (!decoded_bytes(code,value) || strncmp(value,"symbol:",7)) return;
+    if (apple_target) {
+        const char *name = value+7;
+        if (!strncmp(name, "sf/", 3)) name += 3;
+        else {
+            const Json *symbol = symbol_role(name);
+            if (!symbol) return;
+            name = json_text(json_item(symbol, 1));
+        }
+        if (!*name) return;
+        if (changing) printf("if(equal(image->text,%s)){image->icon=image->text;\n",code);
+        int length = (int)strlen(name);
+        printf("%s.asset=(const unsigned char *)%s;%s.asset_size=%d;\n",
+               node, data_string(name, length), node, length);
+        if (changing) puts("return;}");
+        return;
+    }
     const Json *row=symbol_role(value+7);
     if (!row) return;
     const char *role=json_text(json_item(row,0));

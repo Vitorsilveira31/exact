@@ -143,7 +143,9 @@ int ex_store_load(const unsigned char *bytes, int size) {
     db = copy;
     store_changed();
     cached_version = -1;
+#ifdef EX_LIVE_PERSIST
     restore_store_state();
+#endif
     render();
     return !overflow;
 }

@@ -12,12 +12,20 @@ source score(key: string) -> number:
 
 component App:
   state ids = ["a b", "/"]
-  resource value = answer() as shape number else empty()
+  state enabled = true
+  resource value = answer() when enabled as shape number else empty()
   resource flag = feature(true) as shape bool
   resource title = name() as shape string
   resource maybe = optional() as shape number?
   resource scores = score(id) for id in ids as shape number
   derive error = match failure(scores) { case some(e) => e.code, case none => "none" }
+  derive reason = match failure(value) { case some(e) => e.code, case none => "none" }
+  action toggle:
+    enabled = !enabled
+  action retryValue:
+    retry value
+  action refreshValue:
+    refresh value
   action refreshAll:
     refresh value
     refresh flag
@@ -32,5 +40,9 @@ component App:
       text `${current(maybe)}/${failed(maybe)}` testId="optional"
       text scores.join(",") testId="scores"
       text error testId="error"
+      text `${pending(value)}/${current(value)}/${reason}` testId="status"
       text `${failed(value)}/${failed(flag)}/${failed(title)}` testId="bad"
       button "Refresh" press=refreshAll testId="refresh"
+      button "Toggle" press=toggle testId="toggle"
+      button "Retry" press=retryValue testId="retry"
+      button "Reload" press=refreshValue testId="reload"

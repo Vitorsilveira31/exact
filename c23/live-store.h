@@ -27,7 +27,7 @@ static int thread_index(const char *name) {
         if (equal(names[j], name)) return j;
     return -1;
 }
-static void task_key(Timer *timer, const char *key) {
+[[maybe_unused]] static void task_key(Timer *timer, const char *key) {
     if (!equal(key, timer->key)) {
         copy_text(timer->key, key);
         timer->done = 0;
@@ -52,6 +52,7 @@ static bool valid_id(const char *s, int max) {
     }
     return true;
 }
+#ifdef EX_LIVE_PERSIST
 static void store_state(const char *id, int opened, int online) {
     if (db.opened == opened && db.online == online && equal(id, db.selected)) return;
     if (!store_copy(db.selected, sizeof db.selected, id)) {
@@ -62,6 +63,7 @@ static void store_state(const char *id, int opened, int online) {
     db.online = online;
     store_changed();
 }
+#endif
 static Message *queue_head(int thread) {
     for (int j = 0; j < db.used; ++j)
         if (db.entries[j].thread == thread && db.entries[j].queued) return &db.entries[j];
@@ -89,7 +91,7 @@ static bool insert_message(int thread, const char *id, const char *body, int ord
     store_changed();
     return true;
 }
-static void live_change(Result *result, const char *op, const char *id, const char *body) {
+[[maybe_unused]] static void live_change(Result *result, const char *op, const char *id, const char *body) {
     static ObjectStorage reply[2];
     int i = thread_index(id);
     *result = (Result){.failed = 1};

@@ -1,6 +1,7 @@
 """Survey nested Contract entry points, keeping refusals distinct from build errors."""
 import argparse
 from collections import Counter
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -35,7 +36,7 @@ def compare(args, app):
     # as nested-frames.mjs, without editing an original app.
     with tempfile.TemporaryDirectory() as temp:
         sdk = app.parent / 'modules/reporter/web/sdk.generated.mjs'
-        needs_sdk = args.examples and sdk.parent.is_dir() and not sdk.is_file()
+        needs_sdk = 'web' in args.hosts and args.examples and sdk.parent.is_dir() and not sdk.is_file()
         if not app.with_suffix('.json').exists() or needs_sdk:
             shutil.copytree(app.parent, temp, dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns('.exact', 'build', 'node_modules'))
@@ -46,7 +47,7 @@ def compare(args, app):
                 if not args.sentry_sdk:
                     raise RuntimeError('Supply --sentry-sdk with the prepared sdk.generated.mjs')
                 shutil.copyfile(args.sentry_sdk, app.parent / 'modules/reporter/web/sdk.generated.mjs')
-        for host in ('web', 'linux', 'android'):
+        for host in args.hosts:
             rust = accepts([args.rust, 'check', host], app, rust=True)
             checked = accepts([args.compiler, '--check', host], app)
             generated = accepts([args.compiler, '--target', host], app)
@@ -62,9 +63,14 @@ def main():
     parser.add_argument('compiler', type=Path)
     parser.add_argument('--rust', type=Path, required=True)
     parser.add_argument('--examples', action='store_true', help='compare the non-game top-level apps in APPS')
+    parser.add_argument('--hosts', nargs='+', choices=('web', 'linux', 'android', 'macos', 'ios'),
+                        default=('web', 'linux', 'android'))
     parser.add_argument('--sentry-sdk', type=Path, help='generated reporter SDK for the Rust Web check')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2] / 'apps'
+    if 'macos' in args.hosts or 'ios' in args.hosts:
+        # The Apple checker builds Canvas workers. Keep its cache out of the examples.
+        os.environ.setdefault('EXACT_HOURLY_PRIVATE_TARGET', str(root.parent / 'c23/build/apple-check'))
     counts = Counter()
     if args.examples:
         makefile = (Path(__file__).resolve().parents[1] / 'Makefile').read_text().replace('\\\n', ' ')
@@ -79,7 +85,7 @@ def main():
             if outcome != 'both':
                 print(mode, host, outcome, app.parent.relative_to(root))
     for mode in ('check', 'generate'):
-        for host in ('web', 'linux', 'android'):
+        for host in args.hosts:
             print(mode, host, *(f'{key} {counts[mode, host, key]}'
                                 for key in ('both', 'Rust only', 'C23 only', 'neither')))
     if any(n for (mode, host, key), n in counts.items()

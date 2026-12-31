@@ -54,10 +54,17 @@ static Json id_number_field(const char *key,const char *text) {
 #define EX_SORTED_ROWS 64
 #endif
 #ifdef EX_RECORD_MAPS
-enum { MAP_NODES=8192 };
+#ifndef EX_MAP_INPUT_VALUES
+#define EX_MAP_INPUT_VALUES 0
+#define EX_MAP_INPUT_BYTES 0
+#endif
+enum {
+    MAP_NODES = EX_MAP_INPUT_VALUES > 8192 ? EX_MAP_INPUT_VALUES : 8192,
+    MAP_BYTES = EX_MAP_INPUT_BYTES > 65536 ? EX_MAP_INPUT_BYTES : 65536
+};
 typedef struct {
     Json root, *last, values[MAP_NODES];
-    char text[65536];
+    char text[MAP_BYTES];
     int used, bytes;
 } RecordMap;
 [[maybe_unused]] static int record_range(double count) {
@@ -219,17 +226,19 @@ typedef struct {
     double items[2*EX_NUMBER_CAP];
 #endif
 } Numbers;
-[[maybe_unused]] static Json numbers_field(const char *key,ObjectStorage *o,Numbers values,bool flags) {
+static Json number_cells(const char *key, Json *cells, int capacity, Numbers values, bool flags) {
     int n=values.count;
-    if (n<0 || n>(int)(sizeof o->cells/sizeof o->cells[0]) ||
-        n>(int)(sizeof values.items/sizeof values.items[0])) {
+    if (n<0 || n>capacity || n>(int)(sizeof values.items/sizeof values.items[0])) {
         overflow=1;
         return (Json){0};
     }
     for(int i=0;i<n;++i)
-        o->cells[i]=(Json){.kind=flags?J_BOOL:J_NUMBER,.number=values.items[i],
-                          .next=i+1<n?&o->cells[i+1]:NULL};
-    return (Json){.kind=J_ARRAY,.key=key,.first=n?o->cells:NULL,.count=n};
+        cells[i]=(Json){.kind=flags?J_BOOL:J_NUMBER,.number=values.items[i],
+                        .next=i+1<n?&cells[i+1]:NULL};
+    return (Json){.kind=J_ARRAY,.key=key,.first=n?cells:NULL,.count=n};
+}
+[[maybe_unused]] static Json numbers_field(const char *key,ObjectStorage *o,Numbers values,bool flags) {
+    return number_cells(key, o->cells, EX_OBJECT_FIELDS, values, flags);
 }
 [[maybe_unused]] static const Json *nested_rows(ObjectStorage *o,const Json *rows,int count) {
     if (count>(int)(sizeof o->cells/sizeof *o->cells)) { overflow=1;return NULL; }

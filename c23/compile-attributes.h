@@ -79,17 +79,22 @@ static void train_surface(Node *n) {
         put_style(n,"station",as(expression(0),STRING));
     } else if(take("stack")) {
         put_style(n,"surface","\"stack\"");
-        need("("); need("northBoard"); need(",");
+        need("("); as(expression(0),departure_type|ARRAY); need(",");
         put_style(n,"focus",format("json_text(%s)",as(expression(0),OPTIONAL|STRING)));
-        need(","); need("deck"); need(",");
+        need(","); as(expression(0),BOOL); need(",");
         put_style(n,"now",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
     } else {
-        need("allStations");need(".");need("map");need("(");
+        Binding *stops=lookup(name());
+        if (!stops || stops->value.type!=(station_type|ARRAY)) fail("expected map stations");
+        need(".");need("map");need("(");
         put_style(n,"surface","\"map\"");
         put_style(n,"station",as(expression(0),STRING));
-        need(","); need("northBoard"); need(",");
-        put_style(n,"now",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
-        put_style(n,"progress",format("decimal(%s,train_progress)",buffer()));
+        need(",");
+        char *board=as(expression(0),departure_type|ARRAY);
+        need(",");
+        char *now=as(expression(0),NUMBER);
+        put_style(n,"now",format("decimal(%s,%s)",buffer(),now));
+        put_style(n,"progress",format("decimal(%s,train_progress(%s,%s))",buffer(),board,now));
         need(",");
         put_style(n,"em",format("decimal(%s,%s)",buffer(),as(expression(0),NUMBER)));
     }
@@ -417,11 +422,22 @@ static void attrs(Node *n) {
             }
         }
         if(duo && eq(k,"buttonStyle")) {need("=");n->button_style=as(atom(),STRING);continue;}
-        if(duo && (eq(k,"focus") || eq(k,"blur") || (eq(k,"change") && n->kind==EX_INPUT))) {
+        if (duo && eq(k,"change") && n->kind==EX_INPUT) {
             need("=");
-            if(eq(k,"change"))n->change=handler(INPUT);
-            else if(eq(k,"focus"))n->focused=handler(PRESS);
-            else n->blurred=handler(PRESS);
+            n->change=handler(INPUT);
+            continue;
+        }
+        // These hosts deliver focus directly, outside the general field event stream.
+        if ((duo || caltrain) && (eq(k,"focus") || eq(k,"blur"))) {
+            need("=");
+            char **listener=eq(k,"focus") ? &n->focused : &n->blurred;
+            if (*listener) fail("duplicate input event");
+            *listener=handler(PRESS);
+            if (caltrain && n->kind==EX_ROW && listener==&n->focused) {
+                if (n->call) fail("duplicate row action");
+                n->call=n->focused;
+                n->event=PRESS;
+            }
             continue;
         }
         bool native_field=native_model_target && n->kind==EX_INPUT && uses_generic_host();
@@ -460,36 +476,27 @@ static void attrs(Node *n) {
             } else fail("unsupported or duplicate frame attribute '%s'", k);
             continue;
         }
-        if(caltrain && (eq(k,"focus") || eq(k,"blur"))) {
-            need("=");
-            char *event=handler(PRESS);
-            if(n->kind==EX_ROW){n->call=event;n->event=PRESS;}
-            continue;
-        }
         if(caltrain && eq(k,"keydown")){
             need("=");
-            Action *a=find_action(name());
-            if(!a || a->count!=1 || a->types[0]!=STRING)fail("expected key handler");
-            n->custom[10]=format("act%td(data);",a-actions);
-            n->mask|=EX_CHANGE<<10;
+            if (n->custom[10]) fail("duplicate keydown listener");
+            n->custom[10]=handler(INPUT);
+            n->mask|=EX_KEY_DOWN;
             presentation=true;
-            continue;
-        }
-        if(caltrain && eq(k,"hover")){
-            need("=");need("hover");need("(");
-            char *key=as(expression(0),STRING);need(")");
-            Action *a=find_action("hoverStation");
-            if(!a || a->count!=2 || a->types[0]!=STRING || a->types[1]!=BOOL)fail("expected station hover handler");
-            n->custom[6]=format("act%td(%s,equal(data,\"true\"));",a-actions,key);
-            n->mask|=EX_HOVER;
             continue;
         }
         if(caltrain && eq(k,"surface")){
             train_surface(n);continue;
         }
-        if(shop_app && eq(k,"scroll")) {need("=");need("paged");continue;}
-        if(shop_app && eq(k,"prompt")) {need("=");n->placeholder=string();continue;}
-        if(shop_app && eq(k,"entered")) {need("=");n->event=INPUT;n->call=handler(INPUT);continue;}
+        if (shop_app && eq(k,"scroll")) {
+            need("=");
+            Action *a=find_action(name());
+            if ((n->mask & EX_SCROLL_EVENT) || !bind_catalog_scroll(a))
+                fail("expected a product scroll handler");
+            n->mask|=EX_SCROLL_EVENT;
+            continue;
+        }
+        if(item_entry && n->tag && eq(n->tag,"item-entry") && eq(k,"prompt")) {need("=");n->placeholder=string();continue;}
+        if(item_entry && n->tag && eq(n->tag,"item-entry") && eq(k,"entered")) {need("=");n->event=INPUT;n->call=handler(INPUT);continue;}
         if (files_app && eq(k,"dataTransfer")) {
             need("=");need("DataTransfer");need("(");need("text");need("=");
             if(n->style_count==64)fail("too many styles");
@@ -536,6 +543,8 @@ static void attrs(Node *n) {
                 if (n->custom[10]) fail("duplicate keydown listener");
                 key_events=true;
             }
+            if (check_only && apple_target && index==11)
+                fail("%s host does not admit handlers.event.beforeunload",target);
             if (web_target && index==11 && uses_generic_host()) {
                 if (n->custom[11]) fail("duplicate beforeunload listener");
                 window_unload=true;
@@ -704,6 +713,7 @@ static void attrs(Node *n) {
             continue;
         }
         if(n->tag && eq(n->tag,"canvas") && eq(k,"surface")) {
+            if (terminal_canvas(n)) continue;
             if (android_canvas()) { canvas_surface(n); continue; }
             if(n->style_count>62)fail("too many attributes");
             need("=");
@@ -716,18 +726,7 @@ static void attrs(Node *n) {
                 continue;
             }
             need("(");
-            if (terminal_surface && eq(surface,"terminal")) {
-                if (n->style_count>62) fail("too many terminal properties");
-                for (int arg=0;arg<2;++arg) {
-                    if (arg) need(",");
-                    const char *key=arg ? "work" : "name";
-                    need(key); need("=");
-                    int m=n->style_count++;
-                    n->styles[m].key=(char *)key;
-                    n->styles[m].value=as(expression(0),STRING);
-                }
-                need(")");
-            } else if (meter_used) {
+            if (meter_used) {
                 if (!eq(surface,"meter")) fail("unknown surface");
                 need("level");
                 need("=");
@@ -768,7 +767,7 @@ static void attrs(Node *n) {
             continue;
         }
         if (n->tag && ((eq(n->tag,"image") && (eq(k,"load") || eq(k,"error"))) ||
-                       ((meter_used || terminal_surface) && eq(n->tag,"canvas") && eq(k,"error")))) {
+                       (eq(n->tag,"canvas") && eq(k,"error") && (meter_used || declares_terminal())))) {
             int error=eq(k,"error");
             need("=");
             Action *a=find_action(name());
@@ -856,7 +855,7 @@ static void attrs(Node *n) {
                 need(")");
             } else n->class_name=name();
         } else if (eq(k, "message")) {
-            bool canvas=n->tag && eq(n->tag,"canvas") && (meter_used || terminal_surface || android_canvas());
+            bool canvas=n->tag && eq(n->tag,"canvas") && (meter_used || declares_terminal() || android_canvas());
             if (!n->tag || (!eq(n->tag,"exact-swatch") && !canvas) || n->call) fail("expected a native message target");
             if (canvas && android_canvas()) n->event=INPUT;
             n->message = true;
@@ -1101,11 +1100,7 @@ static void attrs(Node *n) {
             else if (take("\"group\"")) n->role="\"group\"";
             else if (take("\"img\"")) n->role="\"img\"";
             else if (take("\"slider\"")) n->role="\"slider\"";
-            else if (n->kind == EX_ROW && take("\"tablist\"")) {
-                n->role = "\"tablist\"";
-                // ProductRoute declares chrome tab-bar = false, including error and loading states.
-                if(shop_app)n->visible=format("(%s&&!equal(nav_top(%s)->name,\"product\"))",n->visible,active_stack);
-            }
+            else if (n->kind == EX_ROW && take("\"tablist\"")) n->role = "\"tablist\"";
             else if (n->kind == EX_COLUMN && take("\"tabpanel\"")) {
                 n->role = "\"tabpanel\"";
                 if (tab_context >= 0)
@@ -1127,7 +1122,7 @@ static void attrs(Node *n) {
     n->is_heading = heading;
     n->toggle = toggle;
 }
-typedef struct { const char *owner; char *key; bool flag; Node defaults; } StyleClass;
+typedef struct { const char *owner; char *key; bool flag, reduced; Node defaults; } StyleClass;
 static StyleClass classes[128];
 static int class_count;
 static StyleClass *style_class(LocalName ref) {
@@ -1150,7 +1145,6 @@ static void reduced_motion_styles(Node *base,int level) {
         if (!style_attr(&reduced,key)) fail("unsupported reduced-motion property '%s'",key);
         if (end()) next();
     }
-    viewport_used=true;
     base->paint_transition |= reduced.paint_transition;
     for (int j=0;j<reduced.style_count;++j) {
         char *key=reduced.styles[j].key;
@@ -1176,6 +1170,7 @@ static void style_decl(void) {
         StyleClass *parent = style_class(resolve_local(name()));
         if (!parent || parent == entry || parent->flag) fail("expected a base style");
         *d = parent->defaults;
+        entry->reduced = parent->reduced;
         need("with");
     } else if (take("(")) {
         char *param=name();
@@ -1204,12 +1199,10 @@ static void style_decl(void) {
             disabled_style(d);
             continue;
         }
-        if (web_target && take("when")) {
+        if (take("when")) {
             reduced_motion_styles(d,level);
+            entry->reduced = true;
             continue;
-        }
-        if(shop_app && take("when env.reducedMotion")) {
-            block(level);need("transition");need("=");need("\"none\"");next();continue;
         }
         if(take("::")){
             char *target=name();
@@ -1289,6 +1282,7 @@ static void choose_class(Node *out,int index,const Node *node) {
         if (eq(branch.key,"none")) { *out=(Node){0}; return; }
         StyleClass *style=style_class(resolve_local(branch.key));
         if (!style || style->flag) fail("expected a plain class '%s'",branch.key);
+        viewport_used |= style->reduced;
         *out=style->defaults;
         return;
     }
@@ -1338,6 +1332,7 @@ static void apply_class(Node *n) {
         StyleClass *style = style_class(resolve_local(n->class_name));
         if (!style) fail("unknown style class '%s'", n->class_name);
         if (style->flag != (n->class_arg != NULL)) fail("wrong style argument count");
+        viewport_used |= style->reduced;
         base=&style->defaults;
     }
     if(duo) {
@@ -1447,9 +1442,9 @@ static void check_attrs(Node *n) {
     }
     if (n->tag && eq(n->tag, "iframe")) {
         if (!n->frame_source || !n->frame_sandbox || !n->loaded || !n->call) fail("incomplete bundled frame");
-        n->call = format("if(equal(value,\"deck-ready\")){%s}%s", n->loaded, n->call);
+        n->call = format("if(equal(value,EX_FRAME_ACK)){%s}%s", n->loaded, n->call);
     }
-    if (shop_app && n->tag && eq(n->tag,"item-entry"))return;
+    if (item_entry && n->tag && eq(n->tag,"item-entry"))return;
     if (duo && n->tag && !strncmp(n->tag,"guide-",6))return;
     if ((n->placeholder || (n->kind == EX_TOGGLE && n->text)) && n->kind != EX_INPUT)
         fail("expected text input");

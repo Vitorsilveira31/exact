@@ -1,11 +1,9 @@
-// Reuse the example's ZXing labels, scanner and clipboard module. The tally
-// transaction uses the same storage key and lock as its original Web module.
-import { roster as labels } from '../../apps/stocktake/modules/labels/web/index.mjs';
-import { requestCamera, roster as camera } from '../../apps/stocktake/modules/camera/web/index.mjs';
-import { copyLabel } from '../../apps/stocktake/modules/pasteboard/web/index.mjs';
+const labels = STOCK_LABELS && await import('local/labels');
+const camera = STOCK_CAMERA && await import('local/camera');
+const pasteboard = STOCK_PASTEBOARD && await import('local/pasteboard');
 
-const key = 'dev.exact.stocktake.v1';
-const components = { ...labels, ...camera };
+const key = STOCK_KEY;
+const components = { ...labels.roster, ...camera.roster };
 const encoder = new TextEncoder();
 export function stock(ex,read,write,refresh) {
   const views = new Map(), active = new Map();
@@ -46,17 +44,16 @@ export function stock(ex,read,write,refresh) {
     if (next!==prior) localStorage.setItem(key,next);
     return true;
   }
-  async function call(i,token) {
-    const name = read(ex.ex_service_name(i));
+  async function call(i,token,name) {
     let saved = false;
     try {
       if (name==='tally') {
         const update = () => save(i,token);
         saved = navigator.locks ? await navigator.locks.request(key,update) : update();
       } else if (name==='copyLabel') {
-        saved = await copyLabel(JSON.parse(read(ex.ex_service_args(i))));
+        saved = await pasteboard.copyLabel(JSON.parse(read(ex.ex_service_args(i))));
       } else if (name==='requestCamera') {
-        saved = await requestCamera();
+        saved = await camera.requestCamera();
       }
     } catch {
       // Denied capabilities and quota errors take the contract failure path.
@@ -72,8 +69,10 @@ export function stock(ex,read,write,refresh) {
     for (let i=0; i<ex.ex_service_count(); ++i) {
       const token = ex.ex_service_token(i);
       if (token<=0 || active.get(i)===token) continue;
+      const name = read(ex.ex_service_name(i));
+      if (name!=='tally' && name!=='copyLabel' && name!=='requestCamera') continue;
       active.set(i,token);
-      call(i,token);
+      call(i,token,name);
     }
   }
   return { render, services };

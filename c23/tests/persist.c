@@ -61,5 +61,11 @@ int main(void) {
     assert(ex_persist_apply());
     shown("-2.25% a\nb\\c\" true 3 2");
     for (int i = 0; i < 5; ++i) assert(!strcmp(ex_persist_json(i), snapshot[i]));
+    ex_persist_begin();
+    assert(load(0, "1798537600001"));
+    assert(load(3, "[-3000000000.5,4194304000]"));
+    assert(ex_persist_apply());
+    assert(!strcmp(ex_persist_json(0), "1798537600001"));
+    assert(!strcmp(ex_persist_json(3), "[-3000000000.5,4194304000]"));
     puts("Contract persist passed");
 }

@@ -84,7 +84,13 @@ static bool sample_viewport(ViewportGate *gate,const Viewport *v,bool active) {
 #ifdef EX_BOX_COUNT
 // Snapshot action geometry before dispatch. A missing element has a
 // distinct all-zero Geometry. Records stay alive through the entire action.
-typedef struct { int node; Json record, fields[6]; } ElementBox;
+typedef struct {
+    int node;
+    Json record, fields[6];
+#ifdef EX_DUO
+    Json frame, region;
+#endif
+} ElementBox;
 static ElementBox boxes[EX_BOX_COUNT][EX_BOX_READS==3 ? 2 : 1];
 static int box_count;
 static void set_box(ElementBox *b,int node,double x,double y,double w,double h) {
@@ -110,21 +116,25 @@ EX_API(ex_box) void ex_box(int i,double x,double y,double w,double h,double natu
     if (EX_BOX_READS&1) set_box(b,i,x,y,w,h);
     if (EX_BOX_READS&2) set_box(b+(EX_BOX_READS==3),i,x,y,natural_w,natural_h);
 }
-static const Json *element_geometry(const char *id,bool measure) {
+static ElementBox *element_box(const char *id,bool measure) {
     // Match the action's keyed row before enclosing rows. A global
     // fallback is valid only when the identifier identifies one element.
     for (int row=box_source;;row=box_row(ex_parent(row))) {
-        const Json *match=NULL;
+        ElementBox *match=NULL;
         for (int i=1;i<=box_count;++i) {
             ElementBox *b=boxes[i]+(EX_BOX_READS==3 && measure);
             if (!equal(id,ex_dom_id(b->node)) || (row>=0 && box_row(b->node)!=row)) continue;
-            if (match) goto unavailable;
-            match=&b->record;
+            if (match) return NULL;
+            match=b;
         }
         if (match) return match;
         if (row<0) break;
     }
-unavailable:
+    return NULL;
+}
+[[maybe_unused]] static const Json *element_geometry(const char *id,bool measure) {
+    ElementBox *b=element_box(id,measure);
+    if (b) return &b->record;
     set_box(boxes[0],-1,0,0,0,0);
     return &boxes[0]->record;
 }

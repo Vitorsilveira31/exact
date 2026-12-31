@@ -1,4 +1,4 @@
-// Replay the original editor-steps.contract through the public model API.
+// Replay editor visits and restore a tabbed history through the model API.
 #include "exact.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +31,50 @@ static int visible(const char *text) {
     return found;
 }
 
+#ifdef TEST_ROUTE_HISTORY
+// Exercise the Web history entry points with the same native C test runner.
+#include "../exact.c"
+#include "../web-navigation.h"
+
+static void refused(const char *path, int tab, int depth, int id) {
+    unsigned char before[sizeof model];
+    memcpy(before, &model, sizeof model);
+    CHECK(!ex_query_arrive(path, tab, depth, id));
+    CHECK(ex_ready() && !memcmp(before, &model, sizeof model));
+}
+
+int main(void) {
+    const char *first = "/stories/first%20story?edition=one&page=2#chapter";
+    const char *later = "/stories/first%20story?edition=one&page=3#next";
+    ex_init();
+    CHECK(ex_query_arrive(first, 0, 0, 0));
+    int story = ex_history_id(0, 1);
+    CHECK(ex_query_arrive("/desk#notes", 0, 0, 0));
+    int desk = ex_history_id(1, 0), next = ex_history_next();
+    CHECK(ex_history_selected() == 1 && story >= 0 && desk >= 0 && story != desk);
+    refused("/stories/other?edition=one", 0, 2, story);
+    refused("/stories/first%20story?edition=two", 0, 2, story);
+    refused("/desk", 0, 2, story);
+    refused(first, 0, 2, desk);
+    refused(first, 0, 2, next);
+    location("/desk#notes");
+    CHECK(ex_query_arrive(later, 0, 2, story));
+    location(later);
+    visible("first story/first story");
+    CHECK(ex_back());
+    location("/");
+    // The departed child can be restored by Forward only at a valid location.
+    refused("/stories/.%2E", 0, 2, story);
+    refused("/stories/invalid?", 0, 2, story);
+    refused("/stories/invalid?page=01", 0, 2, story);
+    refused("/desk", 0, 1, story);
+    CHECK(ex_query_arrive(first, 0, 2, story));
+    location(first);
+    CHECK(ex_history_id(0, 1) == story && ex_history_next() == next);
+    CHECK(ex_history_id(1, 0) == desk && !strcmp(ex_history_field(1, 0, 3), "notes"));
+    return 0;
+}
+#else
 static void press(const char *caption) {
     int button=visible(caption);
     while (button>=0 && !ex_pressable(button)) button=ex_parent(button);
@@ -112,5 +156,17 @@ int main(void) {
     CHECK(!ex_go("/archive/9007199254740992/edit/sentence"));
     location("/archive");
     visible("Archive");
+    ex_init();
+    CHECK(ex_go("/edit/42?source=old#summary"));
+    location("/cards/42/edit/sentence?source=old#summary");
+    visible("Sentence 42");
+    CHECK(ex_back());
+    location("/cards/42/edit");
+    CHECK(!ex_go("/edit/0042"));
+    location("/cards/42/edit");
+    CHECK(ex_press(visible("History")));
+    location("/archive");
+    visible("Archive");
     return 0;
 }
+#endif

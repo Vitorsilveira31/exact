@@ -20,6 +20,13 @@ typedef struct {
     const int *roots;
     int count, tabs, tabbed;
 } RouteTable;
+#ifdef EX_ROUTE_REDIRECTS
+typedef struct {
+    Route source;
+    int target;
+} RouteRedirect;
+static const RouteRedirect route_redirects[EX_ROUTE_REDIRECTS];
+#endif
 typedef struct {
     int id;
     const char *name, *tab, *pattern;
@@ -219,7 +226,6 @@ static int nav_match(RouteTable table, const char *url) {
             ++s;
             int a = nav_segment(p), b = nav_segment(s);
             if (*p == ':' ? !b : !nav_equals(p, a, s, b)) break;
-            if (*p==':' && a>6 && nav_equals(p+a-6,6,": uint",6) && nav_uint(s,b)<0) break;
             p += a;
             s += b;
             if (!*p && (!*s || *s == '?')) {
@@ -494,6 +500,83 @@ static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
     return true;
 }
 
+// Restored URLs must already be canonical (LLP 1212.000 D4). A round
+// trip through nav_url also checks escaping, but leaves dot segments and
+// an empty query unchanged.
+static bool nav_history_path(const char *path) {
+    while (*path == '/') {
+        int n = nav_segment(++path);
+        int dots = 0;
+        bool only_dots = true;
+        for (int i = 0; i < n; ++i) {
+            char c = path[i];
+            if (c == '^' || c == '{' || c == '}' || c == '|') return false;
+            if (c == '.') ++dots;
+            else if (c == '%' && i + 2 < n && path[i + 1] == '2' && nav_hex(path[i + 2]) == 14) {
+                ++dots;
+                i += 2;
+            } else only_dots = false;
+        }
+        if (only_dots && (dots == 1 || dots == 2)) return false;
+        path += n;
+    }
+    return *path != '?' || path[1];
+}
+
+// The host checked the prefix. A live visit may regain a different
+// fragment or ordinary query, but its identity still belongs to that entity.
+[[maybe_unused]] static bool nav_restore_visit(RouteTable table, Navigation *nav, NavStack *tabs,
+                                               const char *path, int tab, int depth, int id) {
+    if (tab < 0 || tab >= table.tabs || depth < 1 || depth > EX_ROWS || id < 0 || id >= nav->next)
+        return false;
+    NavStack *stack = &tabs[tab];
+    if (depth > stack->count + 1) return false;
+    if (depth < stack->count && stack->entries[depth - 1].id != id) return false;
+    Visit page = {.id=id, .tab=stack->name};
+    nav_url(&page, path);
+    if (overflow || !equal(page.location, path) || !nav_history_path(page.url)) return false;
+    int index = nav_match(table, page.url);
+    if (index < 0 || (table.tabbed && depth == 1 && index != table.roots[tab])) return false;
+    const Route *route = &table.routes[index];
+    page.name = route->name;
+    page.pattern = route->pattern;
+    for (int i = 0; i < table.tabs; ++i) {
+        for (int j = 0; j < tabs[i].count; ++j) {
+            const Visit *live = &tabs[i].entries[j];
+            if (live->id != id) continue;
+            if (i != tab || j != depth - 1 || !nav_same_entity(route, live, &page)) return false;
+        }
+    }
+    if (overflow) return false;
+    nav->selected = tab;
+    stack->entries[depth - 1] = page;
+    stack->count = depth;
+    return true;
+}
+
+#ifdef EX_ROUTE_REDIRECTS
+#include "route-path.h"
+static void nav_redirect(RouteTable table,Visit *page) {
+    char key[CAP];
+    if (!route_path_key(key,page->url,false)) return;
+    for (int i=0;i<EX_ROUTE_REDIRECTS;++i) {
+        const RouteRedirect *rule=&route_redirects[i];
+        RouteTable source={.routes=&rule->source,.count=1};
+        if (nav_match(source,key)<0) continue;
+        copy_text(page->url,key);
+        page->pattern=rule->source.pattern;
+        Visit dest={0};
+        nav_ancestor(&dest,&table.routes[rule->target],page);
+        const char *query=page->url;
+        while (*query && *query!='?') ++query;
+        join(dest.url,dest.url,query);
+        nav_arrive(&dest,page->fragment);
+        *page=dest;
+        return;
+    }
+}
+#endif
+
 [[maybe_unused]] static int nav_apply(RouteTable table, Navigation *nav, NavStack *tabs, int op,
                                       const char *arg) {
     NavStack *s = &tabs[nav->selected];
@@ -513,6 +596,9 @@ static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
     }
     Visit page = {0};
     nav_url(&page, arg);
+#ifdef EX_ROUTE_REDIRECTS
+    if (!overflow) nav_redirect(table,&page);
+#endif
     int index = nav_match(table, page.url);
     if (index < 0 || overflow) return 0;
     page.name = table.routes[index].name;
@@ -558,14 +644,6 @@ static bool nav_same_entity(const Route *route, const Visit *a,const Visit *b) {
     page.id = nav_id(nav);
     s->entries[s->count++] = page;
     return 1;
-}
-
-[[maybe_unused]] static const List *nav_urls(List *out, const NavStack *s) {
-    out->count = 0;
-    for (int i = 0; i < s->count; ++i) {
-        if (!list_push(out,s->entries[i].url)) break;
-    }
-    return out;
 }
 
 [[maybe_unused]] static const Visit *nav_previous(const NavStack *stack,int id){

@@ -125,7 +125,8 @@ int ex_list_offset(int i, int row) {
 #endif
 
 int ex_list_version(int i) {
-#if defined(EX_ORIGIN) && defined(EX_LISTS)
+#ifdef EX_LISTS
+#ifdef EX_ORIGIN
     if (i == EX_ORIGIN_LIST && window_at(i)) return origin_revision;
 #endif
 #ifdef EX_SHOP
@@ -153,12 +154,14 @@ int ex_list_version(int i) {
     RecordWindow *w=window_at(i);
     if(w && w->period==-1) return transcript.version;
 #endif
+#endif
     return ex_list_count(i);
 }
 const char *ex_list_key(int i,int row){
     static char key[24];
     if(row<0 || row>=ex_list_count(i)) return "";
-#if defined(EX_ORIGIN) && defined(EX_LISTS)
+#ifdef EX_LISTS
+#ifdef EX_ORIGIN
     if (i == EX_ORIGIN_LIST) return origin_key(json_item(window_at(i)->list,row));
 #endif
 #ifdef EX_SHOP
@@ -189,12 +192,13 @@ const char *ex_list_key(int i,int row){
 #ifdef EX_FIELDBOOK
     if(window_at(i))return integer_text(key,(int)json_num(json_member(json_item(window_at(i)->list,row),"id")));
 #endif
+#endif
     return integer_text(key,row);
 }
 int ex_scroll(int i,double x,double y){
-#ifdef EX_LIVE_LIST
-    if(!ex_visible(i) || !window_at(i))return 0;
-#elif defined(EX_REFLOW)
+#ifdef EX_LIVE_SCROLL
+    if(!ex_visible(i) || !ex_list_end(i))return 0;
+#elif defined(EX_REFLOW_SCROLL)
     if(!ex_visible(i) || !equal(ex_tag(i),"scroll") || !(y>=0 && y<1e8))return 0;
 #endif
 #ifdef EX_NATIVE_SCROLL
@@ -203,7 +207,7 @@ int ex_scroll(int i,double x,double y){
 #if defined(EX_WEB_SCROLL) || defined(EX_NATIVE_SCROLL)
     if (!ex_visible(i) || !(x>=-1e8 && x<=1e8 && y>=-1e8 && y<=1e8)) return 0;
 #endif
-#if defined(EX_LIVE_LIST) || defined(EX_REFLOW) || defined(EX_WEB_SCROLL) || defined(EX_NATIVE_SCROLL)
+#if defined(EX_LIVE_SCROLL) || defined(EX_REFLOW_SCROLL) || defined(EX_WEB_SCROLL) || defined(EX_NATIVE_SCROLL)
     pending=model;scroll_action(i,x,y);return commit();
 #else
     (void)i;(void)x;(void)y;return 0;

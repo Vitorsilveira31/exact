@@ -55,7 +55,7 @@ static void rf_copy(char *out, const char *start, const char *end) {
         *out++ = *start++;
     *out = 0;
 }
-static const Json *reflow_magazine(int width) {
+[[maybe_unused]] static const Json *reflow_magazine(int width) {
     static Json rows[5];
     static ObjectStorage root, chunks[5];
     static char text[5][sizeof rf_ARTICLE], keys[5][24];
@@ -117,7 +117,7 @@ static const char *rf_band(const char *s, int x, int y, int w, const RfShape obs
     }
     return s;
 }
-static const Json *reflow_spread(int width, float quote_size) {
+[[maybe_unused]] static const Json *reflow_spread(int width, float quote_size) {
     static ObjectStorage root, chunks[3];
     static Json rows[3];
     static char text[3][sizeof rf_ARTICLE], keys[3][24];

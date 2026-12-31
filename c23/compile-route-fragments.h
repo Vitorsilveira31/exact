@@ -106,3 +106,27 @@ static RouteDecl *relative_route(const char *name) {
     }
     fail("route-unknown: no child route './%s' on this outlet",name);
 }
+
+// A known segment can select an earlier route at just one of several mounts.
+static char *decimal(char *dst,double value);
+static const char *path_literal(Expr value) {
+    char text[CAP];
+    if (decoded_bytes(value.code,text)) {
+        if (!*text || eq(text,".") || eq(text,".."))
+            fail("route-unknown: a path parameter cannot be empty, '.' or '..'");
+        return format("%s",text);
+    }
+    if (value.type==BOOL) {
+        if (eq(value.code,"1")) return "true";
+        if (eq(value.code,"0")) return "false";
+    }
+    if (value.type==NUMBER) {
+        bool negative=!strncmp(value.code,"(-(double)",10);
+        const char *start=value.code+(negative ? 10 : 0);
+        char *end;
+        double number=strtod(start,&end);
+        if (end!=start && eq(end,negative ? ")" : ""))
+            return format("%s",decimal(text,negative ? -number : number));
+    }
+    return NULL;
+}

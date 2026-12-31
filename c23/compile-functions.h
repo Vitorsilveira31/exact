@@ -1,14 +1,32 @@
+// A literal join can exceed both the runtime list capacity and a scratch
+// string. Emit the already escaped parts as adjacent C string literals.
+static char *literal_join(const Expr *items, int count) {
+    for (int i = 0; i < count; ++i)
+        if (items[i].code[0] != '"') return NULL;
+    char *start = p;
+    char *sep = NULL;
+    if (take(".") && take("join") && take("(")) {
+        space();
+        if (*p == '"') sep = string();
+        else if (take("`")) {
+            char *part = literal('`');
+            if (take("`")) sep = part;
+        }
+    }
+    if (!sep || !take(")")) {
+        p = start;
+        return NULL;
+    }
+    char *text = format("%s", items[0].code);
+    for (int i = 1; i < count; ++i) {
+        --used;
+        format("%s%s", sep, items[i].code);
+    }
+    return text;
+}
+
 #include "zone-names.h"
 
-// A generated numeric map receives its free variables as arguments, so
-// callbacks can use action locals as well as state and derived values.
-typedef struct NumericMap {
-    struct NumericMap *outer;
-    int first, count;
-    bool track_loads, loads;
-    Binding *captures[32];
-    char *params, *args, *item, *first_capture, *direct_lookup;
-} NumericMap;
 static bool selection_index, component_derive, derive_budget;
 static Expr component_argument(Expr value, Type t) {
     if (t==NUMBERS && value.type==RANGE) {
@@ -17,9 +35,7 @@ static Expr component_argument(Expr value, Type t) {
     }
     return typed_argument(value,t);
 }
-static NumericMap *numeric_map;
 static char *numeric_helpers[512];
-static int numeric_count;
 static void add_numeric_helper(char *body) {
     if (numeric_count == 512) fail("too many numeric helpers");
     numeric_helpers[numeric_count++] = body;
@@ -52,7 +68,13 @@ static Expr captured_value(NumericMap *map, Binding *binding) {
 static int mapped_rows, projected_strings;
 static bool record_maps, mapped_type[ARRAY], ordered_type[ARRAY], ordered_projection;
 static bool nested_row(Type t) { return t==NUMBERS || t==LIST; }
-static bool matrix_type(Type t) { return t==MATRIX || t==TEXT_ROWS; }
+// A record matrix carries its record shape in the low bits. Leave ARRAY
+// clear until projecting a row, so a group cannot be read as one record.
+static bool record_matrix(Type t) { return t>=MATRIX+RECORD && t<MATRIX+ARRAY; }
+static bool matrix_type(Type t) { return t==MATRIX || t==TEXT_ROWS || record_matrix(t); }
+static Type matrix_item(Type t) {
+    return t==MATRIX ? NUMBERS : t==TEXT_ROWS ? LIST : (t & ~MATRIX) | ARRAY;
+}
 static char *row_field(Expr x) {
     if (builder_count>=256) fail("too many nested lists");
     int slot=builder_count++;
@@ -66,7 +88,9 @@ static Expr map_records(Expr source, Expr value, NumericMap *map) {
         if (length>mapped_rows && length<=2048) mapped_rows=length;
     }
     Type result;
-    if (nested_row(value.type)) {
+    if (value.type & ARRAY) {
+        result = MATRIX | (value.type & ~ARRAY);
+    } else if (nested_row(value.type)) {
         result=value.type==LIST ? TEXT_ROWS : MATRIX;
         char *field=row_field(value);
         int slot=builder_count-1;
@@ -79,13 +103,18 @@ static Expr map_records(Expr source, Expr value, NumericMap *map) {
     bool range=source.type==RANGE, records=(source.type&ARRAY) || matrix_type(source.type), strings=text_list(source.type);
     const char *param=range?"double":ctype_name(source.type);
     const char *size=range?"record_range(xs)":records?"json_count(xs)":strings?"xs->count":"xs.count";
+    // An empty list field may be absent from its enclosing record. It
+    // still contributes one empty group when the caller keeps the rows.
+    char *push = record_matrix(result) ?
+        format("const Json *group=%s;record_push(&storage,group?group:&empty_records);",value.code) :
+        format("record_push(&storage,%s);",value.code);
     add_numeric_helper(format(
         "static const Json *records%d(%s xs%s){static RecordMap storage;"
         "int n=%s;record_begin(&storage);%s%s"
-        "for(int i=0;i<n && !overflow;++i%s){record_push(&storage,%s);}"
+        "for(int i=0;i<n && !overflow;++i%s){%s}"
         "return overflow?NULL:&storage.root;}",
         id,param,map->params,size,map->loads?"load_derive();":"",records?"const Json *row=xs?xs->first:NULL;":"",
-        records?",row=row->next":"",value.code));
+        records?",row=row->next":"",push));
     // Empty inputs must not force captured expressions.
     if (map->count) {
         add_numeric_helper(format("static %s record_input%d;",param,id));
@@ -115,7 +144,7 @@ static char *numeric_length(Expr x) {
         if (range_maps[i].materialized==x.code) return range_maps[i].length;
     return format("(%s).count",x.code);
 }
-static Expr range_projection(Expr source, Expr value, NumericMap *map, bool filter) {
+static Expr range_projection(Expr source, Expr value, const NumericMap *map, bool filter) {
     int k=numeric_count;
     derive_budget=lazy_ranges=true;
     char *guard=filter ? format("if(!(%s))continue;",as(value,BOOL)) : "";
@@ -136,60 +165,44 @@ static Expr range_projection(Expr source, Expr value, NumericMap *map, bool filt
     range_maps[k].materialized=list;
     return (Expr){NUMBERS,list};
 }
-static Expr map_numbers(Expr source) {
-    need("(");
-    bool indexed = take("(");
-    char *item = name(), *index = NULL;
-    if (indexed) {
-        need(",");
-        index = name();
-        need(")");
-    }
-    need("=>");
+// Keep range projections and direct numeric joins streaming. Other
+// callback results use the same typed collectors as text and record lists.
+static Expr numeric_projection(Expr source, Expr value, const NumericMap *map) {
     bool range = source.type == RANGE;
-    NumericMap map = {.outer=numeric_map, .first=bound, .params="", .args="",
-                      .track_loads=range && component_derive};
-    numeric_map = &map;
-    bind_iteration(item,(Expr){NUMBER,range ? "((double)i)" : "xs.items[i]"},index,"((double)i)");
-    Expr value = expression(0);
-    numeric_map = map.outer;
-    bound = map.first;
-    need(")");
     int k = numeric_count;
-    if (((value.type>=RECORD && value.type<ARRAY) || nested_row(value.type))) return map_records(source,value,&map);
     char *input = range ? "double count" : "Numbers xs";
-    if (value.type == NUMBER) {
-        if (map.track_loads) return range_projection(source,value,&map,false);
+    if (value.type == NUMBER || value.type == BOOL) {
+        Type result = value.type == BOOL ? BOOLS : NUMBERS;
+        if (map->track_loads) {
+            Expr projected = range_projection(source,value,map,false);
+            projected.type = result;
+            return projected;
+        }
         char *init = range ? "Numbers xs = number_range(count);" : "";
         add_numeric_helper(format(
             "static Numbers project%d(%s%s){%s"
             "for(int i=0;i<xs.count;++i){xs.items[i]=%s;}return xs;}",
-            k, input, map.params, init, value.code));
+            k, input, map->params, init, value.code));
         // A callback's free variables can include refused expressions.
         // An empty input never enters the callback. Evaluate the input
         // exactly once before deciding whether to read those captures.
-        if (map.count) {
+        if (map->count) {
             add_numeric_helper(format("static Numbers mapped_input%d;",k));
             char *xs = range ? format("number_range(%s)",source.code) : source.code;
-            return (Expr){NUMBERS, format("((mapped_input%d=%s),mapped_input%d.count?"
-                                           "project%d(mapped_input%d%s%s):mapped_input%d)",
-                                           k,xs,k,k,k,range ? ".count" : "",map.args,k)};
+            return (Expr){result, format("((mapped_input%d=%s),mapped_input%d.count?"
+                                          "project%d(mapped_input%d%s%s):mapped_input%d)",
+                                          k,xs,k,k,k,range ? ".count" : "",map->args,k)};
         }
-        return (Expr){NUMBERS, format("project%d(%s%s)", k, source.code, map.args)};
+        return (Expr){result, format("project%d(%s%s)", k, source.code, map->args)};
     }
-    if (id_type(value.type)) {
-        add_numeric_helper(format(
-            "static const List *project%d(List *out,%s%s){out->count=0;%s"
-            "for(int i=0;i<xs.count && !overflow;++i)list_push(out,%s);return out;}",
-            k,input,map.params,range ? "Numbers xs=number_range(count);" : "",value.code));
-        return (Expr){text_list_of(value.type),format("project%d(%s,%s%s)",k,list_buffer(),source.code,map.args)};
-    }
+    if (!string_type(value.type)) return (Expr){0};
     char *body = as(value, STRING);
     // A direct .join can stream into a single text buffer. Otherwise
     // retain each string before the callback reuses its scratch space.
     char *after=p;
-    if (web_target && range && !(take(".") && take("join"))) {
+    if (!(take(".") && take("join"))) {
         p=after;
+        if (!web_target || !range) return (Expr){0};
         if (strspn(source.code,"0123456789")!=strlen(source.code) || atoi(source.code)>2048)
             fail("expected a literal string map size up to 2048");
         int n=atoi(source.code);
@@ -200,11 +213,10 @@ static Expr map_numbers(Expr source) {
             "for(int i=0;i<%d && !overflow;++i){"
             "if(out->count==LIST_ROWS){overflow=1;break;}"
             "list_push(out,%s);}return out;}",
-            k,map.params,n,body));
-        return (Expr){LIST,format("project%d(%s%s)",k,list_buffer(),map.args)};
+            k,map->params,n,body));
+        return (Expr){LIST,format("project%d(%s%s)",k,list_buffer(),map->args)};
     }
-    p=after;
-    need("."); need("join"); need("(");
+    need("(");
     char *separator = as(expression(0), STRING);
     need(")");
     k = numeric_count;
@@ -214,8 +226,8 @@ static Expr map_numbers(Expr source) {
         "int n=%s,at=0;%sfor(int i=0;i<n && !overflow;++i){"
         "if(i) for(const char *s=sep;*s;++s) at=nav_write(out,at,*s);"
         "for(const char *s=%s;*s;++s) at=nav_write(out,at,*s);}"
-        "out[at]=0;return out;}", k, input, map.params, count, map.loads?"load_derive();":"", body));
-    return (Expr){STRING, format("project%d(%s,%s,%s%s)", k, buffer(), source.code, separator, map.args)};
+        "out[at]=0;return out;}", k, input, map->params, count, map->loads?"load_derive();":"", body));
+    return (Expr){STRING, format("project%d(%s,%s,%s%s)", k, buffer(), source.code, separator, map->args)};
 }
 
 // Evaluate each key once. A text key may use a scratch buffer shared by
@@ -252,21 +264,26 @@ static Expr sort_items(Expr source, Expr key, char *params, char *args, bool des
 
 // Capture parameters like numeric maps, including outer callback variables.
 // A scalar map produces a typed list. A later join/length/filter consumes it.
-static Expr sequence_callback(Expr source, bool filter, bool sort) {
-    bool records=source.type&ARRAY, strings=text_list(source.type);
+typedef enum { MAP_ITEMS, FILTER_ITEMS, SORT_ITEMS, SOME_ITEMS, EVERY_ITEMS } SequenceOp;
+static Expr sequence_callback(Expr source, SequenceOp op) {
+    bool filter=op==FILTER_ITEMS, sort=op==SORT_ITEMS, every=op==EVERY_ITEMS;
+    bool predicate=every || op==SOME_ITEMS;
+    bool records=source.type&ARRAY, strings=text_list(source.type), words=source.type==WORDS;
     bool matrix=matrix_type(source.type);
     if (matrix) records=true;
-    Type element=matrix ? (source.type==MATRIX ? NUMBERS : LIST) :
-                 records ? source.type&~ARRAY : strings ? list_item(source.type) : source.type==BOOLS ? BOOL : NUMBER;
+    Type element=matrix ? matrix_item(source.type) :
+                 records ? source.type&~ARRAY : strings ? list_item(source.type) :
+                 words ? STRING : source.type==BOOLS ? BOOL : NUMBER;
     if (!sort) need("(");
     bool pair=take("(");
     char *item=name(), *index=pair && take(",") ? name() : NULL;
     if (pair) need(")");
     need("=>");
     bool range=source.type==RANGE;
-    NumericMap map={.outer=numeric_map,.first=bound,.params="",.args="",.track_loads=range};
+    NumericMap map={.outer=numeric_map,.first=bound,.params="",.args="",.track_loads=range && component_derive};
     numeric_map=&map;
-    Expr input={element,range ? "((double)i)" : records ? "row" : strings ? "list_text(xs,i)" : "xs.items[i]"};
+    Expr input={element,range ? "((double)i)" : records ? "row" : strings ? "list_text(xs,i)" :
+                words ? "xs->word[i]" : "xs.items[i]"};
     if (matrix) input=project(element,"row");
     map.item=input.code;
     bind_iteration(item,input,index,"((double)i)");
@@ -279,7 +296,11 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
         if (!desc) need("\"asc\"");
     }
     need(")");
-    if (range) return range_projection(source,value,&map,true);
+    if (range && filter) return range_projection(source,value,&map,true);
+    if (op==MAP_ITEMS && (range || source.type==NUMBERS)) {
+        Expr projected=numeric_projection(source,value,&map);
+        if (projected.code) return projected;
+    }
     // Only the exact predicate selected.includes(item) can reuse a
     // selection index. Looking up an index or a computed key still scans.
     if (filter && source.type==NUMBERS && map.count==1 && map.direct_lookup==value.code) {
@@ -296,12 +317,99 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
         value=input;
     }
     int id=numeric_count;
-    const char *loop=records ? "int i=0;for(const Json *row=xs?xs->first:NULL;row;row=row->next,++i){(void)i;" :
-                     strings ? "for(int i=0;i<xs->count;++i){" : "for(int i=0;i<xs.count;++i){";
+    const char *loop=range ? "for(int i=0,n=range_count(xs);i<n && !overflow;++i){" :
+                     records ? "int i=0;for(const Json *row=xs?xs->first:NULL;row;row=row->next,++i){(void)i;" :
+                     strings || words ? "for(int i=0;i<xs->count;++i){" : "for(int i=0;i<xs.count;++i){";
     char *params=format("%s xs%s",ctype_name(source.type),map.params);
     char *args=format("%s%s",source.code,map.args);
     if (sort) return sort_items(source,value,params,args,desc);
-    if (!filter && ((value.type>=RECORD && value.type<ARRAY) || nested_row(value.type))) return map_records(source,value,&map);
+    if (predicate) {
+        if (value.type!=BOOL) fail("a list predicate must return bool");
+        // Contract evaluates every item. Callbacks have no effects, so stop
+        // at the deciding one. A later item could otherwise be refused for
+        // exceeding CAP, which is far below the limit of a Contract string.
+        add_numeric_helper(format("static int matches%d(%s){%sif(!!(%s)!=%d)return %d;}return %d;}",
+                                  id,params,loop,value.code,every,!every,every));
+        return (Expr){BOOL,format("matches%d(%s)",id,args)};
+    }
+    if (words && filter) {
+        add_numeric_helper(format(
+            "static const Words *collect%d(Words *out,%s){out->count=0;%s%s"
+            "out->word[out->count++]=xs->word[i];}return words_done(out);}",id,params,loop,test));
+        return (Expr){WORDS,format("collect%d(%s,%s)",id,word_buffer(),args)};
+    }
+    if (!filter && value.type==STRING) {
+        char *saved=p;
+        if (take(".") && take("join")) {
+            need("(");
+            char *separator=as(expression(0),STRING);
+            need(")");
+            id=numeric_count;
+            add_numeric_helper(format(
+                "static const char *collect%d(char *out,const char *sep,%s){int n=0;%s"
+                "if(i)n=append_text(out,CAP,n,sep);n=append_text(out,CAP,n,%s);}"
+                "out[n]=0;return out;}",id,params,loop,value.code));
+            return (Expr){STRING,format("collect%d(%s,%s,%s)",id,buffer(),separator,args)};
+        }
+        p=saved;
+    }
+    if (!filter && (value.type==NUMBERS || value.type==BOOLS)) {
+        char *saved=p;
+        if (take(".") && take("flat")) {
+            need("("); need(")");
+            add_numeric_helper(format(
+                "static Numbers collect%d(%s){Numbers out={0};%s"
+                "Numbers part=%s;"
+                "if(part.count>(int)(sizeof out.items/sizeof *out.items)-out.count){overflow=1;break;}"
+                "for(int j=0;j<part.count;++j)out.items[out.count++]=part.items[j];}return out;}",
+                id,params,loop,value.code));
+            return (Expr){value.type,format("collect%d(%s)",id,args)};
+        }
+        p=saved;
+    }
+    bool groups=!filter && (value.type & ARRAY) && !(value.type & OPTIONAL);
+    if (groups) {
+        char *saved=p;
+        if (!take(".") || !take("flat")) {
+            p=saved;
+            return map_records(source,value,&map);
+        }
+        need("(");
+        need(")");
+    }
+    // A row field or a slice of it keeps its fields in the source document.
+    // Relink just the cells so a full selection fits even with large strings.
+    bool cells=groups && sheet_cell_type && value.type==(sheet_cell_type|ARRAY) && value.code==map.borrowed_rows;
+    if (cells || (records && filter)) {
+        char *part="";
+        if (cells) {
+            part=format("const Json *part=%s;for(const Json *cell=part?part->first:NULL;cell;cell=cell->next){",value.code);
+        }
+        char *capacity=cells || (sheet_app && source.type==(sheet_cell_type|ARRAY)) ? "SHEET_CELLS" :
+                       sheet_app ? "SHEET_ROWS" : "EX_SORTED_ROWS";
+        add_numeric_helper(format(
+            "static const Json *collect%d(%s){static Json out,items[%s];out=(Json){.kind=J_ARRAY};%s%s%s"
+            "if(out.count==(int)(sizeof items/sizeof *items)){overflow=1;return NULL;}"
+            "Json *v=&items[out.count++];*v=*%s;v->next=NULL;"
+            "if(out.count==1)out.first=v;else v[-1].next=v;%s}return &out;}",
+            id,params,capacity,loop,test,part,cells?"cell":"row",cells?"}":""));
+        return (Expr){cells ? value.type : source.type,format("collect%d(%s)",id,args)};
+    }
+    if (groups) {
+        record_maps = true;
+        mapped_type[value.type & ~ARRAY] = true;
+        add_numeric_helper(format(
+            "static const Json *collect%d(%s){static RecordMap storage;record_begin(&storage);%s"
+            "const Json *part=%s;"
+            "for(const Json *v=part?part->first:NULL;v && !overflow;v=v->next)record_push(&storage,v);"
+            "if(overflow)return NULL;}return &storage.root;}",id,params,loop,value.code));
+        return (Expr){value.type,format("collect%d(%s)",id,args)};
+    }
+    if (!filter && ((value.type>=RECORD && value.type<ARRAY) || nested_row(value.type))) {
+        Expr mapped = map_records(source, value, &map);
+        if (shop_app) record_bounds(mapped.code, bounds_for(source.code));
+        return mapped;
+    }
     if (value.type==NUMBER || value.type==BOOL) {
         add_numeric_helper(format(
             "static Numbers collect%d(%s){Numbers out={0};%s%s"
@@ -309,22 +417,28 @@ static Expr sequence_callback(Expr source, bool filter, bool sort) {
             "out.items[out.count++]=%s;}return out;}",id,params,loop,test,value.code));
         return (Expr){value.type==BOOL ? BOOLS : NUMBERS,format("collect%d(%s)",id,args)};
     }
-    if (records && filter) {
-        add_numeric_helper(format(
-            "static const Json *collect%d(%s){static Json out,items[EX_SORTED_ROWS];out=(Json){.kind=J_ARRAY};%s%s"
-            "if (out.count==EX_SORTED_ROWS){overflow=1;return NULL;}Json *v=&items[out.count++];*v=*row;v->next=NULL;"
-            "if(out.count==1)out.first=v;else v[-1].next=v;}return &out;}",id,params,loop,test));
-        return (Expr){source.type,format("collect%d(%s)",id,args)};
-    }
     char *body=key_text(value);
     add_numeric_helper(format(
         "static const List *collect%d(List *out,%s){out->count=0;%s%s"
         "if(out->count==LIST_ROWS){overflow=1;break;}"
         "list_push(out,%s);}return out;}",id,params,loop,test,body));
-    return (Expr){text_list_of(value.type),format("collect%d(%s,%s)",id,list_buffer(),args)};
+    char *list = format("collect%d(%s,%s)",id,list_buffer(),args);
+    if (shop_app) record_bounds(list, bounds_for(source.code));
+    return (Expr){text_list_of(value.type), list};
 }
 static Expr project_items(Expr source, bool filter) {
-    return sequence_callback(source,filter,false);
+    return sequence_callback(source,filter ? FILTER_ITEMS : MAP_ITEMS);
+}
+static bool sequence_type(Type t) {
+    return t==WORDS || t==NUMBERS || t==BOOLS || text_list(t) || matrix_type(t) ||
+           ((t & ARRAY) && !(t & OPTIONAL));
+}
+static bool predicate_method(Expr *x) {
+    if (!sequence_type(x->type)) return false;
+    bool every=take("every");
+    if (!every && !take("some")) return false;
+    *x=sequence_callback(*x,every ? EVERY_ITEMS : SOME_ITEMS);
+    return true;
 }
 // Contract's parser lowers these methods to filter/first, map/includes
 // and a bounded concatenation. Keep the receiver and item single-use.
@@ -332,27 +446,9 @@ static char *lookup_item(Expr value, Type item) {
     if (id_type(item) && value.type!=item) fail("type-argument: expected %s",id_label(item));
     return as(value,item);
 }
-// A member read is still legal when a record field and function share a
-// name. Only method calls and the built-in length property are ambiguous.
-static void check_method_name(void) {
-    char *start=p;
-    for (int i=0;i<function_count;++i) {
-        Function *f=&functions[i];
-        if (f->owner==path && take(f->name) && (eq(f->name,"length") || take("(")))
-            fail("syntax-method-shadowed: rename function '%s'",f->name);
-        p=start;
-    }
-}
 static bool scalar_method(Expr *x) {
     if (!text_list(x->type) && x->type!=NUMBERS && x->type!=BOOLS) return false;
     Type item=text_list(x->type) ? list_item(x->type) : x->type==NUMBERS ? NUMBER : BOOL;
-    bool every=take("every");
-    if (every || take("some")) {
-        Expr tests=project_items(*x,false);
-        if (tests.type!=BOOLS) fail("a list predicate must return bool");
-        *x=(Expr){BOOL,format("(number_index(%s,%d,1)%s0)",tests.code,!every,every?"<":">=")};
-        return true;
-    }
     if (take("find")) {
         Expr matches=project_items(*x,true);
         if (builder_count==256) fail("too many array projections");
@@ -396,16 +492,26 @@ static Expr typed_empty(Expr x, Type expected) {
     if (empty_literal(x)) {
         if (empty_for(x,expected)) return (Expr){expected,x.code};
         if (x.type!=LIST) return x;
+        if (expected==RANGE) return (Expr){RANGE,"0"};
         if ((expected&ARRAY) && !(expected&OPTIONAL)) return (Expr){expected,"&empty_records"};
         if (expected==NUMBERS || expected==BOOLS) return (Expr){expected,"((Numbers){0})"};
     }
     return x;
 }
 
+static Expr function_value(Expr value, Type expected) {
+    if (value.type == WORDS && expected == LIST) return value;
+    value = typed_argument(typed_empty(value, expected), expected);
+    // A literal [] can take several element types at its use sites. Give a
+    // typed parameter or return its own expression site to fix that choice.
+    if (empty_literal(value)) value.code = format("%s", value.code);
+    return value;
+}
+
 // A final if in a function returns the selected branch. Emit a C
 // conditional so an unused arm cannot write buffers or cause a refusal.
 static Expr function_result(Type expected) {
-    if (!take("if")) return typed_empty(expression(0),expected);
+    if (!take("if")) return function_value(expression(0),expected);
     enter();
     char *condition=as(expression(0),BOOL);
     need(":");
@@ -542,7 +648,7 @@ static char *measure_id(void) {
     if (*p != ')') fail("measure requires a literal string ID");
     return id;
 }
-static Expr call(char *id) {
+static Expr standard_call(char *id) {
     if (eq(id,"t")) return translated_text();
     if (eq(id,"formatDuration") || eq(id,"relativeTime")) return elapsed_call(eq(id,"relativeTime"));
     if (web_target && eq(id,"timestampAt")) return timestamp_call();
@@ -563,13 +669,8 @@ static Expr call(char *id) {
         real_math=trig_used=true;
         return (Expr){NUMBER,format("real_%s(%s%s)",id,x,y)};
     }
-    if(duo && eq(id,"frame")) {
-        char *key=string();need(")");
-        for(int k=0;k<shape_count;++k)
-            if(eq(shapes[k].name,"Frame"))return (Expr){RECORD+k,format("duo_frame(%s)",key)};
-        fail("missing Frame");
-    }
-    if ((web_target || native_model_target) && (eq(id,"frame") || eq(id,"measure"))) {
+    if (((web_target || native_model_target) && (eq(id,"frame") || eq(id,"measure"))) ||
+        (duo && eq(id,"frame"))) {
         bool measure=eq(id,"measure");
         if (!geometry_action()) fail("%s requires an action",id);
         char *target=measure ? measure_id() : as(expression(0),STRING);
@@ -591,11 +692,6 @@ static Expr call(char *id) {
         char *s=as(expression(0),STRING);need(")");
         return (Expr){STRING,format("encode_uri_component(%s,%s)",buffer(),s)};
     }
-    if(shop_app && (eq(id,"collectionTitle") || eq(id,"valueOf"))) {
-        Expr item=expression(0);
-        need(",");char *value=as(expression(0),STRING);need(")");
-        return (Expr){STRING,format("%s(%s,%s)",eq(id,"valueOf")?"shop_option":"shop_title",item.code,value)};
-    }
     if (eq(id, "formatDate") || eq(id, "formatTime") || eq(id, "formatDay") ||
         eq(id, "formatDateRange") || eq(id, "calendarAdd") || eq(id, "calendarDiff"))
         return date_call(id);
@@ -605,7 +701,7 @@ static Expr call(char *id) {
             if (list.type!=NUMBERS && !text_list(list.type) && !(list.type&ARRAY && !(list.type&OPTIONAL)))
                 fail("sortBy expects a list");
             need(",");
-            return sequence_callback(list,false,true);
+            return sequence_callback(list,SORT_ITEMS);
         }
         if (list.type&ARRAY) {
             need(",");
@@ -621,7 +717,7 @@ static Expr call(char *id) {
                 row_sort[i]=true;row_maps[i]=key;
                 return (Expr){list.type,format("sort_page%d(%s)",i,list.code)};
             }
-            return transform(list,true);
+            return transform(list);
         }
         char *xs=as(list,NUMBERS);
         need(","); char *item=name();need("=>");need(item);need(")");
@@ -736,6 +832,98 @@ static Expr call(char *id) {
         need(")");
         return (Expr){NUMBER, format("nearest(%s)", n)};
     }
+    if (router && eq(id,"splitCollapsed")) {
+        need(router); need(",");
+        RouteDecl *route=named_route(string());
+        need(")");
+        if (!route->width) fail("expected a split route");
+        return (Expr){BOOL,format("(!%s)",split_condition(route))};
+    }
+    if (router && (eq(id, "top") || eq(id, "depth") || eq(id, "stack") || eq(id, "fragment")))
+        return route_call(id);
+    if (eq(id, "min") || eq(id, "max")) {
+        char *a = as(expression(0), NUMBER);
+        need(",");
+        char *b = as(expression(0), NUMBER);
+        need(")");
+        return (Expr){NUMBER, format("choose(%s,%s,%d)", a, b, eq(id, "min"))};
+    }
+    return unicode_call(id);
+}
+
+// A missing row or cell projects to zero values in sheet_cell. Only
+// substitute that lookup when both fallback records have those values.
+static bool sheet_zero_cell(void) {
+    if (!take(",") || !take("case") || !take("none") || !take("=>")) return false;
+    space();
+    if (!alpha(*p)) return false;
+    LocalName ref=resolve_local(name());
+    const Shape *s=worker_record(sheet_cell_type);
+    if (s->owner!=ref.owner || !eq(s->name,ref.name) || !take("(")) return false;
+    bool seen[MAX_FIELDS]={0};
+    for (int i=0;i<s->count;++i) {
+        if (i && !take(",")) return false;
+        int k=record_argument(s,seen);
+        Type t=s->types[k];
+        const char *zero=t==STRING ? "\"\"" : t==BOOL ? "false" : t==NUMBER ? "0" : NULL;
+        if (!zero || !take(zero)) return false;
+    }
+    if (!take(")")) return false;
+    take(",");
+    return take("}");
+}
+static char *sheet_item(const char *list, const char *index, bool cells) {
+    if (!take("match") || !take(list)) return NULL;
+    if (cells && (!take(".") || !take("cells"))) return NULL;
+    if (!take(".") || !take("at") || !take("(") || !take(index) || !take(")") ||
+        !take("{") || !take("case") || !take("some") || !take("(")) return NULL;
+    char *item=name();
+    return take(")") && take("=>") ? item : NULL;
+}
+static bool sheet_cell_reader(const Function *f) {
+    if (!sheet_rows || f->count!=3 || f->local_count || f->types[0]!=sheet_rows ||
+        f->types[1]!=NUMBER || f->types[2]!=NUMBER || f->result!=sheet_cell_type) return false;
+    char *saved=p;
+    const char *caller=path;
+    path=f->owner;
+    p=f->rhs;
+    char *row=sheet_item(f->params[0],f->params[1],false);
+    char *cell=row ? sheet_item(row,f->params[2],true) : NULL;
+    bool match=cell && take(cell) && sheet_zero_cell() && sheet_zero_cell() && end();
+    p=saved;
+    path=caller;
+    return match;
+}
+static bool sheet_cell_display(const Function *f) {
+    if (f->count!=1 || f->local_count || f->types[0]!=sheet_cell_type || f->result!=STRING)
+        return false;
+    char *saved=p;
+    p=f->rhs;
+    const char *cell=f->params[0];
+    bool match=take(cell) && take(".") && take("result") && take("==") && take("\"\"") &&
+               take("?") && take(cell) && take(".") && take("source") &&
+               take(":") && take(cell) && take(".") && take("result") && end();
+    p=saved;
+    return match;
+}
+
+// Only the methods in contract/syntax/src/idioms.rs become calls on their
+// receiver. Collection shorthand such as .every(...) expands separately.
+static char *const method_names[] = {
+    "isEmpty", "toString", "includes", "startsWith", "endsWith", "trim",
+    "toLowerCase", "toUpperCase", "normalize", "slice", "concat", "indexOf",
+    "split", "replaceAll", "at", "map", "filter", "join", "toFixed", "flat",
+    "length", NULL
+};
+static Function *declared_function(LocalName ref) {
+    for (int i = 0; i < function_count; ++i)
+        if (functions[i].owner == ref.owner && eq(ref.name, functions[i].name)) return &functions[i];
+    return NULL;
+}
+static Expr function_call(char *id, Function *f, const Expr *receiver);
+// Status reads take a resource name. In ordinary calls the file's own
+// declarations and imports take precedence over the standard library.
+static Expr call(char *id) {
     if(live_list && (eq(id,"failed") || eq(id,"current"))) {
         char *saved=p;
         char *target=name();
@@ -818,55 +1006,62 @@ static Expr call(char *id) {
     }
     if (eq(id, "current") || eq(id, "failed") || eq(id,"pending") || eq(id,"pendingMore") ||
         eq(id,"failedMore") || eq(id,"hasMore") || eq(id,"capped")) return resource_status(id);
-    if (router && eq(id,"splitCollapsed")) {
-        need(router); need(",");
-        RouteDecl *route=named_route(string());
-        need(")");
-        if (!route->width) fail("expected a split route");
-        return (Expr){BOOL,format("(!%s)",split_condition(route))};
-    }
-    if (router && (eq(id, "top") || eq(id, "depth") || eq(id, "stack") || eq(id, "fragment")))
-        return route_call(id);
-    if (eq(id, "min") || eq(id, "max")) {
-        char *a = as(expression(0), NUMBER);
-        need(",");
-        char *b = as(expression(0), NUMBER);
-        need(")");
-        return (Expr){NUMBER, format("choose(%s,%s,%d)", a, b, eq(id, "min"))};
-    }
+    if (eq(id, "failureMore")) return page_failure_read();
     LocalName ref = resolve_local(id);
+    // Contract keeps formatId literal when rewriting calls through import aliases.
+    if (eq(id, "formatId")) ref.name = id;
     for (int k = 0; k < shape_count; ++k)
         if ((!shapes[k].owner || shapes[k].owner == ref.owner) && eq(ref.name, shapes[k].name))
             return construct_record((Type)(RECORD + k));
-    Function *f = NULL;
-    for (int i = 0; i < function_count; ++i)
-        if (functions[i].owner == ref.owner && eq(ref.name, functions[i].name)) f = &functions[i];
-    if (!f) return unicode_call(id);
-    if (f->active) fail("recursive call to '%s'", id);
-    Expr args[MAX_ARGS];
-    for (int i = 0; i < f->count; ++i) {
-        if (i) need(",");
-        args[i] = expression(0);
-        if (i==0 && ((sheet_app && eq(id,"textAt")) || (files_app && eq(id,"sourceAt"))) && args[i].type==WORDS) {
-            need(",");char *n=as(expression(0),NUMBER);need(")");
-            return (Expr){STRING,format("row_word(&(%s)->indices,%s)",args[i].code,n)};
-        }
-        args[i] = typed_argument(args[i], f->types[i]);
+    Function *f = declared_function(ref);
+    if (!f) return standard_call(id);
+    if (f->owner != path && f->count)
+        for (int i = 0; method_names[i]; ++i)
+            if (eq(id, method_names[i])) fail("syntax-method-form: write '%s' on its receiver", id);
+    return function_call(id, f, NULL);
+}
+static bool declared_method(Expr *receiver) {
+    char *start = p;
+    for (int i = 0; method_names[i]; ++i) {
+        char *id = method_names[i];
+        if (!take(id)) continue;
+        if (!eq(id, "length") && !take("(")) break;
+        Function *f = declared_function(resolve_local(id));
+        if (!f) break;
+        if (f->owner == path) fail("syntax-method-shadowed: rename function '%s'", id);
+        *receiver = function_call(id, f, receiver);
+        return true;
     }
-    need(")");
-    // Lower the multi-row reductions and indexed cell lookup to bounded
-    // loops. Expanding readCell at each use grows exponentially in a grid.
-    if (sheet_app) {
-        if(eq(id,"readCell"))
+    p = start;
+    return false;
+}
+static Expr function_call(char *id, Function *f, const Expr *receiver) {
+    if (f->active) fail("recursive call to '%s'", id);
+    bool property = receiver && eq(id, "length");
+    Expr args[MAX_ARGS];
+    int count = 0;
+    if (receiver) args[count++] = *receiver;
+    while (!property && !take(")")) {
+        if (count >= f->count) fail("type-arity: '%s' takes %d arguments", id, f->count);
+        if (alpha(*p)) {
+            const char *q = p;
+            while (part(q)) ++q;
+            q += strspn(q, " \t");
+            if (*q == '=' && q[1] != '=' && q[1] != '>')
+                fail("type-named-argument: pass arguments to '%s' in order without names", id);
+        }
+        args[count++] = expression(0);
+        if (take(")")) break;
+        need(",");
+    }
+    if (count != f->count) fail("type-arity: '%s' takes %d arguments, given %d", id, f->count, count);
+    for (int i = 0; i < count; ++i) args[i] = function_value(args[i], f->types[i]);
+    // Expanding the lookup at each use grows exponentially in a grid.
+    if (sheet_rows) {
+        if (sheet_cell_reader(f))
             return (Expr){f->result,format("sheet_cell(%s,%s,%s)",args[0].code,args[1].code,args[2].code)};
-        if(eq(id,"displayed"))
+        if (sheet_cell_display(f))
             return (Expr){STRING,format("sheet_display(%s)",args[0].code)};
-        if(eq(id,"selectionSummary"))
-            return (Expr){STRING,format("sheet_summary(%s,%s,%s,%s)",buffer(),args[0].code,args[1].code,args[2].code)};
-        if(eq(id,"matchingCells"))
-            return (Expr){NUMBERS,format("sheet_find(%s,%s,%s,%s)",args[0].code,args[1].code,args[2].code,args[3].code)};
-        if(eq(id,"jump"))
-            return (Expr){NUMBER,format("sheet_jump(%s,%s,%s)",args[0].code,args[1].code,args[2].code)};
     }
     // Emitting one C helper per pure numeric function avoids duplicating
     // the full expression tree at every use of a parameter. In particular,
@@ -874,20 +1069,22 @@ static Expr call(char *id) {
     // if they are substituted into both halves of the next computation.
     bool numeric = f->result == NUMBER && f->count;
     for (int i = 0; i < f->count; ++i) numeric &= f->types[i] == NUMBER;
-    char *invoke = NULL, *params = "", *unused = "";
-    if (numeric) {
-        char *actual = "";
+    // A grid selection can contain every cell. Evaluate each intermediate
+    // list once and give each call its own scratch buffers for text.
+    bool sequence = sheet_rows && f->count &&
+                    (f->types[0]==BOOLS || (f->types[0]==sheet_rows && f->local_count));
+    char *actual = "", *params = "", *body = "";
+    if (numeric || sequence) {
         for (int i = 0; i < f->count; ++i)
             actual = format("%s%s%s", actual, i ? "," : "", args[i].code);
-        invoke = format("numeric%td(%s)", f - functions, actual);
         if (f->emitted) {
             if (property_path || function_reads[f-functions]) add_read(id, function_reads[f-functions], CALL_READ);
-            return (Expr){NUMBER, invoke};
+            return (Expr){NUMBER,format("numeric%td(%s)", f - functions, actual)};
         }
         for (int i = 0; i < f->count; ++i) {
             args[i].code = format("arg%d", i);
-            params = format("%s%sdouble arg%d", params, i ? "," : "", i);
-            unused = format("%s(void)arg%d;", unused, i);
+            params = format("%s%s%s arg%d", params, i ? "," : "", ctype_name(args[i].type), i);
+            body = format("%s(void)arg%d;", body, i);
         }
     }
     // Function bodies have their own dependencies. Arguments were read in the caller.
@@ -908,16 +1105,23 @@ static Expr call(char *id) {
     for (int j=0;j<f->local_count;++j) {
         p=f->locals[j];
         char *key=name();
+        check_binding_name(key);
         need("=");
         Expr value=expression(0);
         if (!end()) fail("unexpected binding suffix %.40s",p);
+        if (sequence) {
+            body=format("%s%s value%d=%s;(void)value%d;",body,ctype_name(value.type),j,value.code,j);
+            value.code=format("value%d",j);
+        }
+        // The right side reads the previous binding of this name.
+        int outer = scope;
+        scope = bound;
         bind(key,value,false);
+        scope = outer;
     }
     p = f->rhs;
     line = f->line;
     Expr result = function_result(f->result);
-    if (!(f->result==LIST && result.type==WORDS)) as(result, f->result);
-    if (vocabulary(f->result) || id_value(f->result)) result.type = f->result;
     if (!end()) fail("unexpected function body near %.40s", p);
     if (property_path || numeric) {
         record_look = caller_reads;
@@ -930,11 +1134,12 @@ static Expr call(char *id) {
     line = saved_line;
     bound = scope;
     scope = saved_scope;
-    if (numeric) {
-        add_numeric_helper(format("[[maybe_unused]] static double numeric%td(%s){%sreturn %s;}",
-                                  f - functions, params, unused, result.code));
-        f->emitted = true;
-        result.code = invoke;
+    if (numeric || sequence) {
+        char *helper=numeric ? format("numeric%td",f-functions) : format("sequence%d",numeric_count);
+        add_numeric_helper(format("[[maybe_unused]] static %s %s(%s){%sreturn %s;}",
+                                  ctype_name(result.type),helper,params,body,result.code));
+        f->emitted = numeric;
+        result.code = format("%s(%s)",helper,actual);
     }
     return result;
 }

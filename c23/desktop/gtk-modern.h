@@ -715,7 +715,7 @@ static gboolean settle_scroll(gpointer data) {
     if (best > .5 && (g_str_has_suffix(mode, "mandatory") || best < 36))
         gtk_adjustment_set_value(a, target);
 #ifdef EX_SHOP_HOST
-    if (ex_visible(s->node) && !strcmp(ex_id(s->node), "product-carousel") &&
+    if (shop_gallery(s->node) &&
         ex_shop_scroll(s->node, gtk_adjustment_get_value(a), gtk_adjustment_get_page_size(a))) refresh();
 #endif
     return G_SOURCE_REMOVE;

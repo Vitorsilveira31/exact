@@ -13,7 +13,7 @@ import { browserRoles, usesRolePair } from './roles.mjs';
 import { motionPlan, template } from './motion.mjs';
 import { widgetKeys } from './widgets.mjs';
 import { settingsPlan } from './settings.mjs';
-import { readPlugin } from './local-reads.mjs';
+import { viewPlugin, readPlugin } from './local-reads.mjs';
 const path = resolve(dirname(process.argv[2]), 'app.json');
 const app = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
 const title = app.name || app.app?.name || '';
@@ -75,18 +75,26 @@ const book = flags.includes('#define EX_FIELDBOOK 1');
 const files = flags.includes('#define EX_FILES 1');
 const sheet = flags.includes('#define EX_SHEET 1');
 const shop = flags.includes('#define EX_SHOP 1');
+const itemEntry = indices.some(i => tag(i)==='item-entry');
 const train = flags.includes('#define EX_CALTRAIN 1') && await import('./train-deck.mjs');
-const duo = flags.includes('#define EX_DUO 1') && await import('./duo-build.mjs');
+const deck = train && flags.includes('#define EX_FRAME_ACK ') && train.bundledDeck(dirname(path));
+const duo = flags.includes('#define EX_DUO 1') &&
+  (await import('./duo-build.mjs')).guideAssets(dirname(path),flags,ex,read);
+const guideList = !!duo && indices.some(i=>tag(i).startsWith('guide-'));
 const sdui = flags.includes('#define EX_SDUI 1') && await import('./sdui.mjs');
 const connected = !!sdui && sdui.connected;
 const artifact = sdui && !connected && sdui.artifactHash(ex);
-const stock = indices.some(i => tag(i)==='item-label' || tag(i)==='camera-box');
+const serviceNames = new Set(Array.from({length:ex.ex_service_count()},(_,i)=>read(ex.ex_service_name(i))));
+const labels = indices.some(i => tag(i)==='item-label');
+const camera = indices.some(i => tag(i)==='camera-box') || serviceNames.has('requestCamera');
+const pasteboard = serviceNames.has('copyLabel');
+const stock = labels || camera || pasteboard || serviceNames.has('tally');
 const badge = indices.some(i => tag(i)==='badge-preview');
 const frame = indices.some(i => tag(i)==='camera-preview');
 const panes = indices.some(i => tag(i)==='check-page' || tag(i)==='article-pane');
 const viewer = indices.some(i => tag(i)==='live-video');
-const capture = Array.from({length:ex.ex_service_count()},(_,i)=>read(ex.ex_service_name(i))).includes('captureScreens');
-const sentry = Array.from({length:ex.ex_service_count()},(_,i)=>read(ex.ex_service_name(i))).includes('startReporting');
+const capture = serviceNames.has('captureScreens');
+const sentry = serviceNames.has('startReporting');
 const dialogs = indices.some(i => tag(i) === 'dialog');
 const metadata = indices.some(i => tag(i) === 'head');
 const defaultLinks = indices.some(i => tag(i) === 'link' && !read(ex.ex_color(i)));
@@ -169,7 +177,7 @@ const bundledVideo=!player && indices.some(i=>tag(i)==='video');
 const dynamic = bundledVideo || linkAtoms || !!ex.ex_wall || !!keyboardScript || haptics || lineMenus.length>0 || !!ex.ex_wants_viewport() || !!ex.ex_page_online || !!ex.ex_page_focus || permission.length>0 || flags.includes('#define EX_WEB_SCROLL 1') || localized || persist || routed || sources || dialogs || photos || meter || timers || lists || gestures || stock ||
   // A controlled select can be the only interactive element. Without
   // syncChoice a browser selects the first item even for an unmatched ID.
-  selects.some(i=>ex.ex_has_text(i)) || flags.includes('#define EX_SELECT_ACTION 1') ||
+  itemEntry || selects.some(i=>ex.ex_has_text(i)) || flags.includes('#define EX_SELECT_ACTION 1') ||
   indices.some(i => ex.ex_kind(i) >= 4 || ex.ex_pressable(i) || ex.ex_event_mask(i));
 if (!sdui && indices.some(i => ex.ex_heading(i))) css += '[data-exact-layout=h]{margin-block:0}';
 const split=Number(flags.match(/#define EX_ROUTE_SPLIT (\d+)/)?.[1] || 0);
@@ -330,7 +338,7 @@ const resizeEvents=!!ex.ex_resize;
 const intersections=!!ex.ex_control_mask && indices.some(i=>ex.ex_control_mask(i)&64);
 const listScroll=!!ex.ex_control_mask && indices.some(i=>ex.ex_control_mask(i)&128);
 const listStart=indices.some(i=>ex.ex_event_mask(i)&512);
-const heightHandles=!duo && gestureStyles.has('heightDragFor');
+const heightHandles=gestureStyles.has('heightDragFor');
 if (pointerEvents || resizeEvents || layoutPans || heightHandles || intersections) resize+='\nconst r=document.body;\n';
 if (intersections) resize+='\nconst windowLists=new WeakMap();\n'+readFileSync('../web/src/intersect.js','utf8');
 if (resizeEvents) resize+=readFileSync('../web/src/resize.js','utf8');
@@ -368,7 +376,6 @@ if (density) resize += '\n'+readFileSync('../web/src/viewport-resolution.js','ut
 if (posture) resize += '\n'+readFileSync('../web/src/viewport-posture.js','utf8');
 if (duo || segments) {
   resize += '\n'+readFileSync('../web/src/viewport-segments.js','utf8');
-  if (duo && !gestures) resize += '\n'+readFileSync('../web/src/drag-velocity.js','utf8');
 }
 // A plain link can use light-dark() for its ink without opting the
 // document into dark controls. Modal sheets and grouped rows opt in.
@@ -517,16 +524,24 @@ if (ex.ex_build_page || snapshots) {
       Array.from(flags.matchAll(/^#define EX_PROJECTED_(\d+) 1$/gm), match=>Number(match[1])), GROUPED: grouped, GESTURES: gestures, TAPS: taps,
     FRAME_TASKS: frameTasks, READ_CLOCK: flags.includes('#define EX_PERFORMANCE_NOW 1'),
     STOCK: stock, BADGE: badge, FRAME: frame, CAPTURE: capture, SENTRY: sentry,
+    STOCK_LABELS: labels, STOCK_CAMERA: camera, STOCK_PASTEBOARD: pasteboard,
+    STOCK_KEY: (app.app?.id || app.id || 'exact:stock') + '.v1',
     PANES: panes, VIEWER: viewer, TERMINAL: terminal, METADATA: metadata,
     HEAD_DEFAULT: title, LIVE_PAGES: !!ex.ex_live_page, LOCAL_CHAT: chat, CHAT_HISTORY: history, PLAYER: player, BUNDLED_VIDEO: bundledVideo,
     SDUI:!!sdui, SDUI_SERVER:connected, FIELDBOOK:book, FILES:files, PENDULUM_HASH:artifact || '', SYMBOLS: symbols, DATA: opening ? null : wasm.toString('base64'),
     SHEET:sheet, SHEET_STOCK:sheet ? readFileSync('../apps/sheet/Stock.tsv','utf8') : '',
-    SHOP:shop, CALTRAIN:!!train, DECK_HTML:train ? train.html : '',
-    DUO:!!duo, DUO_THEME:duo ? duo.theme : {},
+    SHOP:shop, ITEM_ENTRY:itemEntry, CALTRAIN:!!train, DECK_HTML:deck ? deck.html : '', DECK_READY:deck ? deck.message : '',
+    DUO:!!duo, GUIDE_LIST:guideList, DUO_THEME:duo ? duo.theme : {},
   };
   const bundle = await Bun.build({
     entrypoints: ['web/host.js'], minify: true, target: 'browser', format: 'esm',
-    plugins:[sdui?.demoPlugin,localReads && readPlugin(dirname(path),localReads)].filter(Boolean),
+    plugins:[sdui?.demoPlugin,localReads && readPlugin(dirname(path),localReads),
+      identity && viewPlugin(dirname(path),'diagnostics'),
+      labels && viewPlugin(dirname(path),'labels'),
+      camera && viewPlugin(dirname(path),'camera'),
+      pasteboard && viewPlugin(dirname(path),'pasteboard'),
+      guideList && viewPlugin(dirname(path),'guide-list'),
+      itemEntry && viewPlugin(dirname(path),'item-entry')].filter(Boolean),
     define: Object.fromEntries(Object.entries(defs).map(([key,value]) => [key, JSON.stringify(value)])),
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
@@ -534,7 +549,8 @@ if (ex.ex_build_page || snapshots) {
   if (history || player || sdui || book || files || sheet || shop || train || duo) {
     // Private, selected documents and media use no network resources.
     const hash = createHash('sha256').update(script).digest('base64');
-    const frame=artifact || train || duo ? `'sha256-${artifact || train.hash || duo.hash}'` : '';
+    const frameHash=artifact || deck?.hash || duo?.hash;
+    const frame=frameHash ? `'sha256-${frameHash}'` : '';
     const resources=connected ? "connect-src 'self'; frame-src 'none'; " :
       sdui || train || duo ? "frame-src 'self'; " : player ? 'media-src blob:; ' : '';
     policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' ${frame}; style-src 'unsafe-inline'; img-src data:${files||train||duo?' blob:':''}; ${resources}base-uri 'none'; form-action 'none'">`;

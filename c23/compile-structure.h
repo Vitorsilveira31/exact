@@ -195,20 +195,41 @@ static void check_route_node(const Node *n) {
         char *address=location_path(href);
         for (int i=0;i<route_count;++i)
             if (covers_path(routes[i].match_path,address)) return;
+        for (int i=0;i<redirect_count;++i)
+            if (covers_path(redirects[i].source.match_path,address)) return;
         fail("type-link-href: no declared route for '%s'",href);
     }
 }
 
 #include "compile-collections-check.h"
 
+static Component *inactive_component(char *id) {
+    LocalName ref=resolve_local(id);
+    for (int i=0;i<component_count;++i)
+        if (components[i].at.path==ref.owner && eq(ref.name,components[i].id)) return &components[i];
+    return NULL;
+}
+
 // A component need not be mounted for its named arguments to be checked.
 // Use the same parameter lookup as the expander. Advance past expressions
 // without evaluating them, since their bindings belong to an inactive view.
-static void inactive_call(Component *def) {
+static int inactive_call(Component *def, char **keys) {
+    int count=0;
     while (!end() && !take(")")) {
-        if (!alpha(*p)) return;
+        if (!keys && !alpha(*p)) return 0;
         char *key=name();
-        if (!take("=")) return;
+        if (keys) {
+            if (count==64) fail("too many component arguments");
+            for (int j=0;j<count;++j)
+                if (eq(keys[j],key)) fail("duplicate argument '%s'",key);
+            need("=");
+            space();
+            if (end() || *p==',' || *p==')') fail("missing value for prop '%s'",key);
+            if (eq(key,"bind")) {
+                binding_keys(def,keys,count);
+                count+=2;
+            } else keys[count++]=key;
+        } else if (!take("=")) return 0;
         if (!eq(key,"bind") && !eq(key,"key")) {
             Position at=position();
             enum ParameterKind kind=parameter_kind(def,key);
@@ -225,11 +246,12 @@ static void inactive_call(Component *def) {
             } else if (c=='"' || c==96) quote=c;
             else if (strchr("([{",c)) ++nested;
             else if (strchr(")]}",c)) {
-                if (!nested) return;
+                if (!nested) return count;
                 --nested;
             } else if (!nested && c==',') break;
         }
     }
+    return count;
 }
 static void check_inactive_calls(void) {
     Position after=position();
@@ -244,10 +266,8 @@ static void check_inactive_calls(void) {
             else if (in_view && isupper((unsigned char)*p)) {
                 char *id=name();
                 if (take("(")) {
-                    LocalName ref=resolve_local(id);
-                    for (int k=0;k<component_count;++k)
-                        if (components[k].at.path==ref.owner && eq(ref.name,components[k].id))
-                            inactive_call(&components[k]);
+                    Component *def=inactive_component(id);
+                    if (def) inactive_call(def,NULL);
                 }
             }
             skip_line();

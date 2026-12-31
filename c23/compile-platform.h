@@ -1,21 +1,55 @@
 static int word_count;
 static bool effects_used, show_modal, named_close, clipboard_write, saves_file;
 static bool window_commands,window_links;
+static char *open_window_command(void);
 static char *word_buffer(void) {
     if (word_count >= 128) fail("too many split or concat expressions");
     return format("&words[%d]", word_count++);
 }
+static Expr project_items(Expr source, bool filter);
 // Mapping each item to its index produces an arithmetic sequence and
 // requires no intermediate array, even for virtualized lists.
+static bool word_indices(Expr *x) {
+    if (!take("(") || !take("(") || !alpha(*p)) return false;
+    char *item = name();
+    if (!take(",")) return false;
+    char *index = name();
+    if (eq(item, index)) fail("duplicate index binding");
+    need(")");
+    need("=>");
+    if (files_app && take(item)) {
+        if (!take(".") || !take("toLowerCase") || !take("(") || !take(")") || !take(".") ||
+            !take("includes") || !take("(")) return false;
+        char *term=as(expression(0),STRING);
+        if (!take(")") || !take("?") || !take(index) || !take(":") || !take("-") || !take("1") ||
+            !take(")") || !take(".") || !take("filter") || !take("(") || !alpha(*p)) return false;
+        char *n=name();
+        if (!take("=>") || !take(n) || !take(">=") || !take("0") || !take(")")) return false;
+        *x = (Expr){NUMBERS,format("matching_lines(%s,%s)",x->code,term)};
+        return true;
+    }
+    if (!take(index) || !take(")")) return false;
+    *x = (Expr){INDICES, format("&(%s)->indices", x->code)};
+    return true;
+}
 static Expr word_method(Expr x) {
+    if (take("filter")) return project_items(x,true);
+    if (take("find")) {
+        Expr matches=project_items(x,true);
+        if (builder_count>=256) fail("too many word accesses");
+        return (Expr){OPTIONAL|STRING,format("word_at(&objects[%d].root,%s,0)",builder_count++,matches.code)};
+    }
+    if (take("includes")) {
+        need("(");char *v=as(expression(0),STRING);need(")");
+        return (Expr){BOOL,format("(word_index(%s,%s)>=0)",x.code,v)};
+    }
+    if (take("isEmpty")) {
+        need("(");need(")");
+        return (Expr){BOOL,format("((%s)->count==0)",x.code)};
+    }
     if (take("indexOf")) {
         need("(");char *v=as(expression(0),STRING);need(")");
         return (Expr){NUMBER,format("word_index(%s,%s)",x.code,v)};
-    }
-    if (take("filter")) {
-        need("(");char *key=name();need("=>");need(key);need(".");need("toLowerCase");need("(");need(")");
-        need(".");need("includes");need("(");char *query=as(expression(0),STRING);need(")");need(")");
-        return (Expr){WORDS,format("filter_names(%s,%s,%s)",word_buffer(),x.code,query)};
     }
     if (take("at")) {
         need("(");char *index=as(expression(0),NUMBER);need(")");
@@ -38,23 +72,10 @@ static Expr word_method(Expr x) {
     }
     if (take("length")) return (Expr){NUMBER, format("(%s)->count", x.code)};
     need("map");
-    need("(");
-    need("(");
-    char *item = name();
-    need(",");
-    char *index = name();
-    if (eq(item, index)) fail("duplicate index binding");
-    need(")");
-    need("=>");
-    if (files_app && take(item)) {
-        need(".");need("toLowerCase");need("(");need(")");need(".");need("includes");
-        need("(");char *term=as(expression(0),STRING);need(")");need("?");need(index);need(":");need("-");need("1");need(")");
-        need(".");need("filter");need("(");char *n=name();need("=>");need(n);need(">=");need("0");need(")");
-        return (Expr){NUMBERS,format("matching_lines(%s,%s)",x.code,term)};
-    }
-    need(index);
-    need(")");
-    return (Expr){INDICES, format("&(%s)->indices", x.code)};
+    char *callback = p;
+    if (word_indices(&x)) return x;
+    p = callback;
+    return project_items(x,false);
 }
 // These commands only publish data. Optional fields use null in the
 // runner's order, so a missing deadline differs from an explicit zero.
@@ -182,6 +203,50 @@ static char *scroll_command(void) {
 typedef struct { const char *id; int action, line; } ModalCommand;
 static ModalCommand modal_commands[MAX_LINES];
 static int modal_count;
+// The terminal renderer has one shared "newest" counter. A target name alone
+// does not select that renderer, and a manifest entry alone does not mount it.
+static struct {
+    const char *file, *name, *canvas;
+    int line;
+} terminal_post;
+static bool terminal_renderer(const Json *item) {
+    return item && item->kind==J_STRING && eq(item->text,"terminal_view::Terminal");
+}
+static bool declares_terminal(void) {
+    const Json *surfaces=json_member(manifest,"surfaces");
+    if (!surfaces || surfaces->kind!=J_OBJECT) return false;
+    for (const Json *item=surfaces->first;item;item=item->next)
+        if (terminal_renderer(item)) return true;
+    return false;
+}
+static char *post_message(void) {
+    need("(");
+    if (take(")")) fail("[type-post-message] expected a string message and a surface name");
+    Expr message=expression(0);
+    if (!string_type(message.type) || !take(","))
+        fail("[type-post-message] expected a string message and a surface name");
+    space();
+    char id[CAP];
+    if (*p!='"' || !decoded_bytes(string(),id) || !take(")"))
+        fail("[type-post-message] name the canvas surface with a string literal");
+    const Json *renderer=json_member(json_member(manifest,"surfaces"),id);
+    if (!renderer) fail("[type-post-message] no registered canvas surface '%s'",id);
+    if (!terminal_renderer(renderer))
+        fail("[contract-module-target-unsupported] this renderer does not support postMessage on C23");
+    if (terminal_post.name && !eq(terminal_post.name,id))
+        fail("the terminal renderer supports one postMessage target");
+    terminal_post.file=path;
+    terminal_post.line=line;
+    terminal_post.name=renderer->key;
+    if (eq(message.code,data_string("newest",6))) return "++pending.newest;";
+    return format("if(equal(%s,\"newest\")) ++pending.newest;",message.code);
+}
+static void check_terminal_post(void) {
+    if (!terminal_post.name || (terminal_post.canvas && eq(terminal_post.name,terminal_post.canvas))) return;
+    path=terminal_post.file;
+    line=terminal_post.line;
+    fail("[type-post-message] postMessage names no canvas surface '%s'",terminal_post.name);
+}
 static char *platform_action(int action) {
     if (take("playSound")) return timed_command("playSound");
     if (take("stopSounds")) return timed_command("stopSounds");
@@ -204,22 +269,7 @@ static char *platform_action(int action) {
         need(")");
         return format("emit_effect(&pending.effects,\"setRangeText\",%s);",object_call(entries,5));
     }
-    if (take("openWindow")) {
-        effects_used=true;
-        need("(");
-        char *address=as(expression(0),STRING),*reuse="-1";
-        if (take(",")) {
-            need("reuse");need("=");
-            reuse=as(expression(0),BOOL);
-        }
-        need(")");
-        if (fieldbook || !web_target) {
-            if (!eq(reuse,"0")) fail("this host only supports reuse=false");
-            return "emit_effect(&pending.effects,\"openWindow\",&(Json){.kind=J_OBJECT});";
-        }
-        window_commands=true;
-        return format("request_window(%s,%s);",address,reuse);
-    }
+    if (take("openWindow")) return open_window_command();
     if (take("fastSeek")) {
         effects_used=true;
         need("(");char *id=field_init("id",STRING);
@@ -255,11 +305,7 @@ static char *platform_action(int action) {
         effects_used=true;
         return format("emit_effect(&pending.effects,\"close\",%s);",object_call("",0));
     }
-    if (take("postMessage")) {
-        need("("); need("\"newest\""); need(","); need("\"terminal\""); need(")");
-        terminal_surface=true;
-        return "++pending.newest;";
-    }
+    if (take("postMessage")) return post_message();
     if ((check_page && take("check-page")) || (article_pane && take("article-pane"))) {
         effects_used=true;
         return page_command();

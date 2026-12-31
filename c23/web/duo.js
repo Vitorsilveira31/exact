@@ -1,4 +1,4 @@
-import {roster} from '../../apps/duo-lab/modules/guide-list/web/index.mjs';
+const roster=GUIDE_LIST ? (await import('local/guide-list')).roster : {};
 
 // Resolve the platform-only corner metrics against the browser's safe
 // area. The contract's env(viewport-segment-...) still goes through CSS.
@@ -35,33 +35,6 @@ function markdown(el,text) {
   else el.textContent=text;
 }
 
-function dragHandle(el,ex,i,refresh) {
-  let drag;
-  el.addEventListener('pointerdown',event=>{
-    const sheet=document.getElementById(el.dataset.exactHeightFor);
-    if (drag || !sheet || event.button) return;
-    const y=sheet.getBoundingClientRect().height;
-    drag={sheet,y,start:event.clientY,id:event.pointerId,samples:[],old:sheet.style.height};
-    dragSample(drag.samples,event.timeStamp,y);
-    el.setPointerCapture(event.pointerId);
-  });
-  function move(event) {
-    if (event.pointerId!==drag?.id) return;
-    drag.height=Math.max(1,drag.y+drag.start-event.clientY);
-    drag.sheet.style.height=drag.height+'px';
-    dragSample(drag.samples,event.timeStamp,drag.height);
-  }
-  el.addEventListener('pointermove',move);
-  for (const name of ['pointerup','lostpointercapture','pointercancel']) el.addEventListener(name,event=>{
-    if (event.pointerId!==drag?.id) return;
-    if (name==='pointerup') move(event);
-    const d=drag;
-    drag=null;
-    d.sheet.style.height=d.old;
-    if (name==='pointerup' && ex.ex_gesture(i,7,0,d.height,1,0,dragVelocity(d.samples,event.timeStamp),0)) refresh();
-  });
-}
-
 export function duo(ex,read,write,refresh,items) {
   const h=watchViewportSegments('horizontal',viewport), v=watchViewportSegments('vertical',viewport);
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
@@ -85,15 +58,7 @@ export function duo(ex,read,write,refresh,items) {
       refresh();
     }
   });
-  function attach(i,el,tag,attrs) {
-    if (attrs['data-testid']==='sa-geometry-measure') el.addEventListener('click',()=>{
-      const frames=[];
-      for (const key of ['route','units','caption','scroll']) {
-        const index=items.findIndex(item=>item?.el.id==='sa-geometry-'+key);
-        if (index>=0 && ex.ex_visible(index)) frames.push([index,items[index].el.getBoundingClientRect()]);
-      }
-      for (const [index,{x,y,width,height}] of frames) ex.ex_duo_frame(index,x,y,width,height);
-    },{capture:true});
+  function attach(i,el,tag) {
     if (Object.hasOwn(roster,tag)) {
       const events={emit(name,value) {
         if (!ex.ex_visible(i) || !['picked','typed'].includes(name)) return;
@@ -105,7 +70,6 @@ export function duo(ex,read,write,refresh,items) {
     if (el.matches('input,textarea')) for (const name of ['focus','blur']) el.addEventListener(name,()=>{
       if (ex.ex_visible(i) && ex.ex_duo_focus(i,+(name==='focus'))) refresh();
     });
-    if (attrs['data-testid']==='sheet-handle') dragHandle(el,ex,i,refresh);
   }
   function style(i,{name,attrs,style,text},item) {
     const visible=ex.ex_visible(i);

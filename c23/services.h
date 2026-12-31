@@ -1,8 +1,12 @@
 // Values constructed in a Contract expression last until that site runs again.
 // Calls serialize their arguments immediately, before control returns to the host.
+#ifndef EX_OBJECT_FIELDS
+#define EX_OBJECT_FIELDS 24
+#endif
 typedef struct {
-    Json root, cells[24];
+    Json root, cells[EX_OBJECT_FIELDS];
 } ObjectStorage;
+[[maybe_unused]] static const Json empty_record = {.kind=J_OBJECT};
 [[maybe_unused]] static const Json *build_object(ObjectStorage *o, const Json *fields, int count) {
     for (int i = 0; i < count; ++i)
         o->cells[i] = fields[i];
@@ -12,7 +16,7 @@ typedef struct {
 [[maybe_unused]] static const Json *update_record(ObjectStorage *o,const Json *base,const Json *changes,int n) {
     int j=0;
     for(const Json *v=base?base->first:NULL;v;v=v->next) {
-        if (j==24){overflow=1;return NULL;}
+        if (j==EX_OBJECT_FIELDS){overflow=1;return NULL;}
         o->cells[j]=*v;
         for(int k=0;k<n;++k)if(equal(changes[k].key,v->key))o->cells[j]=changes[k];
         o->cells[j++].next=NULL;
@@ -39,17 +43,19 @@ static const Json *record_cells(Json *root, Json *cells, const Json **items, int
     obj.next = NULL;
     return obj;
 }
-[[maybe_unused]] static Json strings_field(const char *key, ObjectStorage *o, const List *list) {
+[[maybe_unused]] static Json string_cells(const char *key, Json *cells, int capacity, const List *list) {
     int n = list ? list->count : 0;
-    if (n<0 || n>(int)(sizeof o->cells/sizeof o->cells[0])) {
+    if (n<0 || n>capacity) {
         overflow=1;
         return (Json){0};
     }
     for (int i = 0; i < n; ++i) {
-        o->cells[i] =
-            (Json){.kind = J_STRING, .text = list_text(list,i), .next = i + 1 < n ? &o->cells[i + 1] : NULL};
+        cells[i] = (Json){.kind = J_STRING, .text = list_text(list,i), .next = i + 1 < n ? cells+i+1 : NULL};
     }
-    return (Json){.kind = J_ARRAY, .key = key, .first = n ? o->cells : NULL, .count = n};
+    return (Json){.kind = J_ARRAY, .key = key, .first = n ? cells : NULL, .count = n};
+}
+[[maybe_unused]] static Json strings_field(const char *key, ObjectStorage *o, const List *list) {
+    return string_cells(key, o->cells, sizeof o->cells/sizeof *o->cells, list);
 }
 static int append_text(char *out, int capacity, int n, const char *text) {
     while (*text && n < capacity - 1)

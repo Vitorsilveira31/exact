@@ -31,6 +31,9 @@ int ex_activity_restore(const char *id, int ended, int promoted) {
     if (!activity_key(a.id, id)) return 0;
     ActivityStore *s = &pending.activities;
     int at = activity_index(s, id);
+    // The restore API carries no kind. Preserve known facts and use the
+    // first declared kind for a notification restored after a restart.
+    if (!activity_key(a.kind, at < 0 ? activity_kinds[0] : s->facts[at].kind)) return 0;
     if (at < 0) {
         if (s->count == EX_ROWS) return 0;
         at = s->count++;
@@ -69,7 +72,9 @@ int ex_activity_ack(int token, const char *id, int promoted) {
     Result *result = &pending.replies[s->reply];
     s->token = 0;
     *result = (Result){.failed = 1};
-    if ((!equal(s->kind, "departure") && !equal(s->kind,"service-alert")) || !activity_key(result->id, id)) return commit();
+    int i = 0;
+    while (activity_kinds[i] && !equal(s->kind, activity_kinds[i])) ++i;
+    if (!activity_kinds[i] || !activity_key(result->id, id)) return commit();
     int k = activity_index(s, id);
     if (s->op == 1) {
         if (k >= 0 || s->count == EX_ROWS) return commit();

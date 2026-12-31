@@ -1,6 +1,14 @@
-// Only the current request can publish a reply. One slot owns the listing,
-// the other two own text and raster metadata independently.
+// The host exposes one channel each for directories, text and pictures.
+// A new read must not preempt an outstanding request of the same kind.
 #ifdef EX_FILES
+static FileRequest *pending_file(int kind) {
+    FileRequest *next=NULL;
+    for (int i=0;i<EX_FILE_READS;++i) {
+        FileRequest *r=&file_requests.storage[i];
+        if (r->kind==kind && r->token && (!next || r->token<next->token)) next=r;
+    }
+    return next;
+}
 static bool files_directory_valid(const Json *root) {
     const Json *list=json_member(root,"entries");
     if (!list || list->kind!=J_ARRAY || list->count>FILE_LIMIT ||
@@ -17,18 +25,19 @@ static bool files_directory_valid(const Json *root) {
     }
     return true;
 }
-static bool files_reply_valid(int slot,const Json *root) {
+static bool files_reply_valid(const FileRequest *request,const Json *root) {
     if(!root)return false;
-    if (!slot)return files_directory_valid(root);
-    if (slot==1)return root->kind==J_STRING && file_length(root->text)<=FILE_TEXT;
+    if (!request->kind)return files_directory_valid(root);
+    if (request->kind==1)return root->kind==J_STRING && file_length(root->text)<=FILE_TEXT;
     double w=json_num(json_member(root,"width")), h=json_num(json_member(root,"height"));
-    return equal(json_text(json_member(root,"source")),file_requests[2].id) &&
+    return equal(json_text(json_member(root,"source")),request->id) &&
            w>=1 && w<=65535 && h>=1 && h<=65535;
 }
 #endif
 int ex_files_token(int slot) {
 #ifdef EX_FILES
-    if (slot>=0 && slot<3)return file_requests[slot].token;
+    FileRequest *r=pending_file(slot);
+    if (r)return r->token;
 #else
     (void)slot;
 #endif
@@ -36,7 +45,8 @@ int ex_files_token(int slot) {
 }
 const char *ex_files_args(int slot) {
 #ifdef EX_FILES
-    if (ex_files_token(slot))return file_requests[slot].args;
+    FileRequest *r=pending_file(slot);
+    if (r)return r->args;
 #else
     (void)slot;
 #endif
@@ -44,12 +54,11 @@ const char *ex_files_args(int slot) {
 }
 int ex_files_reply(int slot,int token,const char *data,int length) {
 #ifdef EX_FILES
-    if (!token || token!=ex_files_token(slot))return 0;
-    static Document docs[3];
-    FileRequest *r=file_requests+slot;
-    const Json *root=json_read(&docs[slot],data,length);
+    FileRequest *r=pending_file(slot);
+    if (!r || token!=r->token)return 0;
+    const Json *root=json_read(&r->doc,data,length);
     r->token=0;
-    r->failed=!files_reply_valid(slot,root);
+    r->failed=!files_reply_valid(r,root);
     r->result=r->failed?NULL:root;
     pending=model;
     return commit();

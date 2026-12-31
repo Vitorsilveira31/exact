@@ -69,6 +69,11 @@ static bool control_listener(Node *n,const char *key) {
     }
     return false;
 }
+static void emit_focus_case(int index,const Node *n) {
+    if (!n->focused && !n->blurred) return;
+    printf("case %d:if(on){%s}else{%s}return 1;\n",index,
+           n->focused ? n->focused : "return 0;",n->blurred ? n->blurred : "return 0;");
+}
 static void emit_component_events(void) {
     bool any=map_import || pointer_events,resize=false;
     for (int i=0;i<count;++i) {

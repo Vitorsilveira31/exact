@@ -3,13 +3,26 @@
 import {readFileSync,realpathSync} from 'node:fs';
 import {dirname,join,sep} from 'node:path';
 
-export function readPlugin(root, reads) {
+function localFile(root,pkg) {
+  if (!/^[A-Za-z0-9_-]+$/.test(pkg)) throw Error('Invalid local package name');
   const base=realpathSync(root)+sep;
+  const file=realpathSync(join(base,'modules',pkg,'web/index.mjs'));
+  if (!file.startsWith(base)) throw Error('Local module outside app');
+  return file;
+}
+
+export function viewPlugin(root,pkg) {
+  const path=localFile(root,pkg);
+  return {name:pkg,setup(build) {
+    build.onResolve({filter:new RegExp('^local/'+pkg+'$')},()=>({path}));
+  }};
+}
+
+export function readPlugin(root, reads) {
   const imports=reads.map(([pkg,method],i)=>{
-    if (!/^[A-Za-z0-9_-]+$/.test(pkg) || !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(method))
+    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(method))
       throw Error('Invalid local read name');
-    const file=realpathSync(join(base,'modules',pkg,'web/index.mjs'));
-    if (!file.startsWith(base)) throw Error('Local read outside app');
+    const file=localFile(root,pkg);
     return 'import {'+JSON.stringify(method)+' as read'+i+'} from '+JSON.stringify(file)+';';
   });
   const table='const localFunctions=['+reads.map((_,i)=>'read'+i).join(',')+'];';

@@ -4,15 +4,21 @@ static const Json *player_queue;
 static int playlist_version;
 static DeviceEvent shortcut_event;
 static bool basename_ok(const char *s) {
-    if (*s=='#' || *s==' ' || *s=='\t' || equal(s,".") || equal(s,"..")) return false;
-    for (int i=0;s[i];++i)
-        if (s[i]=='/' || s[i]=='\\' || s[i]==':' || (unsigned char)s[i]<32 || i>=255) return false;
+    // A host with no playlist export grant supplies an empty filename.
+    if (*s=='#' || equal(s,".") || equal(s,"..")) return false;
+    for (const char *p=s;*p;) {
+        bool first=p==s;
+        unsigned c=next_character(&p);
+        if (c=='/' || c=='\\' || c==':' || c<32 || (c>=127 && c<=159) || c==0xfeff ||
+            ((first || !*p) && whitespace(c)) || p-s>255) return false;
+    }
     return true;
 }
 static bool playlist_valid(const Json *root) {
     const Json *tracks=json_member(root,"tracks"),*seed=json_member(root,"seed");
     if (!tracks || tracks->kind!=J_ARRAY || tracks->count<1 || tracks->count>32 ||
-        !seed || seed->kind!=J_NUMBER || seed->number<0 || seed->number>4294967295.0) return false;
+        !seed || seed->kind!=J_NUMBER || !(seed->number>=0 && seed->number<=4294967295.0) ||
+        seed->number!=(unsigned)seed->number) return false;
     for (const Json *row=tracks->first;row;row=row->next) {
         const char *id=json_text(json_member(row,"id"));
         const char *format=json_text(json_member(row,"format"));

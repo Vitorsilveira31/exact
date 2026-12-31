@@ -25,14 +25,43 @@ static void root_state(void) {
     else do skip_line(); while (indent >= 0 && line < after);
 }
 
+// Only a container can carry a branch's visibility when the slot is
+// shared. A bare children instruction must keep its own condition.
+static bool alternate_slot(int level) {
+    Position start=position();
+    bool other=false, filled[2]={false,false};
+    bool valid=take("if");
+    int container=-1;
+    while (valid && indent>=level) {
+        skip_line();
+        if (indent<level) break;
+        if (indent==level) {
+            valid=!other && take("else") && end();
+            other=true;
+            container=-1;
+        } else if (take("children")) {
+            valid=container>=0 && indent>container && !filled[other] && end();
+            filled[other]=true;
+        } else if (take("if") || take("for")) valid=false;
+        else if (container<0) container=indent;
+    }
+    restore(start);
+    return valid && filled[0] && filled[1];
+}
+
 // Resolve providers in their declaring component before entering its view.
 // The nearest one shadows outer providers only for this subtree.
 static struct {
     char *key, *rhs;
     Expr value;
     int outer;
+    const Component *slot_owner;
 } provided[256];
 static int provided_count, provided_start, active_provider=-1;
+static int nearest_provider(int i,const char *key) {
+    while (i>=0 && !eq(provided[i].key,key)) i=provided[i].outer;
+    return i;
+}
 static void provide(int level) {
     int depth=block(level);
     while (indent==depth) {
@@ -41,9 +70,10 @@ static void provide(int level) {
         for (int i=active_provider;i>=provided_start;i=provided[i].outer)
             if (eq(provided[i].key,key)) fail("duplicate provider %s",key);
         provided[provided_count].outer=active_provider;
+        provided[provided_count].slot_owner=NULL;
         active_provider=provided_count;
         provided[provided_count].key=key;
-        provided[provided_count++].rhs=shop_app && eq(key,"searchEmptyAtLimit")?"false":take("=") ? p : key;
+        provided[provided_count++].rhs=take("=") ? p : key;
         skip_line();
     }
 }
@@ -71,8 +101,7 @@ static void inject(int level) {
         char *key=name();
         need(":");
         Type t=type();
-        int i=active_provider;
-        while (i>=0 && !eq(provided[i].key,key)) i=provided[i].outer;
+        int i=nearest_provider(active_provider,key);
         if (i<0) fail("missing provider %s",key);
         Expr e = typed_argument(provided[i].value, t);
         if (t==CALLBACK && take("(")) {
@@ -195,7 +224,7 @@ static Expr prop_type(Type *t,const Expr *arg) {
     }
     // A stack row is one built-in Entry. Its list and a user-declared
     // record named Entry still go through the ordinary type parser.
-    if (router && !entry_shape && take("Entry") && !take("[")) *t=ENTRY;
+    if (router && take_stack_entry() && !take("[")) *t=ENTRY;
     else {
         p=start;
         *t=type();
@@ -282,9 +311,8 @@ static enum ParameterKind parameter_kind(Component *def, char *key) {
     return NO_PARAMETER;
 }
 
-// Expand bind= into the callee's named value and action props before
-// consuming the argument list. The setter captures the caller's state.
-static void binding_arguments(Component *def,char **keys,Expr *args,int count) {
+// A two-way binding supplies the callee's value and action props.
+static void binding_keys(Component *def,char **keys,int count) {
     if (count>62) fail("too many component arguments");
     Position caller=position();
     restore(def->at);
@@ -302,6 +330,9 @@ static void binding_arguments(Component *def,char **keys,Expr *args,int count) {
     restore(caller);
     for (int j=0;j<count;++j)
         if (eq(keys[j],keys[count]) || eq(keys[j],keys[count+1])) fail("duplicate binding argument");
+}
+static void binding_arguments(Component *def,char **keys,Expr *args,int count) {
+    binding_keys(def,keys,count);
     Binding *state=lookup(name());
     char *field=NULL;
     args[count]=binding_value(state,&field);

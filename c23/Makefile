@@ -8,7 +8,7 @@ WASM_OPT ?= -Oz
 SDUI_BACKEND ?= local
 export SDUI_BACKEND
 WASMFLAGS ?= --target=wasm32 -std=c23 $(WASM_OPT) -nostdlib -ffreestanding -Wl,--no-entry,--strip-all,-z,stack-size=1048576
-.PHONY: all generate headless web linux windows macos ios ios-device android
+.PHONY: all generate headless web linux windows
 .PHONY: generate-web
 all: headless
 
@@ -24,6 +24,7 @@ build/contract: compile-control-input.h compile-fragments.h
 build/contract: compile-origin.h compile-account.h compile-identity.h compile-check.h
 build/contract: compile-package-target.h compile-check-android.h
 build/contract: compile-bake-inputs.h compile-local-resource.h
+build/contract: compile-derives.h compile-catalog-data.h caltrain.h
 build/contract: compile-ts-worker.h compile-worker-exports.h compile-worker.h compile-surfaces.h
 RUNTIME += worker.h surfaces.h
 RUNTIME += origin.h origin-events.h identity.h identity-events.h
@@ -35,7 +36,8 @@ build/contract: compile-structure.h compile-style-check.h compile-worker-check.h
 build/contract: compile-command-args.h compile-command-checks.h
 build/contract: compile-collections-check.h
 build/contract: compile-gesture-check.h compile-operators.h compile-assert-check.h compile-task-checks.h
-build/contract: compile-position.h compile-route-fragments.h
+build/contract: compile-position.h compile-route-fragments.h route-path.h
+RUNTIME += route-path.h
 RUNTIME += pagination.h
 RUNTIME += grapheme.h grapheme-data.h grapheme-rows.h accent.h accent-data.h
 RUNTIME += normalize.h normalize-data.h compose-data.h
@@ -56,18 +58,18 @@ check: build/contract
 # separate so building a native app cannot overwrite the Wasm input.
 generate: header_dir = build
 linux: host = linux
-android: host = android
 windows: host = windows
-macos: host = macos
-ios: host = ios
-ios-device: host = ios
 generate: contract_flags = $(if $(host),--target $(host))
 generate-web: header_dir = build/wasm
 generate-web: contract_flags = --web
-generate generate-web: build/contract
+define generate_header
 	@mkdir -p $(header_dir)
 	build/contract $(contract_flags) "$(APP)" > $(header_dir)/app.new
 	@cd $(header_dir) && if cmp -s app.new app.h; then $(RM) app.new; else mv app.new app.h; fi
+endef
+
+generate generate-web: build/contract
+	$(generate_header)
 
 build/wasm/app.h: generate-web
 	@test -f $@
@@ -91,9 +93,9 @@ build/web/index.html: ../web/src/intersect.js ../web/src/layout-pan.js ../web/sr
 web-file: build/web/index.html
 	cp build/web/index.html build/exact.html
 .PHONY: web-file
-DUO_WEB = ../web/src/viewport-segments.js ../apps/duo-lab/app.forma ../apps/duo-lab/native-views.contract \
-          $(wildcard ../apps/duo-lab/assets/icons/*.svg) ../apps/duo-lab/modules/guide-list/web/index.mjs
-build/web/index.html: build/app.wasm build/web.flags $(DUO_WEB) $(wildcard web/*.mjs web/*.css) ../apps/shop/modules/item-entry/web/index.mjs $(wildcard ../apps/caltrain/deck/*) ../apps/sheet/app.ts ../apps/sheet/Stock.tsv $(wildcard $(dir $(APP))app.json) $(wildcard web/*.js) $(wildcard ../apps/sdui-demo/web/* ../web/sdui/src/*.mjs ../web/src/sdui/chart.mjs) ../web/src/viewport-posture.js ../web/src/viewport-resolution.js ../web/src/wheel.js ../web/src/pointer.js ../web/src/pointer-payload.js ../web/src/shortcuts.js ../web/src/resize.js ../web/src/snap-change.js ../web/src/control/retain-focus.js ../web/src/layout-motion.js ../web/src/exit.js ../web/src/dialog-close.js ../web/src/closing-exit.js ../web/src/alert.css ../web/src/route-sheet.css ../web/src/route-dialog.css ../web/src/route-sheet.js ../web/src/drag-velocity.js ../kernel/tables/schema.json ../apps/process-identity/modules/diagnostics/web/index.mjs $(wildcard ../apps/stocktake/modules/*/web/index.mjs)
+build/web/index.html: ../web/src/viewport-segments.js
+build/web/index.html: $(wildcard $(dir $(APP))app.forma $(dir $(APP))*.contract $(dir $(APP))assets/icons/*.svg)
+build/web/index.html: build/app.wasm build/web.flags $(wildcard web/*.mjs web/*.css) $(wildcard $(dir $(APP))deck/*) ../apps/sheet/app.ts ../apps/sheet/Stock.tsv $(wildcard $(dir $(APP))app.json) $(wildcard web/*.js) $(wildcard ../apps/sdui-demo/web/* ../web/sdui/src/*.mjs ../web/src/sdui/chart.mjs) ../web/src/viewport-posture.js ../web/src/viewport-resolution.js ../web/src/wheel.js ../web/src/pointer.js ../web/src/pointer-payload.js ../web/src/shortcuts.js ../web/src/resize.js ../web/src/snap-change.js ../web/src/control/retain-focus.js ../web/src/layout-motion.js ../web/src/exit.js ../web/src/dialog-close.js ../web/src/closing-exit.js ../web/src/alert.css ../web/src/route-sheet.css ../web/src/route-dialog.css ../web/src/route-sheet.js ../web/src/drag-velocity.js ../kernel/tables/schema.json
 	mkdir -p build/web
 	$(BUN) web/shell.mjs "$(APP)" > build/web/index.new
 	mv build/web/index.new $@
@@ -180,39 +182,11 @@ build/exact-windows.exe: desktop/windows.c desktop/windows-http.h desktop/window
 	if grep -q '^#define EX_LOCAL_ONLY ' build/app.h; then extra="$$extra -DEX_LOCAL_ONLY_HOST -lole32"; fi; \
 	$(WINCC) $(CFLAGS) -I. -Ibuild -o $@ desktop/windows.c exact.c -mwindows -lcomctl32 -lgdi32 $$extra -lm
 
-macos ios ios-device: generate
-	$(MAKE) -C apple $@
-
-# Exercise UTF-8 transport through the Android JNI implementation without
-# requiring a device. See android/tests/README.md for the offline dependencies.
-WIDGET_DEPS ?= $(CURDIR)/build/widget-deps
-.PHONY: test-jni-text
-test-jni-text: build/contract
-	mkdir -p build/jni-text
-	build/contract --target android ../semantics/corpus/routes/location-values.contract > build/jni-text/app.h
-	"$(JAVA_HOME)/bin/javac" --release 11 -proc:none -encoding UTF-8 -cp "$(ANDROID_HOME)/platforms/android-35/android.jar:$(WIDGET_DEPS)/*" \
-		-d build/jni-text -h build/jni-text android/ContractWorker.java android/Native.java android/tests/LocationText.java
-	$(HOSTCC) $(CFLAGS) -fPIC -shared -I. -Ibuild/jni-text -I"$(JAVA_HOME)/include" -I"$(JAVA_HOME)/include/linux" \
-		exact.c android/bridge.c -lm -o build/jni-text/libexact.so
-	"$(JAVA_HOME)/bin/java" -cp "build/jni-text:$(WIDGET_DEPS)/*" -Djava.library.path=build/jni-text \
-		-Drobolectric.offline=true -Drobolectric.dependency.dir="$(WIDGET_DEPS)" org.junit.runner.JUnitCore dev.exact.c23.LocationText
-
-android: generate
-	$(MAKE) -C android
-
 # Use the original apps as the test inputs. Each one gets its own generated header.
 APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat local-chat notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
-.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-android
-test-android: build/contract
-	HOSTCC="$(HOSTCC)" WIDGET_DEPS="$(WIDGET_DEPS)" BUN="$(BUN)" bash android/tests/widgets.sh \
-		persist editor editor-multiline tap-positions logical-box corpus-let corpus-insets \
-		corpus-accessibility corpus-tabs \
-		worker-use worker-instance worker-instance-args worker-list-construction worker-lists \
-		worker-empty-list worker-records worker-now-screen worker-search worker-routes \
-		surface-empty surface-short surface-named surface canvas \
-		web-fixture/events web-fixture/expr web-fixture/nodes web-fixture/wprops $(APPS)
+.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist
 
 .PHONY: test-android-images
 test-android-images: build/contract
@@ -293,7 +267,7 @@ test-compiler: build/contract test-android-images test-account-model test-native
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_fragments.py build/contract
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/native_box.py build/contract
 	mkdir -p build/input-events
-	@set -e; for target in linux android; do \
+	@set -e; for target in linux android macos ios; do \
 		build/contract --target $$target ../apps/web-fixture/events/app.contract > build/input-events/app.h; \
 		$(HOSTCC) $(CFLAGS) -I. -Ibuild/input-events exact.c tests/input-events.c -o build/input-events/check -lm; \
 		build/input-events/check; \
@@ -702,8 +676,24 @@ examples: build/contract
 .PHONY: test-samples
 test-samples: build/contract
 	@set -e; for name in notes apple-list apple-tabs; do \
-		dir=build/samples/$$name; mkdir -p "$$dir"; \
-		SAMPLE_DATA=1 build/contract "../apps/$$name/app.contract" > "$$dir/app.h"; \
+		dir=build/samples/$$name; src=../apps/$$name; moved=$$dir/renamed; mkdir -p "$$moved"; \
+		cp "$$src/app.json" "$$moved/"; \
+		if test -f "$$src/app.forma"; then cp "$$src/app.forma" "$$moved/"; fi; \
+		if test -d "$$src/data"; then cp -R "$$src/data" "$$moved/"; fi; \
+		SAMPLE_DATA=1 build/contract "$$src/app.contract" > "$$dir/original.h"; \
+		grep -q '^#define EX_SAMPLE_DATA ' "$$dir/original.h"; \
+		sed 's|https://|https://other.|g' "$$src/app.contract" > "$$moved/app.contract"; \
+		SAMPLE_DATA=1 build/contract "$$moved/app.contract" > "$$dir/remote.h"; \
+		grep -q '^#define EX_HTTP_SOURCES ' "$$dir/remote.h"; \
+		awk '/^  title: string,/ { print "  extra: string," } { print }' "$$src/app.contract" > "$$moved/app.contract"; \
+		SAMPLE_DATA=1 build/contract "$$moved/app.contract" > "$$dir/remote.h"; \
+		grep -q '^#define EX_HTTP_SOURCES ' "$$dir/remote.h"; \
+		sed -e 's/allNotes(/rowsForUser(/g' -e 's/page(/nextRows(/g' -e 's/products(/inventory(/g' \
+			"$$src/app.contract" > "$$moved/app.contract"; \
+		SAMPLE_DATA=0 build/contract "$$moved/app.contract" > "$$dir/remote.h"; \
+		grep -q '^#define EX_HTTP_SOURCES ' "$$dir/remote.h"; \
+		SAMPLE_DATA=1 build/contract "$$moved/app.contract" > "$$dir/app.h"; \
+		grep -q '^#define EX_SAMPLE_DATA ' "$$dir/app.h"; \
 		$(HOSTCC) $(CFLAGS) -I. -I"$$dir" exact.c tests/samples.c -o "$$dir/check" -lm; \
 		"$$dir/check" "$$name"; \
 	done

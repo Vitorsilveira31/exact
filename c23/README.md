@@ -27,9 +27,7 @@ both compilers rejected all 578 on each host. That brings the total to
 **2,262 matching decisions** across Web, Linux and Android. Both compilers
 accepted 373 cases and refused 1,889. Most of the refusals are intentionally
 invalid inputs. These counts cover acceptance for the tested sources.
-Diagnostic wording, UI and provider behavior need separate tests. For Android apps with
-custom operations or drawing, see
-[app-provided Android code](android/README.md#app-provided-android-code).
+Diagnostic wording, UI and provider behavior need separate tests.
 
 | Pixel comparison | Original apps | Matching states |
 | --- | ---: | ---: |
@@ -37,7 +35,6 @@ custom operations or drawing, see
 | [Linux opening and resize](COVERAGE.md#linux) | 24 | 192/192 |
 | [Linux Fieldbook workspace](desktop/README.md#fieldbook) | 1 | 16/16 |
 | [Linux Surface Terminal](desktop/README.md#surface-terminal) | 1 | 20/20 |
-| [Android in Robolectric](android/compare/README.md) | 21 | 143/143 |
 
 The separate [Linux interaction checks](desktop/README.md#compare-clicks)
 matched **172 of 172** frames across eleven apps with normal redraws.
@@ -79,33 +76,19 @@ make -C c23 audit-contract-native RUST_EXACT=/absolute/path/to/exact
 make -C c23 test-native-corpus
 ```
 
-The Android suites supply local implementations to the original
-Contracts below. They exercise both the C model and Android widgets.
-These tests do not compare pixels with Rust.
-
-* **Data and actions.** `empty-list`, `instance-args`, `instance`,
-  `list-construction`, `lists`, `now-screen`, `records`, `routes`, `search`
-  and `use/app` call [app operations](android/tests/WorkerFixture.java).
-  Tests check list reordering, action parameters, nested records, mutation
-  results and changes to route arguments.
-* **Drawing.** `canvas`, `surface-empty`, `surface-named`, `surface-short`
-  and `surface` use [app-supplied views](android/tests/SurfaceFixture.java).
-  Tests check arguments, messages, data updates, drawing and teardown.
-  The [row test](tests/surface_rows.py) also checks arguments inside a
-  repeated component using the engine's original test source.
+The [row test](tests/surface_rows.py) checks arguments inside a
+repeated component using the engine's original test source.
 
 Seven further [model checks](Makefile) cover `let` and `segments` on both native
-hosts and `accessibility`, `tabs` and `insets` on Android. GTK and Android
-also exercise the `read` button against actual widget dimensions. The GTK
+hosts and `accessibility`, `tabs` and `insets` on Android. GTK also exercises
+the `read` button against actual widget dimensions. The GTK
 test changes the allocation before the second press. The tests cover
 button actions reading `frame()`. They do not establish intrinsic size
 measurement or geometry reads from every event source.
 
 The segment tests supply synthetic viewport data. Native adapters still
 need fold sensors and full layout support for segmented screens.
-The Android button tests exercise the original `accessibility` and `tabs`
-Contracts. They check the dimensions and pixels of three nested symbols,
-the counter and the selected tab. The [image tests](android/tests/README.md)
+The [image tests](tests/android-images.c)
 also check the generated path and fill mode of all 99 built-in symbol
 roles against the Exact schema. This covers literal image sources and
 a switch between two declared symbols and a URL. A name supplied only
@@ -113,12 +96,11 @@ by a server or assembled at runtime may have no path in the app.
 
 ### Logical spacing
 
-The [Web](tests/logical-box.mjs), [GTK](tests/logical-box-gtk.c) and
-[Android](android/tests/LogicalBoxFixture.java) tests check six rectangles
+The [Web](tests/logical-box.mjs) and [GTK](tests/logical-box-gtk.c)
+tests check six rectangles
 from the [Rust layout test](../engine/core-engine/tests/layout_env_1245/inline_sides.rs).
 They check the initial layout, reverse the writing direction and restore
-it. Android also resizes the parent from 200 to 150 units to check that
-the percentage offset changes while the fixed offset stays constant.
+it.
 These geometry checks are separate from the screenshot counts above.
 
 The [native tests](tests/native_box.py) include the upstream
@@ -172,8 +154,8 @@ An [additional survey](COVERAGE.md#other-example-entry-points) checks
 and editable record examples. It covers 11 matching opening views and
 one shared refusal on the Web.
 
-Compare [first builds and disk usage](COLD_BUILD.md) on Web, Linux and
-Android. See [C23 builds after edits](COLD_BUILD.md#rebuilding-the-same-c23-app)
+Compare [first builds and disk usage](COLD_BUILD.md) on Web and
+Linux. See [C23 builds after edits](COLD_BUILD.md#rebuilding-the-same-c23-app)
 and [Web output sizes with prebuilt tools](PERFORMANCE.md).
 
 ## Build an app
@@ -188,7 +170,6 @@ c23/build/exact
 make -C c23 web APP=../apps/apple-navigation/app.contract
 make -C c23 linux APP=../apps/apple-navigation/app.contract
 c23/build/exact-linux
-make -C c23 android APP=../apps/apple-navigation/app.contract
 ~~~
 
 * Web uses Clang with wasm32, wasm-ld and Bun. Open
@@ -200,12 +181,9 @@ make -C c23 android APP=../apps/apple-navigation/app.contract
   use absolute paths and each article has its own index.html.
 * [Linux](desktop/README.md) uses GTK 3, pkg-config and libcurl for HTTP
   examples. A GTK display or Xvfb is required.
-* [Android](android/README.md) uses JDK 17 or 21, SDK platform 35,
-  build tools 35.0.0 and NDK r28c. Set ANDROID_HOME and ANDROID_NDK_HOME.
-  The debug APK is in c23/build/android/arm64-v8a/exact.apk. The samples
-  share the package dev.exact.c23, so installing another replaces it.
-* [Windows](desktop/WINDOWS.md), [macOS and iOS](apple/README.md) are
-  experimental. They have no device or visual parity results here.
+* Android, macOS and iOS have no C23 build yet. The C23 engine is meant to
+  run under the project's own Kotlin and Swift hosts, which stay unchanged.
+* [Windows](desktop/WINDOWS.md) remains experimental with no visual comparison here.
 
 The Make targets select the platform for local imports marked `by platform`.
 For example, the Web build reads the shared Caltrain deck, including its
@@ -226,8 +204,7 @@ TypeScript worker, external service or native module has a C implementation.
 ## Stocktake dependencies
 
 For Web, run `(cd apps/stocktake && bun install --frozen-lockfile --ignore-scripts)`
-before building Stocktake or running all Web tests. For Android, follow the
-[ZXing instructions](android/README.md). For Linux, see the
+before building Stocktake or running all Web tests. For Linux, see the
 [QR and camera dependencies](desktop/README.md#stocktake).
 
 ## Test and measure
@@ -294,24 +271,9 @@ across Web, Linux and Android on the same 63 nested apps, run
 `python3 c23/tests/nested_targets.py c23/build/contract --rust "$RUST_EXACT"`.
 This check needs the upstream TypeScript tools for the Linux data example.
 
-After [setting up Robolectric](android/tests/README.md), run
-`make -C c23 test-android` to test all 39 apps with C23 through JNI.
-Tests use controlled responses for sample
-addresses such as products.example and list.example. These domains do not
-provide live data. The image fixture also uses reserved loopback port 1.
-The separate [Android screenshot check](android/compare/README.md) compares
-Hello, Apple Tabs, Apple Alerts, Apple Fields, Apple Gestures, Apple List,
-Apple Text, Apple Vectors, Apple Appearance, Forma Starter, Product Tabs,
-Apple Images, Apple Navigation, Koma, Notes, SDUI Demo, Studio, Process Identity,
-Frame, Stocktake and Sentry against the Kotlin renderer and Rust JNI.
-All 21 matched in 143 states, including the keyboard
-and autofill settings on visible native fields. SDUI Demo covers the
-artifact preview with the sandbox closed. Sentry covers the ready screen
-with an offline initialization reply. Koma uses an in-memory response
-for the test window and captures no display. The four [Files diagnostic states](android/compare/README.md#files-diagnostic)
-are excluded because the native Rust loader refuses `href="#reader"`.
-See the [four other Android apps](android/compare/README.md#apps-awaiting-a-visual-comparison)
-that pass both compiler checks and still need a visual comparison.
+Tests use controlled responses for sample addresses such as products.example
+and list.example. These domains do not provide live data. The image fixture
+also uses reserved loopback port 1.
 
 The examples target checks every top-level application except the three
 game HUDs and fails if any entry cannot launch. A launch only
@@ -330,8 +292,7 @@ nested records within the C runtime's size limits.
 Web uses localStorage by default and listens for changes in other tabs.
 The manifest's `web_settings` can specify a versioned namespace, window
 scope and paths to older values. Linux stores private files under the
-user data directory. Android uses SharedPreferences. The experimental
-Apple and Windows adapters use NSUserDefaults and the user registry.
+user data directory. The experimental Windows adapter uses the user registry.
 
 On Linux, [Notes](desktop/README.md#notes) loads the seed declared in
 `host.linux.local` and saves edited titles in a private C23 record.
@@ -356,12 +317,9 @@ flags rebuilds the selected artifact. Build one target at a time.
 ~~~sh
 make -C c23 web APP=../apps/duo-lab/app.contract WASM_OPT=-O0
 make -C c23 linux APP=../apps/duo-lab/app.contract CFLAGS="-std=c23 -Wall -Wextra -O0"
-make -C c23 android APP=../apps/duo-lab/app.contract NDK_OPT=-O0
 ~~~
 
-Web defaults to -Oz. Android defaults to -Oz except for Duo Lab, whose
-large render functions take longer to optimize. Pass NDK_OPT=-Oz to
-shrink its native library. Linux defaults to -Os.
+Web defaults to -Oz. Linux defaults to -Os.
 
 To measure a clean build, use a new checkout with dependencies installed.
 Measure wall time and both the entire build directory and deployed files.
@@ -380,7 +338,7 @@ both structured application refusals and HTTP error handling.
 
 The [coverage list](COVERAGE.md) tracks checks against the original apps.
 Camera, clipboard, capture and network tests use controlled inputs. The
-Linux desktop, browser and Android implementations have different platform
+Linux desktop and browser implementations have different platform
 permission dialogs and available capture surfaces.
 
 * Frame includes the example landscape for use without a camera. On the
@@ -388,8 +346,8 @@ permission dialogs and available capture surfaces.
   standard Web API for opening the system settings panel.
 * Navigation Forms uses the original inventory API on 127.0.0.1:43189.
   The C tests supply sample responses for edits, conflicts and retries.
-* Koma uses the active app window on Android, a user-approved surface on
-  the Web and the interactive desktop screenshot portal on Linux. Its
+* Koma uses a user-approved surface on the Web and the interactive desktop
+  screenshot portal on Linux. Its
   shortcut is local to the app. The Windows sample's global shortcut
   and simultaneous all-monitor capture are outside these checks.
 * Web apps can import scalar `read` functions from a `local/name` package
@@ -448,9 +406,8 @@ remains active.
 Form Check and Reading Room bundle their original HTML and CSS. Linux
 needs WebKitGTK 4.1 development files, version 2.40 or later. The Linux
 suite runs WebKitGTK under Xvfb. The Web suite runs Chromium with isolated
-frames. Android tests cover the WebView callbacks through Robolectric.
-They do not run an actual Android browser engine. On Web, floating uses
-an in-page panel. The inspector on Web and Android is local to the app.
+frames. On Web, floating uses an in-page panel. The inspector on Web is
+local to the app.
 
 Live Video accepts an MJPEG feed from the original loopback address,
 http://127.0.0.1:8090/frames. Input stays local to the viewer. The
@@ -459,14 +416,16 @@ relay control follows the unavailable path from the macOS provider.
 ## Offline sample data
 
 Use the opt-in setting for Apple List and Apple Tabs. It also applies
-to Notes on Web and Android. On Linux, the Notes manifest takes priority.
+to Notes on Web. On Linux, the Notes manifest takes priority.
 
 ~~~sh
 make -C c23 web APP=../apps/notes/app.contract SAMPLE_DATA=1
 make -C c23 test-samples
 ~~~
 
-These builds resolve the original .example URLs inside the C runtime.
+The C runtime serves these requests locally when the endpoint, method,
+arguments and response fields match the sample service. Renaming the
+application directory or source operation preserves that binding.
 Notes uses the JSON fixtures in apps/notes/data and keeps renamed titles
 in memory until the app restarts. Apple List reads the four original pages
 and returns the same search fixture for every nonempty search. Apple Tabs
@@ -509,8 +468,8 @@ separate from the upstream database. The C implementation supports 512
 notes, 40 per page, within a 1 MiB snapshot and 16 KiB per body. The Web
 host uses storage on the current origin. Use a dedicated local origin to
 keep test data separate. Both Web and GTK check for external edits before
-saving. Web storage cannot guarantee atomic writes across tabs. Android
-uses one window. On narrow screens the minimum layout scrolls horizontally.
+saving. Web storage cannot guarantee atomic writes across tabs.
+On narrow screens the minimum layout scrolls horizontally.
 The Markdown preview supports a subset of formatting.
 
 ## Files
@@ -529,23 +488,31 @@ by platform. These hosts do not offer write access to the directory.
 The host runs the original calculate and sortRows exports from
 apps/sheet/app.ts. The compiler generates the interface, controls,
 selection and revision history in C23. Use Bun on the build path for
-all three platforms. Linux requires javascriptcoregtk-4.1. Android uses
-a local, network-disabled WebView. Test doubles cover Android callbacks
-without a device. The engine accepts CSV or TSV input up to 64 KiB, 26
-columns, 4,096 rows and 6,144 cells. Use Stock.tsv for the bundled demo.
+both platforms. Linux requires javascriptcoregtk-4.1. The engine accepts
+CSV or TSV input up to 64 KiB, 26 columns, 4,096 rows and 6,144 cells. Use Stock.tsv for the bundled demo.
 The C adapter caps a calculation reply at 4 MiB. The set of inputs whose
 numeric summaries fit the C formatter is smaller than in TypeScript.
 
 ## Shop
 
-The default build uses the original screens and local JSON catalog. Browse the
-four collections, search for Jacket or enter JKT-12, choose a finish
-and adjust quantities in the basket. Each collection uses the same
-84-item sample. The demo keeps the source order for best sellers.
-Only two products have bundled detail records. The other products
-show the app's error view. Remote image URLs have offline placeholders.
-The in-memory basket holds four lines of up to 99 units each. Checkout
-and live orders are disabled.
+The default build uses the original screens and a local JSON catalog.
+The compiler identifies replies in `data/` by their fields. Supply one
+Home reply, a single sequence of collection pages and optional product
+details. All collections use that sequence. The catalog accepts up to
+1,024 cards across Home and the pages, and up to 100 variants in total.
+Search includes featured products absent from the collection.
+
+Contract defines the projections, page sizes, conditions, limits, sort
+order and next cursor. A local page accepts its own end cursor or
+`none`. Best sellers stay in source order. The optional `data.itemCodes`
+object maps codes to product handles. The bundled example maps `JKT-12`
+to the Hearthline Jacket. The input module and the code normalizer also
+work independently of the catalog.
+
+The bundled data includes two product details. Other products show the
+app's error view. The in-memory basket keeps one line per variant and
+calculates the subtotal from the selected variants. Checkout and live
+orders are disabled. Remote images use offline placeholders.
 
 For the [Linux Home request](desktop/README.md#shop), set `SAMPLE_DATA=0`.
 The original API URL uses a reserved domain. Run `make -C c23 test-shop-home`
@@ -561,9 +528,8 @@ three material effects approximate the original shaders. The GTK cards
 use the projected hit boxes with upright text.
 
 The Web host embeds the local deck page with a restricted message
-bridge. Linux and Android use the original DeckCard fallback. Android
-can show a departure notification. Tests simulate acknowledgments and
-also exercise service alerts at the C boundary. The port omits the
+bridge. Linux uses the original DeckCard fallback. Tests simulate acknowledgments
+and also exercise service alerts at the C boundary. The port omits the
 system widget, service alert delivery and hot updates.
 
 ## Duo Lab
@@ -578,6 +544,5 @@ public sample. Edge Art still uses the bundled landscape.
 
 Web observes viewport segments and embeds the original guide controls.
 Linux can simulate the two folds with Control+2 and Control+3. Control+1
-restores a continuous view. The Android tests supply the segments. No
-folding hardware was used. See the host guides for differences in the
+restores a continuous view. See the host guides for differences in the
 safe area probes and native views.

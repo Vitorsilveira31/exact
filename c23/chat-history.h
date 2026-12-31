@@ -33,7 +33,7 @@ static Numbers sort_numbers(Numbers values) {
 }
 #endif
 #if defined(EX_SHEET) || defined(EX_FILES) || defined(EX_CHAT_HISTORY)
-static const char *row_word(const Json *indices,int row) {
+[[maybe_unused]] static const char *row_word(const Json *indices,int row) {
     if (!indices || row<0 || row>=indices->count) return "";
     const Words *words=(const Words *)((const char *)indices - offsetof(Words,indices));
     return words->word[row];

@@ -19,7 +19,19 @@ static LocalName resolve_local(char *id) {
     return (LocalName){path, id};
 }
 
+// LLP 1088 D5 reserves words at bindings. Member names such as .some
+// remain legal, so this check must stay out of the token reader.
+static void check_binding_name(const char *id) {
+    static const char *const reserved[] = {
+        "when", "if", "else", "for", "in", "match", "case", "as", "fn",
+        "and", "or", "not", "true", "false", "none", "some", NULL
+    };
+    for (int i = 0; reserved[i]; ++i)
+        if (eq(id, reserved[i])) fail("syntax-expected-name: '%s' is reserved in Contract. Choose another name.", id);
+}
+
 static void declare_import(char *alias, const char *owner, char *id) {
+    check_binding_name(alias);
     if (import_name_count == MAX_LINES) fail("too many imported names");
     if (resolve_local(alias).owner != path) fail("duplicate import '%s'", alias);
     import_names[import_name_count++] = (ImportName){{path, alias}, {owner, id}};

@@ -13,6 +13,7 @@ import { attachMeter } from './meter.js';
 import { attachList, timers } from './lists.js';
 import { navigation, setupSheet } from './navigation.js';
 import { gestures } from './gestures.js';
+import { entry, gallery } from './shop.js';
 
 const launch=OPENING && document.body.exactOpening;
 if (OPENING) delete document.body.exactOpening;
@@ -127,7 +128,7 @@ const saveSettings = PERSIST && (await import('./persist.js')).persistence(ex,re
 const book = FIELDBOOK && (await import('./fieldbook.js')).fieldbook(ex,read,write,refresh);
 const files = FILES && (await import('./files.js')).files(ex,read,write,refresh,items);
 const workbook = SHEET && (await import('./sheet.js')).sheet(ex,read,write,refresh,items);
-const store = SHOP && (await import('./shop.js')).shop(ex,read,write,refresh);
+const ItemEntry = ITEM_ENTRY && (await import('local/item-entry')).roster['item-entry'].view;
 const updateRequests = SOURCE && !LOCAL_CHAT && !CHAT_HISTORY && !PLAYER && !SDUI && !FIELDBOOK && !FILES && !SHEET && !SHOP && sources(ex, read, refresh, OPENING && launch.requests);
 // Permission status only. This operation never requests a position.
 const requests = PERMISSION_SITES && new Map();
@@ -404,8 +405,8 @@ function mount(i, previous) {
     FRAME && tag==='camera-preview' ? camera.attach(el,i) :
     BADGE && tag==='badge-preview' && badge.preview(el);
   const anchor=SDUI && (tag==='remote-surface' || tag==='widget-surface') && document.createComment(tag);
-  const updateShop=SHOP && (tag==='item-entry' ? store.entry(i,el) :
-    attrs['data-testid']==='product-carousel' && store.gallery(i,el));
+  const updateShop=ITEM_ENTRY && tag==='item-entry' ? entry(ItemEntry,ex,read,write,refresh,i,el) :
+    SHOP && tag==='scroll' && (ex.ex_event_mask(i)&(1<<27)) && gallery(ex,refresh,i,el);
   items[i] = { el, glyph, draw, list, preview, anchor, updateShop };
   if (ALTERNATE_IMAGES && tag==='image') items[i].image=read(ex.ex_text(i));
   if (QUERY_ROUTES && i>0) items[i].routeKey=read(ex.ex_nav_key(i));
@@ -633,7 +634,7 @@ function refresh(link=false) {
     }
     if (BUNDLED_VIDEO && name==='video') updateVideo(ex,read,write,refresh,i,item);
     if (PLAYER && (name==='audio' || name==='video')) player.media(i,item);
-    if (SHOP && item.updateShop) item.updateShop();
+    if ((SHOP || ITEM_ENTRY) && item.updateShop) item.updateShop();
     if (STOCK) stock.render(el,i,attrs);
     if ((BADGE || FRAME || VIEWER) && item.preview) item.preview(attrs);
     if ((METER || TERMINAL) && item.draw) item.draw();

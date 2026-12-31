@@ -48,6 +48,19 @@ with TemporaryDirectory() as tmp:
     check(badge, 'web', False, True)
     check(badge, 'linux', True, True)
     cropper = badge.parent / 'modules/cropper'
+    check(badge, 'ios', True, True)
+    check(badge, 'macos', False, True)
+    shared = cropper / 'apple'
+    shared.mkdir()
+    source = shared / next((cropper / 'ios').glob('*.swift')).name
+    source.touch()
+    check(badge, 'ios', False, True)
+    check(badge, 'macos', True, True)
+    source.rename(shared / 'Common.swift')
+    check(badge, 'ios', True, True)
+    (cropper / 'ios/Resources').symlink_to(shared, target_is_directory=True)
+    check(badge, 'ios', False, True)
+    check(badge, 'macos', True, True)
     (cropper / 'rust').mkdir()
     (cropper / 'rust/lib.rs').touch()
     check(badge, 'android', False, True)  # Shared workers cannot draw a view.
@@ -65,6 +78,9 @@ with TemporaryDirectory() as tmp:
     worker = copy_app(home, 'process-identity')
     check(worker, 'linux', False, True)
     check(worker, 'android', True)
+    check(worker, 'macos', True, True)
+    shutil.rmtree(worker.parent / 'modules/diagnostics/apple')
+    check(worker, 'macos', False, True)
     worker.with_suffix('.ts').write_text(
         '// import { processIdentity } from "local/diagnostics"\n'
         'const label = \'import { processIdentity } from "local/diagnostics"\';\n')

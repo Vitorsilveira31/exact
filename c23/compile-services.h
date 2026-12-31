@@ -47,19 +47,30 @@ static void import_calendar(void) {
     editor_type = imported_shape(
         (Shape){.name = "EventEditorResult", .fields = {"action"}, .types = {STRING}, .count = 1});
 }
+static int object_capacity;
+static void require_object_fields(int count) {
+    if (count > MAX_FIELDS || builder_count >= 256) fail("record constructor capacity exceeded");
+    if (count > object_capacity) object_capacity = count;
+}
 static char *object_call(char *entries, int count) {
-    if (count > 24 || builder_count == 256) fail("record constructor capacity exceeded");
+    if (!count) return "(&empty_record)";
+    require_object_fields(count);
     return format("build_object(&objects[%d],(Json[]){%s{0}},%d)", builder_count++, entries, count);
 }
-static char *field_init(const char *key, Type t) {
+static int record_rows(const char *);
+static void record_bound(const char *, int);
+static void catalog_field_bounds(const char *, char *);
+static void catalog_filter_bounds(const char *, const char *);
+static char *string_array_field(const char *, const char *);
+static char *number_array_field(const char *, const char *, bool, int);
+static char *bounded_field(const char *key, Type t, int limit) {
     bool optional = t & OPTIONAL;
     if (optional) {
         if (take("none")) return format("{.key=\"%s\",.kind=J_NULL},", key);
         if(!take("some")) {
-            if (!web_target && (t&~OPTIONAL)<RECORD) fail("expected optional scalar literal");
             // Optional members and state already have the tagged Json
             // representation. Keep null distinct from a missing argument.
-            return format("nested_object(\"%s\",%s),",key,as(expression(0),t));
+            return format("nested_object(\"%s\",%s),",key,typed_argument(expression(0),t).code);
         }
         need("(");
         t = (Type)(t & ~OPTIONAL);
@@ -67,20 +78,32 @@ static char *field_init(const char *key, Type t) {
     bool numbers=t==NUMBERS || t==BOOLS;
     char *v = numbers && take("[]") ? "((Numbers){0})" :
               (t&ARRAY) && take("[]") ? "NULL" : as(expression(0), t);
+    if (numbers && limit > 0 && record_rows(v) > limit)
+        fail("type-argument: field '%s' takes at most %d items", key, limit);
+    if (shop_app && ((t & ARRAY) || text_list(t))) catalog_field_bounds(key, v);
     if (optional) need(")");
     if (t == NUMBER || t == BOOL)
         return format("{.key=\"%s\",.kind=%s,.number=%s},", key, t == BOOL ? "J_BOOL" : "J_NUMBER", v);
     if (stored_text(t)) return format("{.key=\"%s\",.kind=J_STRING,.text=%s},", key, v);
-    if (numbers) {
-        if (builder_count==256) fail("too many number arrays");
-        return format("numbers_field(\"%s\",&objects[%d],%s,%d),",key,builder_count++,v,t==BOOLS);
-    }
-    if (text_list(t)) {
-        if (builder_count==256) fail("too many string arrays");
-        return format("strings_field(\"%s\",&objects[%d],%s),",key,builder_count++,v);
-    }
+    if (numbers) return number_array_field(key, v, t == BOOLS, limit);
+    if (text_list(t)) return string_array_field(key,v);
     if (t >= RECORD) return format("nested_object(\"%s\",%s),", key, v);
     fail("unsupported record field '%s'", key);
+}
+static char *field_init(const char *key, Type t) {
+    return bounded_field(key, t, 0);
+}
+static char *record_field(const Shape *s, int i) {
+    return bounded_field(s->fields[i], member_type(s,i), s->open_numbers[i] ? 0 : s->bounds[i]);
+}
+static int record_argument(const Shape *s, bool *seen) {
+    char *key = name();
+    int k = 0;
+    while (k < s->count && !eq(key, s->fields[k])) ++k;
+    if (k == s->count || seen[k]) fail("unknown or duplicate field '%s'", key);
+    seen[k] = true;
+    need("=");
+    return k;
 }
 static Expr construct_record(Type t) {
     Shape *s = &shapes[t - RECORD];
@@ -89,15 +112,10 @@ static Expr construct_record(Type t) {
     char *entries = "";
     for (int j = 0; j < s->count; ++j) {
         if (j) need(",");
-        char *key = name();
-        int k = 0;
-        while (k < s->count && !eq(key, s->fields[k]))
-            ++k;
-        if (k == s->count || seen[k]) fail("unknown or duplicate field '%s'", key);
-        seen[k] = true;
-        need("=");
-        entries = format("%s%s", entries, field_init(key, s->types[k]));
+        int k = record_argument(s, seen);
+        entries = format("%s%s", entries, record_field(s,k));
     }
+    if (s->count) take(",");
     need(")");
     return (Expr){t, object_call(entries, s->count)};
 }
@@ -223,50 +241,8 @@ static void init_services(void) {
 }
 static char *row_maps[256];
 static bool row_matches[256];
-static bool row_numbers[256], mapped_list[256], list_join[256];
 static bool row_sort[256], row_text[256], row_sums[256], row_indices[256];
 static int row_map_count;
-// A map, every or some over an immutable sequence can use a helper
-// per expression. Nested maps finish their own traversal before the
-// surrounding callback consumes the value.
-static bool predicate_words[256], predicate_rows[256], predicate_every[256];
-static Expr sequence_op(Expr input,bool mapping,bool every) {
-    need("(");
-    bool pair=take("(");
-    char *element=name(), *index=pair && take(",")?name():NULL;
-    if (pair)need(")");
-    need("=>");
-    int saved=bound;
-    bool rows=input.type&ARRAY;
-    bool words=input.type==WORDS;
-    bind(element,(Expr){rows?input.type&~ARRAY:STRING,rows?"row":words?"xs->word[idx]":"list_text(xs,idx)"},false);
-    if (index)bind(index,(Expr){NUMBER,"idx"},false);
-    Expr body=expression(0);
-    bound=saved;need(")");
-    if (row_map_count==256)fail("too many sequence operations");
-    int n=row_map_count++;
-    row_maps[n]=body.code;
-    if(!mapping) {
-        as(body,BOOL);
-        predicate_rows[n]=rows;
-        predicate_words[n]=words;
-        predicate_every[n]=every;
-        return (Expr){BOOL,format("predicate%d(%s)",n,input.code)};
-    }
-    if (body.type==BOOL) {
-        row_numbers[n]=true;
-        mapped_list[n]=!rows;
-        return (Expr){BOOLS,format("flags%d(%s)",n,input.code)};
-    }
-    as(body,STRING);
-    mapped_list[n]=true;
-    if (take(".")) {
-        need("join");need("(");char *sep=as(expression(0),STRING);need(")");
-        list_join[n]=true;
-        return (Expr){STRING,format("map_labels%d(%s,%s,%s)",n,buffer(),input.code,sep)};
-    }
-    return (Expr){LIST,format("map_labels%d(%s,%s)",n,list_buffer(),input.code)};
-}
 // Scalar maps immediately joined to a string never materialize a list.
 static Expr map_join(Expr list) {
     if (row_map_count == 256) fail("too many string maps");
@@ -320,32 +296,6 @@ static Expr map_join(Expr list) {
 }
 static void emit_maps(void) {
     for (int i = 0; i < row_map_count; ++i) {
-        if(predicate_rows[i] || predicate_words[i]) {
-            printf("static int predicate%d(const %s *xs){",i,predicate_rows[i]?"Json":"Words");
-            if (predicate_words[i])printf("for(int idx=0;idx<xs->count;++idx){");
-            else printf("int idx=0;for(const Json *row=xs?xs->first:NULL;row;row=row->next,++idx){(void)idx;");
-            printf("if((!!(%s))!=%d)return %d;}return %d;}\n",row_maps[i],predicate_every[i],
-                !predicate_every[i],predicate_every[i]);
-            continue;
-        }
-        if(row_numbers[i]) {
-            printf("static Numbers flags%d(const %s *xs){Numbers flags={0};",i,mapped_list[i]?"List":"Json");
-            if(mapped_list[i])printf("for(int idx=0;idx<xs->count;++idx){");
-            else printf("for(const Json *row=xs?xs->first:NULL;row;row=row->next){");
-            printf("if(flags.count==(int)(sizeof flags.items/sizeof flags.items[0])){overflow=1;break;}"
-                   "flags.items[flags.count++]=!!(%s);}return flags;}\n",row_maps[i]);
-            continue;
-        }
-        if(mapped_list[i]) {
-            if(list_join[i])
-                printf("static const char *map_labels%d(char *out,const List *xs,const char *sep){int n=0;"
-                    "for(int idx=0;idx<xs->count;++idx){if(idx)n=append_text(out,CAP,n,sep);"
-                    "n=append_text(out,CAP,n,%s);}out[n]=0;return out;}\n",i,row_maps[i]);
-            else
-                printf("static const List *map_labels%d(List *out,const List *xs){out->count=0;"
-                    "for(int idx=0;idx<xs->count;++idx)if(!list_push(out,%s))break;return out;}\n",i,row_maps[i]);
-            continue;
-        }
         if (row_sort[i]) {
             printf("static const Json *sort_page%d(const Json *list){static FilePage page;"
                    "int n=0;for(const Json *row=list?list->first:NULL;row;row=row->next)"

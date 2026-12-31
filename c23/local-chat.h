@@ -1,7 +1,6 @@
-// The example uses newline-delimited Ollama responses. Keep split UTF-8
-// sequences until a full record arrives, including across HTTP reads.
+// Buffer split UTF-8 sequences until a full NDJSON record arrives.
 #ifdef EX_LOCAL_CHAT
-static const Json *chat_transcript(const Json *pairs, int markdown) {
+[[maybe_unused]] static const Json *chat_transcript(const Json *pairs, int markdown) {
     static char text[65537];
     static Json record, fields[2];
     JsonWriter w={.out=text,.cap=sizeof text};
@@ -52,6 +51,7 @@ int ex_chat_feed(int i,int token,const char *data,int length,int final) {
         pending=model;
         chat_open();
         if (!commit()) return 0;
+        if (ex_request_token(i)!=token) return 1;
     }
     if (data && length) {
         for (int k=0;k<length;++k) {
@@ -74,9 +74,8 @@ int ex_chat_feed(int i,int token,const char *data,int length,int final) {
     if (!final) return 1;
     if (used && !ex_chat_feed(i,token,"\n",1,0)) return 0;
     if (ex_request_token(i)!=token) return 1;
-    if (!CHAT_FINISHED) goto invalid;
-    // Successful delivery ends pending(response). The visible streamed
-    // text is the Contract's accumulated partial, including the final chunk.
+    // Protocol-specific end markers belong to the record handler.
+    if (!last_length) goto invalid;
     return ex_respond(i,token,bytes,last_length);
 invalid:
     used=0;

@@ -21,6 +21,12 @@ Set `GTK_THEME=Adwaita:dark` when launching the executable to try a dark
 GTK theme. Font coverage, line breaks, button metrics and native symbols
 depend on the system theme, fonts and image loaders.
 
+The compiler bundles the declared font faces regardless of the root
+component's name. GTK registers embedded families for canvas and reflow
+views. Other apps that bundle fonts and request the viewport enter the
+[poster renderer](gtk-type.h), which loads only the first face and
+requires the poster's controls.
+
 ## GTK tests
 
 Use an existing display or run the tests on a virtual X server. On Debian

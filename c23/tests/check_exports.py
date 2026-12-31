@@ -1,10 +1,12 @@
-"""Android app.ts value exports for operations used by the original examples."""
+"""Check app.ts value exports and macOS store ownership."""
 import argparse
 import json
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+
+from nested_targets import accepts
 
 
 apps = Path(__file__).resolve().parents[2] / 'apps'
@@ -54,6 +56,31 @@ def check(compiler, rust, work):
     subprocess.run([compiler, '--target', 'android', book / 'app.contract'], check=True,
                    stdout=subprocess.DEVNULL)
     subprocess.run([compiler, '--check', 'linux', book / 'app.contract'], check=True)
+    mac = manifest['host']['macos']
+
+    def store(accepted):
+        nonlocal total
+        (book / 'app.json').write_text(json.dumps(manifest))
+        if rust:
+            assert accepts([rust, 'check', 'macos'], book / 'app.contract', rust=True) == accepted, mac
+        assert accepts([compiler, '--check', 'macos'], book / 'app.contract') == accepted, mac
+        total += 1
+
+    store(False)  # Missing store.rs.
+    shutil.copyfile(apps / 'fieldbook/store.rs', book / 'store.rs')
+    store(True)
+    mac['store'] = False
+    store(False)
+    mac['store'] = True
+    for sources in ([], names[:-1], ['unknown'], [names[0], names[0]], names + ['writingStats']):
+        mac['storeSources'] = sources
+        store(False)
+    del mac['storeSources']
+    store(False)
+    (book / 'app.ts').unlink()
+    store(True)
+    mac['storeSources'] = names
+
     # Android's upstream check always checks the app sources. Copying the
     # desktop-only store configuration to that host does not change ownership.
     manifest['host']['android'] = {'store': native}
@@ -83,7 +110,7 @@ def check(compiler, rust, work):
     # Neither HTTP resources and sends nor native module imports need app.ts.
     for app in ('notes', 'stocktake'):
         verify(copy(app), 'export {};')
-    print(f'{total} Android worker export checks passed')
+    print(f'{total} Android and macOS worker checks passed')
 
 
 if __name__ == '__main__':

@@ -5,7 +5,7 @@
 ## First build of Hello
 
 The experimental C23 path took less time and retained less disk space
-on all three targets in this run. Much of the difference came from
+on both targets in this run. Much of the difference came from
 building reusable tools. The upstream Rust CLI covers many platforms
 and capabilities. The [C23 implementation](README.md) covers a subset.
 These results compare two workflows on this revision. They cannot
@@ -22,8 +22,6 @@ Hello Contract for the selected platform. All sizes are in bytes.
 | Web | Rust | 11 min 03.16 s | 3,055,136,768 | 572 | 4,125,900,800 |
 | Linux | C23 | 22.27 s | 397,312 | 141,248 | 381,665,280 |
 | Linux | Rust | 21 min 40.89 s | 4,296,790,016 | 9,921,662 | 5,402,693,632 |
-| Android | C23 | 56.77 s | 4,763,648 | 594,442 | 386,031,616 |
-| Android | Rust | 30 min 46.28 s | 6,163,283,968 | 6,783,444 | 7,234,048,000 |
 
 ### Where the time went
 
@@ -33,8 +31,6 @@ Hello Contract for the selected platform. All sizes are in bytes.
 | Web | Rust | 647.720 s | — | 15.435 s |
 | Linux | C23 | 11.480 s | — | 10.787 s |
 | Linux | Rust | 647.720 s | 652.652 s | 0.520 s |
-| Android | C23 | 15.080 s | — | 41.686 s |
-| Android | Rust | 647.720 s | 382.512 s | 816.045 s |
 
 * The unoptimized Rust CLI took 647.72 s to build and left
   3,055,083,520 bytes on disk. Its executable measured 470,427,072
@@ -49,11 +45,6 @@ Hello Contract for the selected platform. All sizes are in bytes.
   CLI and presenter existed, packaging Hello took 0.52 s. The app
   contains a 9,921,200-byte executable and 462 bytes of data. The
   C23 path compiles a GTK 3 executable for each app.
-* The Android comparison uses platform 36, Build Tools 37.0.0, JDK 21
-  and NDK r28c for both builds. The [raw data](measurements/cold.csv)
-  also include the C23 defaults on platform 35 with Build Tools 35.
-  The C23 Hello APK had the same byte count in both runs.
-
 ## Switching to Apple Tabs after Hello
 
 Time measures **additional work** after building Hello on that platform.
@@ -67,8 +58,6 @@ The last column includes the shared inputs once. All sizes are in bytes.
 | Web | Rust | 18.96 s | 3,055,333,376 | 138,629 | 4,126,097,408 |
 | Linux | C23 | 13.97 s | 446,464 | 171,928 | 381,714,432 |
 | Linux | Rust | 8 min 42.61 s | 4,563,955,712 | 11,227,330 | 5,669,859,328 |
-| Android | C23 | 4.23 s | 4,866,048 | 614,922 | 386,134,016 |
-| Android | Rust | 10 min 24.28 s | 6,477,643,776 | 10,797,588 | 7,548,407,808 |
 
 | Platform | Build | Common generator | Platform tools | App |
 | --- | --- | ---: | ---: | ---: |
@@ -76,13 +65,10 @@ The last column includes the shared inputs once. All sizes are in bytes.
 | Web | Rust | Reused | — | 18.962 s |
 | Linux | C23 | Reused | — | 13.970 s |
 | Linux | Rust | Reused | 522.238 s | 0.368 s |
-| Android | C23 | Reused | — | 4.234 s |
-| Android | Rust | Reused | — | 624.283 s |
 
 The Rust Linux CLI selected a different presenter for Apple Tabs
 because it declares a network source. Compiling that presenter took
-522.24 s. The following publication step took 0.37 s. The C23 Android
-build reused the Java classes and signing key. This app switch is a
+522.24 s. The following publication step took 0.37 s. This app switch is a
 different workload from editing one app.
 
 ## Rebuilding the same C23 app
@@ -95,23 +81,20 @@ the generator. The next two columns show medians of three runs each.
 | --- | ---: | ---: | ---: |
 | Web | 12.69 s | 31.98 ms | 1.09 s |
 | Linux | 13.78 s | 40.13 ms | 4.83 s |
-| Android | 38.95 s | 46.27 ms | 3.73 s |
 
 Each platform used a fresh directory. After the first build, each round
 ran the same Make command twice. The first invocation had no edits. The
 second followed a change to the Products label in a copy of
 [Apple Tabs](../apps/apple-tabs/app.contract). The last edit restored
-the original label. The app build used the same flags throughout,
-including Android platform 36 and Build Tools 37.0.0.
+the original label. The app build used the same flags throughout.
 
 The generator executable retained its modification time in all repeat
 runs. Make still ran the generator to check the header. With no edits,
 the header contents stayed the same and the final file kept both its
 contents and modification time. Every label edit changed the header
-and the output. C23 recompiled the app and runtime together. Android
-also repackaged and signed the APK, reusing Java classes and the key.
-These results apply to a Contract label edit. Changes to compiler
-sources, flags or the platform host can trigger more work.
+and the output. C23 recompiled the app and runtime together. These results apply to a
+Contract label edit. Changes to compiler sources, flags or the platform
+host can trigger more work.
 
 ## What the first build includes
 
@@ -125,8 +108,7 @@ installation, source checkout and launching the app.
 
 The first C23 build starts in a fresh source tree for each target.
 For example, the following two commands measure the generator and Web
-build separately. Substitute `linux` or `android` in a fresh tree to
-measure the other platforms.
+build separately. Substitute `linux` in a fresh tree to measure the Linux build.
 
 ```sh
 time make -C c23 build/contract
@@ -136,10 +118,7 @@ du -sB1 c23/build
 
 GCC 14.2 compiles the C23 generator with `-Os`. The Web target uses
 Clang 19.0.1 with `-Oz` and Bun 1.4.5. Linux uses GCC with `-Os` and
-GTK 3.24.49. Android uses Clang with `-Oz`, JDK 21 and NDK r28c.
-The Android target compiles the Java sources, creates a debug key and
-signs an arm64-v8a APK. For the matched SDK run, add
-`SDK_PLATFORM=android-36 BUILD_TOOLS=37.0.0` to the Android command.
+GTK 3.24.49.
 
 For the switch, repeat the second Make command with
 `APP=../apps/apple-tabs/app.contract` in the same build directory.
@@ -148,7 +127,7 @@ additional time and the disk space left at the end. The six rows tagged
 `original-cold` in the CSV contain independent C23 builds of both apps
 with the default SDK. They include a fresh generator in every row.
 
-The Rust CLI serves all three platforms. Its compilation time and disk
+The Rust CLI serves both platforms. Its compilation time and disk
 usage enter each standalone first-build total once. The CLI was built
 once, then the platform-specific steps ran sequentially. The totals
 are sums of measured steps. Do not add the rows to estimate building
@@ -197,36 +176,6 @@ time cargo build --locked --offline --profile linux -p exact-linux \
 ln -s ../linux/exact-linux-reads target/debug/exact-linux-reads
 ```
 
-The Android build uses the local APK path for an individual app.
-The CLI calls [the upstream builder](../android/hybrid/build.sh),
-which also compiles its own host tools, native library and Kotlin code.
-The benchmark timed the builder's first Cargo invocation separately.
-It kept a local Cargo wrapper on PATH for Android. That wrapper set
-`CARGO_PROFILE_HOST_DEV_OPT_LEVEL=0` only for `--bins` invocations to
-compile the build tools quickly. The ARM64 library kept the original
-`host-dev` optimization. Both APKs used local test signing keys.
-For Apple Tabs repeat only the app command with the new app path and
-output directory.
-
-```sh
-export REAL_CARGO="$(command -v cargo)"
-wrapper=$(mktemp -d)
-cat > "$wrapper/cargo" <<'SH'
-#!/bin/sh
-for arg in "$@"; do
-    if [ "$arg" = "--bins" ]; then
-        export CARGO_PROFILE_HOST_DEV_OPT_LEVEL=0
-    fi
-done
-exec "$REAL_CARGO" "$@"
-SH
-chmod 700 "$wrapper/cargo"
-export PATH="$wrapper:$PATH"
-time cargo build --offline --locked --profile host-dev --bins \
-  -p exact-android-tool -p contract -p exact-core-link
-(cd apps/hello && time "$exact" build android --profile app-drop --out "$EXACT_ROOT/dist/android-hello")
-```
-
 ## Disk accounting
 
 **Retained build space** counts allocated filesystem blocks after a
@@ -236,13 +185,12 @@ output. The runs isolated home, cache and temporary directories and
 counted their growth. The Cargo registry and dependency checkouts were
 prepared separately. Hard links count once. To keep the test within the
 available disk quota, the CLI intermediates were removed after measuring
-Web and Linux. The totals include the full measured CLI footprint for
-Android as well. The result excludes deleted temporary files and disk
+Web and Linux. The result excludes deleted temporary files and disk
 usage after installing the app on a device.
 
 **Published bytes** count the logical lengths of the files to ship.
 Web counts every site file, including error pages. Linux counts the
-executable and any accompanying app data. Android counts the signed APK.
+executable and any accompanying app data.
 A published file already contributes to retained build space.
 For the Rust totals, allocated bytes are deltas across the shared
 checkout after each timed phase. Directory metadata can vary slightly
@@ -262,45 +210,17 @@ files. It excludes the global Cargo index, unrelated packages and tools.
 | --- | ---: | ---: | ---: | ---: |
 | CLI and Web | 34,607,104 | 204,722,176 | 450,166,784 | 689,496,064 |
 | CLI and Linux | 38,162,432 | 236,306,432 | 450,166,784 | 724,635,648 |
-| CLI and Android | 34,607,104 | 204,722,176 | 450,166,784 | 689,496,064 |
 
 ### Toolchains already installed
 
 These are separate local measurements in decimal MB. They describe
 selected installed components. SDK contents, shared system libraries
-and package layout vary by machine. Adding all rows would double count
-parts of the NDK.
-
-| Component | MB | Scope |
+and package layout vary by machine. | Component | MB | Scope |
 | --- | ---: | --- |
 | Rust compiler, Cargo, rustdoc and libraries | 713.63 | Includes the WebAssembly target |
-| Rust standard library for Android | 152.82 | Additional ARM64 target |
 | GCC, Make, binutils and selected development files | 147.95 | System tools also used by Rust builds |
-| Clang, LLD and Clang headers | 210.98 | C23 Web, already part of the NDK here |
+| Clang, LLD and Clang headers | 210.98 | C23 Web |
 | Bun | 107.40 | C23 Web packaging |
-| JDK and NDK | 2,439.17 | Both Android builds |
-| Kotlin | 86.15 | Rust Android builder |
-
-## Android APK contents
-
-All four APKs passed signature verification. The DEX and ARM64 library
-are stored uncompressed. The remaining bytes include manifest entries,
-resources, alignment, signatures and, for Rust, the app plan.
-
-| App | Build | DEX bytes | ARM64 library bytes | APK bytes |
-| --- | --- | ---: | ---: | ---: |
-| Hello | C23 | 537,924 | 46,648 | 594,442 |
-| Hello | Rust | 2,879,920 | 3,894,104 | 6,783,444 |
-| Apple Tabs | C23 | 537,924 | 67,168 | 614,922 |
-| Apple Tabs | Rust | 2,921,272 | 7,857,432 | 10,797,588 |
-
-The C23 [Android Makefile](android/Makefile) compiles all Java files
-in the host directory for these two apps. The DEX alone accounts for
-90.5% of the Hello APK. Selecting only the needed Java classes is a
-possible size optimization. The Rust builder reported a change in
-`android_child_order` and `back_fence` between the two apps and rebuilt
-the ARM64 library. This makes switching apps more expensive than an edit
-that reuses the same features.
 
 ## Where the time and bytes go
 

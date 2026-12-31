@@ -232,21 +232,15 @@ static void duo_add_drag(GtkWidget *handle, int i) {
     g_object_set_data_full(G_OBJECT(drag), "duo-position", d, g_free);
 }
 
-// Call the app's sample action with positions from this GTK allocation.
-// For scrolls the contract references the viewport, not its taller body.
 static void duo_sample(int action) {
     if (!strcmp(ex_role(action), "tab")) duo_commit_search();
-    if (strcmp(ex_id(action), "sa-geometry-measure")) return;
+    // Scrolls expose their viewport instead of the taller content widget.
     for (int i = 0; i < ex_count(); ++i) {
-        if (!widgets[i] || !ex_visible(i)) continue;
-        const char *id = ex_dom_id(i);
-        if (strcmp(id, "sa-geometry-route") && strcmp(id, "sa-geometry-units") &&
-            strcmp(id, "sa-geometry-caption") && strcmp(id, "sa-geometry-scroll")) continue;
-        GtkWidget *body = widgets[i], *frame = g_object_get_data(G_OBJECT(body), "frame");
-        if (frame) body = frame;
+        if (!widgets[i] || !ex_visible(i) || !*ex_dom_id(i)) continue;
+        GtkWidget *frame = g_object_get_data(G_OBJECT(widgets[i]), "frame");
         int x, y;
-        if (gtk_widget_translate_coordinates(body, GTK_WIDGET(duo.window), 0, 0, &x, &y))
-            ex_duo_frame(i, x, y, gtk_widget_get_allocated_width(body), gtk_widget_get_allocated_height(body));
+        if (frame && gtk_widget_translate_coordinates(frame, GTK_WIDGET(duo.window), 0, 0, &x, &y))
+            ex_duo_frame(i, x, y, gtk_widget_get_allocated_width(frame), gtk_widget_get_allocated_height(frame));
     }
 }
 

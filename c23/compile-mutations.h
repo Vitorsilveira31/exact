@@ -55,7 +55,7 @@ static Expr failure_projection(void) {
     int slot=mutation_index(id);
     if (slot<mutation_count)
         return (Expr){failure_type|OPTIONAL,format("result_error(&model.replies[%d])",slot)};
-    if(fieldbook && eq(id,"library")) return (Expr){failure_type|OPTIONAL,"(const Json *)NULL"};
+    if(fieldbook && eq(id,notes.binding)) return (Expr){failure_type|OPTIONAL,"(const Json *)NULL"};
     for (int i=0;i<resource_count;++i)
         if (!resources[i].completion && eq(resources[i].name,id)) {
             source_problems = true;
@@ -168,6 +168,7 @@ static void mutation_decl(void) {
 }
 static void check_target_service(const char *operation);
 static void record_send(int index);
+static char *catalog_cart_send(int i, const char *operation);
 static char *send_stmt(void) {
     char *key = name();
     int i=mutation_index(key);
@@ -176,6 +177,18 @@ static char *send_stmt(void) {
     Type t = mutations[i].type;
     need("=");
     char *op = source_name();
+    if (shop_api && !strncmp(op, shop_api, strlen(shop_api)) && op[strlen(shop_api)] == '.')
+        return catalog_cart_send(i, op);
+    if (item_normalizer && eq(op, item_normalizer)) {
+        item_code_used = true;
+        if (t != STRING || mutations[i].queue || mutations[i].parallel || refresh_after[i])
+            fail("item-code requires a string mutation without queue, parallel or refreshes");
+        need("("); need("value"); need("=");
+        char *value = as(expression(0), STRING);
+        need(")");
+        return format("item_normalize(&pending.replies[%d],%s);pending.completed=%d;",
+                      i, value, then_action[i] ? i + 1 : 0);
+    }
     if (check_only) app_worker_use(op);
     need("(");
     char *call;
@@ -184,16 +197,21 @@ static char *send_stmt(void) {
             fail("unsupported account mutation modifier");
         return identity_send(op,t,i);
     }
-    if (fieldbook) {
+    int event=fieldbook ? (eq(op,"saveNote")?1:eq(op,"checkpointDraft")?2:eq(op,"discardDraft")?3:
+                          eq(op,"libraryVersion")?4:eq(op,"removeNote")?5:0) : 0;
+    if (event) {
         char *arg="NULL", *id="0", *revision="0";
-        int event=eq(op,"saveNote")?1:eq(op,"checkpointDraft")?2:eq(op,"discardDraft")?3:
-                  eq(op,"libraryVersion")?4:eq(op,"removeNote")?5:0;
-        if (!event) fail("unknown library mutation %s",op);
+        if (event==1 ? !RETURNS_FIELDS(t, {"id",NUMBER}, {"revision",NUMBER}) : t!=(event<=3 ? BOOL : NUMBER))
+            fail("invalid reply type for %s",op);
         if (event<=2) {
             Expr note=expression(0);
-            if (note.type<RECORD || note.type>=ARRAY || !eq(shapes[note.type-RECORD].name,"Note"))
-                fail("expected a note");
+            if (note.type!=notes.note) fail("expected a note");
             arg=note.code;
+            if (event==2) note_checkpoint(arg);
+        } else if (event==3) {
+            if (!then_action[i]) fail("discardDraft requires a completion action");
+            if (notes.discard && !eq(notes.discard,then_action[i])) fail("ambiguous discardDraft completion");
+            notes.discard=then_action[i];
         } else if (event==5) {
             id=as(expression(0),NUMBER);need(",");revision=as(expression(0),NUMBER);
         }
@@ -238,7 +256,7 @@ static char *send_stmt(void) {
             for (int k=0;k<s->count;++k) {
                 if(k) need(",");
                 if (s->compound) {
-                    body=format("%s%s",body,field_init(s->params[k],s->types[k]));
+                    body=format("%s%s",body,request_field(s,k));
                     continue;
                 }
                 char *arg=as(source_argument(s,k),s->types[k]);

@@ -20,7 +20,7 @@ export function railway(ex,write,refresh) {
   addEventListener('message',event=>{
     if (!active || event.source!==active.frame.contentWindow || event.origin!=='null' ||
         !ex.ex_visible(active.i)) return;
-    if (event.data !== (active.ready ? 'deck-tapped' : 'deck-ready')) return;
+    if (event.data !== (active.ready ? 'deck-tapped' : DECK_READY)) return;
     const ptr = write(event.data);
     if (ptr && ex.ex_message(active.i,ptr)) {
       active.ready = true;

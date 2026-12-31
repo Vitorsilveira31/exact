@@ -1,8 +1,43 @@
+// Bounds belong to expression sites. Lists of the same item type may have
+// different lengths, even within the same view.
+typedef struct {
+    int rows;
+    const int *nested;
+    bool per_row;
+    const char *projection;
+} ListBounds;
+static struct { const char *code; ListBounds bounds; } list_bounds[MAX_LINES];
+static int list_bounds_count;
+static void record_bounds(const char *code, ListBounds bounds) {
+    if (!bounds.rows) return;
+    if (list_bounds_count == MAX_LINES) fail("too many bounded lists");
+    list_bounds[list_bounds_count].code = code;
+    list_bounds[list_bounds_count++].bounds = bounds;
+}
+static ListBounds bounds_for(const char *code) {
+    for (int i = list_bounds_count; i-- > 0;)
+        if (list_bounds[i].code == code) return list_bounds[i].bounds;
+    return (ListBounds){0};
+}
+static void record_bound(const char *code, int rows) { record_bounds(code, (ListBounds){.rows=rows}); }
+static int record_rows(const char *code) { return bounds_for(code).rows; }
+
+// A string array may outgrow the field count of a record constructor.
+static char *string_array_field(const char *key, const char *list) {
+    int site = numeric_count;
+    add_numeric_helper(format("static Json strings%d[LIST_ROWS];", site));
+    return format("string_cells(\"%s\",strings%d,LIST_ROWS,%s),", key, site, list);
+}
+static char *number_array_field(const char *key, const char *list, bool flags, int limit) {
+    int site = numeric_count;
+    const char *capacity = limit > 0 ? format("%d", limit) : "EX_NUMBER_CAP";
+    add_numeric_helper(format("static Json numbers%d[%s];", site, capacity));
+    return format("number_cells(\"%s\",numbers%d,%s,%s,%d),", key, site, capacity, list, flags);
+}
+
 // An unannotated [] has no element type until a write supplies one.
 // Track each slot by the expression bound to it, even when a nested
 // component declares a different state with the same name.
-static char *single_lists[256];
-static int literal_lengths[256], singleton_count;
 static struct ListState {
     const char *ref, *name;
     int capacity;
@@ -17,9 +52,7 @@ static struct ListState *list_state(Expr x) {
 }
 
 static void check_list_length(Expr value, int capacity, const char *rule) {
-    for (int j=0;j<singleton_count;++j)
-        if (single_lists[j]==value.code && literal_lengths[j]>capacity)
-            fail("%s: ID list exceeds declared capacity",rule);
+    if (record_rows(value.code)>capacity) fail("%s: ID list exceeds declared capacity",rule);
 }
 
 static void track_list(Expr value, const char *name, int capacity, bool open) {

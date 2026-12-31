@@ -20,14 +20,13 @@ static void select_target(const char *name, bool check) {
 }
 
 static void check_target_service(const char *operation) {
-    if (eq(target,"linux") && eq(operation,"geolocationPermission"))
-        fail("[contract-module-target-unsupported] @exact/location (geolocationPermission) on Linux");
+    if ((eq(target,"linux") || eq(target,"macos")) && eq(operation,"geolocationPermission"))
+        fail("[contract-module-target-unsupported] @exact/location (geolocationPermission) on %s",target);
 }
 
 #include "compile-package-target.h"
 #ifndef _WIN32
 #include "compile-ts-worker.h"
-#include "compile-worker-exports.h"
 #endif
 #include "compile-check-android.h"
 // Only result arms can supply the final value. A condition may compare
@@ -71,6 +70,9 @@ static bool project_input(const char *file) {
     return !lstat(sibling,&st) && S_ISREG(st.st_mode);
 #endif
 }
+#ifndef _WIN32
+#include "compile-worker-exports.h"
+#endif
 
 // An ordinary document with no router only owns "/". Preserve sibling
 // links declared in web_routes, matching a whole path or segment prefix.
@@ -202,12 +204,12 @@ static void check_target_modules(void) {
             }
     }
     if (eq(target,"android")) check_android_manifest();
+    if (eq(target,"ios") && saves_file) fail("ios host does not admit command.saveFile");
     char *worker=check_local_packages();
 #ifndef _WIN32
-    if (worker && app_worker_count) {
-        if (web_target) check_ts_worker(worker);
-        else if (eq(target,"android")) check_worker_exports(worker);
-    }
+    if (web_target && worker && app_worker_count) check_ts_worker(worker);
+    if (eq(target,"macos") || (worker && (eq(target,"android") || eq(target,"ios"))))
+        check_worker_exports(worker);
 #endif
     free(worker);
     // Also reject an unsupported package left in the manifest when
@@ -276,8 +278,15 @@ static void check_target_node(const Node *n, int node_line) {
     int next_line=line;
     line=node_line;
     if (eq(target,"android")) check_android_node(n);
+    if (apple_target) {
+        if (n->media[8]) fail("%s host does not admit handlers.event.ratechange",target);
+        const char *menu=style_value(n,"contextPopover");
+        if (eq(target,"ios") && n->kind==EX_BUTTON && (n->mask & EX_CONTEXTMENU) &&
+            menu && !view_literal(menu,""))
+            fail("[host.ios.unpresented-popover] contextPopover and contextmenu cannot share a button");
+    }
     char value[CAP];
-    if (native_model_target) {
+    if (native_model_target && !apple_target) {
         if (n->custom[15] || n->custom[16]) {
             focus_owner_line[n-nodes]=node_line;
             check_focus_owners=true;
@@ -288,7 +297,7 @@ static void check_target_node(const Node *n, int node_line) {
             fail("%s does not admit a computed `transition`",target);
     }
     const char *presses=style_value(n,"-exact-return-presses");
-    if (presses && !eq(target,"ios") && !eq(target,"macos")) {
+    if (presses && !apple_target) {
         if (decoded_bytes(presses,value) && eq(value,"default"))
             fail("%s does not support -exact-return-presses=\"default\"",target);
         if (!eq(target,"android")) fail("%s does not support -exact-return-presses",target);

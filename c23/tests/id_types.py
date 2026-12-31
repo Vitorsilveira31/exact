@@ -238,6 +238,32 @@ def persisted_cases(base):
 
 
 def cases():
+    yield 'Id record and parseId function', '''type Id = { label: string }
+fn parseId(item: Id) -> string = item.label
+component App:
+  state item = Id(label="Good")
+  view:
+    text parseId(item)
+''', None
+    yield 'parseId state in list and handler inference', '''component App:
+  state parseId = "Good"
+  state labels = []
+  action add(value):
+    labels = labels.append(parseId)
+  view:
+    button "Add" press=add(parseId)
+''', None
+    yield 'comparison after parseId', '''component App:
+  state parseId = 4
+  view:
+    text (parseId <= 4 ? "Good" : "Bad")
+''', None
+    yield 'spaced ID arguments', '''type Item = { id: Id <Item> }
+component App:
+  state key: Id <Item> = parseId <Item>("Good")
+  view:
+    text formatId(key)
+''', None
     forwarded, mixed = upstream_examples()
     yield 'forward ID into string parameter', forwarded, None
     yield 'nested mixed carrier conditional', mixed, None

@@ -37,6 +37,11 @@ def cases():
         if code == 'syntax-slot-name-taken':
             yield source, code
             yield source.replace('tone = "dark"', 'mode = "dark"'), ''
+            nested = source.replace('tone = "light"', 'mode = "light"').replace(
+                '      text "Item"', '      Group():\n        text "Item"')
+            yield nested, ''
+            yield nested.replace('      Group():', '      Other():') + (
+                'component Other:\n  slot:\n    tone = "dark"\n  view:\n    children\n'), code
         if 'text missing' in source and 'if false:' in source:
             yield source, 'unknown name'
             yield source.replace('text missing', 'text "hidden"'), ''

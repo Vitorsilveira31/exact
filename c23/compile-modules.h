@@ -18,8 +18,9 @@ static Type imported_shape(Shape s) {
 static void import_local(char **names, char **aliases, int n, bool content);
 static Type input_shape, size_shape;
 static char *item_normalizer;
+static bool item_entry, item_code_used;
 static void check_package_reference(const char *, char **, int);
-static void module_import(void) {
+static void module_import(bool root) {
     bool grouped = take("{");
     if (grouped && end()) next();
     char *names[MAX_FIELDS], *aliases[MAX_FIELDS];
@@ -58,13 +59,16 @@ static void module_import(void) {
         next();
         return;
     }
-    if (shop_app && n == 1 && eq(names[0], "normalize") && take("\"local/item-code\"")) {
-        if (item_normalizer) fail("duplicate item normalizer");
-        item_normalizer = aliases[0];
+    if (web_target && import_reads(names,aliases,n)) {
         next();
         return;
     }
-    if (web_target && import_reads(names,aliases,n)) {
+    if (n == 1 && eq(names[0], "normalize") && take("\"local/item-code\"")) {
+        if (!manifest_package("local/item-code")) fail("add local/item-code to packages in app.json");
+        if (root) {
+            if (item_normalizer) fail("duplicate item normalizer");
+            item_normalizer = aliases[0];
+        }
         next();
         return;
     }
@@ -92,8 +96,10 @@ static void module_import(void) {
     static const char *const entry[] = {"item-entry", NULL};
     if (duo && take("\"local/guide-list\"")) {
         exports = guides;
-    } else if (shop_app && take("\"local/item-entry\"")) {
+    } else if (take("\"local/item-entry\"")) {
+        if (!manifest_package("local/item-entry")) fail("add local/item-entry to packages in app.json");
         exports = entry;
+        if (root) item_entry = true;
     } else if (take("\"local/live-video\"")) {
         exports=monitor;
         input_shape=imported_shape((Shape){.name="VideoInput",.count=9,
@@ -224,7 +230,9 @@ static Expr filter_records(Expr x) {
         args=format("%s,%s",args,arg.code);
     }
     filter_types[i]=params;
-    return (Expr){x.type, format("filter%d(%s%s)", i, x.code,args)};
+    char *filtered = format("filter%d(%s%s)", i, x.code, args);
+    if (shop_app) catalog_filter_bounds(x.code, filtered);
+    return (Expr){x.type, filtered};
 }
 static void emit_filters(void) {
     for (int i = 0; i < filter_count; ++i) {

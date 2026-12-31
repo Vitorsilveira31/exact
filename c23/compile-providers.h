@@ -69,12 +69,14 @@ static void app_worker_use(const char *id) {
 }
 #include "compile-modules.h"
 #include "compile-account.h"
+#include "compile-worker.h"
+static bool provider_has_field(Type t, const char *key, Type expected) {
+    const Type *field=worker_field(worker_record(t),key);
+    return field && *field==expected;
+}
 static void provider_field(Type t, const char *key, Type expected) {
-    if (t<RECORD || t>=ARRAY) fail("provider requires a record result");
-    Shape *s = &shapes[t - RECORD];
-    for (int i = 0; i < s->count; ++i)
-        if (eq(key, s->fields[i]) && s->types[i] == expected) return;
-    fail("provider requires field %s.%s", s->name, key);
+    if (!worker_record(t)) fail("provider requires a record result");
+    if (!provider_has_field(t,key,expected)) fail("provider requires field %s.%s", shapes[t-RECORD].name, key);
 }
 static void provider_shape(Type t, const char *key, int count) {
     if (t<RECORD || t>=ARRAY) fail("expected %s shape",key);
@@ -131,15 +133,161 @@ static bool wall_binding(const char *name) {
         if (wall_source[i] && eq(provider_names[i],name)) return true;
     return false;
 }
+// An application worker can export the same operation as a local provider.
+// Match the typed call and its reply before allocating any local storage.
+static bool provider_arguments(const WorkerRead *read, int count, const Type *params) {
+    if (read->gate || read->call.count != count) return false;
+    for (int j = 0; j < count; ++j)
+        if (!worker_compatible(read->call.params[j], params[j])) return false;
+    return true;
+}
+
+typedef struct {
+    const char *name;
+    Type type;
+} ProviderField;
+static bool provider_fields(Type result, const ProviderField *fields) {
+    const Shape *record = worker_record(result);
+    if (!record) return false;
+    for (int j = 0; j < record->count; ++j)
+        if (!fields[j].name || !provider_has_field(result, fields[j].name, fields[j].type))
+            return false;
+    return !fields[record->count].name;
+}
+#define RETURNS_FIELDS(t, ...) provider_fields(t, (const ProviderField[]){__VA_ARGS__, {0}})
+
+static Type provider_row(Type result, const char *key, int fields, int columns) {
+    const Shape *record=worker_record(result);
+    const Type *rows=worker_field(record,key);
+    if (!rows || !(*rows&ARRAY) || record->count!=fields) return 0;
+    Type item=*rows&~ARRAY;
+    const Shape *row=worker_record(item);
+    return row && row->count==columns ? item : 0;
+}
 #include "compile-history.h"
 #include "compile-live-list.h"
 #include "compile-activities.h"
 #include "compile-oracle.h"
-#include "compile-worker.h"
+
+static int file_reads, file_pages;
+static char *word_buffer(void);
+static bool directory_source(const WorkerRead *read) {
+    static const Type params[]={STRING,NUMBER,STRING,BOOL,BOOL,NUMBER,STRING};
+    if (read->call.count!=(int)(sizeof params/sizeof *params)) return false;
+    for (int j=0;j<read->call.count;++j)
+        if (!worker_compatible(params[j],read->call.params[j])) return false;
+    Type dir=read->call.result, item=provider_row(dir,"entries",8,9);
+    return item && RETURNS_FIELDS(dir,{"location",STRING},{"up",STRING},{"term",STRING},
+           {"page",NUMBER},{"total",NUMBER},{"more",BOOL},{"skipped",NUMBER},{"entries",item|ARRAY}) &&
+           RETURNS_FIELDS(item,{"id",STRING},{"name",STRING},{"folder",BOOL},{"file",BOOL},
+           {"size",NUMBER},{"modified",NUMBER},{"index",NUMBER},{"line",NUMBER},{"excerpt",STRING});
+}
+static bool picture_source(Type result) {
+    return RETURNS_FIELDS(result,{"source",STRING},{"width",NUMBER},{"height",NUMBER});
+}
+static void file_read(int i, const char *gate, char *call, char *closed) {
+    files_app=true;
+    int slot=file_reads++;
+    provider_reads[i]=gate ? format("(%s)?%s:%s",gate,call,closed) : call;
+    pending_reads[i]=format("file_pending(%d)",slot);
+    failed_reads[i]=format("file_failed(%d)",slot);
+}
+
 #include "compile-origin.h"
 #include "compile-identity.h"
+static struct {
+    const char *binding, *inputs[4], *edits, *committed, *draft, *discard;
+    Type note;
+} notes;
+static bool note_state(Expr value) {
+    for (int i=0;i<bound;++i)
+        if (bindings[i].writable && eq(bindings[i].value.code,value.code)) return true;
+    return false;
+}
+static bool note_source(const WorkerRead *read) {
+    static const Type params[]={STRING,STRING,NUMBER,NUMBER};
+    if (!provider_arguments(read,4,params)) return false;
+    Type result=read->call.result, note=provider_row(result,"rows",7,8);
+    if (!note || !RETURNS_FIELDS(result, {"rows",note|ARRAY}, {"detail",note}, {"total",NUMBER},
+                                 {"page",NUMBER}, {"lastPage",NUMBER}, {"counts",NUMBERS},
+                                 {"generation",NUMBER}) ||
+        !RETURNS_FIELDS(note, {"id",NUMBER}, {"revision",NUMBER}, {"title",STRING}, {"body",STRING},
+                        {"folder",STRING}, {"tags",STRING}, {"pinned",BOOL}, {"done",BOOL})) return false;
+    for (int j=0;j<4;++j) if (!note_state(read->args[j])) return false;
+    bool editor=false;
+    for (int j=0;j<bound;++j)
+        if (bindings[j].writable && bindings[j].value.type==(note|OPTIONAL)) editor=true;
+    if (!editor) return false;
+    if (fieldbook) fail("duplicate note store");
+    notes.note=note;
+    for (int j=0;j<4;++j) notes.inputs[j]=read->args[j].code;
+    return true;
+}
+static void note_checkpoint(const char *arg);
+
+static int playlist_reads;
+static bool playlist_source(const WorkerRead *read) {
+    Type result=read->call.result, track=provider_row(result,"tracks",2,4);
+    return provider_arguments(read,0,NULL) && track && provider_has_field(result,"seed",NUMBER) &&
+           RETURNS_FIELDS(track, {"id",STRING}, {"name",STRING}, {"title",STRING}, {"format",STRING});
+}
 #include "compile-mutations.h"
+
 #include "compile-reflow.h"
+
+static bool project_input(const char *file);
+static const char *const album_assets[] = {
+    "assets/north-shore.jpg", "assets/ochre-dunes.jpg", "assets/alpine-water.jpg",
+    "assets/winter-ridge.jpg", "assets/glasshouse.jpg", "assets/last-light.jpg", NULL,
+};
+
+static bool album_read(int i, const WorkerRead *read) {
+    Type result = read->call.result;
+    if (!(result & ARRAY) || !provider_arguments(read, 0, NULL)) return false;
+    const char *id = read->call.id;
+    Type row = result & ~ARRAY;
+    int slot, rows;
+    if (eq(id, "photos") || (album_used && eq(id, "rows"))) {
+        if (!RETURNS_FIELDS(row, {"id", STRING}, {"n", NUMBER}, {"asset", STRING},
+                            {"title", STRING}, {"tone", STRING})) return false;
+        if (!album_used && android_worker())
+            for (int j = 0; album_assets[j]; ++j)
+                if (!project_input(album_assets[j])) return false;
+        slot = eq(id, "photos") ? 0 : 1;
+        rows = 12;
+    } else if (album_used && eq(id, "cards")) {
+        if (!RETURNS_FIELDS(row, {"id", STRING}, {"title", STRING}, {"body", STRING},
+                            {"color", STRING})) return false;
+        slot = 2;
+        rows = 3;
+    } else if (album_used && eq(id, "tasks")) {
+        if (!RETURNS_FIELDS(row, {"id", STRING}, {"bit", NUMBER}, {"label", STRING})) return false;
+        slot = 3;
+        rows = 5;
+    } else return false;
+    album_used = true;
+    shapes[row - RECORD].rows = rows;
+    provider_reads[i] = format("&selections[%d]", slot);
+    return true;
+}
+
+static bool sequence_read(int i, const WorkerRead *read) {
+    Type result = read->call.result;
+    if (!(result & ARRAY) || !provider_arguments(read, 1, (Type[]){NUMBER})) return false;
+    Type row = result & ~ARRAY;
+    bool posts = eq(read->call.id, "posts");
+    Type card = posts ? provider_row(row, "cards", 4, 5) : row;
+    if (posts && !RETURNS_FIELDS(row, {"id", STRING}, {"n", NUMBER}, {"kind", STRING},
+                                 {"cards", ARRAY | card})) return false;
+    if (!RETURNS_FIELDS(card, {"id", STRING}, {"n", NUMBER}, {"width", NUMBER},
+                        {"color", STRING}, {"label", STRING})) return false;
+    if (i >= 32) fail("too many providers before card sequence");
+    if (posts) shapes[row - RECORD].period = 35;
+    shapes[card - RECORD].period = 5;
+    provider_reads[i] = format("card_sequence(%d,%d,%s)", i, posts, read->args[0].code);
+    return true;
+}
+
 static bool capture_screens;
 static int reporting_slot = -1;
 static char *reporting_name;
@@ -166,6 +314,71 @@ static void require_module(const char *module, const char *op) {
     }
     fail("missing grant for %s.%s",module,op);
 }
+static int sheet_slots[MAX_PROVIDERS];
+static Type sheet_rows, sheet_cell_type;
+static void select_sheet_storage(Type edits);
+
+static bool sheet_calculation_read(const WorkerRead *read) {
+    const Type *args=read->call.params;
+    if (read->call.count!=5 || args[0]!=STRING || !(args[1]&ARRAY) ||
+        args[2]!=BOOL || !(args[3]&ARRAY) || args[4]!=NUMBER) return false;
+    Type edit=args[1]&~ARRAY, row=args[3]&~ARRAY, output=read->call.result;
+    const Type *cells=worker_field(worker_record(row),"cells");
+    if (!cells || !(*cells&ARRAY)) return false;
+    Type cell=*cells&~ARRAY;
+    return provider_has_field(edit,"row",NUMBER) && worker_record(edit)->count==6 &&
+           provider_has_field(edit,"column",NUMBER) &&
+           provider_has_field(edit,"text",STRING) && provider_has_field(edit,"fill",STRING) &&
+           provider_has_field(edit,"height",NUMBER) && provider_has_field(edit,"width",NUMBER) &&
+           provider_has_field(row,"index",NUMBER) && provider_has_field(cell,"source",STRING) &&
+           provider_has_field(cell,"result",STRING) && provider_has_field(cell,"address",STRING) &&
+           provider_has_field(cell,"issue",BOOL) && provider_has_field(cell,"numeric",BOOL) &&
+           provider_has_field(cell,"sourceBytes",NUMBER) && provider_has_field(cell,"valueBytes",NUMBER) &&
+           provider_has_field(output,"rows",args[3]) && provider_has_field(output,"start",NUMBER) &&
+           provider_has_field(output,"columns",LIST);
+}
+
+static Expr primary(void);
+static Expr record_slice(Expr list);
+static void bind_iteration(char *,Expr,char *,char *);
+static void add_numeric_helper(char *);
+// Stream the requested keys directly into the worker arguments. A table
+// can have more rows than fit in a list of column labels.
+static char *sheet_sort_argument(int slot) {
+    Expr rows=primary();
+    while (rows.type>=RECORD && rows.type<ARRAY) {
+        need(".");
+        rows=record_member(rows);
+    }
+    if (rows.type!=sheet_rows) fail("expected calculated rows to sort");
+    need(".");
+    while (take("slice")) {
+        rows=record_slice(rows);
+        need(".");
+    }
+    need("map"); need("(");
+    bool pair=take("(");
+    char *item=name(), *index=pair && take(",") ? name() : NULL;
+    if (pair) need(")");
+    need("=>");
+    int outer=bound;
+    bind_iteration(item,(Expr){sheet_rows&~ARRAY,"row"},index,"((double)idx)");
+    char *key=as(expression(0),STRING);
+    bound=outer;
+    need(")"); need(")");
+    add_numeric_helper(format(
+        "static const char *sheet_key%d(const Json *row,int idx){(void)row;(void)idx;return %s;}",
+        slot,key));
+    return format("sheet_order(%s,sheet_key%d)",rows.code,slot);
+}
+
+static void sheet_read(int i, int slot, char *active, char *args) {
+    sheet_slots[i]=slot+1;
+    provider_reads[i]=active ? format("sheet_source(%d,%s,(%s)?%s:NULL)",slot,active,active,args)
+                             : format("sheet_source(%d,1,%s)",slot,args);
+    pending_reads[i]=format("sheet_pending(%d)",slot);
+    failed_reads[i]=format("sheet_failed(%d)",slot);
+}
 static void provider_decl(char *binding, char *id) {
     if (check_only) app_worker_use(id);
     if (provider_count == MAX_PROVIDERS) fail("too many local sources");
@@ -179,86 +392,70 @@ static void provider_decl(char *binding, char *id) {
     } else if (account_profile && eq(id,account_profile->name)) {
         result=profile_read(i,binding);
     } else if (eq(id,"countLetters")) {
-        char *text=as(expression(0),STRING);
-        need(")");need("as");need("shape");need("number");
-        result=NUMBER;
-        if (builder_count>=256) fail("too many data providers");
-        provider_reads[i]=format("count_letters(&objects[%d].root,%s)",builder_count++,text);
+        WorkerRead read = worker_read_decl(id, NULL);
+        result = read.call.result;
+        if (result == NUMBER && provider_arguments(&read, 1, (Type[]){STRING})) {
+            if (builder_count >= 256) fail("too many data providers");
+            provider_reads[i] = format("count_letters(&objects[%d].root,%s)", builder_count++, read.args[0].code);
+        } else emit_worker_read(i, &read);
     } else if (eq(id,"tableText")) {
-        sheet_app=true;
-        result=provider_result();
-        provider_reads[i]="sheet_source(0,1,\"[]\")";
-        pending_reads[i]="sheet_pending(0)";
-        failed_reads[i]="sheet_failed(0)";
-    } else if (sheet_app && (eq(id,"calculate") || eq(id,"sortRows"))) {
-        bool sort=eq(id,"sortRows");
-        char *args;
-        if (!sort) {
-            char *text=as(expression(0),STRING);need(",");
-            Expr edits=expression(0);need(",");
-            char *csv=as(expression(0),BOOL);need(",");
-            Expr boundary=expression(0);need(",");
-            char *replay=as(expression(0),NUMBER);
-            if (!(edits.type&ARRAY) || !(boundary.type&ARRAY))fail("expected edit and row lists");
-            args=format("sheet_calculation(%s,%s,%s,%s,%s)",text,edits.code,csv,boundary.code,replay);
-        } else {
-            need("tableRows");need(".");need("slice");need("(");
-            char *begin=as(expression(0),NUMBER);need(",");char *end=as(expression(0),NUMBER);
-            need(")");need(".");need("map");need("(");char *key=name();need("=>");
-            need("readCell");need("(");Expr rows=expression(0);
-            need(",");need(key);need(".");need("index");need(",");
-            char *col=as(expression(0),NUMBER);need(")");need(".");need("source");need(")");
-            args=format("sheet_order(%s,%s,%s,%s)",rows.code,begin,end,col);
-        }
-        need(")");need("when");char *active=as(expression(0),BOOL);
-        need("as");need("shape");result=record_type();
-        need("else");need("empty");need("(");need(")");
-        int slot=sort?2:1;
-        provider_reads[i]=format("sheet_source(%d,%s,(%s)?%s:NULL)",slot,active,active,args);
-        pending_reads[i]=format("sheet_pending(%d)",slot);
-        failed_reads[i]=format("sheet_failed(%d)",slot);
-    } else if (eq(id,"folder")) {
-        files_app=true;
-        char *a=as(expression(0),STRING);need(",");
-        char *page=as(expression(0),NUMBER);need(",");
-        char *term=as(expression(0),STRING);need(",");
-        char *text=as(expression(0),BOOL);need(",");
-        char *desc=as(expression(0),BOOL);need(",");
-        char *revision=as(expression(0),NUMBER);need(",");
-        char *reveal=as(expression(0),STRING);
-        result=provider_result();
-        provider_reads[i]=format("files_directory(%s,%s,%s,%s,%s,%s,%s)",a,page,term,text,desc,revision,reveal);
-        pending_reads[i]="(file_requests[0].token!=0)";
-        failed_reads[i]="file_requests[0].failed";
-    } else if (files_app && eq(id,"folderNames")) {
-        as(expression(0),STRING);need(",");as(expression(0),STRING);need(",");
-        as(expression(0),BOOL);need(",");as(expression(0),NUMBER);
-        need(")"); need("when");as(expression(0),BOOL);
-        need("as");need("shape");need("string");need("[");need("]");
-        need("else");need("empty");need("(");need(")");
-        provider_reads[i]="&directory_names.indices";
-        pending_reads[i]="(file_requests[0].token!=0)";
-        failed_reads[i]="file_requests[0].failed";
-        bind(binding,(Expr){WORDS,"(&directory_names)"},false);
-        next();return;
-    } else if (files_app && eq(id,"thumbnails")) {
-        char *items=as(expression(0),LIST);
-        need(")");need("when");char *active=as(expression(0),BOOL);
-        need("as");need("shape");need("string");need("[");need("]");
-        need("else");need("empty");need("(");need(")");
-        provider_reads[i]="NULL";
-        pending_reads[i]=failed_reads[i]="0";
-        bind(binding,(Expr){LIST,format("((%s)?%s:&empty_tiles)",active,items)},false);
-        next();return;
-    } else if (files_app && (eq(id,"fileText") || eq(id,"filePicture"))) {
-        int slot=eq(id,"fileText")?1:2;
-        char *item=as(expression(0),STRING);
-        need(")");need("when");char *active=as(expression(0),BOOL);
-        need("as");need("shape");
-        if (slot==1) {need("string");result=STRING;} else result=record_type();
-        provider_reads[i]=format("files_preview(%d,%s,%s)",slot,active,item);
-        pending_reads[i]=format("(file_requests[%d].token!=0)",slot);
-        failed_reads[i]=format("file_requests[%d].failed",slot);
+        WorkerRead read=worker_read_decl(id,NULL);
+        result=read.call.result;
+        if (!read.call.count && !read.gate && provider_has_field(result,"text",STRING) &&
+            provider_has_field(result,"csv",BOOL) && worker_record(result)->count==2) {
+            sheet_app=true;
+            sheet_read(i,0,NULL,"\"[]\"");
+        } else emit_worker_read(i,&read);
+    } else if (eq(id,"calculate")) {
+        WorkerRead read=worker_read_decl(id,NULL);
+        result=read.call.result;
+        if (sheet_calculation_read(&read)) {
+            const Expr *a=read.args;
+            sheet_app=true;
+            sheet_rows=a[3].type;
+            sheet_cell_type=*worker_field(worker_record(sheet_rows&~ARRAY),"cells")&~ARRAY;
+            select_sheet_storage(a[1].type);
+            sheet_read(i,1,read.gate,format("sheet_calculation(%s,%s,%s,%s,%s)",
+                       a[0].code,a[1].code,a[2].code,a[3].code,a[4].code));
+        } else emit_worker_read(i,&read);
+    } else if (sheet_rows && eq(id,"sortRows")) {
+        char *args=sheet_sort_argument(i);
+        char *active=take("when") ? as(expression(0),BOOL) : NULL;
+        result=provider_shape_result();
+        provider_field(result,"ascending",STRING);
+        provider_field(result,"descending",STRING);
+        sheet_read(i,2,active,args);
+    } else if (eq(id,"folder") || eq(id,"folderNames") || eq(id,"fileText") ||
+               eq(id,"filePicture") || eq(id,"thumbnails")) {
+        WorkerRead read=worker_read_decl(id,NULL);
+        result=read.call.result;
+        const Expr *a=read.args;
+        int slot=file_reads, n=read.call.count;
+        if (eq(id,"folder") && directory_source(&read)) {
+            char *call=format("files_directory(%d,%d,%s,%s,%s,%s,%s,%s,%s)",slot,file_pages++,
+                              a[0].code,a[1].code,a[2].code,a[3].code,a[4].code,a[5].code,a[6].code);
+            file_read(i,read.gate,call,format("file_close(%d)",slot));
+        } else if (eq(id,"folderNames") && n==4 && string_type(a[0].type) &&
+                   string_type(a[1].type) && a[2].type==BOOL && a[3].type==NUMBER && result==LIST) {
+            char *out=word_buffer();
+            char *call=format("files_names(%d,%s,%s,%s,%s,%s)",slot,out,
+                              a[0].code,a[1].code,a[2].code,a[3].code);
+            file_read(i,read.gate,call,format("files_names_close(%d,%s)",slot,out));
+            bind(binding,(Expr){WORDS,format("(%s)",out)},false);
+            next();return;
+        } else if (eq(id,"thumbnails") && n==1 && (a[0].type==LIST || a[0].type==WORDS) && result==LIST) {
+            provider_reads[i]="NULL";
+            pending_reads[i]=failed_reads[i]="0";
+            Expr items=a[0];
+            if (read.gate) items.code=format("((%s)?%s:%s)",read.gate,items.code,
+                                             items.type==WORDS ? word_buffer() : list_buffer());
+            bind(binding,items,false);
+            next();return;
+        } else if (n==1 && string_type(a[0].type) &&
+                   ((eq(id,"fileText") && result==STRING) || (eq(id,"filePicture") && picture_source(result)))) {
+            char *call=format("files_preview(%d,%d,%s)",slot,result==STRING?1:2,a[0].code);
+            file_read(i,read.gate,call,format("file_close(%d)",slot));
+        } else emit_worker_read(i,&read);
     } else if (eq(id,"exactPage")) {
         result=provider_result();
         Shape *shape=&shapes[result-RECORD];
@@ -273,51 +470,55 @@ static void provider_decl(char *binding, char *id) {
         device_fact[i]=true;
         pending_reads[i]=failed_reads[i]="0";
     } else if (page_focus_slot>=0 && eq(id,"listNotes")) {
-        fieldbook=true;
-        provider_reads[page_focus_slot]="book_page()";
-        char *folder=as(expression(0),STRING);need(",");
-        char *term=as(expression(0),STRING);need(",");
-        char *page=as(expression(0),NUMBER);need(",");
-        char *selected=as(expression(0),NUMBER);
-        result=provider_result();
-        provider_reads[i]=format("book_list(%s,%s,%s,%s)",folder,term,page,selected);
-        pending_reads[i]=failed_reads[i]="0";
+        WorkerRead read=worker_read_decl(id,NULL);
+        result=read.call.result;
+        if (note_source(&read)) {
+            fieldbook=true;
+            notes.binding=binding;
+            provider_reads[page_focus_slot]="book_page()";
+            provider_reads[i]=format("book_list(%s,%s,%s,%s)",notes.inputs[0],notes.inputs[1],
+                                     notes.inputs[2],notes.inputs[3]);
+            pending_reads[i]=failed_reads[i]="0";
+        } else emit_worker_read(i,&read);
     } else if (fieldbook && eq(id,"writingStats")) {
-        char *text=as(expression(0),STRING);
-        need(")");need("when");char *active=as(expression(0),BOOL);
-        need("as");need("shape");result=record_type();
-        need("else");need("empty");need("(");need(")");
-        provider_reads[i]=format("((%s)?book_stats(%s):NULL)",active,text);
-        pending_reads[i]=failed_reads[i]="0";
+        WorkerRead read=worker_read_decl(id,NULL);
+        result=read.call.result;
+        if (read.gate && read.call.count==1 && read.args[0].type==STRING &&
+            RETURNS_FIELDS(result, {"words",NUMBER}, {"minutes",NUMBER}, {"characters",NUMBER})) {
+            provider_reads[i]=format("((%s)?book_stats(%s):NULL)",read.gate,read.args[0].code);
+            pending_reads[i]=failed_reads[i]="0";
+        } else emit_worker_read(i,&read);
     } else if (eq(id,"playlist")) {
-        result=provider_result();
-        provider_shape(result,"Queue",2);
-        player=true;
-        provider_reads[i]="player_queue";
-        failed_reads[i]="!player_queue";
-        pending_reads[i]="0";
+        WorkerRead read=worker_read_decl(id,NULL);
+        result=read.call.result;
+        if (playlist_source(&read)) {
+            player=true;
+            provider_reads[i]="player_queue";
+            failed_reads[i]="!player_queue";
+            pending_reads[i]="0";
+        } else emit_worker_read(i,&read);
     } else if (eq(id,"conversationText")) {
-        chat_history=true;
-        need(")"); need("as"); need("shape"); need("string");
-        result=STRING;
-        provider_reads[i]="&document_input";
-        pending_reads[i]="0";
-        failed_reads[i]="!document_valid";
-    } else if (chat_history && (eq(id,"history") || eq(id,"embeddedPicture"))) {
-        char *value=as(expression(0),STRING);
-        need(")"); need("when");
-        char *active=as(expression(0),BOOL);
-        need("as"); need("shape");
-        result=record_type();
-        if (take("else")) { need("empty"); need("("); need(")"); }
-        if (eq(id,"history")) {
-            provider_reads[i]=format("((%s)?document_history(%s):NULL)",active,value);
-            failed_reads[i]="0";
-        } else {
-            provider_reads[i]=format("((%s)?document_picture(%s):NULL)",active,value);
+        WorkerRead read=worker_read_decl(id,NULL);
+        result=read.call.result;
+        if (!read.call.count && !read.gate && result==STRING) {
+            // Resolve the source after its consumers have been checked.
+            conversation_input[i]=true;
+            worker_read_slot[i]=-1;
+            pending_reads[i]="0";
             failed_reads[i]=format("!provider%d",i);
-        }
-        pending_reads[i]="0";
+        } else emit_worker_read(i,&read);
+    } else if (eq(id,"history")) {
+        WorkerRead read=worker_read_decl(id,NULL);
+        result=read.call.result;
+        if (!document_history_read(i,&read) && !synthetic_history(i,&read)) emit_worker_read(i,&read);
+    } else if (chat_history && eq(id,"embeddedPicture")) {
+        WorkerRead read=worker_read_decl(id,NULL);
+        result=read.call.result;
+        if (read.gate && read.call.count==1 && read.args[0].type==STRING && picture_source(result)) {
+            provider_reads[i]=format("((%s)?document_picture(%s):NULL)",read.gate,read.args[0].code);
+            failed_reads[i]=format("!provider%d",i);
+            pending_reads[i]="0";
+        } else emit_worker_read(i,&read);
     } else if (local_chat && eq(id,"transcript")) {
         Expr pairs=expression(0);
         if (!(pairs.type&ARRAY)) fail("expected transcript exchanges");
@@ -373,26 +574,12 @@ static void provider_decl(char *binding, char *id) {
         provider_reads[i] = "meter_record(model.zoom)";
     } else if (scene>=0) {
         result=reflow_provider(scene,i);
-    }else if(eq(id,"photos") || (album_used && (eq(id,"rows") || eq(id,"cards") || eq(id,"tasks")))) {
-        int kind=eq(id,"photos")?0:eq(id,"rows")?1:eq(id,"cards")?2:3;
-        result=provider_result();
-        need("[");need("]");
-        album_used=true;
-        Shape *s=&shapes[result-RECORD];
-        if(kind<2){
-            provider_shape(result,"Photo",5);
-            provider_field(result,"asset",STRING);
-            s->rows=12;
-        }else if(kind==2){
-            provider_shape(result,"Card",4);s->rows=3;
-        }else{
-            provider_shape(result,"Task",3);s->rows=5;
-        }
-        provider_field(result,"id",STRING);
-        result|=ARRAY;
-        provider_reads[i]=format("&selections[%d]",kind);
-    }else if(eq(id,"loadWindow")) {
-        result=window_provider(i);
+    } else if (eq(id, "photos") || (album_used && (eq(id, "rows") || eq(id, "tasks")))) {
+        WorkerRead read = worker_read_decl(id, NULL);
+        result = read.call.result;
+        if (!album_read(i, &read)) emit_worker_read(i, &read);
+    } else if (eq(id,"loadWindow")) {
+        result=window_provider(i,id);
     } else if(live_list && eq(id,"events")) {
         result=feed_provider(i);
     } else if(live_list && eq(id,"socketMode")) {
@@ -400,23 +587,19 @@ static void provider_decl(char *binding, char *id) {
         --provider_count;
         bind(binding,(Expr){STRING,"(LIVE_URL[0]?\"socket\":\"fixture\")"},false);
         next();return;
-    } else if(eq(id,"history")) {
-        result=history_provider(i);
     } else if(service_type(id,false)!=NUMBER) {
         int slot=service_call(id,-1);
         result=provider_result();
         if(result!=service_type(id,false)) fail("wrong service result shape");
         provider_reads[i]=format("service_value(&services[%d])",slot);
-    } else if(eq(id,"settings")) {
-        char *count=as(expression(0),STRING);
-        need(",");
-        char *errors=as(expression(0),STRING);
-        result=provider_result();
-        provider_shape(result,"Settings",2);
-        provider_field(result,"count",NUMBER);
-        provider_field(result,"errors",NUMBER);
-        provider_reads[i]=format("storm_settings(%s,%s)",count,errors);
-        storm_used=true;
+    } else if (eq(id, "settings")) {
+        WorkerRead read = worker_read_decl(id, NULL);
+        result = read.call.result;
+        if (provider_arguments(&read, 2, (Type[]){STRING, STRING}) &&
+            RETURNS_FIELDS(result, {"count", NUMBER}, {"errors", NUMBER})) {
+            provider_reads[i] = format("storm_settings(%s,%s)", read.args[0].code, read.args[1].code);
+            storm_used = true;
+        } else emit_worker_read(i, &read);
     } else if(eq(id,"counters") && storm_used) {
         result=provider_result();
         provider_shape(result,"Counters",2);
@@ -549,125 +732,76 @@ static void provider_decl(char *binding, char *id) {
         if(take("else")) { need("empty");need("(");need(")"); }
         result=(Type)(result|ARRAY);
         provider_reads[i]="fence_records(&model.fences)";
-    } else if (eq(id,"rustConstants")) {
-        result=provider_result();
-        provider_shape(result,"Constants",2);
-        provider_field(result,"label",STRING);
-        provider_field(result,"multiplier",NUMBER);
-        ProbeConfig values=probe_config(0);
-        provider_reads[i]=format("probe_constants(%s,%s)",values.version,values.multiplier);
+    } else if (eq(id, "rustConstants")) {
+        WorkerRead read = worker_read_decl(id, NULL);
+        result = read.call.result;
+        if (provider_arguments(&read, 0, NULL) &&
+            RETURNS_FIELDS(result, {"label", STRING}, {"multiplier", NUMBER}) &&
+            (!android_worker() || project_input("data/src/probe.rs"))) {
+            ProbeConfig values = probe_config(0);
+            provider_reads[i] = format("probe_constants(%s,%s)", values.version, values.multiplier);
+        } else emit_worker_read(i, &read);
     } else if (eq(id, "sceneGeometry")) {
-        if(flow_used) fail("expected a single geometry source");
-        flow_used=true;
-        char *scene=as(expression(0),STRING);
-        need(",");
-        char *elapsed=as(expression(0),NUMBER);
-        need(",");
-        char *width=as(expression(0),NUMBER);
-        result=provider_result();
-        need("[");
-        need("]");
-        provider_shape(result,"Part",8);
-        const char *fields[]={"id","outline","clip","color","x","y","w","h"};
-        for (int j=0;j<8;++j) provider_field(result,fields[j],j<4?STRING:NUMBER);
-        shapes[result-RECORD].rows=14;
-        result=(Type)(result|ARRAY);
-        provider_reads[i]=format("scene_geometry(%s,%s,%s)",scene,elapsed,width);
+        WorkerRead read = worker_read_decl(id, NULL);
+        result = read.call.result;
+        Type row = result & ~ARRAY;
+        if (provider_arguments(&read, 3, (Type[]){STRING, NUMBER, NUMBER}) && (result & ARRAY) &&
+            RETURNS_FIELDS(row, {"id", STRING}, {"outline", STRING}, {"clip", STRING}, {"color", STRING},
+                           {"x", NUMBER}, {"y", NUMBER}, {"w", NUMBER}, {"h", NUMBER})) {
+            if (flow_used) fail("expected a single geometry source");
+            flow_used = true;
+            shapes[row - RECORD].rows = 14;
+            provider_reads[i] = format("scene_geometry(%s,%s,%s)", read.args[0].code,
+                                       read.args[1].code, read.args[2].code);
+        } else emit_worker_read(i, &read);
     } else if (eq(id, "screen")) {
-        char *mode=as(expression(0),STRING);
-        need(",");
-        char *track=as(expression(0),STRING);
-        result=provider_result();
-        provider_shape(result,"Feed",2);
-        provider_field(result,"live",BOOL);
-        provider_field(result,"failed",STRING);
-        provider_reads[i]=format("feed_record(&model.feeds[%d],%s,%s)",stream_count++,mode,track);
-    } else if ((eq(id,"cards") || eq(id,"posts")) && (!test_oracle || p[strspn(p," \t")]!=')')) {
-        if(i>=32) fail("too many providers before card sequence");
-        bool posts=eq(id,"posts");
-        char *n=as(expression(0),NUMBER);
-        result=provider_result();
-        need("[");
-        need("]");
-        Type card=result;
-        if(posts) {
-            provider_shape(result,"Post",4);
-            provider_field(result,"id",STRING);
-            provider_field(result,"n",NUMBER);
-            provider_field(result,"kind",STRING);
-            Shape *s=&shapes[result-RECORD];
-            s->period=35;
-            for(int j=0;j<s->count;++j) if(eq(s->fields[j],"cards")) card=(Type)(s->types[j]&~ARRAY);
-            provider_field(result,"cards",(Type)(card|ARRAY));
-            if(card<RECORD || (card&OPTIONAL)) fail("expected nested cards");
-        }
-        provider_shape(card,"Card",5);
-        provider_field(card,"id",STRING);
-        provider_field(card,"n",NUMBER);
-        provider_field(card,"width",NUMBER);
-        provider_field(card,"color",STRING);
-        provider_field(card,"label",STRING);
-        shapes[card-RECORD].period=5;
-        result=(Type)(result|ARRAY);
-        provider_reads[i]=format("card_sequence(%d,%d,%s)",i,posts,n);
-    } else if (eq(id, "coins") && (!android_worker() || p[strspn(p," \t")]!=')')) {
-        char *version=as(expression(0),NUMBER);
-        result=provider_result();
-        need("[");
-        need("]");
-        provider_shape(result,"Coin",11);
-        const char *fields[]={"id","name","ticker","letter","color","price","change","points"};
-        for (int k=0; k<8; ++k) provider_field(result,fields[k],STRING);
-        provider_field(result,"up",BOOL);
-        provider_field(result,"lastX",NUMBER);
-        provider_field(result,"lastY",NUMBER);
-        if (shapes[result-RECORD].rows) fail("expected a single market series");
-        shapes[result-RECORD].rows=EX_COINS;
-        result=(Type)(result|ARRAY);
-        provider_reads[i]=format("coins_record(%s)",version);
+        WorkerRead read = worker_read_decl(id, NULL);
+        result = read.call.result;
+        if (provider_arguments(&read, 2, (Type[]){STRING, STRING}) &&
+            RETURNS_FIELDS(result, {"live", BOOL}, {"failed", STRING})) {
+            provider_reads[i] = format("feed_record(&model.feeds[%d],%s,%s)", stream_count++,
+                                       read.args[0].code, read.args[1].code);
+        } else emit_worker_read(i, &read);
+    } else if ((eq(id, "cards") || eq(id, "posts")) && (!test_oracle || p[strspn(p, " \t")] != ')')) {
+        WorkerRead read = worker_read_decl(id, NULL);
+        result = read.call.result;
+        if (!album_read(i, &read) && !sequence_read(i, &read)) emit_worker_read(i, &read);
+    } else if (eq(id, "coins")) {
+        WorkerRead read = worker_read_decl(id, NULL);
+        result = read.call.result;
+        Type row = result & ~ARRAY;
+        if (provider_arguments(&read, 1, (Type[]){NUMBER}) && (result & ARRAY) &&
+            RETURNS_FIELDS(row, {"id", STRING}, {"name", STRING}, {"ticker", STRING}, {"letter", STRING},
+                           {"color", STRING}, {"price", STRING}, {"change", STRING}, {"points", STRING},
+                           {"up", BOOL}, {"lastX", NUMBER}, {"lastY", NUMBER})) {
+            if (shapes[row - RECORD].rows) fail("expected a single market series");
+            shapes[row - RECORD].rows = EX_COINS;
+            provider_reads[i] = format("coins_record(%s)", read.args[0].code);
+        } else emit_worker_read(i, &read);
     } else if (eq(id, "echo")) {
-        Expr payload=expression(0);
-        // The runner in contract/cli/tests/it/records.rs answers a single
-        // record with that same record. A live listener takes three inputs.
-        if (test_oracle && payload.type>=RECORD && payload.type<ARRAY) {
-            result=provider_result();
-            provider_reads[i]=as(payload,result);
-        } else if (android_worker() && payload.type>=RECORD && payload.type<ARRAY) {
-            result=worker_decl(i,id,&payload);
-        } else {
+        WorkerRead read = worker_read_decl(id, NULL);
+        result = read.call.result;
+        Type row = provider_row(result, "lines", 4, 2);
+        // The records test oracle echoes a single record unchanged.
+        if (test_oracle && read.call.count == 1 && worker_record(read.args[0].type)) {
+            provider_reads[i] = as(read.args[0], result);
+        } else if (provider_arguments(&read, 3, (Type[]){STRING, BOOL, BOOL}) &&
+                   RETURNS_FIELDS(result, {"status", STRING}, {"supported", BOOL}, {"waiting", NUMBER},
+                                  {"lines", ARRAY | row}) &&
+                   RETURNS_FIELDS(row, {"key", STRING}, {"text", STRING})) {
             if (listen_used) fail("only one local listener supported");
-            char *path = as(payload, STRING);
-            need(",");
-            char *on = as(expression(0), BOOL);
-            need(",");
-            char *takeover = as(expression(0), BOOL);
-            result = provider_result();
-            provider_shape(result, "Echo", 4);
-            provider_field(result, "status", STRING);
-            provider_field(result, "supported", BOOL);
-            provider_field(result, "waiting", NUMBER);
-            Shape *s = &shapes[result - RECORD];
-            Type row = NUMBER;
-            for (int j = 0; j < s->count; ++j)
-                if (eq(s->fields[j], "lines")) row = s->types[j];
-            if (!(row & ARRAY) || (row & OPTIONAL) || (row & ~ARRAY) < RECORD) fail("expected echo lines");
-            row = (Type)(row & ~ARRAY);
-            provider_shape(row, "Line", 2);
-            shapes[row-RECORD].rows=EX_ECHO_ROWS;
-            provider_field(row, "key", STRING);
-            provider_field(row, "text", STRING);
+            shapes[row - RECORD].rows = EX_ECHO_ROWS;
             listen_used = true;
-            provider_reads[i] = format("echo_record(&model.listener,%s,%s,%s)", path, on, takeover);
-        }
+            provider_reads[i] = format("echo_record(&model.listener,%s,%s,%s)", read.args[0].code,
+                                       read.args[1].code, read.args[2].code);
+        } else emit_worker_read(i, &read);
     } else if (test_oracle)
         result=oracle_decl(i,id);
     else if (android_worker())
         result=worker_decl(i,id,NULL);
     else
         fail("unsupported data provider '%s'", id);
-    Expr reading=project(result,format("provider%d",i));
-    if (result==BOOLS) reading.code=format("number_array(%s)",reading.code);
-    bind(binding,reading,false);
+    bind(binding,project(result,format("provider%d",i)),false);
     next();
 }
 static void emit_providers(void) {
@@ -688,6 +822,7 @@ static void emit_providers(void) {
     if(clock_used) puts("#define EX_CLOCK 1");
     if (fence_import) puts("#define EX_FENCES 1");
     if (flow_used || reflow_used) puts("#define EX_FLOW 1");
+    if (reflow_used && scroll_action) puts("#define EX_REFLOW_SCROLL 1");
     if (stream_count) printf("#define EX_STREAMS %d\n",stream_count);
     if (viewport_used) puts("#define EX_VIEWPORT 1");
     if (viewport_gates) printf("static ViewportFields gate_fields[%d];\n",viewport_gates);

@@ -15,8 +15,9 @@ static bool persist_decode(Json *v, const PersistType *t, bool item) {
     if (!item && t->optional && v->kind == J_NULL) return true;
     if (!item && t->bound) {
         if (v->kind != J_ARRAY || (t->bound > 0 && v->count > t->bound)) return false;
+        bool nested = t->kind == J_ARRAY;
         for (Json *p = v->first; p; p = p->next)
-            if (!persist_decode(p, t, true)) return false;
+            if (!persist_decode(p, nested ? t->fields : t, !nested)) return false;
         return true;
     }
 #ifdef EX_PERSIST_RECORDS
@@ -40,13 +41,14 @@ static bool persist_decode(Json *v, const PersistType *t, bool item) {
     }
 #endif
     if (v->kind != t->kind) return false;
-    if (t->kind == J_NUMBER) return v->number >= -2147483648. && v->number <= 2147483647.;
-    if (t->kind == J_BOOL) return true;
+    if (t->kind == J_NUMBER || t->kind == J_BOOL) return true;
     if (t->allowed) {
         const char *const *a = t->allowed;
         while (*a && !equal(*a, v->text)) ++a;
         if (!*a) return false;
     }
+    // Optional strings live in a Document. save_rows enforces its byte limit.
+    if (t->optional && !item) return true;
     int capacity = item ? LIST_WIDTH : CAP;
     for (int j = 0; j < capacity; ++j)
         if (!v->text[j]) return true;
@@ -70,10 +72,10 @@ static bool persist_text_list(int kind) {
 
 int ex_persist_load(int i, const char *bytes, int size) {
     if (!persist_loading || i < 0 || i >= EX_PERSIST) return 0;
-#ifdef EX_PERSIST_RECORDS
-    static Json values[JSON_VALUES];
+#if defined(EX_PERSIST_RECORDS) || defined(EX_PERSIST_NESTED)
+    static Json values[JSON_VALUES > EX_PERSIST_VALUES ? JSON_VALUES : EX_PERSIST_VALUES];
 #else
-    Json values[EX_ROWS + 1];
+    Json values[EX_PERSIST_VALUES];
 #endif
     if (!json_read_into(persist_bytes, EX_PERSIST_BYTES, values, sizeof values / sizeof *values, bytes, size))
         return 0;
@@ -130,9 +132,10 @@ static void persist_encode(JsonWriter *w, const Json *v, const PersistType *t, b
         json_raw(w, "null");
     } else if (!item && t->bound) {
         json_emit(w, '[');
+        bool nested = t->kind == J_ARRAY;
         for (const Json *p = v ? v->first : NULL; p; p = p->next) {
             if (p != v->first) json_emit(w, ',');
-            persist_encode(w, p, t, true);
+            persist_encode(w, p, nested ? t->fields : t, !nested);
         }
         json_emit(w, ']');
 #ifdef EX_PERSIST_RECORDS

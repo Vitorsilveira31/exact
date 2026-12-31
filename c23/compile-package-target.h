@@ -6,7 +6,7 @@ static const char *package_id;
 }
 
 static bool package_target(void) {
-    return web_target || eq(target,"linux") || eq(target,"android");
+    return web_target || apple_target || eq(target,"linux") || eq(target,"android");
 }
 
 static void package_slug(const char *id) {
@@ -59,7 +59,8 @@ static const char *package_next(DIR *dir) {
 
 static void package_tree(int dir,const char *name,int depth) {
     if (eq(name,".git") || (web_target && eq(name,"node_modules"))) return;
-    if (!web_target && depth==1 && (eq(name,"build") || eq(name,".gradle") || eq(name,".kotlin"))) return;
+    if (eq(target,"android") && depth==1 && (eq(name,"build") || eq(name,".gradle") || eq(name,".kotlin"))) return;
+    if (apple_target && (eq(name,".build") || eq(name,".swiftpm"))) return;
     if (depth>=64) package_error("provider input path is too deep");
     if (package_kind(dir,name)==PKG_FILE) return;
     DIR *tree=fdopendir(package_dir(dir,name));
@@ -74,9 +75,7 @@ static bool package_suffix(const char *name,const char *suffix) {
     return n>=m && eq(name+n-m,suffix);
 }
 
-static bool package_native(int root) {
-    if (!package_kind(root,target)) return false;
-    int dir=package_dir(root,target);
+static bool package_sources(int dir,int shared) {
     DIR *folder=fdopendir(dir);
     if (!folder) package_error("cannot read provider folder");
     bool found=false;
@@ -92,12 +91,26 @@ static bool package_native(int root) {
             source=package_suffix(file,".kt");
             if (!source && !eq(file,"AndroidManifest.xml") &&
                 !package_suffix(file,".aar") && !package_suffix(file,".jar")) continue;
+        } else if (apple_target) {
+            if (dir!=shared && (eq(file,"SDK") || eq(file,"Frameworks") ||
+                eq(file,"Resources") || eq(file,"Package.resolved"))) package_tree(dir,file,0);
+            source=package_suffix(file,".swift");
+            if (!source && !package_suffix(file,".metal") && !package_suffix(file,".h")) continue;
+            if (source && shared>=0 && dir!=shared && package_kind(shared,file))
+                package_error("duplicate Swift filename in shared and platform sources");
         } else if (!eq(file,"lib.rs")) package_error("Linux providers require a single lib.rs");
         if (package_kind(dir,file)!=PKG_FILE || (source && strpbrk(file,"\n\r\\")))
             package_error("invalid provider source");
         found|=source;
     }
     closedir(folder);
+    return found;
+}
+
+static bool package_native(int root) {
+    int shared=apple_target && package_kind(root,"apple") ? package_dir(root,"apple") : -1;
+    bool found=package_kind(root,target) && package_sources(package_dir(root,target),shared);
+    if (shared>=0) found|=package_sources(shared,shared);
     return found;
 }
 
@@ -150,9 +163,9 @@ static void package_provider(const char *id,bool used) {
         if (!strncmp(s,"view ",5) || !strncmp(s,"present ",8)) worker=false;
         if (used && !strncmp(s,"requires ",9)) {
             const char *grant=s+9;
-            if (!strncmp(grant,"group:group.",12) ||
+            if ((!eq(target,"ios") && !strncmp(grant,"group:group.",12)) ||
                 (!eq(target,"linux") && !strncmp(grant,"process.run",11)) ||
-                (eq(target,"android") && !strncmp(grant,"notifications.push",18)))
+                ((eq(target,"android") || apple_target) && !strncmp(grant,"notifications.push",18)))
                 package_error("unsupported module capability");
         }
     }
@@ -268,7 +281,7 @@ static char *check_local_packages(void) {
     char *worker=NULL;
     const Json *packages=json_member(manifest,"packages");
 #ifndef _WIN32
-    bool inspected=app_worker_count && (web_target || eq(target,"android"));
+    bool inspected=app_worker_count && (web_target || apple_target || eq(target,"android"));
     if (inspected) worker=worker_source();
 #endif
     for (const Json *item=packages?packages->first:NULL;item;item=item->next) {

@@ -137,6 +137,7 @@ def replies():
     write("product-breakwater", product(best, 14237, catalogue[:10]))
     detail = product(chosen, 12358, catalogue[1:11])
     write("product-hearthline", detail)
+    write("item-codes", {"itemCodes": {"JKT-12": chosen["handle"]}})
     write("product-missing", {"product": None, "productRecommendations": []})
     variant = detail["product"]["variants"]["nodes"][0]
     for file, operation, quantity in (

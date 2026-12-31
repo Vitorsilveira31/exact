@@ -28,6 +28,39 @@ static void collect_guard_sources(Binding *b) {
     }
 }
 
+// A root tablist may precede the outlet. Internal tablists and panels
+// keep their own visibility when a route hides the application tabs.
+static void wire_route_tabs(void) {
+    char *visible=NULL;
+    Position declaration={0};
+    for (int i=0;i<route_count;++i) if (routes[i].hide_tab_bar.p) {
+        if (!visible) declaration=routes[i].hide_tab_bar;
+        char *test=format("!equal(nav_top(%s)->name,\"%s\")",active_stack,routes[i].name);
+        visible=visible ? format("%s&&%s",visible,test) : test;
+    }
+    if (!visible) return;
+    bool wired=false;
+    for (int i=0;i<count;++i) {
+        Node *n=&nodes[i];
+        if (n->instance || !n->role || !eq(n->role,"\"tablist\"")) continue;
+        int parent=n->parent;
+        while (parent>=0 && (!nodes[parent].role || !eq(nodes[parent].role,"\"tabpanel\"")))
+            parent=nodes[parent].parent;
+        if (parent>=0) continue;
+        const char *display=style_value(n,"display");
+        if (display && *display!='"') {
+            restore(declaration);
+            fail("lower-chrome-tab-bar-conflict: dynamic tablist display");
+        }
+        n->visible=format("(%s&&%s)",n->visible,visible);
+        wired=true;
+    }
+    if (!wired) {
+        restore(declaration);
+        fail("lower-chrome-tab-bar-unwired: expected a root tablist");
+    }
+}
+
 static void render_outlet(int parent,int level,char *visible) {
     Position start=position();
     if (guard_pending) {

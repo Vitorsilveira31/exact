@@ -21,7 +21,6 @@ static const char *const duo_handles[]={
 };
 
 static Json duo_items,duo_document,duo_feed,duo_keyboardRows,duo_imageRows;
-static Json duo_boxes[4],duo_frames[4],duo_coords[4][4];
 static int duo_across,duo_down;
 static unsigned duo_seed;
 static unsigned duo_draw(unsigned n) {
@@ -37,10 +36,6 @@ static Json duo_text(const char *key,const char *s) {
 static Json duo_array(const char *key,Json *rows,int n) {
     for(int i=0;i<n;++i)rows[i].next=i+1<n?rows+i+1:NULL;
     return (Json){.key=key,.first=rows,.kind=J_ARRAY,.count=n};
-}
-static const Json *duo_number(Json *out,double v) {
-    *out=duo_scalar(NULL,v);
-    return out;
 }
 // Maximum generated paragraph is 8 sentences of 17 words. All words
 // are ASCII with at most 10 letters. Storage includes space for punctuation.
@@ -94,7 +89,9 @@ static void duo_init(void) {
     static Json items[24],fields[24][4],body[24][3],posts[200],post[200][3],keys[40],key[40];
     static Json book,blocks[155],block[155][2];
     static DuoText articles[24][4],document[155],feed[200];
-    for(int j=0;j<4;++j)duo_boxes[j]=(Json){0};
+#ifdef EX_BOX_COUNT
+    ex_read_boxes(-1);
+#endif
     duo_across=duo_down=1;
     duo_seed=1076;
     for(int j=0;j<24;++j) {
@@ -133,26 +130,26 @@ static void duo_init(void) {
     duo_keyboardRows=duo_array(NULL,keys,40);
     duo_imageRows=duo_array(NULL,NULL,0);
 }
-static const Json *duo_viewport(const Viewport *v) {
-    static Json data[6],obj;
+[[maybe_unused]] static const Json *duo_viewport(const Viewport *v) {
+    static Json data[7],obj;
     data[0]=duo_scalar("width",v->width);
     data[1]=duo_scalar("height",v->height);
     data[2]=duo_scalar("horizontalViewportSegments",duo_across);
     data[3]=duo_scalar("verticalViewportSegments",duo_down);
     data[4]=duo_text("devicePosture",duo_across>1 || duo_down>1?"folded":"continuous");
     data[5]=duo_scalar("keyboardHeight",0);
-    obj=provider_object(data,6);
+    data[6]=(Json){.key="arrangementAvailable",.kind=J_BOOL,.number=false};
+    obj=provider_object(data,7);
     return &obj;
 }
-static void duo_go(RouteTable table,Navigation *nav,NavStack *tabs,const char *location) {
-    Visit v={0};nav_url(&v,location);
-    int i=nav_match(table,v.url);
-    if(i>=0)nav_apply(table,nav,tabs,table.routes[i].tab==nav->selected?NAV_GO:NAV_OPEN,location);
+#ifdef EX_BOX_COUNT
+[[maybe_unused]] static const Json *duo_geometry(const char *id) {
+    ElementBox *b=element_box(id,false);
+    if (!b) return NULL;
+    b->frame=b->record;
+    b->frame.key="frame";
+    b->region=provider_object(&b->frame,1);
+    return &b->region;
 }
-static const char *const duo_names[]={"sa-geometry-route","sa-geometry-units","sa-geometry-caption","sa-geometry-scroll"};
-static const Json *duo_geometry(const char *id) {
-    for(int i=0;i<4;++i)if(equal(id,duo_names[i]) && duo_boxes[i].count)return &duo_boxes[i];
-    return NULL;
-}
-static const Json *duo_frame(const char *id) {return json_member(duo_geometry(id),"frame");}
+#endif
 #endif

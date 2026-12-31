@@ -67,11 +67,11 @@ static void tab_page(int parent,int level,char *visible,char *list,bool root) {
 static void repeated_indices(int parent,int child,char *item,char *visible,int rows) {
     if (in_repeat) fail("nested repeated projection");
     int before=bound, start=count, initial_buffers=buffers, initial_lists=lists, initial_states=states;
-    in_repeat=true;
+    in_repeat=row_buffers=true;
     bind(item,(Expr){NUMBER,"((double)row)"},false);
     view(parent,child,visible);
     bound=before;
-    in_repeat=false;
+    in_repeat=row_buffers=false;
     int size=count-start, scratch=buffers-initial_buffers;
     if (lists!=initial_lists || states!=initial_states || !size || size>(MAX_NODES-start)/rows)
         fail("invalid index row");
@@ -241,13 +241,13 @@ static bool numeric_editors(int parent,int level,char *item,char *list,char *vis
     int group=editor_count++;
     *editor_field=true;
     editors[start]=(EditorGroup){list,visible,group};
-    in_repeat=editing_rows=true;
+    in_repeat=editing_rows=row_buffers=true;
     char *value=format("model.editors[%d].items[editor_row]",group);
     char *shown=format("(editor_row<model.editors[%d].count)",group);
     bind(item,(Expr){NUMBER,value},false);
     view(parent,child,shown);
     bound=before;
-    in_repeat=editing_rows=false;
+    in_repeat=editing_rows=row_buffers=false;
     int size=count-start;
     if (size!=1 || !nodes[start].mount || nodes[start].kind!=EX_INPUT || nodes[start].mask ||
         nodes[start].mount->first!=first_state || arrays!=lists)

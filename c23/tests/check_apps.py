@@ -25,6 +25,16 @@ cases = {
     },
     'android': {'local-chat': 'ndjson_posts', 'hello': '', 'frame': '', 'fieldbook': 'checkpointDraft',
                 'sheet': 'command.saveFile', 'chat': 'command.saveFile'},
+    'macos': {
+        'fieldbook': '', 'live-video': '', 'frame': 'local/camera', 'koma': 'captureScreens',
+        'sheet': 'handlers.event.beforeunload', 'chat': 'conversationText', 'player': 'handlers.event.ratechange',
+        'web-fixture/nodes': '', 'web-fixture/wprops': '', 'web-fixture/package-call': 'geolocationPermission',
+    },
+    'ios': {
+        'fieldbook': 'checkpointDraft', 'live-video': 'local/live-video', 'frame': '', 'koma': '',
+        'files': 'host.ios.unpresented-popover', 'chat': 'command.saveFile',
+        'web-fixture/nodes': '', 'web-fixture/wprops': '', 'web-fixture/package-call': '',
+    },
 }
 
 

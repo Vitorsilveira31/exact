@@ -1,5 +1,6 @@
 """Check command arguments and calls against the upstream negative corpus."""
 import argparse
+import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -70,7 +71,29 @@ component Child:
     button "Go" press=go
 """
     check(child, 'syntax-call-ambiguous')
-    check(child.replace('setScheme', 'pick'))
+    for callback in ('pick', 'send', 'refresh', 'let'):
+        check(child.replace('setScheme', callback))
+    check("""component App:
+  state focus = "idle"
+  state close = false
+  state send = 0
+  state refresh = false
+  state let = "idle"
+  action update:
+    let label = "ready"
+    focus = label
+    close=true
+    send = send + 1
+    refresh = true
+    let = label
+  view:
+    button focus press=update
+""")
+    collection = Path(__file__).resolve().parents[2] / 'contract/corpus/origin-collection.contract'
+    notes = collection.read_text()
+    check(notes.replace('draft', 'write'), hosts=('linux',))
+    notes = notes.replace('typeTitle', 'write').replace('  action save(', '    write("")\n  action save(')
+    check(notes, hosts=('linux',))
     sends = sample('analyze-send-twice')
     # The undeclared worker in this fixture is available only on Android.
     check(sends, 'analyze-send-twice', ('android',))
@@ -78,6 +101,50 @@ component Child:
           'analyze-send-twice', ('android',))
     check(sends.replace('    save()\n    save()', '    if true:\n      save()\n    else:\n      save()'),
           hosts=('android',))
+    jump = """component App:
+  action jump:
+    openWindow("/desk", reuse=false)
+  view:
+    button "Open" press=jump
+"""
+    check(jump, 'type-open-window')
+    routed = 'routes nav:\n  home "/"\n  desk "/desk"\n' + jump
+    check(routed.replace('"/desk",', '"/missing",'), 'route-no-match')
+    check(routed.replace('reuse=false', 'reuse=42'), 'type-open-window')
+    default_window = routed.replace('"/desk", reuse=false', 'path("desk")')
+    check(default_window)
+    check(default_window.replace('desk "/desk"', 'desk "/desk" window=single'))
+    check(routed.replace('"/desk", reuse=false', 'reuse=true, "/desk"'))
+    check(routed, 'Windows does not run the command', ('windows',))
+    post = """component App:
+  action ping:
+    postMessage("newest", "terminal")
+  view:
+    column:
+      button "Ping" press=ping testId="terminal"
+"""
+    check(post, 'type-post-message')
+    canvas = 'canvas surface=terminal(name="log", work="lines") width=180 height=80 aria-label="Log"\n'
+    panel = post + '      ' + canvas
+    manifest = app.with_suffix('.json')
+    config = json.loads(manifest.read_text())
+    for name in ('terminal', 'console'):
+        config['surfaces'] = {name: 'terminal_view::Terminal'}
+        manifest.write_text(json.dumps(config))
+        check(post.replace('terminal', name), 'type-post-message', ('macos',))
+        screen = panel.replace('terminal', name)
+        check(screen, hosts=('macos', 'linux', 'web'))
+        check('component App:\n  view:\n    ' + canvas.replace('terminal', name), hosts=('macos',))
+        check(screen.replace('action ping:', 'state cmd = "newest"\n  action ping:')
+              .replace('postMessage("newest"', 'postMessage(cmd'), hosts=('macos',))
+        check(screen.replace('"newest"', '42'), 'type-post-message', ('macos',))
+    config['surfaces'] = {'console': 'terminal_view::Terminal', 'terminal': 'custom_view::Console'}
+    manifest.write_text(json.dumps(config))
+    mixed = panel.replace('terminal', 'console') + '      canvas surface=terminal() width=80 height=80\n'
+    check(mixed, 'contract-module-target-unsupported', ('macos',), reference=False)
+    config['surfaces'] = {'terminal': 'custom_view::Console'}
+    manifest.write_text(json.dumps(config))
+    check(panel, 'contract-module-target-unsupported', ('macos',), reference=False)
 
 
 if __name__ == '__main__':

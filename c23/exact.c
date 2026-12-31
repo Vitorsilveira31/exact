@@ -301,11 +301,11 @@ static unsigned next_character(const char **cursor) {
     *cursor = s;
     return u;
 }
-[[maybe_unused]] static const char *trim(char *dst, const char *s) {
+static const char *trim_by(char *dst, const char *s, int (*is_space)(unsigned)) {
     int n = 0, keep = 0;
     while (*s) {
         const char *start = s;
-        int space = whitespace(next_character(&s));
+        int space = is_space(next_character(&s));
         if (!space || n)
             while (start < s && n < CAP - 1)
                 dst[n++] = *start++;
@@ -313,6 +313,9 @@ static unsigned next_character(const char **cursor) {
     }
     dst[keep] = 0;
     return dst;
+}
+[[maybe_unused]] static const char *trim(char *dst, const char *s) {
+    return trim_by(dst, s, whitespace);
 }
 [[maybe_unused]] static int search(const char *s, const char *part, int mode) {
     for (;;) {
@@ -1080,6 +1083,11 @@ int ex_respond_status(int i, int token, int status, const char *bytes, int lengt
 #else
         r->value = NULL;
 #endif
+#ifdef EX_SOURCE_PROBLEMS
+        // A decoded reply can exceed a projection's bound after a retry.
+        // The preceding transport failure no longer describes this reply.
+        if (!r->failed) request_failures[i]=(Result){.failed=1,.failure_code="error",.message="ValueTooLarge"};
+#endif
         r->failed = true;
         overflow = 0;
         render();
@@ -1144,7 +1152,9 @@ static int commit(void) {
     previous = model;
     model = pending;
 #ifdef EX_LOCAL_CHAT
-    if (CHAT_STREAMED && !CHAT_RECEIVING && resources[CHAT_SLOT].token) {
+    if ((model.refresh[CHAT_SLOT] && CHAT_STREAMED!=CHAT_RECEIVING) ||
+        (CHAT_STREAMED && !CHAT_RECEIVING && resources[CHAT_SLOT].token)) {
+        model.refresh[CHAT_SLOT]=0;
         resources[CHAT_SLOT].token=0;
         model.replies[completion[CHAT_SLOT]-1]=(Result){.failed=1};
     }
@@ -1157,7 +1167,7 @@ static int commit(void) {
         book_rows_version=book_rows_version==2147483647?1:book_rows_version+1;
     if(model.completed)render();
 #endif
-#if defined(EX_LIVE_LIST) || defined(EX_SERVICES) || defined(EX_FIELDBOOK)
+#if defined(EX_LIVE_LIST) || defined(EX_SERVICES) || defined(EX_FIELDBOOK) || defined(EX_SHOP) || defined(EX_ITEM_CODE)
     if(model.completed) {
         int n=model.completed;
         model.completed=0;
@@ -1306,11 +1316,6 @@ int ex_go(const char *path) {
     if (overflow || !path || !*path) return 0;
 #ifdef EX_WIDE_URL
     if (!input_text_ok(path)) return 0;
-#endif
-#ifdef EX_SHOP
-    static char target[CAP];
-    if(search(path,"/products/",1))path=join(target,"/product/",path+10);
-    else if(search(path,"/collections/",1))path=join(target,"/collection/",path+13);
 #endif
     pending = model;
     if (!dispatch(-2, path) && !overflow) return 0;

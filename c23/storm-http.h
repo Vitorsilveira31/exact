@@ -40,6 +40,7 @@ static void accept_lane(int i, const Json *body, const char *error) {
     l->message[k] = 0;
     lane_result(i, l->wave, !error, l->message);
 }
+#ifdef EX_MUTATIONS
 static void accept_control(int i, const Json *body, const char *error) {
     StormCommand *c = i == ADMIT ? &model.storm.open : &model.storm.control;
     c->token = 0;
@@ -68,6 +69,7 @@ static void accept_control(int i, const Json *body, const char *error) {
     }
     r->cells[r->count - 1] = (Json){.kind = J_STRING, .key = "message", .text = r->message};
 }
+#endif
 int ex_respond_status(int i, int token, int status, const char *bytes, int length) {
     if (token <= 0 || token != ex_request_token(i)) return 0;
     static Document doc;
@@ -84,8 +86,10 @@ int ex_respond_status(int i, int token, int status, const char *bytes, int lengt
         error = "Malformed fixture JSON";
     if (i < STORM_LANES)
         accept_lane(i, json, error);
+#ifdef EX_MUTATIONS
     else
         accept_control(i, json, error);
+#endif
     render();
     return 1;
 }

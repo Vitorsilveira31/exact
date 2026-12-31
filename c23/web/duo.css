@@ -21,7 +21,7 @@ textarea {resize:none}
 [role=tab] svg {width:22px;height:22px}
 [data-testid=document] :is(h2,h3,pre,ul) {margin:0}
 [data-testid=document] pre {white-space:pre-wrap;overflow-wrap:anywhere}
-[data-testid=sheet-handle] {user-select:none;touch-action:none;cursor:ns-resize}
+[data-exact-height-for] {user-select:none;touch-action:none;cursor:ns-resize}
 #sa-geometry-route {container-type:size}
 [data-guide] {min-width:0;min-height:0}
 [data-guide]>select,[data-guide]>input {font:inherit}

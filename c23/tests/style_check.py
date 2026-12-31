@@ -8,6 +8,14 @@ from rejections import fixtures
 
 
 def cases(host):
+    yield '''style Calm:
+  opacity = 0.5
+  when env.reducedMotion:
+    opacity = 1
+component App:
+  view:
+    text "Title" style=[Calm]
+''', None
     for code, source in fixtures():
         if code == 'lower-gesture-handler':
             yield source, code

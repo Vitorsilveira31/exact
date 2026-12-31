@@ -37,6 +37,43 @@ acceptance only. It does not compare diagnostic wording, program output,
 screenshots or network requests. Normal C23 builds still have additional
 providers and controls and can generate headers in 54 of the refused cases.
 
+## Apple compiler comparison
+
+On macOS, the C23 compiler and the Rust CLI agreed on all 78 host checks
+for the 39 original apps. Both accepted 59 inputs and refused 19. The
+separate `--target` mode generated all 78 headers. These results measure
+compiler acceptance only. They do not cover rendering or runtime behavior.
+
+| Inputs | Host | Both accept | Both refuse | Only Rust accepts | Only C23 accepts |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 39 original apps | macOS | 29 | 10 | 0 | 0 |
+| 39 original apps | iOS | 30 | 9 | 0 | 0 |
+| 63 nested entry points | macOS | 59 | 2 | 2 | 0 |
+| 63 nested entry points | iOS | 60 | 2 | 1 | 0 |
+| 65 standalone Contracts | macOS | 34 | 20 | 9 | 2 |
+| 65 standalone Contracts | iOS | 33 | 18 | 12 | 2 |
+
+The nested survey reports three differences and exits with an error.
+On macOS, C23 refuses the device collection in
+[local Notes](../apps/notes/fixtures/local/app.contract). On both hosts,
+C23 refuses the authenticated HTTP request in
+[Notes release](../apps/notes/release/app.contract).
+
+The [standalone survey](tests/native_corpus.py) reports 25 differences
+and exits with an error. It pairs each Contract with a temporary manifest
+and omits sibling providers. For example, only C23 accepts
+`focus-bubble.contract` on both hosts.
+
+Run from `c23/` with the Rust CLI, TypeScript tools and Stocktake
+dependencies described [below](#repeating-the-comparisons).
+
+~~~sh
+make build/contract
+python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT" --hosts macos ios --examples
+python3 -B tests/nested_targets.py build/contract --rust "$RUST_EXACT" --hosts macos ios
+python3 -B tests/native_corpus.py build/contract --rust "$RUST_EXACT" --hosts macos ios
+~~~
+
 ## Workers and local modules
 
 The following examples illustrate why header generation can succeed
@@ -46,10 +83,11 @@ for an app that fails the host check.
   top level. [Fieldbook](../apps/fieldbook/app.ts) initializes a constant
   from an imported alias. The [Web tests](tests/check_ts_worker.py)
   also cover local variables, comments, literals and allowed initializers.
-* On Android, Fieldbook's TypeScript entry point lacks six operations,
-  including `listNotes` and `saveNote`. The Linux store supplies them
-  on Linux. The [export tests](tests/check_exports.py) also exercise
-  aliases, re-exports and repeated uses of one operation.
+* On Android and iOS, Fieldbook's TypeScript entry point lacks six
+  operations, including `listNotes` and `saveNote`. Both desktop stores
+  supply them. On macOS, `host.macos.storeSources` lists the operations
+  owned by `store.rs`. The [export tests](tests/check_exports.py) check
+  this partition, aliases, re-exports and repeated uses of one operation.
 * On Linux, both checks reject [Sentry](../apps/sentry) because the
   original `local/reporter` package lacks a Linux provider. The C23
   build supplies a [local adapter](desktop/README.md#sentry-local) for
@@ -140,9 +178,7 @@ In [Tap Positions](../contract/tests/fixtures/tap-positions.contract),
 two instances of the same photo component take different actions. The first
 reports the local horizontal tap coordinate. The second adds seven.
 The [model test](tests/tap_positions.py) exercises both axes and a partially
-applied action. The [Android test](android/tests/TapPositionsFixture.java)
-sends the second tap through Robolectric and reads the resulting label.
-Both compilers refuse this gesture on Linux.
+applied action. Both compilers refuse this gesture on Linux.
 
 The [Chromium test](tests/tap-positions.mjs) also covers
 [Mounted Taps](../web/tests/fixtures/mounted-taps.contract). It exercises
@@ -161,7 +197,6 @@ export. C23 builds require neither module. From `c23/`, run
 python3 -B tests/fixture_targets.py build/contract --rust "$RUST_EXACT"
 python3 -B tests/tap_positions.py build/contract --rust "$RUST_EXACT"
 EXACT_WEB_MOTION_WASM="$EXACT_WEB_TAP_MOTION_WASM" bun tests/tap-positions.mjs --compare
-bash android/tests/widgets.sh tap-positions
 ~~~
 
 ## Reused route groups

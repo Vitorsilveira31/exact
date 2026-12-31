@@ -99,8 +99,11 @@ static bool credential_url(int index) {
 static bool dialog_piece(const char **code,char *text,int *used,int depth) {
     if (depth>MAX_DEPTH) return false;
     const char *s=*code;
-    if (!strncmp(s,"join(buf[",9)) {
-        s+=9;
+    if (!strncmp(s,"join(",5)) {
+        s+=5;
+        if (!strncmp(s,"row_",4)) s+=4;
+        if (strncmp(s,"buf[",4)) return false;
+        s+=4;
         if (!digit(*s)) return false;
         while (digit(*s)) ++s;
         if (*s++!=']' || *s++!=',' || !dialog_piece(&s,text,used,depth+1) ||
@@ -225,7 +228,101 @@ static void emit_guard(bool derived) {
            derived?"if(":"",op,target,derived?") { redirected=true;goto project; }":";");
 }
 
+static void emit_mac_window(void) {
+    const Json *host = json_member(manifest, "host");
+    const Json *window = json_member(json_member(host, "macos"), "window");
+    const char *keys[] = {"width", "height", "minWidth", "minHeight"};
+    double size[] = {900, 640, 320, 240};
+    for (int i = 0; i < 4; ++i) {
+        const Json *value = json_member(window, keys[i]);
+        if (value && value->kind == J_NUMBER) size[i] = value->number;
+        if (!(size[i] > 0 && size[i] <= DBL_MAX))
+            fail("host.macos.window.%s must be finite and positive in app.json", keys[i]);
+    }
+    if (size[2] > size[0] || size[3] > size[1])
+        fail("host.macos.window minimum size exceeds its opening size in app.json");
+    printf("#define EX_MAC_WINDOW %.17g,%.17g,%.17g,%.17g\n", size[0], size[1], size[2], size[3]);
+}
+
+static void emit_apple_features(void) {
+    bool images = false, text = false, colors = false, rich = false;
+    bool horizontal = false, buttons = false, dynamic = false;
+    for (int i = 0; i < count; ++i) {
+        const Node *n = &nodes[i];
+        images |= n->icon || swipe_tag(n, "image");
+        colors |= n->color != NULL;
+        buttons |= n->kind == EX_BUTTON;
+        for (int d = 0; d < 6; ++d) dynamic |= n->dimensions[d] != NULL;
+        rich |= n->rich;
+        text |= n->heading || n->tabular || n->font_size || n->dimensions[2] || n->font ||
+                style_value(n, "font-weight");
+        if (!swipe_tag(n, "scroll") || !horizontal_overflow(n)) continue;
+        printf("%s%d", horizontal ? "," : "#define EX_APPLE_HORIZONTAL ", i);
+        horizontal = true;
+    }
+    if (horizontal) putchar('\n');
+    if (images) puts("#define EX_APPLE_IMAGES 1");
+    if (buttons) puts("#define EX_APPLE_BUTTONS 1");
+    if (dynamic) puts("#define EX_APPLE_DYNAMIC 1");
+    if (colors) puts("#define EX_APPLE_COLORS 1");
+    if (rich) puts("#define EX_APPLE_RICH 1");
+    if (text) puts("#define EX_APPLE_TEXT 1");
+    if (viewport_used) puts("#define EX_APPLE_VIEWPORT 1");
+    static const char *const properties[][2] = {
+        {"opacity", "OPACITY"}, {"font-weight", "WEIGHT"}, {"line-clamp", "CLAMP"},
+        {"appearance", "APPEARANCE"}, {"align-items", "ALIGN"}, {"padding-left", "LEFT"},
+        {"padding-right", "RIGHT"},
+    };
+    for (size_t j = 0; j < sizeof properties / sizeof *properties; ++j) {
+        for (int i = 0; i < count; ++i) {
+            if (!style_value(&nodes[i], properties[j][0])) continue;
+            printf("#define EX_APPLE_%s \"%s\"\n", properties[j][1], properties[j][0]);
+            break;
+        }
+    }
+}
+
+static void emit_post_stream(void) {
+    const Json *posts=json_member(manifest,"ndjson_posts");
+    if (!posts) return;
+    if (!local_chat) fail("ndjson_posts must name a declared source");
+    const Json *row=posts->first;
+    Binding *gate=lookup(json_text(json_member(row,"gate")));
+    if (!gate || !gate->writable || gate->value.type!=BOOL)
+        fail("ndjson_posts needs a boolean root state for gate");
+    Action *opened=find_action((char *)json_text(json_member(row,"on_open")));
+    Action *append=find_action((char *)json_text(json_member(row,"on_record")));
+    if (!opened || opened->count || !append || append->count!=1 || append->types[0]!=local_chat->result)
+        fail("ndjson_posts needs on_open() and on_record(reply)");
+    int slot=-1;
+    for (int i=0;i<resource_count;++i) {
+        if (resources[i].source!=local_chat) continue;
+        int m=resources[i].completion-1;
+        if (slot>=0 || m<0 || mutations[m].queue || mutations[m].parallel)
+            fail("ndjson_posts requires a single unbuffered mutation");
+        slot=i;
+    }
+    if (slot<0) fail("ndjson_posts needs a send to the declared source");
+    printf("#define CHAT_SLOT %d\n#define CHAT_STREAMED model.streaming\n#define CHAT_RECEIVING %s\n"
+           "#define chat_open act%td\n#define chat_append act%td\n",
+           slot,gate->value.code,opened-actions,append-actions);
+}
+
+// The bundled page posts this payload when its module has loaded.
+static void emit_frame_acknowledgement(void) {
+    Document doc;
+    int n = read_bundle_file(doc.bytes, sizeof doc.bytes, "deck/deck.json");
+    const Json *ack = json_member(json_read(&doc, doc.bytes, n), "message");
+    if (!ack || ack->kind != J_STRING || !*ack->text || strlen(ack->text) >= CAP)
+        fail("invalid bundled frame message");
+    printf("#define EX_FRAME_ACK %s\n", data_string(ack->text, (int)strlen(ack->text)));
+}
+
 static void generate(void) {
+    check_terminal_post();
+    resolve_document_inputs();
+    if (fieldbook) resolve_note_checkpoint();
+    if (player || chat_history) effects_used=true;
     if (target && eq(target,"linux")) emit_local_resource();
     check_account(origin.account);
     if (origin.account) {
@@ -301,15 +398,19 @@ static void generate(void) {
             int slots=origin.writes+origin.anonymous;
             printf("#define EX_ORIGIN_RECEIPTS %d\n",slots ? slots : 1);
         }
-        const char *title = json_text(json_member(json_member(manifest, "app"), "name"));
-        if (!*title) title = json_text(json_member(manifest, "name"));
-        if (*title) printf("#define EX_APP_NAME %s\n", data_string(title, (int)strlen(title)));
         // Collections and native crop and camera modules use a client
         // title bar even without routes.
         bool header = router != NULL || origin.name || crop_type || frame_module || stock_type;
         for (int i = 0; i < count && !header; ++i)
             header = nodes[i].tag && eq(nodes[i].tag, "dialog");
         if (header) puts("#define EX_HEADER_BAR 1");
+    }
+    if (target && eq(target, "macos")) emit_mac_window();
+    if (apple_target) emit_apple_features();
+    if (target && (eq(target, "linux") || eq(target, "macos"))) {
+        const char *title = json_text(json_member(json_member(manifest, "app"), "name"));
+        if (!*title) title = json_text(json_member(manifest, "name"));
+        if (*title) printf("#define EX_APP_NAME %s\n", data_string(title, (int)strlen(title)));
     }
     if (language_count && (dates_used || number_formats)) puts("#define EX_LANGUAGE_FORMATS 1");
     if (language_count) printf("#define EX_LANGUAGES %d\n",language_count);
@@ -326,6 +427,7 @@ static void generate(void) {
     }
     if (query_count) puts("#define EX_QUERY_ROUTES 1");
     if (typed_routes) puts("#define EX_TYPED_ROUTES 1");
+    if (redirect_count) printf("#define EX_ROUTE_REDIRECTS %d\n",redirect_count);
     if (web_target) for (int i=0;i<count;++i)
         if (nodes[i].tag && eq(nodes[i].tag,"select") && nodes[i].call && !nodes[i].text) {
             puts("#define EX_SELECT_ACTION 1");
@@ -415,6 +517,7 @@ static void generate(void) {
         if (number_capacity<EDITOR_ROWS) number_capacity=EDITOR_ROWS;
     }
     if (number_capacity>EX_ROWS) printf("#define EX_NUMBER_CAP %d\n",number_capacity);
+    if (object_capacity > 24) printf("#define EX_OBJECT_FIELDS %d\n", object_capacity);
     if (selection_index) puts("#define EX_SELECTION_INDEX 1");
     // The reporting handshake already supplies the epoch. A second
     // projection that needs more fields uses the full browser clock.
@@ -471,27 +574,37 @@ static void generate(void) {
     if (chat_history) puts("#define EX_CHAT_HISTORY 1");
     if (fieldbook) {
         puts("#define EX_FIELDBOOK 1");
-        const char *source[]={"edits","committed","draft","selectedId"};
-        const char *symbol[]={"EDITS","COMMITTED","DRAFT","SELECTION"};
-        for(int i=0;i<4;++i) {
-            Binding *b=lookup(source[i]);
-            if(!b || !b->writable)fail("missing library binding %s",source[i]);
-            printf("#define BOOK_%s %s\n",symbol[i],b->value.code);
+        printf("#define BOOK_EDITS %s\n#define BOOK_COMMITTED %s\n",notes.edits,notes.committed);
+        printf("#define BOOK_DRAFT %s\n#define BOOK_SELECTION %s\n",notes.draft,notes.inputs[3]);
+    }
+    if (duo) {
+        puts("#define EX_DUO 1");
+        for (int i = 0; web_target && i < count; ++i) {
+            Node *n = nodes + i;
+            if (!n->tag || !eq(n->tag, "guide-list")) continue;
+            for (int j = 0; j < n->style_count; ++j)
+                if (eq(n->styles[j].key, "page") && literal_page(n->styles[j].value))
+                    printf("#define EX_GUIDE_PAGE_%d %d\n", i, j);
         }
     }
-    if(duo)puts("#define EX_DUO 1");
     if (caltrain) {
         puts("#define EX_CALTRAIN 1");
-        const char *events[]={"recordDeckLoad","recordDeckMessage","focusSearch","blurSearch"};
-        for(int i=web_target ? 2 : 0;i<4;++i) {
-            Action *a=find_action((char *)events[i]);
-            if(!a)fail("missing station handler");
-            printf("#define train_%s act%td\n",events[i],a-actions);
+        printf("#define EX_BOARDS %d\n#define EX_STOP_LISTS %d\n",board_queries,stop_queries);
+        for (int i=0;i<count;++i) if (nodes[i].loaded) {
+            emit_frame_acknowledgement();
+            break;
         }
     }
-    if (shop_app) printf("#define EX_SHOP 1\n#define EX_SHOP_COLLECTIONS %d\n",shop_collections());
+    if (shop_app) emit_shop_config(shop_inputs);
+    if (item_code_used) {
+        puts("#define EX_ITEM_CODE 1");
+        if (target && eq(target, "android")) puts("#define EX_ITEM_CODE_ANDROID 1");
+        if (target && eq(target, "linux")) puts("#define EX_ITEM_CODE_LINUX 1");
+        if (apple_target) puts("#define EX_ITEM_CODE_APPLE 1");
+    }
     if (sheet_app) puts("#define EX_SHEET 1");
-    if (files_app) puts("#define EX_FILES 1");
+    if (files_app) printf("#define EX_FILES 1\n#define EX_FILE_READS %d\n",file_reads);
+    if (file_pages) printf("#define EX_FILE_PAGES %d\n",file_pages);
     if (player) puts("#define EX_PLAYER 1");
     if (remote_section) {
         puts("#define EX_SDUI 1");
@@ -506,12 +619,12 @@ static void generate(void) {
     if(crop_type) puts("#define EX_BADGE 1");
     if(stock_type) puts("#define EX_STOCK 1");
     if(history_site>=0) puts("#define EX_HISTORY 1");
+    live_config();
     persistence_config();
     if(reflow_used)puts("#define EX_REFLOW 1");
     if(canvas_used)puts("#define EX_CANVAS 1");
     if (meter_used) puts("#define EX_METER 1");
     if(album_used)puts("#define EX_SHARED 1");
-    live_config();
     if (http_sends) printf("#define EX_HTTP_QUEUES %d\n", http_queues);
     if (http_parallel) printf("#define EX_HTTP_PARALLEL %d\n", http_parallel);
     if (remote_mutations) puts("#define EX_REMOTE_MUTATIONS 1");
@@ -567,7 +680,11 @@ static void generate(void) {
     if (stop_events) puts("#define EX_STOP_EVENTS 1");
     if (selections) printf("static MessageSelection selected[%d];\n",selections);
     if (word_count) printf("static Words words[%d];\n",word_count);
-    if (shop_app)emit_shop();
+    if (shop_app) {
+        emit_shop(shop_inputs);
+        free(shop_inputs);
+        shop_inputs = NULL;
+    }
     emit_pages();
     emit_assets();
     bool changing_glyphs=emit_glyph_choices();
@@ -588,6 +705,18 @@ static void generate(void) {
     if (failure_handlers) puts("[[maybe_unused]] static Result *parallel_failure;");
     if (http_queues) printf("static Document http_answers[%d][2];\n", http_queues);
     emit_providers();
+    if (activities_used) {
+        const Json *list=json_member(manifest,"live_activities");
+        if (list && list->kind!=J_ARRAY) fail("expected a live_activities array");
+        puts("static const char *const activity_kinds[]={");
+        for (const Json *entry=list ? list->first : NULL; entry; entry=entry->next) {
+            const Json *kind=json_member(entry,"kind");
+            if (!kind || kind->kind!=J_STRING || !*kind->text || strlen(kind->text)>=128)
+                fail("expected a live activity kind of 1 to 127 bytes");
+            printf("%s,\n",data_string(kind->text,(int)strlen(kind->text)));
+        }
+        puts("NULL};");
+    }
     emit_services();
     emit_map_config();
     printf("static Node nodes[%d];\n", count);
@@ -619,6 +748,8 @@ static void generate(void) {
         printf("RowIdentity keys%d[%d];\n",i,row_sets[i].count);
     if (terminal_surface) puts("unsigned newest;");
     if(duo)puts("int duo_blur;");
+    if (shop_app) puts("ShopCart shop_cart;");
+    if (shop_app) emit_catalog_fields();
     if (mutation_count) printf("#define EX_MUTATIONS %d\nResult replies[EX_MUTATIONS];\n",mutation_count);
     if (observed_writes) puts("bool observing[EX_MUTATIONS];");
     if (oracle_mutations) puts("TestSend sends[EX_ORACLE_MUTATIONS]; unsigned long long requests;");
@@ -649,12 +780,13 @@ static void generate(void) {
     if (effects_used) puts("EffectQueue effects;");
     if(canvas_used)puts("Capture capture;");
     if (meter_used) puts("float zoom;");
-    if(fieldbook || live_list || service_count) puts("int completed;");
+    if(fieldbook || live_list || service_count || shop_app || item_code_used) puts("int completed;");
     if (axis_count) puts("const char *modes[EX_AXES];");
     if (resource_count) puts("int refresh[EX_SOURCES];");
     if (http_sends) puts("HttpQueue queues[EX_HTTP_QUEUES];");
     if (http_parallel) puts("HttpParallel parallel[EX_HTTP_PARALLEL];");
     if (remote_mutations) puts("char urls[EX_SOURCES][CAP], bodies[EX_SOURCES][4*CAP];");
+    if (local_chat) puts("bool streaming;");
     if (remote_mutations && template_headers) puts("HeaderValues headers[EX_SOURCES];");
     if (router) printf("Navigation nav; NavStack tabs[%d];\n", tab_count);
     if (guard_pending) puts("int guard_reset; bool recheck,guard_wait;");
@@ -664,10 +796,10 @@ static void generate(void) {
         if (mounts[i].end && !editing_state[i]) printf("%s mounted%d;\n",mounts[i].visit ? "int" : "bool",i);
         // Keep only self-contained scalar values. In particular a JSON
         // reference into the current response cannot outlive that response.
-        for (int j=i;mounts[i].route && j<mounts[i].end;++j)
+        for (int j=i;(mounts[i].route || mounts[i].stack) && j<mounts[i].end;++j)
             if (strncmp(field[j],"char ",5) && strncmp(field[j],"int ",4) &&
-                strncmp(field[j],"double ",7)) mounts[i].route=NULL;
-        if (mounts[i].route) {
+                strncmp(field[j],"double ",7)) mounts[i].route=mounts[i].stack=NULL;
+        if (mounts[i].route || mounts[i].stack) {
             puts("struct { int visit;");
             for (int j=i;j<mounts[i].end;++j) puts(field[j]);
             printf("} drafts%d[EX_ROWS];\n",i);
@@ -708,25 +840,28 @@ static void generate(void) {
     }
     emit_persistence();
     if (fieldbook) {
-        const char *props[]={"activeFolder","query","pageIndex","selectedId","edits","committed"};
+        const char *props[]={notes.inputs[0],notes.inputs[1],notes.inputs[2],notes.inputs[3],
+                             notes.edits,notes.committed};
         puts("static int book_selection_changed(const struct Model *next) {");
         for(int i=0;i<6;++i) {
-            Binding *b=lookup(props[i]);
-            if(!b || !b->writable)fail("missing library state %s",props[i]);
-            char *v=b->value.code;
-            if (b->value.type==STRING) printf("if(!equal(%s,next->%s))return 1;\n",v,v+6);
+            const char *v=props[i];
+            if (i<2) printf("if(!equal(%s,next->%s))return 1;\n",v,v+6);
             else printf("if(%s!=next->%s)return 1;\n",v,v+6);
         }
         puts("return 0;}");
     }
     if (player) {
-        puts("static int queue_changed(const struct Model *next) {");
-        const char *keys[]={"orderVersion","position","moving","mode","stopAtEnd","notice","expanded",NULL};
-        for(int j=0;keys[j];++j) {
-            Binding *b=lookup(keys[j]);
-            if (!b || !b->writable) fail("missing playback state %s",keys[j]);
+        puts("static int queue_changed(const struct Model *next) { (void)next;");
+        for(int j=0;j<bound;++j) {
+            Binding *b=&bindings[j];
+            if (!b->writable || !reads_name(playlist_reads,b->name)) continue;
             const char *v=b->value.code;
-            if (b->value.type==STRING) printf("if(!equal(%s,next->%s))return 1;\n",v,v+6);
+            if (*v=='&') ++v;
+            if (strncmp(v,"model.s",7)) fail("unsupported playlist state %s",b->name);
+            Type t=b->value.type;
+            if (stored_text(t)) printf("if(!equal(%s,next->%s))return 1;\n",v,v+6);
+            else if (text_list(t)) printf("if(!strings_equal(&%s,&next->%s))return 1;\n",v,v+6);
+            else if (t==NUMBERS || t==BOOLS) printf("if(!numbers_equal(%s,next->%s))return 1;\n",v,v+6);
             else printf("if(%s!=next->%s)return 1;\n",v,v+6);
         }
         puts("return 0;}");
@@ -738,6 +873,7 @@ static void generate(void) {
     for (int i = 0; i < numeric_count; ++i) puts(numeric_helpers[i]);
     emit_maps();
     emit_filters();
+    if (shop_app) emit_catalog_cursor();
     puts("static void initial(void) {");
     if(album_used)puts("album_init();");
     if (meter_used) puts("model.zoom=1;");
@@ -761,19 +897,12 @@ static void generate(void) {
         else puts(init[i++]);
     }
     puts("}");
-    if (local_chat) {
-        Action *opened=find_action("opened"), *append=find_action("append");
-        Binding *streamed=lookup("streamed"), *gate=lookup("receiving"), *finished=lookup("finished");
-        if (!opened || !append || !streamed || !gate || !finished) fail("missing streaming handlers");
-        int slot=resource_index("response");
-        printf("#define CHAT_SLOT %d\n#define CHAT_STREAMED %s\n#define CHAT_RECEIVING %s\n"
-               "#define CHAT_FINISHED %s\n#define chat_open act%td\n#define chat_append act%td\n",
-               slot,streamed->value.code,gate->value.code,finished->value.code,opened-actions,append-actions);
-    }
+    emit_post_stream();
     emit_test_mutations(states);
     emit_calls();
     for (int i = 0; i < statements; ++i)
         puts(statement[i]);
+    if (shop_app) emit_catalog_scroll();
     emit_stream_actions();
     if (presentation) {
         puts("static void dialog_listener(int i,int cancel) { (void)cancel;switch(i){");
@@ -799,8 +928,22 @@ static void generate(void) {
     }
     emit_gestures();
     emit_releases();
+    if (caltrain) {
+        puts("static int focus_node(int i,int on){(void)on;");
+        emit_repeat_calls(true);
+        puts("switch(i){");
+        for (int i=0;i<count;++i) {
+            if (repeats[i].rows) i+=repeats[i].size*repeats[i].rows-1;
+            else emit_focus_case(i,nodes+i);
+        }
+        puts("default:return 0;}}");
+        puts("static int load_frame(void){");
+        for (int i=0;!web_target && i<count;++i) if (nodes[i].loaded)
+            printf("if(ex_visible(%d)){const char *value=EX_FRAME_ACK;%s return 1;}\n",i,nodes[i].loaded);
+        puts("return 0;}");
+    }
     if(duo) {
-        puts("static int duo_focus(int i,int on,const char *value){(void)value;switch(i){");
+        puts("static int duo_focus(int i,int on,const char *value){(void)on;(void)value;switch(i){");
         for(int j=0;j<count;++j) {
             Node *n=nodes+j;
             if(n->focused || n->blurred || n->change)
@@ -853,10 +996,6 @@ static void generate(void) {
             services[j].when,j,j,services[j].args);
     }
 
-    if(caltrain)printf("train_render(%s,%s,%s);\n",lookup("selectedId")->value.code,lookup("query")->value.code,lookup("nowMs")->value.code);
-    if(shop_app)printf("shop_render(nav_top(&model.tabs[model.nav.selected]),%s,%s,%s);\n",
-        lookup("submitted")->value.code,lookup("sort")->value.code,
-        shop_http?format("source_value(&resources[%d])",shop_home_slot):"shop_records[0]");
     if (derived_guard) puts("bool redirected=false; project:;");
     if (derived_guard && guard_sources)
         puts("for(int j=0;j<EX_SOURCES;++j) if (EX_SESSION_READS & (1u<<j)) resources[j].member=true;");
@@ -864,6 +1003,7 @@ static void generate(void) {
     for (int i=0;i<=derives;++i) {
         for (int j=0; j<resource_count; ++j)
             if (resources[j].after==i) puts(resources[j].prepare);
+        if (shop_app && i == shop_after) emit_catalog_read();
         while(next_provider<provider_count && after_derive[next_provider]==i) {
             if (oracle_setup[next_provider]) puts(oracle_setup[next_provider]);
             printf("provider%d=%s;\n",next_provider,provider_reads[next_provider]);
@@ -892,7 +1032,7 @@ static void generate(void) {
         else printf("if(%s) demo_section=%s;\n",remote_active,remote_section);
     }
     emit_timer_conditions();
-    if(live_list) printf("store_state(%s,%s,%s);\n",live_fields[0],live_fields[1],live_fields[2]);
+    if (live_online) printf("store_state(%s,%s,%s);\n", live_selection, live_opened, live_online);
     // Reproject only the view. Each pass opens at least one panel or
     // terminates, without issuing new effects or refreshing providers.
     if(panel_count) {
@@ -926,9 +1066,8 @@ static void generate(void) {
                 printf("struct Props{%s};static struct Props props[%d];\n",g->fields,g->argc);
                 for(int j=0;j<g->argc;++j) printf("props[%d]=(struct Props){%s};\n",j,g->values[j]);
             }
-            if (loop.buffers) puts("char (*strings)[CAP]=buf;");
             printf("for(int row=0;row<%d;++row) { Node *nodes=tree+row*%d;\n",loop.rows,loop.size);
-            if (loop.buffers) printf("char (*buf)[CAP]=strings+row*%d;\n",loop.buffers);
+            if (loop.buffers) printf("char (*row_buf)[CAP]=buf+row*%d;\n",loop.buffers);
             if (g.list) printf("editor_row=row;editor_slot=model.editors[%d].slot[row];\n",g.index);
         }
         Node n = nodes[i];
@@ -944,7 +1083,7 @@ static void generate(void) {
                 puts("}");
                 continue;
             }
-            if (!m->route) {
+            if (!m->route && !m->stack) {
                 const char *visit=m->visit ? m->visit : "true";
                 printf("if (%s && (%s)) {\nif (model.mounted%d!=%s) {\n",parent,m->visible,key,visit);
                 for (int j=key;j<m->end;++j) puts(init[j]);
@@ -953,18 +1092,38 @@ static void generate(void) {
             }
             // Stack positions can be reused after Back. Only the same visit
             // may reuse a draft. Keep it in the transactional model.
-            printf("if (equal(nav_top(%s)->name,\"%s\")) {\n",active_stack,m->route);
-            printf("int visit=%s, draft=%s->count-1;\n",m->visit,active_stack);
+            if (m->stack) {
+                // A hidden visit keeps its state. Removing a child from the
+                // visible visit unmounts it even if its parent stays mounted.
+                printf("{ int visit=%s, draft=0;\n",m->visit);
+                printf("while (draft<EX_ROWS && model.drafts%d[draft].visit!=visit) ++draft;\n",key);
+                printf("if (!(%s && (%s))) {\n",parent,m->visible);
+                printf("if (model.mounted%d==visit) model.mounted%d=0;\n",key,key);
+                printf("if (draft<EX_ROWS) model.drafts%d[draft].visit=0;\n} else {\n",key);
+                // The same component can be at the same depth on several
+                // tabs. Reuse its slot only once the old visit has left.
+                puts("if (draft==EX_ROWS) for (draft=0;draft<EX_ROWS;++draft) {");
+                printf("int old=model.drafts%d[draft].visit-1, tab=0;\n",key);
+                puts("if (old<0) break;");
+                printf("while (tab<%d && !nav_has_id(&model.tabs[tab],old)) ++tab;\n",tab_count);
+                printf("if (tab==%d) break; }\n",tab_count);
+                puts("if (draft==EX_ROWS) { overflow=1; draft=0; }");
+            } else {
+                printf("if (equal(nav_top(%s)->name,\"%s\")) {\n",active_stack,m->route);
+                printf("int visit=%s, draft=%s->count-1;\n",m->visit,active_stack);
+            }
             printf("if (model.mounted%d!=visit) { if (model.drafts%d[draft].visit==visit) {\n",key,key);
             for (int j=key;j<m->end;++j)
                 printf("__builtin_memcpy(&model.s%d,&model.drafts%d[draft].s%d,sizeof model.s%d);\n",j,key,j,j);
             puts("} else {");
             for (int j=key;j<m->end;++j) puts(init[j]);
-            printf("} if (%s && (%s)) model.mounted%d=visit; }\n",parent,m->visible,key);
+            if (m->stack) printf("} model.mounted%d=visit; }\n",key);
+            else printf("} if (%s && (%s)) model.mounted%d=visit; }\n",parent,m->visible,key);
             printf("if (model.mounted%d==visit) { model.drafts%d[draft].visit=visit;\n",key,key);
             for (int j=key;j<m->end;++j)
                 printf("__builtin_memcpy(&model.drafts%d[draft].s%d,&model.s%d,sizeof model.s%d);\n",key,j,j,j);
             puts("}}");
+            if (m->stack) puts("}");
         }
         if (observed_writes) for (int j=0;j<mutation_count;++j) {
             Mutation *m=&mutations[j];
@@ -1036,7 +1195,10 @@ static void generate(void) {
         if (n.radio) printf("nodes[%d].radio=1;\n", i);
         if (n.role) printf("nodes[%d].role=%s;\n", i, n.role);
         if (n.name) printf("nodes[%d].name=%s;\n", i, n.name);
-        if (n.icon) printf("nodes[%d].icon=%s;\n", i, n.icon);
+        if (n.icon) {
+            printf("nodes[%d].icon=%s;\n", i, n.icon);
+            if (apple_target) attach_glyph(format("nodes[%d]",i),n.icon,false);
+        }
         if (n.width) printf("nodes[%d].width=%d;\n", i, n.width);
         if (n.button_style) printf("nodes[%d].button_style=%s;\n", i, n.button_style);
         if (n.label_id) printf("nodes[%d].label_id=%s;\n", i, n.label_id);
@@ -1059,7 +1221,7 @@ static void generate(void) {
             attach_image_assets(i);
             if (modern && target && eq(target,"android") && n.icon)
                 attach_glyph(format("nodes[%d]",i),n.icon,false);
-            else if (changing_glyphs) printf("select_glyph(&nodes[%d]);\n",i);
+            else if (changing_glyphs && !n.icon) printf("select_glyph(&nodes[%d]);\n",i);
         } else if (n.text && n.kind==EX_TEXT && !n.tag && location_span(n.text)) {
             printf("{NavText v=%s;nodes[%d].text=v.bytes;nodes[%d].text_size=v.size;}\n",location_span(n.text),i,i);
         } else if (n.text && n.kind == EX_TEXT && lazy_ranges) {
@@ -1102,7 +1264,7 @@ static void generate(void) {
     puts("}");
     puts("static int dispatch(int i,const char *value) {\n(void)value;");
     if (property_path) puts("pending.property_action=0;");
-    emit_repeat_calls();
+    emit_repeat_calls(false);
     puts("switch(i) {");
     if (router) {
         printf("case -1: %s return 1;\n", back_call ? back_call :

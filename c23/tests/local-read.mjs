@@ -1,7 +1,7 @@
 // Same guard, latest-read and refresh sequence as web/tests/local-read-browser.test.mjs.
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {cpSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {cpSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from 'playwright-core';
@@ -63,6 +63,43 @@ try {
   writeFileSync(manifest,'{}');
   refuse();
   console.log('PASS local read package, alias, types and escape handling');
+
+  const desk=mkdtempSync(join(tmp,'desk-'));
+  writeFileSync(join(desk,'app.json'),JSON.stringify({
+    packages:['local/diagnostics','local/labels','local/item-entry'],
+  }));
+  writeFileSync(join(desk,'app.contract'),`use item-label from "local/labels"
+use item-entry from "local/item-entry"
+component Desk:
+  resource host = readHost() as shape string
+  state label = ""
+  action submit(value: string):
+    label = value
+  view:
+    column:
+      if !pending(host) && !failed(host):
+        text host
+      item-label(code="BOOK", width=118, height=118)
+      item-entry(prompt="Reference", entered=submit, height=48)
+      text label
+`);
+  function localModule(name,body) {
+    const dir=join(desk,'modules',name,'web');
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(join(dir,'index.mjs'),body);
+  }
+  localModule('diagnostics','export async function processIdentity() {return "Custom host"}');
+  for (const [name,tag] of [['labels','item-label'],['item-entry','item-entry']]) {
+    localModule(name,`export const roster={'${tag}':{view:class {
+      constructor({element}) {element.textContent='Custom ${tag}'}
+      setProps() {}
+      destroy() {}
+    }}};`);
+  }
+  await run(publish(desk),'/',async page=>{
+    for (const name of ['host','item-label','item-entry'])
+      await page.getByText('Custom '+name,{exact:true}).waitFor();
+  });
 
   const c=publish(original);
   const frames=new Map();

@@ -44,7 +44,7 @@ cc = shlex.split(os.getenv('HOSTCC', 'cc')) + shlex.split(os.getenv('CFLAGS', '-
 with TemporaryDirectory() as tmp:
     work = Path(tmp)
     exe = work / 'check'
-    for host in ['linux', 'android']:
+    for host in ['linux', 'android', 'macos', 'ios']:
         header = subprocess.check_output([sys.argv[1], '--target', host, fixture / 'app.contract'])
         (work / 'app.h').write_bytes(header)
         subprocess.run([*cc, '-I', work, '-I', root, root / 'exact.c', root / 'tests/native-fragments.c',

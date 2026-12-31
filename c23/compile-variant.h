@@ -70,6 +70,7 @@ static Variant variants[MAX_LINES];
 static struct {
     char *name;
     Type type;
+    int limit;
 } payload[MAX_LINES];
 static int variant_count, payload_count;
 
@@ -132,10 +133,9 @@ static void variant_decl(void) {
                 for (int i = v->first; i < payload_count; ++i)
                     if (eq(payload[i].name, key)) fail("duplicate variant field '%s'", key);
                 need(":");
-                Type t = type();
-                if (take("?")) t |= OPTIONAL;
                 payload[payload_count].name = key;
-                payload[payload_count++].type = t;
+                payload[payload_count].type = function_type();
+                payload[payload_count++].limit = open_number_list ? 0 : declared_limit;
                 ++v->count;
                 if (!take(",")) { need(")"); break; }
             }
@@ -146,6 +146,7 @@ static void variant_decl(void) {
     ++shape_count;
 }
 
+static char *bounded_field(const char *, Type, int);
 static char *field_init(const char *, Type);
 static char *object_call(char *, int);
 static Expr make_variant(Type t) {
@@ -158,7 +159,7 @@ static Expr make_variant(Type t) {
     if (take("(")) {
         for (int j = v->first; j < v->first + v->count; ++j) {
             if (j != v->first) need(",");
-            fields = format("%s%s", fields, field_init(payload[j].name, payload[j].type));
+            fields = format("%s%s", fields, bounded_field(payload[j].name, payload[j].type, payload[j].limit));
         }
         if (v->count) take(",");
         need(")");
@@ -260,23 +261,33 @@ static void match_complete(const Match *m, bool in_view) {
     else if (m->count != 2 && !(in_view && m->count == 1 && eq(m->seen[0], "some")))
         fail("incomplete option match");
 }
+static Expr typed_empty(Expr, Type);
+static void track_list(Expr, const char *, int, bool);
 static Expr match_expression(void) {
     Match m = match_subject();
     need("{");
     char *conditions[MAX_FIELDS + 1], *branches[MAX_FIELDS + 1];
     Type type = NUMBER;
     int count = 0;
+    bool all_empty = true;
     while (!take("}")) {
         int saved = bound;
         if (count == MAX_FIELDS + 1) fail("too many match arms");
         conditions[count] = match_pattern(&m, true);
         need("=>");
-        Expr value;
-        if (count && (type & ARRAY) && take("[]")) value = (Expr){type, "NULL"};
-        else if (count && (type == NUMBERS || type == BOOLS) && take("[]"))
-            value = (Expr){type, "((Numbers){0})"};
-        else value = expression(0);
+        Expr value = expression(0);
         bound = saved;
+        // The first typed list fixes the element type of all preceding [] arms.
+        if (all_empty && !empty_literal(value)) {
+            Type prior = type;
+            for (int j = 0; j < count; ++j) {
+                Expr fixed = typed_empty((Expr){prior, branches[j]}, value.type);
+                type = fixed.type;
+                branches[j] = fixed.code;
+            }
+            all_empty = false;
+        }
+        if (count) value = typed_empty(value, type);
         // A state initialized with none may first be read through a match.
         // The concrete branch fixes the type of its unwrapped payload.
         if (count==1 && type==OPEN_VALUE && value.type!=OPEN_VALUE) {
@@ -287,9 +298,9 @@ static Expr match_expression(void) {
             value=typed_argument(value,type);
         }
         // An absent optional CSS value clears the inline declaration.
-        if (optional_style && value.type==OPTIONAL) value=(Expr){STRING,"\"\""};
-        if (!count || (type == OPTIONAL && (value.type & OPTIONAL))) type = value.type;
-        if (value.type == OPTIONAL && (type & OPTIONAL)) value.type = type;
+        if (untyped_none(value)) value = optional_style ? (Expr){STRING,"\"\""} : (Expr){EMPTY_OPTION,value.code};
+        if (!count || (type == EMPTY_OPTION && (value.type & OPTIONAL))) type = value.type;
+        if (value.type == EMPTY_OPTION && (type & OPTIONAL)) value.type = type;
         if (length_expression && count && type==NUMBER && value.type==STRING) {
             for (int j=0;j<count;++j)
                 branches[j]=concat(format("decimal(%s,%s)",buffer(),branches[j]),"\"px\"");
@@ -310,5 +321,7 @@ static Expr match_expression(void) {
         result = format("(%s?%s:%s)", conditions[count], branches[count], result);
         if (check_only && type==STRING) check_match_choices(result,branches[count],prior);
     }
-    return (Expr){type, result};
+    Expr value = {type, result};
+    if (all_empty) track_list(value, NULL, 0, true);
+    return value;
 }

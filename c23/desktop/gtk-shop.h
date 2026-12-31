@@ -29,12 +29,16 @@ static void shop_update(GtkWidget *w, int i) {
     }
 }
 
+static bool shop_gallery(int i) {
+    return (ex_event_mask(i) & EX_SCROLL_EVENT) && !strcmp(ex_tag(i), "scroll");
+}
+
 static void shop_ratio(GtkWidget *w, GtkAllocation *a, gpointer data) {
     if (a->width < 2) return;
     int i = GPOINTER_TO_INT(data);
     int height = (a->width * 4 + 1) / 3;
     gtk_widget_set_size_request(w, -1, height);
-    if (strcmp(ex_id(i + 1), "product-carousel")) return;
+    if (!shop_gallery(i + 1)) return;
     int row = i + 2;
     for (int j = row + 1; j < ex_count() && ex_parent(j) == row; ++j)
         if (widgets[j]) gtk_widget_set_size_request(widgets[j], a->width, -1);
@@ -43,7 +47,7 @@ static void shop_ratio(GtkWidget *w, GtkAllocation *a, gpointer data) {
 // Compose the floating product back button, banner text, carousel and
 // cart badge with the normal GtkBox layout beneath each overlay.
 static bool shop_floating(int i) {
-    return ex_absolute(i) && (!ex_inset(i) || !strcmp(ex_id(i), "product-carousel")) &&
+    return ex_absolute(i) && (!ex_inset(i) || shop_gallery(i)) &&
            strcmp(ex_role(i), "tablist");
 }
 

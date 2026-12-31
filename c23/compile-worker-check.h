@@ -88,16 +88,16 @@ static GeometryReader geometry_readers[MAX_PROVIDERS];
 static int geometry_count;
 static void check_visible_keys(void);
 
-static const Type *geometry_field(const Shape *shape, const char *name) {
+static const Type *worker_field(const Shape *shape, const char *name) {
     if (shape) for (int i=0;i<shape->count;++i)
         if (eq(shape->fields[i],name)) return &shape->types[i];
     return NULL;
 }
 
 static void geometry_reader(const WorkerCall *call, Type result) {
-    const Type *scroll=geometry_field(worker_record(result&~OPTIONAL),"scroll");
+    const Type *scroll=worker_field(worker_record(result&~OPTIONAL),"scroll");
     const Shape *port=scroll ? worker_record(*scroll&~OPTIONAL) : NULL;
-    const Type *keys=geometry_field(port,"visibleKeys");
+    const Type *keys=worker_field(port,"visibleKeys");
     if (!keys) {
         if (call->count>1) fail("[lower-visible-keys] threshold requires scroll.visibleKeys");
         return;

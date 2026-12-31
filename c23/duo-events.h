@@ -28,19 +28,14 @@ int ex_duo_focus(int node,int on) {
 #endif
 }
 void ex_duo_frame(int node,double x,double y,double width,double height) {
-#ifdef EX_DUO
+#if defined(EX_DUO) && defined(EX_BOX_COUNT)
     if(!ex_visible(node) || !(x>=-65536 && x<=65536 && y>=-65536 && y<=65536 &&
         width>=0 && width<=65536 && height>=0 && height<=65536))return;
-    for(int j=0;j<4;++j)if(equal(ex_dom_id(node),duo_names[j])) {
-        Json *v=duo_coords[j];
-        v[0]=duo_scalar("x",x);
-        v[1]=duo_scalar("y",y);
-        v[2]=duo_scalar("width",width);
-        v[3]=duo_scalar("height",height);
-        duo_frames[j]=provider_object(v,4);
-        duo_frames[j].key="frame";
-        duo_boxes[j]=provider_object(duo_frames+j,1);
+    for (int i=1;i<=box_count;++i) if (boxes[i]->node==node) {
+        set_box(boxes[i],node,x,y,width,height);
+        return;
     }
+    ex_box(node,x,y,width,height,width,height);
 #else
     (void)node;(void)x;(void)y;(void)width;(void)height;
 #endif

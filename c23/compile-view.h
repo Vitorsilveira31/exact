@@ -5,7 +5,7 @@ typedef struct Mount {
     int first, end, parent;
     char *visible;
     struct Mount *next;
-    const char *visit, *route;
+    const char *visit, *route, *stack;
 } Mount;
 static Mount mounts[MAX_LINES];
 // A keyed group owns consecutive, equally shaped blocks of row state.
@@ -126,12 +126,18 @@ static void insets(Node *n) {
 #include "compile-releases.h"
 #include "compile-video.h"
 #include "compile-svg.h"
+static bool product_resource(void);
+static void product_projection(Expr *value, int reads);
+static bool product_scope(void);
+static void product_pages(int parent, Expr sequence);
+static bool product_match(int parent, int level, char *visible);
 #include "compile-attributes.h"
 #include "compile-delete.h"
 typedef struct {
     char *id;
-    Position at;
+    Position at, frame;
 } Component;
+static void view_attributes(Node *n,int level);
 static Component components[256];
 static bool expanded_component[256];
 static int component_count, instance, instances;
@@ -154,7 +160,7 @@ static void index_components(void) {
             check_local(id);
             for (int i = 0; i < component_count; ++i)
                 if (components[i].at.path == path && eq(id, components[i].id)) fail("duplicate component '%s'", id);
-            components[component_count++] = (Component){id, position()};
+            components[component_count++] = (Component){.id=id, .at=position()};
         }
         skip_line();
     }
@@ -171,21 +177,32 @@ typedef struct Slot {
 static Slot *slot;
 // The fill sees the caller's providers extended by explicit slot bindings.
 // Ordinary provide blocks belong only to the component's own subtree.
-static void slot_bindings(Slot *call,int level) {
+static void slot_bindings(Slot *call,int level,const Component *owner) {
     if (slot==call) fail("duplicate slot");
     slot=call;
     if (!take(":")) { next(); return; }
     int outer=active_provider;
     active_provider=call->context;
     provide(level);
-    for (int j=active_provider;j!=call->context;j=provided[j].outer)
-        for (int i=call->context;i>=0;i=provided[i].outer)
-            if (eq(provided[i].key,provided[j].key))
-                fail("syntax-slot-name-taken: caller already provides '%s'",provided[i].key);
+    for (int j=active_provider;j!=call->context;j=provided[j].outer) {
+        int i=nearest_provider(call->context,provided[j].key);
+        if (i>=0 && provided[i].slot_owner!=owner)
+            fail("syntax-slot-name-taken: caller already provides '%s'",provided[i].key);
+        provided[j].slot_owner=owner;
+    }
     call->context=active_provider;
     active_provider=outer;
 }
 static void view(int parent, int level, char *visible);
+static void row_view(int parent, int level, char *visible, const char *source, const char *index) {
+    const char *outer = catalog_row_index;
+    if (index && catalog_page_list && catalog_page_list == source) {
+        Binding *row = lookup(index);
+        if (row) catalog_row_index = row->value.code;
+    }
+    view(parent, level, visible);
+    catalog_row_index = outer;
+}
 static void children(int parent, int level, char *visible) {
     if (!slot) fail("children outside a slot component");
     Slot *owner = slot;
@@ -236,7 +253,7 @@ static RowGroup group_pool[MAX_NODES];
 static char *arguments[MAX_NODES];
 static RowGroup *groups[MAX_NODES],*last_group;
 #include "compile-duo.h"
-static void component(int parent, int level, char *visible, char *id, const RouteDecl *outlet) {
+static void component(int parent, int level, char *visible, char *id, RouteDecl *outlet) {
     LocalName ref = resolve_local(id);
     Component *def = NULL;
     for (int i = 0; i < component_count; ++i)
@@ -274,8 +291,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
         need(")");
     }
     next();
-    Slot call = {slot, position(), bound, scope, caltrain && (eq(id,"Sky") || eq(id,"Pane"))?-1:0,
-                 first_action,active_provider};
+    Slot call = {slot, position(), bound, scope, 0, first_action, active_provider};
     if (indent <= level) call.fill.indent = -1;
     while (indent > level)
         skip_line();
@@ -289,12 +305,6 @@ static void component(int parent, int level, char *visible, char *id, const Rout
             int at=0;
             while(at<argc && !eq(key,keys[at])) ++at;
             Expr fallback=prop_type(&t,at<argc ? &args[at] : NULL);
-            if(shop_app && at==argc && (eq(key,"visitId") || eq(key,"handle"))) {
-                char *visit=format("nav_top(%s)",active_stack);
-                bind(key,(Expr){STRING,eq(key,"visitId")?format("decimal(%s,%s->id)",buffer(),visit):
-                    format("nav_param(%s,%s,\"handle\",1)",buffer(),visit)},false);
-                continue;
-            }
             if (at==argc) {
                 if (outlet) fallback=outlet_argument(outlet,key,t,fallback);
                 if (!fallback.code) fail("expected argument '%s'",key);
@@ -312,7 +322,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     int outer_provided=provided_start, outer_context=active_provider;
     provided_start=provided_count;
     slot=NULL;
-    if (take("slot")) slot_bindings(&call,member);
+    if (take("slot")) slot_bindings(&call,member,def);
     bool large_props=false;
     if (!in_repeat && !record_depth && max_literal_rows) {
         for (int j=0;j<argc;++j) {
@@ -327,7 +337,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     bool append=share && last_group && last_group->def==def &&
               last_group->parent==parent && last_group->end==count && last_group->buffers==buffers;
     RowGroup *group=NULL;
-    int arg_index=0;
+    int arg_index=0, row_strings=0;
     char *values=visible;
     if(share) {
         if(append) group=last_group;
@@ -368,13 +378,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
         }
     }
     if (take("inject")) inject(member);
-    if(shop_app && take("chrome")) {
-        block(member);while(indent>member)skip_line();
-    }
-    if(shop_app && take("resource productRaw")) {
-        skip_line();need("derive detail");skip_line();
-        bind("detail",(Expr){shop_type("ProductDetail"),"shop_product"},false);
-    }
+    if (take("chrome")) route_chrome(outlet,member);
     if (argc) fail("unknown prop '%s'", keys[0]);
     if(share) {
         if(group->start+group->argc>=MAX_NODES) fail("too many row components");
@@ -393,29 +397,15 @@ static void component(int parent, int level, char *visible, char *id, const Rout
             restore(after);
             return;
         }
-        in_repeat=true;
+        in_repeat=row_buffers=true;
+        row_strings=buffers;
         visible="props[row].visible";
     }
-    if (take("slot")) slot_bindings(&call,member);
+    if (take("slot")) slot_bindings(&call,member,def);
     int outer_action=first_action;
     first_action=action_count;
     int first_call = forward_count;
     int initial_state=states, initial_requests=resource_count, initial_writes=mutation_count;
-    if(shop_app && eq(id,"ProductScreen")) {
-        need("state variantId");skip_line();
-        need("state page");skip_line();
-        need("derive selected");skip_line();
-        bind("selected",(Expr){shop_type("Variant"),"shop_selected"},false);
-        bind("page",(Expr){NUMBER,"shop_page"},false);
-    }
-    // Screen state, geometry resources and local actions may interleave.
-    while(duo && indent==member) {
-        if(take("resource"))duo_resource();
-        else if(take("state"))state_decl();
-        else if(take("action"))action(member);
-        else if(take("derive"))duo_derive();
-        else break;
-    }
     while (indent==member) {
         if (take("bind")) {
             Binding *value=lookup(name());
@@ -427,7 +417,8 @@ static void component(int parent, int level, char *visible, char *id, const Rout
                 fail("binding edit type mismatch");
             next();
         } else if (take("resource")) {
-            component_resource(outlet,parent,visible);
+            if (duo && duo_resource()) continue;
+            if (!shop_app || !product_resource()) component_resource(outlet,parent,visible);
         } else if (web_target && take("mutation")) {
             if (in_repeat) fail("repeated rows cannot own sends");
             int slot=mutation_count;
@@ -446,6 +437,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
             number_extent=0;
             Expr value = look_expression(&reads, true);
             component_derive = false;
+            if (shop_app) product_projection(&value, reads);
             // Compute expensive list projections after mounting the owner.
             // Otherwise every label and every repeated row scans the full list.
             if (large_props && (!strncmp(value.code,"filter",6) || !strncmp(value.code,"join_strings(",13))) {
@@ -457,12 +449,12 @@ static void component(int parent, int level, char *visible, char *id, const Rout
                     component_values[count] ? component_values[count] : "",gate,visible,local,value.code);
                 value.code=local;
             }
-            bind_derive(key, value, reads);
+            bind_derive(key, duo_value(value), reads);
             if (value.type==NUMBERS || value.type==RANGE) bindings[bound-1].number_extent=number_extent;
             next();
         } else if (take("action")) action(member);
         else if (take("provide")) provide(member);
-        else if (take("slot")) slot_bindings(&call,member);
+        else if (take("slot")) slot_bindings(&call,member,def);
         else break;
     }
     if (!slot && call.fill.indent>=0) fail("component '%s' has no slot",id);
@@ -470,7 +462,7 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     if (indent != member) fail("expected view in '%s'", id);
     need("view");
     resolve_provided();
-    int before=count,before_buffers=buffers;
+    int before=count;
     for (int i=initial_writes;i<mutation_count;++i) {
         Mutation *m=&mutations[i];
         m->anchor=before;
@@ -486,7 +478,18 @@ static void component(int parent, int level, char *visible, char *id, const Rout
     }
     int outer_instance=instance;
     instance=++instances;
-    view(parent, block(member), visible);
+    int body=block(member);
+    if (caltrain && slot && alternate_slot(body)) call.alternate=-1;
+    view(parent, body, visible);
+    if (def->frame.p && count>before) {
+        Position after_view=position();
+        restore(def->frame);
+        Node frame={.tag="iframe"};
+        view_attributes(&frame,indent);
+        check_attrs(&frame);
+        nodes[before].loaded=frame.call;
+        restore(after_view);
+    }
     if (outlet && count>before) nodes[before].outlet_route=true;
     instance=outer_instance;
     provided_count=provided_start;
@@ -496,16 +499,19 @@ static void component(int parent, int level, char *visible, char *id, const Rout
         for(int i=before;i<count;++i)
             if(nodes[i].call || nodes[i].mask || nodes[i].submit || repeats[i].rows || templates[i].sequence)
                 fail("expected a read-only record row");
-        repeats[before]=(Repeat){before,count-before,1,buffers-before_buffers};
+        repeats[before]=(Repeat){before,count-before,1,buffers-row_strings};
         group->end=count;
         group->buffers=buffers;
         last_group=group;
-        in_repeat=false;
+        in_repeat=row_buffers=false;
     }
     if (before==count) fail("empty component");
-    if (after_states>initial_state && !(duo && (eq(id,"Pane") || eq(id,"ArrangementScreen")))) {
-        char *visit=outlet_depth && initial_requests!=resource_count ? format("(nav_top(%s)->id+1)",active_stack) : NULL;
-        mounts[initial_state]=(Mount){initial_state,after_states,parent,visible,nodes[before].mount,visit,visit && outlet ? outlet->name : NULL};
+    if (after_states>initial_state) {
+        bool per_visit=(outlet_depth && initial_requests!=resource_count) || (shop_app && product_scope());
+        const char *stack=duo_stack ? duo_stack : per_visit ? active_stack : NULL;
+        char *visit=stack ? format("(nav_top(%s)->id+1)",stack) : NULL;
+        mounts[initial_state]=(Mount){initial_state,after_states,parent,visible,nodes[before].mount,
+                                     visit,per_visit && outlet ? outlet->name : NULL,duo_stack};
         nodes[before].mount=&mounts[initial_state];
     }
     resolve_calls(first_call);
@@ -630,6 +636,7 @@ static bool native_caption(Node *n,int child) {
 #include "compile-gesture-check.h"
 static void view(int parent, int level, char *visible) {
     enter();
+    int locals=-1;
     for (int swipe=-1, outer_row=in_row; indent == level; finish_swipe(swipe),swipe=-1,in_row=outer_row) {
         if (shop_app && take("with style")) {
             need("(");need("color");need("=");char *color=as(expression(0),STRING);need(")");
@@ -637,17 +644,16 @@ static void view(int parent, int level, char *visible) {
             for(int j=first;j<count;++j)if(nodes[j].parent==parent && !nodes[j].color)nodes[j].color=color;
             continue;
         }
-        if (shop_app && take("let")) {
-            char *id=name();need("=");Expr value=expression(0);
-            bind(id,value,false);next();continue;
-        }
-        if (shop_app && take("match productRaw")) {
-            int arm=block(level);need("Ok");need("(");need("_");need(")");
-            view(parent,block(arm),visible);
-            while(indent>=arm)skip_line();
+        if (take("let")) {
+            char *id=name();
+            need("=");
+            if (locals<0) locals=bound;
+            bind(id,expression(0),false);
+            next();
             continue;
         }
         if (take("match")) {
+            if (shop_app && product_match(parent,level,visible)) continue;
             Match m = match_subject();
             int arm = block(level), saved = bound;
             char *remaining = visible;
@@ -672,9 +678,13 @@ static void view(int parent, int level, char *visible) {
             bool literal_array=*p=='[';
             number_extent=0;
             bool collection=origin.name && take(origin.name);
-            Expr sequence = collection ? origin_sequence() : atom();
+            bool playlist_list=player && parent>=0 && nodes[parent].list_rows;
+            Expr sequence = collection ? origin_sequence() : playlist_list ? look_expression(&playlist_reads,false) : atom();
             int extent=number_extent;
             char *list = sequence.code;
+            ListBounds limits = bounds_for(list);
+            const char *row_source = limits.projection ? limits.projection : list;
+            if (shop_app && catalog_scroll) product_pages(parent, sequence);
             char *predicates[EX_ROWS];
             bool filtered=sequence.type==STACK && take(".");
             if (filtered) {
@@ -684,24 +694,8 @@ static void view(int parent, int level, char *visible) {
             if (collection && !end()) fail("a collection supplies its row key");
             bool implicit_key=collection;
             if (!implicit_key) { need("key"); need("="); }
-            if(duo && (sequence.type==RANGE || sequence.type==NUMBERS) && digit(*list)) {
-                need(item);
-                int child=block(level), before=bound,start=count,initial=buffers;
-                int rows=atoi(list);
-                if(rows<=0 || rows>150 || in_repeat) fail("expected bounded rows");
-                in_repeat=true;
-                bind(item,(Expr){NUMBER,sequence.type==NUMBERS?"(row+1)":"row"},false);
-                view(parent,child,visible);
-                in_repeat=false;
-                bound=before;
-                int size=count-start;
-                if(size<1 || size>(MAX_NODES-start)/rows)fail("too many row nodes");
-                repeats[start]=(Repeat){start,size,rows,buffers-initial};
-                count=start+size*rows;
-                buffers+=(rows-1)*(buffers-initial);
-                if(buffers>16384)fail("too many string operations");
-                continue;
-            }
+            if ((duo || (sequence.type==NUMBERS && extent>EX_ROWS && !in_repeat)) &&
+                bounded_numeric_rows(sequence, extent, item, index, parent, level, visible)) continue;
             if (sequence.type==RANGE) {
                 char *start=p;
                 bool direct=take(item) && end();
@@ -755,7 +749,7 @@ static void view(int parent, int level, char *visible) {
                                  key.type == BOOL ? format("((%s)?\"true\":\"false\")", key.code) : key_text(key);
                     int root = count;
                     char *shown = format("(%s&&%d<%s)", visible, j, length);
-                    view(parent, block(level), shown);
+                    row_view(parent, block(level), shown, row_source, index);
                     // Re-evaluate retained keys on each commit, including
                     // clock-dependent keys. An absent row has no key to read.
                     keys[j]=format("(%s?%s:NULL)",shown,text);
@@ -843,10 +837,10 @@ static void view(int parent, int level, char *visible) {
                 int child = block(level);
                 Position first = position();
                 int before = bound;
-                if(duo && eq(s->name,"Item") && !strncmp(p,"if item.id == selected",22)) {
-                    // IDs in the fixed document index are one-based and consecutive.
-                    bind(item,(Expr){element,format("json_item(%s,(int)%s-1)",list,lookup("selected")->value.code)},false);
-                    view(parent,child,visible);bound=before;continue;
+                int provider_rows = duo ? duo_row_count(element, list) : -1;
+                if (provider_rows == 0) {
+                    while (indent>=child) skip_line();
+                    continue;
                 }
                 int period=s->period;
                 if (collection) {
@@ -871,7 +865,7 @@ static void view(int parent, int level, char *visible) {
                     }
                 }
                 if (projected) period=-4;
-                if (fieldbook && eq(s->name,"Note") && parent>=0) {
+                if (fieldbook && element==notes.note && parent>=0) {
                     period=-4;
                     nodes[parent].tag="list";
                     nodes[parent].list_rows=true;
@@ -892,7 +886,21 @@ static void view(int parent, int level, char *visible) {
                     text_fragment=fragments;
                     bind(item,(Expr){element,format("windows[%d].item",slot)},false);
                     if (index) bind(index,(Expr){NUMBER,format("windows[%d].row",slot)},false);
+                    int *saved_reads=record_look, outer_scope=look_scope;
+                    if (playlist_list) {
+                        record_look=&playlist_reads;
+                        look_scope=before;
+                    }
                     view(parent,child,format("(%s&&windows[%d].item!=NULL)",visible,slot));
+                    if (playlist_list) {
+                        for (int j=start;j<count;++j) {
+                            Node *n=&nodes[j];
+                            int reads[]={n->paint_reads,n->class_reads,n->disabled_reads,n->value_reads,n->key_reads};
+                            for (int k=0;k<5;++k) if (reads[k]) add_read(NULL,reads[k],BINDING_READ);
+                        }
+                        record_look=saved_reads;
+                        look_scope=outer_scope;
+                    }
                     bound=before;
                     in_repeat=was;
                     text_fragment=previous_fragment;
@@ -923,28 +931,16 @@ static void view(int parent, int level, char *visible) {
                     for (int j=0;j<s->count;++j) if (s->types[j]&ARRAY) rows=EX_ROWS;
                     if (in_repeat || record_depth) rows=EX_ROWS;
                 }
-                if(duo) {
-                    if(eq(s->name,"Item"))rows=24;
-                    else if(eq(s->name,"KeyboardRow"))rows=40;
-                    else if(eq(s->name,"Block"))rows=155;
-                    else if(eq(s->name,"FeedRow"))rows=200;
-                    else if(eq(s->name,"ImageRow")){while(indent>=child)skip_line();continue;}
-                    else rows=4;
-                }
-                if(caltrain)rows=eq(s->name,"Station")?(eq(list,"&train_nearby")?3:9):(eq(nodes[parent].tag?nodes[parent].tag:"","canvas")?7:35);
-                if (shop_app) {
-                    if(eq(s->name,"Collection"))rows=strstr(list,"slice_rows(")?1:shop_collections();
-                    if(eq(s->name,"Card"))rows=in_repeat?2:10;
-                    if(eq(s->name,"ProductOption"))rows=1;
-                    if(eq(s->name,"Line"))rows=4;
-                    if(eq(s->name,"SortChip"))rows=4;
-                }
-                if (sheet_app && eq(s->name,"Cell"))rows=26;
-                if (files_app && eq(s->name,"Entry"))rows=4;
-                if (player && eq(s->name,"Step")) rows=4;
+                if (provider_rows > 0) rows=provider_rows;
+                bool fan=caltrain && parent>=0 && nodes[parent].tag && eq(nodes[parent].tag,"canvas");
+                if (element==station_type) rows=TRAIN_STOPS;
+                if (element==departure_type) rows=fan ? TRAIN_FAN_DEPTH : TRAIN_COUNT;
+                if (limits.rows>0) rows=limits.rows;
+                if (element==sheet_cell_type) rows=26;
                 // Grid rows can include a read-only inner projection. Expand that
                 // projection once and repeat the card instructions in a loop.
-                bool grid=(caltrain && eq(s->name,"Departure")) || (duo && rows>20);
+                bool grid=element==departure_type || (duo && rows>20) ||
+                          (shop_app && limits.rows>EX_ECHO_ROWS);
                 if (!shop_app && !duo && modern && !in_repeat && parent>=0)
                     for(int j=0;j<nodes[parent].style_count;++j)
                         if (eq(nodes[parent].styles[j].key,"grid-template-columns")) grid=true;
@@ -955,11 +951,12 @@ static void view(int parent, int level, char *visible) {
                     if (in_repeat && !labels) fail("nested large record lists are unsupported");
                     text_fragment=false;
                     int start=count, initial_buffers=buffers, initial_lists=lists;
-                    in_repeat=true;
+                    in_repeat=row_buffers=true;
                     bind(item,(Expr){element,format("json_item(%s,row)",list)},false);
                     if (index) bind(index,(Expr){NUMBER,"row"},false);
-                    view(parent,child,format("(%s&&row<json_count(%s))",visible,list));
+                    row_view(parent, child, format("(%s&&row<json_count(%s))",visible,list), row_source, index);
                     bound=before;
+                    row_buffers=false;
                     in_repeat=labels;
                     text_fragment=labels;
                     if (!duo && !grid && lists!=initial_lists) fail("unsupported list allocation in row");
@@ -970,7 +967,7 @@ static void view(int parent, int level, char *visible) {
                             (child->call && (child->event!=PRESS || strstr(child->call,"buf[")))))
                             fail("grid rows expect plain press actions");
                     }
-                    if ((grid || large) && !caltrain) nodes[start].limit_check=list;
+                    if ((grid || large) && !fan) nodes[start].limit_check=list;
                     int size=count-start;
                     if (!size || size>(MAX_NODES-start)/rows) fail("too many row nodes");
                     repeats[start]=(Repeat){start,size,rows,buffers-initial_buffers};
@@ -984,10 +981,11 @@ static void view(int parent, int level, char *visible) {
                 for (int j = 0; j < rows; ++j) {
                     restore(first);
                     Expr row={element,format("json_item(%s,%d)", list, j)};
+                    if (limits.nested && j<limits.rows) record_bound(row.code,limits.nested[j]);
                     bind_iteration(item,row,index,index?format("%d",j):NULL);
                     char *shown=format("(%s&&%d<json_count(%s))",visible,j,list);
                     ++record_depth;
-                    view(parent,child,shown);
+                    row_view(parent, child, shown, row_source, index);
                     --record_depth;
                     if (key && states>row_state) {
                         if (rows>EX_ROWS) fail("too many stateful record rows");
@@ -1024,11 +1022,11 @@ static void view(int parent, int level, char *visible) {
                 if (web_target && page && parent>=0 && nodes[parent].nav_back &&
                     !nodes[parent].nav_key && !in_repeat && !index && eq(list,active_stack)) {
                     int start=count, first_buffer=buffers;
-                    in_repeat=true;
+                    in_repeat=row_buffers=true;
                     bind(item,(Expr){ENTRY,format("nav_frame(%s,row)",list)},false);
                     view(parent,first.indent,format("(%s&&row<(%s)->count)",visible,list));
                     bound=saved;
-                    in_repeat=false;
+                    in_repeat=row_buffers=false;
                     for (int k=start; k<count; ++k) {
                         Node *n=&nodes[k];
                         if (n->mask || n->submit || n->mount || repeats[k].rows || templates[k].sequence ||
@@ -1063,9 +1061,12 @@ static void view(int parent, int level, char *visible) {
                             format("(&(%s)->entries[%s])", list, at)}, false);
                     }
                     if (index) bind(index, (Expr){NUMBER, at}, false);
+                    const char *previous_stack=duo_stack;
+                    if (duo && page) duo_stack=list;
                     if (panel) tab_page(parent,first.indent,
                         keep && j ? format("(%s&&%s->count>1)",visible,list) : visible,list,keep && !j);
                     else view(parent, first.indent, show);
+                    duo_stack=previous_stack;
                     bound = saved;
                     tab_context = previous_tab;
                 }
@@ -1094,8 +1095,7 @@ static void view(int parent, int level, char *visible) {
             int saved_line = line, saved = bound;
             // The index is the key. Each host can retain controls and focus
             // across appends without a platform-specific reconciliation loop.
-            int repetitions=(shop_app || duo)?3:sheet_app?26:EX_ROWS;
-            for (int j=0;j<singleton_count;++j) if (list==single_lists[j]) repetitions=literal_lengths[j];
+            int repetitions=limits.rows>0 ? limits.rows : duo ? 3 : sheet_app ? 26 : EX_ROWS;
             if (dynamic_key && repetitions!=1)fail("expected singleton for dynamic key");
             int row_root=count, row_state=states;
             char *keys[EX_ROWS]={0};
@@ -1107,7 +1107,7 @@ static void view(int parent, int level, char *visible) {
                 bind_iteration(item,(Expr){STRING,format("list_text(%s,%d)",list,i)},
                                index,index?format("%d",i):NULL);
                 int root=count;
-                view(parent, first, format("(%s&&%d<(%s)->count)", visible, i, list));
+                row_view(parent, first, format("(%s&&%d<(%s)->count)", visible, i, list), row_source, index);
                 if (keyed && count>root) {
                     nodes[root].row_key_type=key_type;
                     nodes[root].row_key=dynamic_key?dynamic_key:format("list_text(%s,%d)", list,i);
@@ -1115,6 +1115,7 @@ static void view(int parent, int level, char *visible) {
                 }
                 bound = saved;
             }
+            if (keyed && states > row_state && repetitions > EX_ROWS) fail("too many stateful string rows");
             if (keyed) retain_rows(parent,row_root,row_state,repetitions,keys);
             continue;
         }
@@ -1189,7 +1190,7 @@ static void view(int parent, int level, char *visible) {
         } else if (web_target && caltrain && eq(tag, "iframe")) {
             n->kind = EX_COLUMN;
             n->tag = tag;
-        } else if ((caltrain || meter_used || terminal_surface || test_oracle || android_canvas()) && eq(tag,"canvas")) {
+        } else if (eq(tag,"canvas") && (caltrain || meter_used || test_oracle || android_canvas() || declares_terminal())) {
             n->kind=EX_COLUMN;
             n->tag=tag;
         } else if (canvas_used && eq(tag,"canvas")) {
@@ -1200,13 +1201,18 @@ static void view(int parent, int level, char *visible) {
             n->asset=asset_decl(0);
             p=saved;
         } else if (eq(tag,"video") || eq(tag,"audio")) {
+            if (check_only && eq(target,"windows")) fail("Windows does not show `Video` yet.");
+            if (check_only && eq(tag,"audio") && (eq(target,"macos") || eq(target,"linux")))
+                fail("%s host does not admit node.Audio",target);
             n->kind=EX_COLUMN;
             n->tag=tag;
             has_video=true;
-            if (player) {
+            if (player || in_row) {
                 int j=n->style_count++;
                 n->styles[j].key="playback";
-                n->styles[j].value=format("decimal(%s,%s)",buffer(),as(lookup("playback")->value,NUMBER));
+                // Hosts reload the same source when the keyed media subtree changes.
+                n->styles[j].value=format("(nodes[%d].row_key?nodes[%d].row_key:ex_row_key(nodes[%d].parent))",
+                                          index,index,index);
             }
             collect_video_literal();
             n->text=as(atom(),STRING);
@@ -1217,11 +1223,13 @@ static void view(int parent, int level, char *visible) {
             space();
             if (web_target && (*p != '"' || !strncmp(p,"\"/",2) || !strncmp(p,"\"app:/",6))) {
                 n->text=web_image_source();
-            } else if (modern && target && eq(target,"android") && (*p!='"' || !strncmp(p,"\"/",2))) {
+            } else if (modern && target && (apple_target || eq(target,"android")) &&
+                       (*p!='"' || !strncmp(p,"\"/",2))) {
                 // Keep URLs opaque. Only literal assets/ names below can open files.
-                if (check_only) { mode_count=0; checking_choices=reading_mode=true; }
+                bool check_image=check_only && eq(target,"android");
+                if (check_image) { mode_count=0; checking_choices=reading_mode=true; }
                 n->text=as(atom(),STRING);
-                if (check_only) { checking_choices=reading_mode=false; check_android_image(n->text); }
+                if (check_image) { checking_choices=reading_mode=false; check_android_image(n->text); }
             } else if(modern && (*p=='(' || !strncmp(p,"\"https://",9) || !strncmp(p,"\"http://127.0.0.1:",18))) {
                 n->text=as(atom(),STRING);
             }else if(!strncmp(p,"\"symbol:",8)){n->text=string();n->icon=n->text;if(web_target)image_symbol(n->icon);}
@@ -1230,7 +1238,7 @@ static void view(int parent, int level, char *visible) {
         } else if ((input_shape && eq(tag,"live-video")) || page_tag(tag) || (frame_module && eq(tag,"camera-preview")) || (crop_type && eq(tag,"badge-preview")) || (label_module && eq(tag,"item-label")) || (camera_module && eq(tag,"camera-box"))) {
             n->tag=tag;
             n->kind=EX_COLUMN;
-        } else if ((duo && !strncmp(tag,"guide-",6)) || (shop_app && eq(tag,"item-entry")) || eq(tag,"article") || eq(tag,"aside") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
+        } else if ((duo && !strncmp(tag,"guide-",6)) || (item_entry && eq(tag,"item-entry")) || eq(tag,"article") || eq(tag,"aside") || eq(tag,"nav") || eq(tag,"table") || eq(tag,"caption") ||
                    eq(tag,"thead") || eq(tag,"tbody") || eq(tag,"tr") || eq(tag,"th") || eq(tag,"td") ||
                    eq(tag,"fieldset") || (web_target && (eq(tag,"legend") || eq(tag,"datalist") ||
                    eq(tag,"details") || eq(tag,"summary"))) || eq(tag,"label") || eq(tag,"dl") || eq(tag,"dt") || eq(tag,"dd") ||
@@ -1355,7 +1363,9 @@ static void view(int parent, int level, char *visible) {
                 if (strncmp(url,"nav_path(",9) && strncmp(url,"nav_relative(",13) && strncmp(url,"join(",5) &&
                     (strncmp(url,"\"\\057",5) || !strncmp(url+5,"\\057",4))) continue;
                 n->event=PRESS;
-                n->call=format("return dispatch(-2,%s);",url);
+                // A link keeps the visit it leaves. A cold open rebuilds the parent chain.
+                n->call=navigate_call ? format("return dispatch(-2,%s);",url) :
+                    format("return nav_apply(route_table,&pending.nav,pending.tabs,NAV_GO,%s);",url);
             }
         }
         for (int child=index, k=parent; k>=0; child=k,k=nodes[k].parent) {
@@ -1455,27 +1465,33 @@ static void view(int parent, int level, char *visible) {
         }
         if (eq(tag,"details")) check_disclosure(index);
     }
+    if (locals>=0) bound=locals;
+    if (depth==1 && parent<0) wire_route_tabs();
     --depth;
 }
 
 // The host sends the concrete index. Recover the same row used while
 // rendering, including after a refresh changes a card's button or name.
-static void emit_repeat_calls(void) {
+static void emit_repeat_calls(bool focus) {
     for (int i=0; i<count; ++i) {
         Repeat group=repeats[i];
         if (!group.rows) continue;
         bool any=false;
-        for (int j=0; j<group.size; ++j)
-            if (nodes[i+j].call) any=true;
+        for (int j=0; j<group.size; ++j) {
+            Node *n=nodes+i+j;
+            if (focus ? n->focused || n->blurred : n->call!=NULL) any=true;
+        }
         if (!any) continue;
         printf("if(i>=%d && i<%d){int row=(i-%d)/%d;(void)row;\n",
                i,i+group.rows*group.size,i,group.size);
+        if (group.buffers) printf("[[maybe_unused]] char (*row_buf)[CAP]=buf+row*%d;\n",group.buffers);
         if (editors[i].list)
             printf("editor_row=(i-%d)/%d;editor_slot=model.editors[%d].slot[editor_row];\n",i,group.size,editors[i].index);
         printf("switch((i-%d)%%%d){\n",i,group.size);
-        for (int j=0; j<group.size; ++j)
-            if (nodes[i+j].call)
-                printf("case %d: %s return 1;\n",j,nodes[i+j].call);
+        for (int j=0; j<group.size; ++j) {
+            if (focus) emit_focus_case(j,nodes+i+j);
+            else if (nodes[i+j].call) printf("case %d: %s return 1;\n",j,nodes[i+j].call);
+        }
         puts("}return 0;}");
     }
 }

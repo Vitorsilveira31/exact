@@ -24,11 +24,13 @@ static bool grouped_layout(const Node *n) {
     return id && n->dom_id && eq(id,n->dom_id) && parent->parent>=0 &&
            grouped_section(&nodes[parent->parent]);
 }
-static bool runs_down(const Node *n) {
+static bool horizontal_overflow(const Node *n) {
     const char *x=style_value(n,"overflow-x"), *y=style_value(n,"overflow-y");
-    if (style_value(n,"estimated-item-width") ||
-        ((style_literal(x,"scroll") || style_literal(x,"auto")) &&
-         (style_literal(y,"hidden") || style_literal(y,"clip")))) return false;
+    return (style_literal(x,"scroll") || style_literal(x,"auto")) &&
+           (style_literal(y,"hidden") || style_literal(y,"clip"));
+}
+static bool runs_down(const Node *n) {
+    if (style_value(n,"estimated-item-width") || horizontal_overflow(n)) return false;
     bool grouped=grouped_layout(n);
     const char *display=style_value(n,"display"), *direction=style_value(n,"flex-direction");
     bool column=direction ? style_literal(direction,"column") :

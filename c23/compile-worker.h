@@ -34,16 +34,22 @@ static char *worker_arg(Expr a) {
         if (text_list(t)) return format("strings_field(NULL,&objects[%d],%s),",site,a.code);
         return format("numbers_field(NULL,&objects[%d],%s,%d),",site,a.code,t==BOOLS);
     }
-    if (t>=RECORD && t<OPTIONAL) return format("nested_object(NULL,%s),",a.code);
+    if ((t>=RECORD && t<OPTIONAL) || ((t&OPTIONAL) && (t&~OPTIONAL)<=STRING))
+        return format("nested_object(NULL,%s),",a.code);
     fail("unsupported worker argument");
 }
 
 #include "compile-worker-check.h"
 
-static char *worker_args(WorkerCall *call, const Expr *first) {
-    char *values="";
+typedef struct {
+    WorkerCall call;
+    Expr args[MAX_ARGS];
+    char *gate;
+} WorkerRead;
+
+static void worker_args(WorkerCall *call, Expr *args, const Expr *first) {
     if (first) {
-        values=worker_arg(*first);
+        args[0]=*first;
         call->params[call->count++]=first->type;
     }
     if (!take(")")) {
@@ -54,30 +60,52 @@ static char *worker_args(WorkerCall *call, const Expr *first) {
             bool literal=*p=='"';
             Expr arg=expression(0);
             if (!call->count && literal) call->target=arg.code;
+            args[call->count]=arg;
             call->params[call->count++]=arg.type;
-            values=format("%s%s",values,worker_arg(arg));
         } while (take(","));
         need(")");
     }
-    return format("(const Json[]){%s{0}},%d",values,call->count);
+}
+
+static char *worker_values(const Expr *args, int count) {
+    char *values="";
+    for (int j=0;j<count;++j) values=format("%s%s",values,worker_arg(args[j]));
+    return format("(const Json[]){%s{0}},%d",values,count);
 }
 
 static char *worker_send_args(const char *id, Type result) {
     WorkerCall call={.id=id};
-    char *args=worker_args(&call,NULL);
+    Expr args[MAX_ARGS];
+    worker_args(&call,args,NULL);
     worker_signature(call,result);
-    return args;
+    return worker_values(args,call.count);
 }
 
-static Type worker_decl(int i, const char *id, const Expr *first) {
-    WorkerCall call={.id=id};
-    char *args=worker_args(&call,first);
-    char *gate=take("when") ? as(expression(0),BOOL) : "1";
+static bool worker_read_tail(WorkerRead *read) {
+    if (take("when")) read->gate=as(expression(0),BOOL);
     need("as"); need("shape");
-    Type result=type();
-    if (take("?")) result|=OPTIONAL;
-    if (take("else")) { need("empty"); need("("); need(")"); }
-    worker_signature(call,result);
+    read->call.result=type();
+    if (take("?")) read->call.result|=OPTIONAL;
+    bool fallback=take("else");
+    if (fallback) { need("empty"); need("("); need(")"); }
+    worker_signature(read->call,read->call.result);
+    return fallback;
+}
+
+static WorkerRead worker_read_decl(const char *id, const Expr *first) {
+    WorkerRead read={.call.id=id};
+    worker_args(&read.call,read.args,first);
+    worker_read_tail(&read);
+    return read;
+}
+
+static void emit_worker_read(int i, const WorkerRead *read) {
+    WorkerCall call=read->call;
+    const char *id=call.id;
+    if (!android_worker()) fail("unsupported data provider '%s'",id);
+    Type result=call.result;
+    const char *gate=read->gate ? read->gate : "1";
+    char *args=worker_values(read->args,call.count);
     if (eq(id,"exactGeometry")) geometry_reader(&call,result);
     if (eq(id,"exactMIDI") || eq(id,"exactTransport")) music_shape(id,result);
     int slot=worker_slots++;
@@ -86,5 +114,10 @@ static Type worker_decl(int i, const char *id, const Expr *first) {
                              gate,slot,id,worker_shape(result),args,slot);
     pending_reads[i]="0";
     failed_reads[i]=format("worker_data[%d].failed",slot);
-    return result;
+}
+
+static Type worker_decl(int i, const char *id, const Expr *first) {
+    WorkerRead read=worker_read_decl(id,first);
+    emit_worker_read(i,&read);
+    return read.call.result;
 }

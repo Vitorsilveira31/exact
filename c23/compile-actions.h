@@ -1,9 +1,48 @@
 // State, action declarations and atomic updates.
 static bool blur_used, focus_target_used;
 static bool stop_events;
-// A resource verb is contextual. A state called "more" can still be
-// assigned, and a callback called "retry" can still be invoked.
-static bool resource_verb(const char *word) {
+static char *catalog_home, *product_resource_name;
+static Action *catalog_scroll;
+static const char *catalog_page_key, *catalog_page_list;
+static const char *catalog_scroll_write(int index) {
+    const struct TaskWrite *write = &task_writes[index];
+    if (write->owner != catalog_scroll - actions) return NULL;
+    Binding *state = lookup(write->name);
+    if (!state || state->name != write->name || !state->writable || state->value.type != NUMBER) return NULL;
+    return state->value.code;
+}
+static bool bind_catalog_scroll(Action *handler) {
+    if (!handler || handler->count != 3 || handler->types[0] != NUMBER || handler->types[1] != NUMBER ||
+        !scroll_event_type || handler->types[2] != scroll_event_type) return false;
+    if (catalog_scroll) return handler == catalog_scroll;
+    catalog_scroll = handler;
+    for (int i = 0; i < task_write_count; ++i) {
+        const char *slot = catalog_scroll_write(i);
+        if (!slot) continue;
+        if (catalog_page_key && slot != catalog_page_key) {
+            catalog_page_key = NULL;
+            break;
+        }
+        catalog_page_key = slot;
+    }
+    return true;
+}
+
+// A listener can update several numbers. The indicator compares the
+// selected position with the index of a row in the same list.
+static void catalog_page_comparison(const char *left, const char *right) {
+    const char *slot = left == catalog_row_index ? right : right == catalog_row_index ? left : NULL;
+    if (!slot) return;
+    for (int i = 0; i < task_write_count; ++i) {
+        if (slot != catalog_scroll_write(i)) continue;
+        if (catalog_page_key && catalog_page_key != slot) fail("ambiguous scroll position");
+        catalog_page_key = slot;
+        return;
+    }
+}
+static int catalog_page_index(const char *key);
+// Before a name, these words start statements. Before parentheses they name callbacks.
+static bool statement_verb(const char *word) {
     char *saved=p;
     if (take(word)) {
         space();
@@ -21,10 +60,35 @@ static int presentation_commands;
 static int state_number_limit[MAX_LINES];
 static bool editing_rows, editing_state[MAX_LINES];
 static Type initial_list_type(const char *id);
+static Type sheet_edits;
+static bool sheet_record(Type t) {
+    if (!sheet_edits) return false;
+    if (t==sheet_edits) return true;
+    const Shape *selection=worker_record(t);
+    return selection && selection->count==6 &&
+           provider_has_field(t,"row",NUMBER) && provider_has_field(t,"column",NUMBER) &&
+           provider_has_field(t,"anchorRow",NUMBER) && provider_has_field(t,"anchorColumn",NUMBER) &&
+           provider_has_field(t,"whole",STRING) && provider_has_field(t,"protectDraft",BOOL);
+}
+static void select_sheet_storage(Type edits) {
+    sheet_edits=edits;
+    // The input provider can follow its state. Keep any storage
+    // already referenced by generated actions unchanged.
+    if (action_count) return;
+    for (int i=0;i<bound;++i) {
+        Binding *b=&bindings[i];
+        if (b->writable && sheet_record(b->value.type) && !strncmp(b->value.code,"model.s",7))
+            small_state[atoi(b->value.code+7)]=true;
+    }
+}
+static int sheet_slot(const Binding *resource) {
+    if (sheet_app && resource) for (int i=0;i<provider_count;++i)
+        if (resource->name==provider_names[i]) return sheet_slots[i]-1;
+    return -1;
+}
 static void state_decl(void) {
     if (states==MAX_LINES) fail("too many state fields");
     char *id = name();
-    small_state[states]=sheet_app && (eq(id,"revisions") || eq(id,"origin"));
     bool typed = take(":");
     Type t = typed ? type() : NUMBER;
     int capacity=typed ? declared_limit : 0;
@@ -34,11 +98,6 @@ static void state_decl(void) {
         if (declared_flags) t=BOOLS;
     }
     need("=");
-    if(shop_app && eq(id,"cart")) {
-        need("emptyCart");need("(");need(")");
-        bind(id,(Expr){shop_type("Cart"),"shop_cart"},false);
-        next();return;
-    }
     if (!typed && router) {
         char *start=p;
         if (take(router) && end()) {
@@ -69,8 +128,7 @@ static void state_decl(void) {
         if (id_list(inferred)) { e.type=inferred; open=false; }
     }
     if (id_list(t)) check_list_length(e,capacity,"type-state-initializer");
-    if (!typed && e.type == OPTIONAL && eq(e.code, "NULL"))
-        e.type = caltrain ? STRING | OPTIONAL : OPEN_OPTION;
+    if (!typed && untyped_none(e)) e.type = OPEN_OPTION;
     Type binding_type = typed ? t : e.type;
     char *key = format("s%d", states);
     char *target = format("model.%s", key);
@@ -80,8 +138,9 @@ static void state_decl(void) {
         target=format("%s[editor_slot]",target);
         key=format("%s[EX_EDITOR_ROWS]",key);
     }
-    if (take("persist")) keep_state(id, target, binding_type, typed, e.code);
+    if (take("persist")) keep_state(id, target, binding_type, typed);
     if (e.type >= RECORD) {
+        small_state[states]=sheet_record(binding_type);
         field[states] = format("const Json *%s;", key);
         init[states++] = format("%s=%s;", target, e.code);
         bind(id, (Expr){binding_type, target}, true);
@@ -134,6 +193,216 @@ static void check_action_read(const Binding *b) {
     }
 }
 #include "compile-command-checks.h"
+
+// Checkpoint restoration writes the optional note passed to checkpointDraft.
+// The discard completion clears that state and copies the edit counter into
+// the committed counter. Keep unrelated branches and delete targets separate.
+typedef struct {
+    const char *action, *draft, *value, *edits, *committed;
+    bool ambiguous;
+} NoteBlock;
+static NoteBlock note_blocks[MAX_LINES+1];
+static void note_assignment(Expr state, Expr value) {
+    NoteBlock *block=&note_blocks[send_block];
+    block->action=current_action->name;
+    if (state.type==(notes.note|OPTIONAL)) {
+        if (block->draft && !eq(block->draft,state.code)) block->ambiguous=true;
+        block->draft=state.code;
+        block->value=value.code;
+    } else if (state.type==NUMBER && !eq(state.code,value.code) && note_state(value)) {
+        for (int j=2;j<4;++j)
+            if (eq(state.code,notes.inputs[j]) || eq(value.code,notes.inputs[j])) return;
+        if (block->committed && !eq(block->committed,state.code)) block->ambiguous=true;
+        block->edits=value.code;
+        block->committed=state.code;
+    }
+}
+static void note_checkpoint(const char *arg) {
+    for (int i=send_block;i;i=send_blocks[i].parent) {
+        NoteBlock *block=&note_blocks[i];
+        if (!block->draft || !eq(block->value,arg)) continue;
+        if (block->ambiguous || (notes.draft && !eq(notes.draft,block->draft)))
+            fail("ambiguous checkpointDraft state");
+        notes.draft=block->draft;
+        return;
+    }
+    fail("checkpointDraft requires its note in an optional state");
+}
+static void resolve_note_checkpoint(void) {
+    if (!notes.draft || !notes.discard) fail("note store requires checkpointDraft and discardDraft");
+    for (int i=1;i<=send_block_count;++i) {
+        NoteBlock *block=&note_blocks[i];
+        if (!block->action || !eq(block->action,notes.discard) || !block->draft ||
+            !eq(block->draft,notes.draft) || !eq(block->value,"NULL") || !block->edits) continue;
+        if (block->ambiguous || (notes.edits && (!eq(notes.edits,block->edits) ||
+                                                !eq(notes.committed,block->committed))))
+            fail("ambiguous discardDraft counters");
+        notes.edits=block->edits;
+        notes.committed=block->committed;
+    }
+    if (!notes.edits) fail("discardDraft completion must clear the draft and acknowledge edits");
+}
+
+// The same name may denote a state in an assignment and a host command in a call.
+static bool action_assignment(void) {
+    char *start=p;
+    while (part(p)) ++p;
+    space();
+    bool assigning=*p=='=';
+    p=start;
+    if (!assigning) return false;
+
+    char *id=name();
+    if (router && eq(id, router)) {
+        emit(nav_statement());
+        return true;
+    }
+    int m=mutation_index(id);
+    if(m<mutation_count) {
+        task_write(lookup(id));
+        need("=");
+        bool buffered=(mutations[m].queue || mutations[m].parallel) && source_count;
+        if (buffered && take("some")) {
+            Type t = mutations[m].type;
+            if (t < RECORD) fail("expected a record response");
+            need("(");
+            char *value = as(expression(0), t);
+            need(")");
+            emit(format("pending.replies[%d]=(Result){.pending=pending.replies[%d].pending,"
+                        ".external=save_patch(http_answers[%d],model.replies[%d].external,%s)};",
+                        m,m,http_queue_index(m),m,value));
+            return true;
+        }
+        need("none");
+        if (buffered)
+            emit(format("pending.replies[%d]=(Result){.pending=pending.replies[%d].pending};",m,m));
+        else emit(format("pending.replies[%d]=(Result){0};",m));
+        if (test_oracle)
+            emit(format("#ifdef EX_ORACLE_MUTATIONS\npending.sends[%d]=(TestSend){"
+                        ".version=model.sends[%d].version};\n#endif", m, m));
+        if(storm_used) emit(format("storm_cancel(&pending.storm,%d);",m));
+        return true;
+    }
+    Binding *b = lookup(id);
+    if (!b || !b->writable) fail("expected a state assignment, got '%s'", id);
+    task_write(b);
+    need("=");
+    if (web_target && b->value.type==STRING) {
+        space();
+        if (!strncmp(p,"\"assets/",8)) {
+            if (video_write_count==MAX_LINES) fail("too many media sources");
+            video_writes[video_write_count++]=(struct VideoWrite){b->value.code,p};
+        }
+    }
+    int snapshot=saved_router(b);
+    if (snapshot>=0) {
+        need(router);
+        emit(save_router("pending",snapshot));
+        return true;
+    }
+    bool patch = false;
+    Expr rhs = (b->value.type & ARRAY) && take("[]") ?
+               (Expr){b->value.type,"NULL"} : parse_expression(0, b->value.code, &patch);
+    constrain_list(b,rhs);
+    if (b->value.type==NUMBERS || b->value.type==BOOLS || id_list(b->value.type))
+        rhs=typed_empty(rhs,b->value.type);
+    if (b->value.type==NUMBERS && rhs.type==RANGE) rhs=typed_argument(rhs,NUMBERS);
+    if (rhs.type & OPTIONAL) {
+        if (untyped_none(rhs) && (b->value.type & OPTIONAL)) rhs.type = b->value.type;
+        else write_option(b, rhs);
+    }
+    as(rhs, b->value.type);
+    if (fieldbook && current_action) note_assignment(b->value,rhs);
+    style_write(b);
+    if (check_only) record_worker_write(b);
+    if (web_target && (rhs.type==NUMBER || rhs.type==BOOL || stored_text(rhs.type)) &&
+        !eq(rhs.code,b->value.code)) {
+        if (write_count==MAX_LINES) fail("too many state assignments");
+        action_writes[write_count++]=(ActionWrite){b,line};
+    }
+    const char *key = b->value.code + strlen("model.") + text_list(rhs.type);
+    if (patch) {
+        if (small_state[atoi(key + 1)]) fail("expected a record field");
+        emit(format("pending.%s=save_patch(%s_storage,model.%s,%s);", key, key, key, rhs.code));
+    } else emit(assign(format("pending.%s", key), rhs));
+    return true;
+}
+
+// Keep the candidate and its children in the same action. The predicate
+// of every can then read the candidate, its child, and action parameters.
+static Expr find_rows(Expr rows, bool every) {
+    if (!(rows.type & ARRAY) || !worker_record(rows.type & ~ARRAY)) fail("expected a record array");
+    need("."); need(every ? "every" : "find"); need("(");
+    char *key = name();
+    need("=>");
+    int saved = bound, slot = local++;
+    char *list = format("items%d", slot), *row = format("l%d", slot);
+    Expr candidate = {rows.type & ~ARRAY, row};
+    bind(key, candidate, false);
+    emit(format("const Json *%s=%s,*%s=%s?%s->first:NULL;", list, rows.code, row, list, list));
+    emit(format("for(;%s;%s=%s->next){", row, row, row));
+    if (every) {
+        char *test = as(expression(0), BOOL);
+        emit(format("if(!(%s))break;}", test));
+    } else {
+        need(key); need(".");
+        Expr match = find_rows(record_member(candidate), true);
+        emit(format("if(%s)break;}", match.code));
+    }
+    bound = saved;
+    need(")");
+    return every ? (Expr){BOOL, format("!%s", row)} : (Expr){candidate.type | OPTIONAL, row};
+}
+
+static bool nested_find(bool field) {
+    if (field) {
+        if (!take(".")) return false;
+        name();
+    }
+    if (!take(".") || !take("find") || !take("(")) return false;
+    space();
+    if (!alpha(*p)) return false;
+    char *key = name();
+    if (!take("=>") || !take(key) || !take(".")) return false;
+    name();
+    return take(".") && take("every");
+}
+
+static bool find_every(char *id) {
+    char *start = p;
+    space();
+    Binding *source = alpha(*p) ? lookup(name()) : NULL;
+    char *member = p;
+    bool field = source && worker_record(source->value.type);
+    if (!source || (!field && !(source->value.type & ARRAY)) || !nested_find(field)) {
+        p = start;
+        return false;
+    }
+    p = member;
+    check_action_read(source);
+    Expr rows = source->value;
+    if (field) {
+        need(".");
+        rows = record_member(rows);
+    }
+    bind(id, find_rows(rows, false), false);
+    return true;
+}
+
+static void request_page(char *key, bool more) {
+    int page = catalog_page_index(key);
+    if (page >= 0) {
+        // Local pages have no outstanding transport failures to retry.
+        if (more) emit(format("shop_next(%d);", page));
+        return;
+    }
+    task_write(lookup(key));
+    int slot = resource_index(key);
+    if (resources[slot].pages)
+        emit(format("pending.refresh[%d]|=%s;", slot, more ? "PAGE_MORE" : "PAGE_RETRY"));
+    else if (more) fail("more requires a paginated resource");
+    else emit(format("if(source_failed(&resources[%d])) pending.refresh[%d]=1;", slot, slot));
+}
 static void body(int parent) {
     enter();
     if (send_block_count==MAX_LINES) fail("too many action blocks");
@@ -165,6 +434,10 @@ static void body(int parent) {
             continue;
         }
         if(take("match")){match_statement(level);continue;}
+        if (action_assignment()) {
+            next();
+            continue;
+        }
         check_host_call();
         char *platform=platform_action(action_count-1);
         if(platform) emit(platform);
@@ -229,9 +502,9 @@ static void body(int parent) {
             need("(");
             emit(format("pending.screen_request=%s;",string()));
             need(")");
-        } else if (origin.name && take("write")) {
+        } else if (origin.name && statement_verb("write")) {
             emit(origin_write_statement());
-        } else if (take("send")) {
+        } else if (statement_verb("send")) {
             emit(send_stmt());
         } else if (caltrain && (take("deliveryActivate") || take("reload"))) {
             need("(");need(")");
@@ -244,47 +517,54 @@ static void body(int parent) {
             need(")");
         } else if (take("setMode")) {
             emit(set_mode());
-        } else if (web_target && resource_verb("more")) {
-            char *key=name();
-            task_write(lookup(key));
-            int slot=resource_index(key);
-            if (!resources[slot].pages) fail("more requires a paginated resource");
-            emit(format("pending.refresh[%d]|=PAGE_MORE;",slot));
-        } else if (web_target && resource_verb("retry")) {
-            char *key=name();
-            task_write(lookup(key));
-            int slot=resource_index(key);
-            if (resources[slot].pages) emit(format("pending.refresh[%d]|=PAGE_RETRY;",slot));
-            else emit(format("if(source_failed(&resources[%d])) pending.refresh[%d]=1;",slot,slot));
-        } else if (take("refresh")) {
+        } else if ((web_target || shop_app) && statement_verb("more")) {
+            request_page(name(), true);
+        } else if ((web_target || shop_app) && statement_verb("retry")) {
+            request_page(name(), false);
+        } else if (statement_verb("refresh")) {
             if (current_action) current_action->refreshes=true;
             char *which=name();
-            task_write(lookup(which));
+            Binding *resource=lookup(which);
+            task_write(resource);
+            int sheet=sheet_slot(resource);
             // Device facts already sample the current host state on every commit.
             if (wall_binding(which)) emit("request_wall_sample();");
+            else if (!shop_http && catalog_home && eq(which, catalog_home)) emit(";");
+            else if (resource && resource->name == product_resource_name) emit(";");
             else if (device_binding(which)) emit(";");
             else if (oracle_index(which)>=0) emit(format("oracle[%d].dirty=true;",oracle_index(which)));
-            else if(sheet_app && (eq(which,"input") || eq(which,"sheet")))
-                emit(format("sheet_refresh(%d);",eq(which,"sheet")));
-            else if (fieldbook && eq(which,"library")) emit(";");
-            else if (chat_history && (eq(which,"input") || eq(which,"thread")))
+            else if (sheet>=0) emit(format("sheet_refresh(%d);",sheet));
+            else if (fieldbook && resource && resource->name==notes.binding) emit(";");
+            else if (chat_history && document_refresh(resource))
                 emit("emit_effect(&pending.effects,\"openDocument\",&(Json){.kind=J_OBJECT});");
             else if(storm_counter && eq(which,storm_counter)) emit("storm_sample(&pending.storm);");
             else if (reporter && eq(which,reporting_name)) {
                 emit(format("service_start(&pending.calls[%d],%s);",reporting_slot,services[reporting_slot].args));
-            } else emit(format("pending.refresh[%d]=1;", resource_index(which)));
-        } else if (take("let")) {
+            } else {
+                int slot=resource_index(which);
+                const ResourceDecl *r=&resources[slot];
+                if (!r->pages && !r->events && !r->family && !r->completion) http_members=true;
+                emit(format("pending.refresh[%d]=1;",slot));
+            }
+        } else if (statement_verb("let")) {
             char *id = name();
             need("=");
-            if (router && take("go")) {
+            if (find_every(id)) {
+                next();
+                continue;
+            }
+            bool opening = router && take("open");
+            if (opening || (router && take("go"))) {
                 need("("); need(router); need(",");
+                char *start = p;
                 char *url=as(look_expression(&address_reads,true),STRING);
+                check_location(start, p, url);
                 need(")");
                 int slot=local++;
                 emit(format("Navigation preview%d_nav=model.nav;NavStack preview%d[%d];"
                             "for(int j=0;j<%d;++j) preview%d[j]=model.tabs[j];"
-                            "nav_apply(route_table,&preview%d_nav,preview%d,NAV_GO,%s);",
-                            slot,slot,tab_count,tab_count,slot,slot,slot,url));
+                            "nav_apply(route_table,&preview%d_nav,preview%d,%s,%s);",
+                            slot,slot,tab_count,tab_count,slot,slot,slot,opening ? "NAV_OPEN" : "NAV_GO",url));
                 bind(id,(Expr){STACK,format("(&preview%d[preview%d_nav.selected])",slot,slot)},false);
                 next(); continue;
             }
@@ -310,93 +590,16 @@ static void body(int parent) {
             bind(id, (Expr){e.type, temp}, false);
         } else {
             char *id = name();
-            if(take("(")) {
-                Binding *callback=lookup(id);
-                if (callback && callback->value.type == CALLBACK) {
-                    ActionCall call=callback_call(callback->value);
-                    action_arguments(&call,false);
-                    if(call.count!=call.action->count) fail("wrong argument count for '%s'",id);
-                    action_link(current_action,call.action);
-                    if (origin.name) origin_step(WRITE_CALLBACK,(int)(call.action-actions));
-                    emit(format("act%td(%s);",call.action-actions,call.args));
-                } else emit(forward(id,true));
-                next();continue;
-            }
-            if (router && eq(id, router)) {
-                emit(nav_statement());
-                next();
-                continue;
-            }
-            int m=mutation_index(id);
-            if(m<mutation_count) {
-                task_write(lookup(id));
-                need("=");
-                bool buffered=(mutations[m].queue || mutations[m].parallel) && source_count;
-                if (buffered && take("some")) {
-                    Type t = mutations[m].type;
-                    if (t < RECORD) fail("expected a record response");
-                    need("(");
-                    char *value = as(expression(0), t);
-                    need(")");
-                    emit(format("pending.replies[%d]=(Result){.pending=pending.replies[%d].pending,"
-                                ".external=save_patch(http_answers[%d],model.replies[%d].external,%s)};",
-                                m,m,http_queue_index(m),m,value));
-                    next();
-                    continue;
-                }
-                need("none");
-                if (buffered)
-                    emit(format("pending.replies[%d]=(Result){.pending=pending.replies[%d].pending};",m,m));
-                else emit(format("pending.replies[%d]=(Result){0};",m));
-                if (test_oracle)
-                    emit(format("#ifdef EX_ORACLE_MUTATIONS\npending.sends[%d]=(TestSend){"
-                                ".version=model.sends[%d].version};\n#endif", m, m));
-                if(storm_used) emit(format("storm_cancel(&pending.storm,%d);",m));
-                next();
-                continue;
-            }
-            Binding *b = lookup(id);
-            if (!b || !b->writable) fail("expected a state assignment, got '%s'", id);
-            task_write(b);
-            need("=");
-            if (web_target && b->value.type==STRING) {
-                space();
-                if (!strncmp(p,"\"assets/",8)) {
-                    if (video_write_count==MAX_LINES) fail("too many media sources");
-                    video_writes[video_write_count++]=(struct VideoWrite){b->value.code,p};
-                }
-            }
-            int snapshot=saved_router(b);
-            if (snapshot>=0) {
-                need(router);
-                emit(save_router("pending",snapshot));
-                next();
-                continue;
-            }
-            bool patch = false;
-            Expr rhs = (b->value.type & ARRAY) && take("[]") ?
-                       (Expr){b->value.type,"NULL"} : parse_expression(0, b->value.code, &patch);
-            constrain_list(b,rhs);
-            if (b->value.type==NUMBERS || b->value.type==BOOLS || id_list(b->value.type))
-                rhs=typed_empty(rhs,b->value.type);
-            if (b->value.type==NUMBERS && rhs.type==RANGE) rhs=typed_argument(rhs,NUMBERS);
-            if (rhs.type & OPTIONAL) {
-                if (eq(rhs.code, "NULL") && (b->value.type & OPTIONAL)) rhs.type = b->value.type;
-                else if (b->value.type == OPEN_OPTION) constrain_option(b->value, rhs.type);
-            }
-            as(rhs, b->value.type);
-            style_write(b);
-            if (check_only) record_worker_write(b);
-            if (web_target && (rhs.type==NUMBER || rhs.type==BOOL || stored_text(rhs.type)) &&
-                !eq(rhs.code,b->value.code)) {
-                if (write_count==MAX_LINES) fail("too many state assignments");
-                action_writes[write_count++]=(ActionWrite){b,line};
-            }
-            const char *key = b->value.code + strlen("model.") + text_list(rhs.type);
-            if (patch) {
-                if (small_state[atoi(key + 1)]) fail("expected a record field");
-                emit(format("pending.%s=save_patch(%s_storage,model.%s,%s);", key, key, key, rhs.code));
-            } else emit(assign(format("pending.%s", key), rhs));
+            need("(");
+            Binding *callback=lookup(id);
+            if (callback && callback->value.type == CALLBACK) {
+                ActionCall call=callback_call(callback->value);
+                action_arguments(&call,false);
+                if(call.count!=call.action->count) fail("wrong argument count for '%s'",id);
+                action_link(current_action,call.action);
+                if (origin.name) origin_step(WRITE_CALLBACK,(int)(call.action-actions));
+                emit(format("act%td(%s);",call.action-actions,call.args));
+            } else emit(forward(id,true));
         }
         next();
     }
@@ -495,8 +698,7 @@ static void action(int level) {
                     a->types[i]=reorder_type;
                 } else a->types[i]=type();
                 if (take("?")) a->types[i]|=OPTIONAL;
-            } else if(caltrain)a->types[i]=eq(a->params[i],"over")?BOOL:STRING;
-            else a->types[i]=inferred_type(level,a->params[i],id,i);
+            } else a->types[i]=inferred_type(level,a->params[i],id,i);
             char *arg = format("a%d", i);
             args = format("%s%s%s %s", args, i ? "," : "", ctype_name(a->types[i]), arg);
             for (int k=saved;k<bound;++k)
@@ -511,10 +713,7 @@ static void action(int level) {
         emit(format("(void)a%d;", i));
     emit("if(overflow)return;");
     current_action=a;
-    if (duo && eq(id,"navigate")) {
-        block(level);while(indent>level)skip_line();
-        emit("duo_go(route_table,&pending.nav,pending.tabs,a0);");
-    } else if (!shop_app || !shop_handler(id,level))body(level);
+    body(level);
     a->write_path=origin.path;
     current_action=NULL;
     emit("}");
@@ -547,7 +746,7 @@ static char *binding_edit(Binding *state,const char *member,Expr edit) {
     if (strncmp(state->value.code,"model.",6)) fail("expected a scalar or record binding");
     const char *slot=state->value.code+6;
     if (!member) return assign(format("pending.%s",slot),edit);
-    if (shapes[state->value.type-RECORD].count>24 || builder_count==256) fail("record too large");
+    require_object_fields(shapes[state->value.type-RECORD].count);
     const char *entry=stored_text(edit.type) ? format(".kind=J_STRING,.text=%s",edit.code) :
                       edit.type==BOOL ? format(".kind=J_BOOL,.number=%s",edit.code) :
                       format(".kind=J_NUMBER,.number=slot_number(%s)",edit.code);

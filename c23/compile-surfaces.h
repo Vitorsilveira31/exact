@@ -35,6 +35,34 @@ static struct CanvasBinding { char *name; int start,count; } canvases[MAX_NODES]
 static struct SurfaceInput { char *name; Type type; char *value; } canvas_inputs[MAX_LINES];
 static int canvas_input_count, canvas_bindings;
 
+static bool terminal_canvas(Node *n) {
+    if (!declares_terminal()) return false;
+    char *start=p;
+    need("=");
+    char *surface=name();
+    const Json *renderer=json_member(json_member(manifest,"surfaces"),surface);
+    if (!terminal_renderer(renderer)) {
+        p=start;
+        if (caltrain || meter_used || canvas_used || test_oracle || android_canvas()) return false;
+        fail("[contract-module-target-unsupported] no C23 renderer for canvas '%s'",surface);
+    }
+    if (canvas_bindings || (terminal_post.canvas && !eq(surface,terminal_post.canvas)))
+        fail("[contract-module-target-unsupported] the terminal renderer needs one surface name");
+    terminal_surface=true;
+    terminal_post.canvas=surface;
+    put_style(n,"surface","\"terminal\"");
+    need("(");
+    for (int arg=0;arg<2;++arg) {
+        if (arg) need(",");
+        char *key=arg ? "work" : "name";
+        need(key);
+        need("=");
+        put_style(n,key,as(expression(0),STRING));
+    }
+    need(")");
+    return true;
+}
+
 static void canvas_input(struct CanvasBinding *canvas,char *key,Expr x) {
     if (canvas_input_count==MAX_LINES) fail("too many canvas arguments");
     for (int i=canvas->start;i<canvas_input_count;++i) {

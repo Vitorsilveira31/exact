@@ -133,6 +133,16 @@ static bool source_expand(char *out, const char *pattern, const SourceArg *args,
 static void source_url(char *out, const char *pattern, const SourceArg *args) {
     source_expand(out,pattern,args,false);
 }
+// Decode a replacement away from the displayed document. The first
+// successful refresh swaps the two documents in source_accept.
+[[maybe_unused]] static bool source_refresh(Resource *r, bool refresh) {
+#ifdef EX_HTTP_MEMBERS
+    if (refresh && r->value) r->member=true;
+#else
+    (void)r;
+#endif
+    return refresh;
+}
 [[maybe_unused]] static void source_prepare(Resource *r, const char *pattern, const SourceArg *args,
                                             bool refresh) {
     source_url(r->desired, pattern, args);
@@ -143,6 +153,9 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
     r->changed=true;
 }
 [[maybe_unused]] static bool source_same(const Resource *r) {
+#ifdef EX_VISIT_READS
+    if (r->visit!=r->next_visit) return false;
+#endif
 #ifdef EX_HTTP_READS
     if (r->post && !equal(r->post->body,r->post->staged)) return false;
 #ifdef EX_HEADER_TEMPLATES
@@ -166,6 +179,15 @@ static void source_url(char *out, const char *pattern, const SourceArg *args) {
 [[maybe_unused]] static bool source_current(const Resource *r) {
     return !r->changed && !r->token && !r->failed && r->value;
 }
+// A gate closes before publication retires its outstanding token.
+[[maybe_unused]] static bool source_pending(const Resource *r) {
+    return r->changed ? *r->desired!=0 : r->token!=0;
+}
+// current() compares the displayed answer with the requested inputs.
+// A failed refresh can still show the answer to those inputs.
+[[maybe_unused]] static bool source_answer_current(const Resource *r) {
+    return r->value && (!r->changed || source_same(r));
+}
 [[maybe_unused]] static bool source_failed(const Resource *r) { return !r->changed && r->failed; }
 
 #ifdef EX_VISIT_READS
@@ -179,9 +201,6 @@ static void source_visit(Resource *r,int visit) {
 // Publish intents only after all UI expressions complete successfully.
 [[maybe_unused]] static void source_publish(Resource *r, int *sequence) {
     if (!r->changed) return;
-#ifdef EX_VISIT_READS
-    r->visit=r->next_visit;
-#endif
     if (*sequence == 2147483647) *sequence = 0;
     r->token = *r->desired ? ++*sequence : 0;
 #ifdef EX_LIVE_READS
@@ -198,6 +217,9 @@ static void source_visit(Resource *r,int visit) {
     retain|=r->member;
 #endif
     if (!retain || !source_same(r)) r->value=NULL;
+#ifdef EX_VISIT_READS
+    r->visit=r->next_visit;
+#endif
     r->failed = r->changed = false;
     copy_text(r->url, r->desired);
 #ifdef EX_HTTP_READS

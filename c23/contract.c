@@ -1,5 +1,9 @@
 // Ahead-of-time compiler for the C23 subset of Contract.
 // See contract/syntax and docs/contract-grammar.md for the full language.
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+// Darwin hides O_NOFOLLOW in the POSIX namespace.
+#define _DARWIN_C_SOURCE
+#endif
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -16,13 +20,14 @@
 enum { CAP = 1024, MAX_LINES = 8192, MAX_NODES = 8192, MAX_DEPTH = 64, MAX_ARGS = 8 };
 static const char *path, *target, *property_path;
 static int line, indent;
-static bool modern, shop_app, shop_http, duo, web_target, performance_used;
-static int shop_collections(void) { return shop_http ? 20 : 12; }
+static bool modern, shop_app, shop_http, duo, web_target, apple_target, performance_used;
+static char *shop_api;
 static bool native_model_target, native_input_events, check_only;
 static void view_arguments(char *,size_t);
 static void split_lines(char *,char *);
 static char *p;
 static int buffers, lists;
+static bool row_buffers;
 static char pool[16 << 20];
 static size_t used;
 
@@ -169,7 +174,7 @@ typedef enum {
     NUMBER, BOOL, STRING, LIST, ENTRY, TAB, STACK, TABS, POINTER, KEYBOARD, RANGE,
     WORDS, INDICES, CALLBACK, VISIT_IDS, NUMBERS, BOOLS, MOUSE, VOCAB,
     ID_BASE=128, ID_LIST=2048, RECORD=2*ID_LIST, ARRAY=2*RECORD, OPTIONAL=2*ARRAY,
-    OPEN_VALUE=2*OPTIONAL, OPEN_OPTION=OPEN_VALUE | OPTIONAL,
+    OPEN_VALUE=2*OPTIONAL, OPEN_OPTION=OPEN_VALUE | OPTIONAL, EMPTY_OPTION,
     MATRIX=2*OPEN_VALUE, TEXT_ROWS, NUMBER_CUBE, NUMBER_OPTIONS
 } Type;
 typedef struct {
@@ -192,14 +197,12 @@ static bool accepts_literal(Type, Expr);
 static Type record_type(void);
 static bool open_number_list;
 static bool declared_flags;
-static bool terminal_surface, entry_shape, sheet_app, caltrain;
+static bool terminal_surface, sheet_app, caltrain;
+static bool take_stack_entry(void);
 static char *string(void);
 static Type type(void) {
     declared_limit = 0;
     declared_flags = false;
-    if (caltrain && take("enum")) {
-        need("<"); do {string();}while(take(",")); need(">"); return STRING;
-    }
     if (take("enum")) return inline_vocabulary();
     if (take("option")) {
         need("<");
@@ -209,9 +212,9 @@ static Type type(void) {
         if (v==NUMBER && take("[]")) return NUMBER_OPTIONS;
         return (Type)(OPTIONAL | v);
     }
-    if (take("Id")) return read_text_type(read_id());
+    if (take_id_form("Id")) return read_text_type(read_id());
     if (take("action")) return CALLBACK;
-    if(!entry_shape && take("Entry")) {need("[");need("]");return STACK;}
+    if (take_stack_entry()) {need("[");need("]");return STACK;}
     if (take("number")) {
         if (!take("[")) return NUMBER;
         open_number_list=*p==']';
@@ -226,7 +229,8 @@ static Type type(void) {
     if (take("string")) return read_text_type(STRING);
     if (take("bool")) {
         if (take("[")) {
-            declared_limit=*p==']' ? EX_ROWS : integer();
+            open_number_list = *p == ']';
+            declared_limit = open_number_list ? EX_ROWS : integer();
             if (declared_limit<1 || declared_limit>EX_ROWS) fail("unsupported boolean list capacity");
             declared_flags=true;
             need("]");
@@ -234,7 +238,6 @@ static Type type(void) {
         }
         return BOOL;
     }
-    if (shop_app && take("ScrollEvent"))return POINTER;
     if (!web_target && take("PointerEvent")) return POINTER;
     if (take("MouseEvent")) return MOUSE;
     if (take("KeyboardEvent")) return KEYBOARD;
@@ -249,8 +252,13 @@ static Type type(void) {
 }
 static Expr project(Type, char *);
 static void constrain_option(Expr value, Type type);
+// NUMBER is zero, so OPTIONAL alone can mean some(1). An expression
+// whose arms are all none retains its condition until a caller gives it a type.
+static bool untyped_none(Expr e) {
+    return e.type == EMPTY_OPTION || (e.type == OPTIONAL && eq(e.code, "NULL"));
+}
 static char *as(Expr e, Type t) {
-    if ((t & OPTIONAL) && e.type == OPTIONAL && eq(e.code, "NULL")) return e.code;
+    if ((t & OPTIONAL) && untyped_none(e)) return e.code;
     if (id_value(t) || id_value(e.type)) {
         if (empty_for(e,t)) return e.code;
         check_id(e.type,t);
@@ -261,6 +269,8 @@ static char *as(Expr e, Type t) {
     if (e.type != t)
         fail("type mismatch (expected %s)", t == NUMBER ? "number"
                                             : t == BOOL ? "bool"
+                                            : t == NUMBERS ? "number[]"
+                                            : t == BOOLS ? "bool[]"
                                             : t == LIST ? "string[]"
                                                         : "string");
     return e.code;
@@ -318,7 +328,9 @@ static void enter(void) {
 
 static char *buffer(void) {
     if (buffers >= (duo?16384:4096)) fail("too many string operations");
-    return format("buf[%d]", buffers++);
+    // A generated row loop gives each row its own copies of the buffers it
+    // allocates. Text from an enclosing expression keeps a single address.
+    return format("%s[%d]", row_buffers ? "row_buf" : "buf", buffers++);
 }
 
 static int unicode_escape(unsigned char out[4],bool allow_zero) {
@@ -425,7 +437,7 @@ static void function(void) {
             f->params[f->count] = function_parameter(f);
             need(":");
             f->types[f->count++] = function_type();
-        } while (take(","));
+        } while (take(",") && p[strspn(p, " \t")] != ')');
         need(")");
     }
     if (!take("->")) need(":");
@@ -458,7 +470,7 @@ static void function(void) {
 #include "compile-routes.h"
 static void emit(char *);
 static int loop_counter;
-static Expr transform(Expr list,bool sort) {
+static Expr transform(Expr list) {
     if (!(list.type&ARRAY)) fail("expected record array");
     int n=loop_counter++,saved=bound;
     need("(");char *item=name();need(",");char *index=name();need(")");need("=>");
@@ -466,23 +478,18 @@ static Expr transform(Expr list,bool sort) {
     char *j=format("mapidx%d",n);
     bind(item,(Expr){list.type&~ARRAY,row},false);
     bind(index,(Expr){NUMBER,j},false);
-    char *value=as(expression(0),sort?NUMBER:BOOL);
+    char *value=as(expression(0),NUMBER);
     bound=saved;
     need(")");
     char *input=format("input%d",n);
     char *output=format("output%d",n);
+    if (array_sites>=64) fail("too many projections");
     emit(format("const Json *%s=%s;",input,list.code));
-    if (sort) emit(format("static double %s[JSON_VALUES];",output));
-    else emit(format("int %s=1;",output));
+    emit(format("static double %s[JSON_VALUES];",output));
     emit(format("int %s=0;for(const Json *%s=%s?%s->first:NULL;%s;%s=%s->next,++%s){",
                 j,row,input,input,row,row,row,j));
-    if (sort) {
-        if (array_sites>=64) fail("too many projections");
-        emit(format("if (%s>=JSON_VALUES){overflow=1;break;}%s[%s]=%s;}",j,output,j,value));
-        return (Expr){list.type,format("sorted_rows(&joins[%d],%s,%s)",array_sites++,input,output)};
-    }
-    emit(format("if (!(%s)){%s=0;break;}}",value,output));
-    return (Expr){BOOL,output};
+    emit(format("if (%s>=JSON_VALUES){overflow=1;break;}%s[%s]=%s;}",j,output,j,value));
+    return (Expr){list.type,format("sorted_rows(&joins[%d],%s,%s)",array_sites++,input,output)};
 }
 #include "compile-languages.h"
 #include "compile-disabled-look.h"
@@ -515,15 +522,8 @@ static Expr primary(void) {
     if(take("none")) return (Expr){OPTIONAL,"NULL"};
     if(take("some")){
         need("(");Expr val=expression(0);need(")");
-        if(duo && val.type==NUMBER){
-            if(builder_count==256)fail("too many optional values");
-            return (Expr){OPTIONAL|NUMBER,format("duo_number(&objects[%d].root,%s)",builder_count++,val.code)};
-        }
         if (val.type & OPTIONAL) fail("nested optional values are unsupported");
-        if (caltrain && val.type == STRING) {
-            if (builder_count == 256) fail("too many options");
-            val.code = format("train_option(&objects[%d].root,%s)", builder_count++, val.code);
-        } else if (text_list(val.type)) {
+        if (text_list(val.type)) {
             bool empty=empty_literal(val);
             char *field=row_field(val);
             val.code=format("((objects[%d].root=%s),&objects[%d].root)",builder_count-1,field,builder_count-1);
@@ -558,7 +558,9 @@ static Expr primary(void) {
                 break;
             }
         }
-        if (n>EX_ROWS && (item<RECORD || item>=ARRAY)) fail("too many list elements");
+        char *joined = item==STRING && n ? literal_join(items,n) : NULL;
+        if (joined) return (Expr){STRING,joined};
+        if (n>EX_ROWS && item!=NUMBER && (item<RECORD || item>=ARRAY)) fail("too many list elements");
         if (nested_row(item) || item==MATRIX || item==(NUMBER|OPTIONAL))
             return nested_literal(items,n,item);
         if (item>STRING && !id_type(item) && (item<RECORD || item>=ARRAY)) fail("expected scalar values or records");
@@ -569,26 +571,32 @@ static Expr primary(void) {
             if (i) --used; // overwrite the previous terminator
             format("%s,",as(items[i],item));
         }
-        if (item == NUMBER || item == BOOL)
-            return (Expr){item == BOOL ? BOOLS : NUMBERS, format("((Numbers){.count=%d,.items={%s}})",n,args)};
+        if (item == NUMBER || item == BOOL) {
+            if (item==NUMBER) {
+                note_number_extent(n);
+                if (n>EX_ROWS && n>number_limit) number_limit=n;
+            }
+            char *code=format("((Numbers){.count=%d,.items={%s}})",n,args);
+            record_bound(code,n);
+            return (Expr){item == BOOL ? BOOLS : NUMBERS, code};
+        }
         if(item>=RECORD){
+            char *list;
             if (n>EX_ROWS) {
                 if (n>max_literal_rows) max_literal_rows=n;
                 if (n>literal_rows[item]) literal_rows[item]=n;
                 int slot=numeric_count;
                 add_numeric_helper(format("static Json literal%d[%d];",slot,n+1));
-                return (Expr){item|ARRAY,format("record_cells(literal%d,literal%d+1,(const Json *[]){%sNULL},%d)",
-                                               slot,slot,args,n)};
+                list=format("record_cells(literal%d,literal%d+1,(const Json *[]){%sNULL},%d)",slot,slot,args,n);
+            } else {
+                if(builder_count==256) fail("too many literals");
+                list=format("record_list(&objects[%d],(const Json *[]){%sNULL},%d)",builder_count++,args,n);
             }
-            if(builder_count==256) fail("too many literals");
-            return (Expr){item|ARRAY,format("record_list(&objects[%d],(const Json *[]){%sNULL},%d)",builder_count++,args,n)};
+            record_bound(list,n);
+            return (Expr){item|ARRAY,list};
         }
         char *list=format("literal_list(%s,(const char *[]){%s0})", list_buffer(), args);
-        if (n>0) {
-            if (singleton_count==256) fail("too many list literals");
-            literal_lengths[singleton_count]=n;
-            single_lists[singleton_count++]=list;
-        }
+        record_bound(list,n);
         Expr result={text_list_of(item),list};
         if (!n) track_list(result,NULL,0,true);
         return result;
@@ -608,12 +616,12 @@ static Expr primary(void) {
     if (*p == '"') {
         char *value=string();
         if (reading_image) image_symbol(value);
-        if (target && eq(target,"android") && !check_only) collect_glyph(value);
+        if (target && (apple_target || eq(target,"android")) && !check_only) collect_glyph(value);
         return (Expr){STRING,value};
     }
     if (digit(*p)) return (Expr){NUMBER, number_literal()};
+    if (take_id_form("parseId")) return parse_id();
     char *id = name();
-    if (eq(id,"parseId")) return parse_id();
     Type tagged = enum_type(id);
     if (tagged) return make_variant(tagged);
     if (take("(")) {
@@ -632,13 +640,73 @@ static Expr primary(void) {
         return (Expr){TABS, "model.tabs"};
     }
     Binding *b = resolve(id);
+    if (take("is")) {
+        if (take("Failed")) return read_resource_status(id, "failed");
+        if (take("Pending")) return read_resource_status(id, "pending");
+        if (take("Current")) return read_resource_status(id, "current");
+        fail("expected a resource status");
+    }
     if (origin.name) origin_read(id,b);
     if (!b && eq(id,"Array")) return scalar_length();
     if (!b) fail("unknown name '%s'", id);
     check_action_read(b);
     read_look(b);
+    if (preview_slot(b) >= 0 && take(".")) {
+        need("tab");
+        return (Expr){STRING, format("(%s)->name", captured_value(numeric_map, b).code)};
+    }
     note_number_extent(b->number_extent);
     return captured_value(numeric_map, b);
+}
+// Track base * stride + offset while parsing the endpoints of a slice.
+// Equal strides let the view reserve only the rows in one page. The
+// emitted expressions keep their original evaluation order and count.
+typedef struct {
+    const char *code, *base;
+    int stride, offset;
+} SliceIndex;
+static struct SliceTerms {
+    SliceIndex terms[16];
+    int count;
+} *slice_terms;
+static SliceIndex slice_index(const char *code) {
+    for (int i=slice_terms->count;i-->0;)
+        if (slice_terms->terms[i].code==code) return slice_terms->terms[i];
+    if (digit(*code)) {
+        char *end;
+        long n=strtol(code,&end,10);
+        if (!*end && n<=1024) return (SliceIndex){code,NULL,0,(int)n};
+    }
+    return (SliceIndex){code,code,1,0};
+}
+static void slice_operation(const char *code,const char *a,const char *op,const char *b) {
+    if (slice_terms->count==16 || (!eq(op,"+") && !eq(op,"*"))) return;
+    SliceIndex left=slice_index(a),right=slice_index(b);
+    if (right.base) return;
+    int factor=*op=='*' ? right.offset : 1;
+    int stride=left.stride*factor;
+    int offset=left.offset*factor+(*op=='+' ? right.offset : 0);
+    if (stride<=1024 && offset<=1024)
+        slice_terms->terms[slice_terms->count++]=(SliceIndex){code,left.base,stride,offset};
+}
+static Expr record_slice(Expr list) {
+    struct SliceTerms terms={0},*outer=slice_terms;
+    slice_terms=&terms;
+    need("(");
+    char *start=as(expression(0),NUMBER);
+    char *end=take(",") ? as(expression(0),NUMBER) : "2147483647";
+    need(")");
+    SliceIndex from=slice_index(start),to=slice_index(end);
+    slice_terms=outer;
+    if (array_sites>=64) fail("too many array expressions");
+    int limit=record_rows(list.code);
+    bool borrowed=numeric_map && numeric_map->borrowed_rows==list.code;
+    list.code=format("slice_rows(&joins[%d],%s,%s,%s)",array_sites++,list.code,start,end);
+    if (borrowed) numeric_map->borrowed_rows=list.code;
+    int width=to.offset-from.offset;
+    if (from.base==to.base && from.stride==to.stride && width>0)
+        record_bound(list.code,limit>0 && limit<width ? limit : width);
+    return list;
 }
 static Expr atom(void) {
     enter();
@@ -659,7 +727,7 @@ static Expr atom(void) {
         // Keyed visit filters bind against each live entry in the view.
         if (x.type==STACK && !strncmp(p,".filter",7)) break;
         if (!take(".")) break;
-        if (check_only && function_count) check_method_name();
+        if (function_count && declared_method(&x)) continue;
         if (id_type(x.type)) fail("type-id-op: format the ID before using string methods");
         if (vocabulary(x.type)) x.type = STRING;
         if (x.type & OPTIONAL) {
@@ -679,24 +747,27 @@ static Expr atom(void) {
                 continue;
             }
             if (take("map")) {
-                x = map_numbers(x);
+                x = project_items(x,false);
                 continue;
             }
             x = (Expr){NUMBERS, format("number_range(%s)", x.code)};
         }
-        if (scalar_method(&x)) continue;
+        if (predicate_method(&x) || scalar_method(&x)) continue;
         if ((matrix_type(x.type) || x.type==NUMBER_CUBE || x.type==NUMBER_OPTIONS) && take("length")) {
             x=(Expr){NUMBER,format("json_count(%s)",x.code)};
         } else if (matrix_type(x.type) && take("map")) {
             x=project_items(x,false);
+        } else if (matrix_type(x.type) && take("filter")) {
+            x=project_items(x,true);
         } else if (matrix_type(x.type) && take("concat")) {
             need("("); char *rhs=as(expression(0),x.type); need(")");
             if (array_sites>=64) fail("too many array expressions");
             x.code=format("join_rows(&joins[%d],%s,%s)",array_sites++,x.code,rhs);
-        } else if (x.type==NUMBER_CUBE && take("flat")) {
+        } else if ((x.type==NUMBER_CUBE || record_matrix(x.type)) && take("flat")) {
             need("(");need(")");
             if (array_sites>=64) fail("too many array expressions");
-            x=(Expr){MATRIX,format("flat_rows(&joins[%d],%s)",array_sites++,x.code)};
+            Type result=x.type==NUMBER_CUBE ? MATRIX : matrix_item(x.type);
+            x=(Expr){result,format("flat_rows(&joins[%d],%s)",array_sites++,x.code)};
         } else if (x.type==TEXT_ROWS && take("flat")) {
             need("(");need(")");
             x=(Expr){LIST,format("flat_text(%s,%s)",list_buffer(),x.code)};
@@ -716,7 +787,9 @@ static Expr atom(void) {
                 x=(Expr){BOOL,format("(%s)->%s",x.code,field)};
             else fail("unsupported input field");
         } else if (x.type == NUMBERS && !chat_history && take("map")) {
-            x = map_numbers(x);
+            x = project_items(x,false);
+        } else if (x.type == BOOLS && take("map")) {
+            x = project_items(x,false);
         } else if (x.type == STRING && take("replaceAll")) {
             need("(");
             char *pattern = as(expression(0), STRING);
@@ -785,35 +858,12 @@ static Expr atom(void) {
                 need("length");
                 x=(Expr){NUMBER,numeric_length(x)};
             }
-        } else if (sheet_app && (x.type==WORDS || (x.type&ARRAY)) && take("every")) {
-            x=sequence_op(x,false,true);
-        } else if (sheet_app && (x.type==WORDS || (x.type&ARRAY)) && take("some")) {
-            x=sequence_op(x,false,false);
-        } else if (sheet_app && x.type==LIST && take("map")) {
-            x=sequence_op(x,true,false);
         } else if (text_list(x.type) && take("map")) {
             x=project_items(x,false);
         } else if (x.type==WORDS) {
             x=word_method(x);
-        } else if ((x.type & ARRAY) && take("every")) {
-            need("(");
-            x=transform(x,false);
-        } else if ((x.type & ARRAY) && take("some")) {
-            need("(");
-            char *key=name(); need("=>");
-            int saved=bound;
-            bind(key,(Expr){x.type&~ARRAY,"row"},false);
-            char *test=as(expression(0),BOOL);
-            bound=saved;
-            need(")");
-            if (row_map_count==256) fail("too many maps");
-            int n=row_map_count++;
-            row_matches[n]=true;
-            row_maps[n]=test;
-            x=(Expr){BOOL,format("map_contains%d(%s,1)",n,x.code)};
         } else if ((x.type & ARRAY) && take("map")) {
-            if(sheet_app && strstr(p,"=> filledAt("))x=sequence_op(x,true,false);
-            else if (sheet_app || chat_history || files_app || player) x=map_join(x);
+            if (chat_history || files_app || player) x=map_join(x);
             else x=project_items(x,false);
         } else if (x.type==STRING && take("indexOf")) {
             need("("); char *term=as(expression(0),STRING); need(")");
@@ -842,12 +892,7 @@ static Expr atom(void) {
             need(")");
             x=(Expr){STRING,format("join_strings(%s,%s,%s)",buffer(),x.code,sep)};
         } else if ((x.type & ARRAY) && take("slice")) {
-            need("(");
-            char *start=as(expression(0),NUMBER);
-            char *end=take(",") ? as(expression(0),NUMBER) : "2147483647";
-            need(")");
-            if (array_sites>=64) fail("too many array expressions");
-            x.code=format("slice_rows(&joins[%d],%s,%s,%s)",array_sites++,x.code,start,end);
+            x=record_slice(x);
         } else if ((x.type & ARRAY) && take("at")) {
             need("(");char *index=as(expression(0),NUMBER);need(")");
             x=(Expr){(x.type&~ARRAY)|OPTIONAL,format("json_at(%s,list_position(%s))",x.code,index)};
@@ -870,16 +915,20 @@ static Expr atom(void) {
             if (j==s->count)fail("unknown field");
             x=(Expr){s->types[j]|OPTIONAL,format("json_member(json_item(%s,0),\"%s\")",x.code,key)};
         } else if ((x.type & ARRAY) && take("filter")) {
-            x=scope>=0 && !modern && !album_used ? project_items(x,true) : filter_records(x);
+            x=scope>=0 && (sheet_app || (!modern && !album_used)) ? project_items(x,true) : filter_records(x);
         } else if ((x.type&ARRAY) && take("isEmpty")) {
             need("(");need(")");x=(Expr){BOOL,format("(json_count(%s)==0)",x.code)};
         } else if (x.type & ARRAY) {
             need("length");
             x = (Expr){NUMBER, format("json_count(%s)", x.code)};
-        } else if (x.type >= RECORD)
+        } else if (x.type >= RECORD) {
+            bool item=numeric_map && numeric_map->item==x.code;
             x = record_member(x);
-        else if (x.type == TAB || x.type == ENTRY)
+            if (item && (x.type&ARRAY)) numeric_map->borrowed_rows=x.code;
+        } else if (x.type == TAB || x.type == ENTRY)
             x = route_member(x);
+        else if (x.type == TABS || (x.type == STACK && take("find")))
+            x = route_sequence(x);
         else if(x.type==VISIT_IDS && take("includes")) {
             need("(");
             char *visit=as(expression(0),NUMBER);
@@ -954,6 +1003,8 @@ static Expr atom(void) {
     return x;
 }
 static bool test_asserts, in_assert;
+static const char *catalog_row_index;
+static void catalog_page_comparison(const char *left, const char *right);
 static Expr parse_expression(int prec, const char *slot, bool *patch);
 static Expr expression(int prec) {
     return parse_expression(prec, NULL, NULL);
@@ -975,10 +1026,10 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
             while(j<shape->count && !eq(shape->fields[j],key))++j;
             if(j==shape->count || changed[j])fail("invalid update %s",key);
             changed[j]=true; ++count;
-            need(":");entries=format("%s%s",entries,field_init(key,shape->types[j]));
+            need(":");entries=format("%s%s",entries,record_field(shape,j));
         }while(take(","));
         need("}");
-        if (shape->count>24 || builder_count==256)fail("record too large");
+        require_object_fields(shape->count);
         // A self-update writes just the listed fields. The expressions for
         // the fields still read the state at the start of the action.
         if (slot && eq(slot, x.code)) {
@@ -1007,19 +1058,17 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         if (x.type == OPEN_VALUE && y.type != OPEN_VALUE) x = typed_argument(x, y.type);
         if (y.type == OPEN_VALUE && x.type != OPEN_VALUE) y = typed_argument(y, x.type);
         if (vocabulary(x.type)) x.type = STRING;
-        // NUMBER has value zero, so the type of some(1) alone cannot
-        // distinguish it from untyped none. Infer only the literal's type.
         if (rank == 3 && (x.type & OPTIONAL) && (y.type & OPTIONAL)) {
-            if (x.type == OPEN_OPTION && y.type != OPEN_OPTION && !eq(y.code,"NULL")) {
+            if (x.type == OPEN_OPTION && y.type != OPEN_OPTION && !untyped_none(y)) {
                 constrain_option(x, y.type);
                 x.type = y.type;
             }
-            if (y.type == OPEN_OPTION && x.type != OPEN_OPTION && !eq(x.code,"NULL")) {
+            if (y.type == OPEN_OPTION && x.type != OPEN_OPTION && !untyped_none(x)) {
                 constrain_option(y, x.type);
                 y.type = x.type;
             }
-            if (eq(x.code, "NULL")) x.type = y.type;
-            if (eq(y.code, "NULL")) y.type = x.type;
+            if (untyped_none(x)) x.type = y.type;
+            if (untyped_none(y)) y.type = x.type;
         }
         if (rank==3) {
             x=typed_empty(x,y.type);
@@ -1028,6 +1077,7 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
         if (id_value(x.type) || id_value(y.type))
             id_operands(&x,&y,rank==3);
         char *a = x.code, *b = as(y, x.type);
+        if (catalog_row_index && rank == 3 && x.type == NUMBER) catalog_page_comparison(a, b);
         if (rank==3 && x.type==LIST) {
             x=(Expr){BOOL,format("(%sstrings_equal(%s,%s))",eq(op,"!=") ? "!" : "",a,b)};
             continue;
@@ -1058,17 +1108,21 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
             x.code = concat(a, b);
         } else {
             as(x, NUMBER);
-            bool timestamp = caltrain || player || time_value ||
+            bool timestamp = time_value ||
                              (clock_used && eq(op, "+") && eq(b, "clock_ms"));
             x.code = eq(op, "/") ? format("quotient(%s,%s)", a, b)
                      : eq(op, "%") ? format("modulo(%s,%s)", a, b)
                      : format("%s((double)%s%s%s)", timestamp ? "timestamp_value" : "", a, op, b);
+            if (slice_terms && !timestamp) slice_operation(x.code,a,op,b);
         }
     }
     if (!prec && take("??")) {
         if (!(x.type&OPTIONAL)) fail("expected an optional value before ??");
-        Type t=x.type&~OPTIONAL;
         Expr fallback=expression(0);
+        if (x.type == OPEN_OPTION && fallback.type <= STRING)
+            x = typed_argument(x, fallback.type | OPTIONAL);
+        Type t=untyped_none(x) ? fallback.type : x.type&~OPTIONAL;
+        fallback=typed_empty(fallback,t);
         t=joined_id(t,fallback.type);
         x=(Expr){t,format("(%s?%s:%s)",x.code,project(t,x.code).code,as(fallback,t))};
     } else if (!prec && take("?")) {
@@ -1084,11 +1138,11 @@ static Expr parse_expression(int prec, const char *slot, bool *patch) {
             yes=(Expr){WORDS,format("words_from_list(%s,%s)",word_buffer(),yes.code)};
         if (length_expression && yes.type == STRING && no.type == NUMBER)
             no = (Expr){STRING, concat(format("decimal(%s,%s)",buffer(),no.code),"\"px\"")};
-        if ((caltrain || length_expression) && yes.type == NUMBER && no.type == STRING)
+        if (length_expression && yes.type == NUMBER && no.type == STRING)
             yes=(Expr){STRING,concat(format("decimal(%s,%s)",buffer(),yes.code),"\"px\"")};
-        if(no.type==OPTIONAL && yes.type==STRING)no=(Expr){STRING,"\"\""};
-        if(no.type==OPTIONAL && (yes.type&OPTIONAL)) no.type=yes.type;
-        if(yes.type==OPTIONAL && (no.type&OPTIONAL)) yes.type=no.type;
+        if (untyped_none(no) && yes.type==STRING) no=(Expr){STRING,"\"\""};
+        if (untyped_none(yes) && (no.type & OPTIONAL)) yes.type=untyped_none(no) ? EMPTY_OPTION : no.type;
+        if (untyped_none(no) && (yes.type & OPTIONAL)) no.type=yes.type;
         Type result=joined_id(yes.type,no.type);
         const char *condition=x.code;
         x = (Expr){result, format("(%s?%s:%s)", condition, yes.code, as(no,result))};
@@ -1115,7 +1169,7 @@ typedef struct {
 static Action actions[MAX_LINES];
 static int action_count, first_action;
 static Action *find_action(char *id) {
-    for (int i = caltrain?0:first_action; i < action_count; ++i)
+    for (int i = first_action; i < action_count; ++i)
         if (eq(actions[i].name, id)) return &actions[i];
     return NULL;
 }
@@ -1142,11 +1196,6 @@ static char *assign(char *lhs, Expr rhs) {
 static bool targets;
 static void collect_video_literal(void);
 static void skip_line(void);
-static Type shop_type(const char *name) {
-    for(int i=0;i<shape_count;++i)if(eq(shapes[i].name,name))return (Type)(RECORD+i);
-    fail("missing shape %s",name);
-}
-static bool shop_handler(const char *id,int level);
 #include "compile-calls.h"
 #include "compile-web-styles.h"
 #include "compile-bake-inputs.h"
@@ -1154,76 +1203,18 @@ static bool shop_handler(const char *id,int level);
 
 #include "compile-media.h"
 static Expr derived_values[MAX_LINES];
+#include "compile-catalog-data.h"
 #include "compile-view.h"
 
 #include "compile-observe.h"
-// Parse each derive on its first read, then emit it before its consumers.
-// The saved cursor lets the expression parser report the defining line.
-typedef struct {
-    char *id, *rhs;
-    int line;
-    bool active;
-} Derive;
-static Derive decls[MAX_LINES];
-static int declared;
-
-static int data_bindings;
-static Binding resolved[MAX_LINES];
-static Binding *resolve(char *id) {
-    Binding *b = lookup(id);
-    if (b) return b;
-    if (scope>=0) {
-        for (int i=0;i<data_bindings;++i)
-            if (eq(id,bindings[i].name)) return &bindings[i];
-        return NULL;
-    }
-    for (int i = 0; i < declared; ++i) {
-        Derive *d = &decls[i];
-        if (!d->id)continue;
-        if (!eq(d->id, id)) continue;
-        if (resolved[i].name) {
-            bind_derive(resolved[i].name, resolved[i].value, root_look_reads[i]);
-            bindings[bound-1].number_extent=resolved[i].number_extent;
-            return &bindings[bound-1];
-        }
-        if (d->active) fail("cycle through derive '%s'", id);
-        d->active = true;
-        int saved_line = line;
-        char *saved_p = p;
-        p = d->rhs;
-        line = d->line;
-        NumericMap *saved_map = numeric_map;
-        numeric_map = NULL;
-        int outer_extent=number_extent;
-        number_extent=0;
-        Expr e = look_expression(&root_look_reads[i], true);
-        int extent=number_extent;
-        number_extent=outer_extent;
-        numeric_map = saved_map;
-        if (e.type == RANGE) e.code = format("range_count(%s)", e.code);
-        if (!end()) fail("unexpected syntax near %.40s", p);
-        char *key = format("d%d", derives);
-        derived_values[derives] = (Expr){e.type, key};
-        char *span=location_span(e.code);
-        location_derive[derives]=span!=NULL;
-        derive[derives++] = format(e.type == NUMBER ? "%s=slot_number(%s);" : "%s=%s;", key, span?span:e.code);
-        if (span) key=location_string(key);
-        bind_derive(d->id, (Expr){e.type, key}, root_look_reads[i]);
-        if (e.type==NUMBERS || e.type==RANGE) bindings[bound-1].number_extent=extent;
-        resolved[i]=bindings[bound-1];
-        p = saved_p;
-        line = saved_line;
-        return lookup(id);
-    }
-    return NULL;
-}
+#include "compile-derives.h"
 #include "compile-static.h"
 #include "compile-imports.h"
 #include "compile-shop.h"
 static void parse(void) {
     next();
     if (indent != 0) fail("expected component");
-    while (!indent && take("use")) module_import();
+    while (!indent && take("use")) module_import(true);
     if (take("routes")) parse_routes();
     while (indent == 0) {
         if (web_target && take("atom")) atom_decl();
@@ -1285,45 +1276,32 @@ static void parse(void) {
         else if (take("source")) source_decl();
         else if (take("collection")) origin_decl();
         else if (take("sound")) sound_decl();
-        else if(shop_app && take("api")) {
-            need("shopApi");
-            int member=block(0);
-            const char *samples=getenv("SAMPLE_DATA");
-            shop_http=target && eq(target,"linux") && samples && eq(samples,"0");
-            if (shop_http) shop_home_api(member);
-            while(indent>0)skip_line();
-        }
-        else if (web_target && take("api")) api_decl();
+        else if (take("api")) api_decl();
         else if (take("fn")) function();
         else if (take("assert")) pure_assertion();
         else break;
     }
+    confirm_module_providers();
     data_bindings=bound;
     index_components();
     need("component");
-    char *component_name=name();
+    name();
     for (int j=0;j<component_count;++j)
         if (components[j].at.path==path && components[j].at.line==line) expanded_component[j]=true;
-    sheet_app=eq(component_name,"SheetApp");
-    tour_used=eq(component_name,"TypeTour");
     space();
     modern=*p==':';
     int level = block(0);
-    // Caltrain uses the current station in an action declared before its providers.
-    if(caltrain)bind("station",(Expr){shop_type("Station"),"train_station"},false);
     while (indent == level) {
-        if (duo && take("resource")) {duo_resource();continue;}
-        if (caltrain && take("resource location")) {
-            schedule_resources();
-            continue;
-        }
+        if (caltrain && schedule_member(level)) continue;
         if (take("mutation")) {
             int slot=mutation_count;
             mutation_decl();
-            if (web_target && indent>level) failure_handler(slot);
+            if ((web_target || shop_app) && indent>level) failure_handler(slot);
             continue;
         }
         if (take("resource")) {
+            if (duo && duo_resource()) continue;
+            if (shop_app && catalog_resource(level)) continue;
             bind_resource_states(level);
             int old_providers=provider_count, old_resources=resource_count;
             if (!modern || fieldbook || files_app || sheet_app) for (int j=0;j<declared;++j) resolve(decls[j].id);
@@ -1331,9 +1309,6 @@ static void parse(void) {
             if (provider_count>old_providers) after_derive[old_providers]=derives;
             else if (resource_count>old_resources) resources[resource_count-1].after = derives;
             continue;
-        }
-        if (shop_app && take("derive collectionHandle")) {
-            shop_declarations();continue;
         }
         if (take("derive")) {
             char *id = name();
@@ -1377,6 +1352,8 @@ static void parse(void) {
                 resolve(decls[j].id);
         if (take("provide")) { provide(level); continue; }
         if (take("view")) {
+            if (shop_app && (!catalog_home || !collection_page.name || !search_page.name))
+                fail("missing catalog resource");
             // Action declarations after the view still supply parameter
             // types to its curried handlers. Resolve them before binding.
             Position start=position();
@@ -1450,7 +1427,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     web_target = target && eq(target, "web");
-    native_model_target = !target || eq(target,"linux") || eq(target,"android");
+    apple_target = target && (eq(target,"macos") || eq(target,"ios"));
+    native_model_target = !target || apple_target || eq(target,"linux") || eq(target,"android");
     entry_path = path = argv[argc - 1];
     read_manifest();
     read_languages(argv[0]);
@@ -1462,6 +1440,7 @@ int main(int argc, char **argv) {
     split_lines(source,limit);
     cursor = source;
     if (!strncmp(cursor, "\xef\xbb\xbf", 3)) cursor += 3;
+    select_module_providers();
     parse();
     check_structure();
     check_record_names(router ? entry_path : NULL);

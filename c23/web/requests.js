@@ -42,7 +42,7 @@ export function sources(ex, read, refresh, opening) {
   // Save only the bytes returned for a mounted outlet's GET. The Wasm
   // model owns visit lifetimes and validates restored replies as usual.
   const answers=VISIT_READS && new Map(), owners=VISIT_READS && [];
-  const identity = IDENTITY && import('../../apps/process-identity/modules/diagnostics/web/index.mjs');
+  const identity = IDENTITY && import('local/diagnostics');
   let frame;
   async function run(i, request) {
     if (EVENT_STREAMS && EVENT_STREAMS[i])

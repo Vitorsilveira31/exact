@@ -28,6 +28,16 @@ static bool numeric_id(Type t) { return id_type(t&~OPTIONAL) && (t&1); }
 static bool numeric_id_list(Type t) { return id_list(t) && numeric_id(list_item(t)); }
 static bool stored_text(Type t) { return string_type(t) || id_type(t); }
 
+// Id and parseId are ordinary names unless the next token is a lone '<'.
+static bool take_id_form(const char *word) {
+    char *start = p;
+    if (!take(word)) return false;
+    space();
+    if (*p == '<' && p[1] != '=') return true;
+    p = start;
+    return false;
+}
+
 static Type read_id(void) {
     need("<");
     const char *entity=name();

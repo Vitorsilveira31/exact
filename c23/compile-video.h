@@ -22,22 +22,38 @@ static bool media_attr(Node *n, char *key) {
         n->styles[j].value=format("decimal(%s,%s)",buffer(),value);
         return true;
     }
-    static const char *events[] = {"play",       "pause",          "error",
-                                   "timeupdate", "durationchange", "fullscreenchange","loadedmetadata","ended","ratechange"};
-    for (int j = 0; j < 9; ++j) {
-        if (!eq(key, events[j])) continue;
+    static const struct { const char *name, *payload; Type type; } events[] = {
+        [EX_PLAY-1]={"play",NULL,0}, [EX_PAUSE-1]={"pause",NULL,0},
+        [EX_MEDIA_ERROR-1]={"error","text",STRING},
+        [EX_TIMEUPDATE-1]={"timeupdate","value",NUMBER},
+        [EX_DURATIONCHANGE-1]={"durationchange","value",NUMBER},
+        [EX_FULLSCREENCHANGE-1]={"fullscreenchange","!!value",BOOL},
+        [EX_LOADEDMETADATA-1]={"loadedmetadata",NULL,0},
+        [EX_ENDED-1]={"ended",NULL,0}, [EX_RATECHANGE-1]={"ratechange",NULL,0}
+    };
+    for (int j = 0; j < EX_RATECHANGE; ++j) {
+        if (!eq(key, events[j].name)) continue;
         if (n->media[j]) fail("duplicate media event");
         need("=");
         char *id = name();
-        Action *a = find_action(id);
-        Type t = j == 2 ? STRING : j == 5 ? BOOL : NUMBER;
-        if (!a || a->count != ((j < 2 || j>=6) ? 0 : 1) || (j >= 2 && j<6 && a->types[0] != t))
-            fail("wrong argument type for video event %s", key);
-        n->media[j] = format("act%td(%s);", a - actions,
-                             (j < 2 || j>=6) ? ""
-                             : j == 2 ? "text"
-                             : j == 5 ? "!!value"
-                                      : "value");
+        ActionCall call={find_action(id),0,""};
+        if (!call.action) {
+            Binding *callback=lookup(id);
+            if (!callback || callback->value.type!=CALLBACK) fail("unknown media action '%s'",id);
+            call=callback_call(callback->value);
+        }
+        if (take("(")) action_arguments(&call,true);
+        Action *a=call.action;
+        const char *payload=events[j].payload;
+        if (call.count+(payload!=NULL)!=a->count)
+            fail("[analyze-handler-arity] wrong argument count for %s=%s",key,id);
+        if (payload) {
+            if (a->types[call.count]!=events[j].type)
+                fail("[type-handler-payload] wrong event parameter for %s=%s",key,id);
+            call.args=format("%s%s%s",call.args,call.count ? "," : "",payload);
+        }
+        action_link(NULL,a);
+        n->media[j]=format("act%td(%s);",a-actions,call.args);
         return true;
     }
     return false;
@@ -51,7 +67,7 @@ static void emit_media_events(void) {
         for (int i = 0; i < count; ++i) {
             if (!nodes[i].tag || (!eq(nodes[i].tag, "video") && !eq(nodes[i].tag,"audio"))) continue;
             printf("case %d:switch(kind){\n", i);
-            for (int j = 0; j < 9; ++j)
+            for (int j = 0; j < EX_RATECHANGE; ++j)
                 if (nodes[i].media[j]) printf("case %d:%s return 1;\n", j + 1, nodes[i].media[j]);
             puts("}break;");
         }

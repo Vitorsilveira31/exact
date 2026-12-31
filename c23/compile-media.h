@@ -87,7 +87,6 @@ static void attach_image_assets(int i) {
 }
 static int face_count;
 static struct { char *family; int index, weight, italic; } font_faces[MAX_ASSETS];
-static bool tour_used;
 static void face_decl(char *family,int weight,int italic){
     if(face_count==MAX_ASSETS)fail("too many font faces");
     need("=");
@@ -107,7 +106,6 @@ static void font_decl(void) {
 }
 static void emit_faces(void) {
     if (!face_count) return;
-    if(tour_used)puts("#define EX_TYPE_TOUR 1");
     printf("#define EX_FACES %d\nstatic const Face faces[EX_FACES]={\n",face_count);
     for(int j=0;j<face_count;++j) {
         int i=font_faces[j].index;
@@ -117,9 +115,11 @@ static void emit_faces(void) {
 }
 static void emit_assets(void) {
     if(album_used) {
-        const char *names[]={"north-shore","ochre-dunes","alpine-water","winter-ridge","glasshouse","last-light"};
         char *saved=p;
-        for(int j=0;j<6;++j) {p=format("\"assets/%s.jpg\"",names[j]);asset_decl(0);}
+        for (int j = 0; album_assets[j]; ++j) {
+            p = format("\"%s\"", album_assets[j]);
+            asset_decl(0);
+        }
         p=saved;
     }
     if (!asset_count) return;
@@ -130,6 +130,7 @@ static void emit_assets(void) {
         const AssetDecl *a = &assets[i];
         if(duo && a->size>=65536) {
             // Avoid millions of integer initializer expressions for large PNGs.
+            puts("#if __has_c_attribute(gnu::nonstring)\n[[gnu::nonstring]]\n#endif");
             printf("static const unsigned char image%d[%d]=\n",i+1,a->size);
             for(int j=0;j<a->size;++j) {
                 if(!(j%4096))putchar('"');

@@ -51,7 +51,7 @@ static void rf_layout(int width, RfSeed seed) {
         if (i == RF_DECK - 1) rf_grid.deck = rf_grid.total;
     }
 }
-static const Json *reflow_masonry(int width, RfSeed seed) {
+[[maybe_unused]] static const Json *reflow_masonry(int width, RfSeed seed) {
     static ObjectStorage root, cols[4], cards[RF_DECK];
     static Json out[4], items[4][RF_DECK];
     static char labels[4][24], keys[RF_DECK][24], bodies[RF_DECK][768];
@@ -76,7 +76,7 @@ static const Json *reflow_masonry(int width, RfSeed seed) {
     return RF_FIELDS(root, rf_num("cols", rf_grid.cols), rf_num("colWidth", rf_grid.width),
                      rf_num("tallest", rf_grid.deck), rf_array("columns", out, rf_grid.cols));
 }
-static const Json *reflow_wall(int width, float scroll, float viewport, RfSeed seed) {
+[[maybe_unused]] static const Json *reflow_wall(int width, float scroll, float viewport, RfSeed seed) {
     static ObjectStorage root, cards[RF_WINDOW];
     static Json items[RF_WINDOW];
     static char keys[RF_WINDOW][24], bodies[RF_WINDOW][768];

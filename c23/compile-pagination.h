@@ -15,7 +15,37 @@ static bool page_block_ahead(void) {
     return pages;
 }
 
+static int page_options(int level, int maximum, char **when) {
+    if (indent != level) fail("expected a page limit");
+    need("limit");
+    int n = integer();
+    if (n < 1 || n > maximum) fail("expected a page limit from 1 to %d", maximum);
+    next();
+    *when = NULL;
+    if (indent == level && take("when")) {
+        *when = as(expression(0), BOOL);
+        next();
+    }
+    return n;
+}
+
 static const char *page_gate="1";
+static bool page_problems;
+static Expr page_failure_read(void) {
+    space();
+    char *id=alpha(*p) ? name() : NULL;
+    if (!id || !take(")")) fail("[type-resource-pages-status] pass one paginated resource to failureMore");
+    Binding *owner=lookup(id);
+    for (int i=0;owner && i<resource_count;++i) {
+        if (resources[i].name!=owner->name) continue;
+        if (!resources[i].pages)
+            fail("[type-resource-pages-status] failureMore requires a paginated resource, got '%s'",id);
+        page_problems=source_problems=true;
+        return (Expr){request_failure_type()|OPTIONAL,format("page_failure(&pages%d,request_failures+%d)",i,i)};
+    }
+    fail("[type-resource-pages-status] unknown resource '%s' passed to failureMore",id);
+}
+
 static void paged_resource(int i, SourceDecl *s) {
     ResourceDecl *r=&resources[i];
     if (s->live || s->post || s->count!=1 || s->types[0]!=STRING || !s->in_address[0] ||
@@ -39,17 +69,10 @@ static void paged_resource(int i, SourceDecl *s) {
     if (field==shape->count || shape->types[field]!=(STRING|OPTIONAL))
         fail("expected an optional string page token");
     next();
-    if (indent!=level) fail("expected a page limit");
-    need("limit");
-    int n=integer();
-    if (n<1 || n>MAX_REQUESTS-i) fail("expected a page limit from 1 to %d",MAX_REQUESTS-i);
-    next();
-    char *active="1";
-    if (indent==level && take("when")) {
-        r->conditional=true;
-        active=as(expression(0),BOOL);
-        next();
-    }
+    char *active;
+    int n = page_options(level, MAX_REQUESTS - i, &active);
+    r->conditional = active != NULL;
+    if (!active) active = "1";
     if (indent==level && take("as")) {
         need("shape");
         if (type()!=s->result) fail("incorrect page shape");
@@ -57,6 +80,7 @@ static void paged_resource(int i, SourceDecl *s) {
     }
     // Give each accepted page its own response document. The tail uses
     // the same source, so headers and request limits apply to every page.
+    http_members=true;
     r->pages=n;
     for (int j=1;j<n;++j)
         r[j]=(ResourceDecl){.name=r->name,.source=s};
@@ -69,6 +93,16 @@ static void paged_resource(int i, SourceDecl *s) {
 }
 
 static void emit_pagination(void) {
+    if (page_problems) {
+        // The failed slot follows the accepted prefix. A repeated token
+        // fails after HTTP decoding, so it has no transport error.
+        puts("static const Json *page_failure(const PageSet *set, Result *errors) {\n"
+             "if (!set->failedMore) return NULL;\n"
+             "Result *error=errors+set->value.count;\n"
+             "if (set->repeated) *error=(Result){.failed=1,.failure_code=\"pagination\","
+             ".message=\"non-advancing pagination cursor\"};\n"
+             "return result_error(error);\n}");
+    }
     for (int i=0;i<resource_count;++i) if (resources[i].pages) {
         printf("static PageSet pages%d; static Json page_rows%d[%d];\n",i,i,resources[i].pages);
     }

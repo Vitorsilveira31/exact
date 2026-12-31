@@ -57,7 +57,7 @@ static const char *book_prose(const char *s) {
     text[n]=0;
     return text;
 }
-static const Json *book_stats(const char *body) {
+[[maybe_unused]] static const Json *book_stats(const char *body) {
     static Json out,fields[3];
     const char *text=book_prose(body);
     int words=0,word=0;

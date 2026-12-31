@@ -119,21 +119,19 @@ command includes the extra CLI work.
 cover all 39 original examples outside the three game HUDs. Each
 platform has one observation per app. The medians below come from
 this earlier packaging run under load. Use the 14-app experiment
-above for a direct comparison with Rust. Linux and Android lack
-equivalent Rust measurements.
+above for a direct comparison with Rust. Linux lacks an
+equivalent Rust measurement.
 
 | Platform | Median build | Median file | All 39 files |
 | --- | ---: | ---: | ---: |
 | Web HTML | 2.701 s | 56,186 B | 9,051,778 B |
 | Linux x86-64 executable | 10.629 s | 133,744 B | 9,618,896 B |
-| Android arm64-v8a debug APK | 8.969 s | 598,538 B | 28,577,731 B |
 
 The package used `ef2aa62b` for 37 apps and `486a1727` for Caltrain
 and Duo Lab. Both revisions predate the Web tab changes. Builds used
-sample data and reused the compiler, Java build products and debug
-signing key where available. The headless step has its own timing
-column. Each platform time covers that target alone.
+sample data and reused the compiler where available. The
+headless step has its own timing column. Each platform time covers that target alone.
 
 Web used `-Oz`. Linux used `-Os` with stripped symbols and system
-libraries. Android used `-Oz` except for Duo Lab (`-O0`). File sizes
-exclude SDKs, caches, external libraries and space used after installation.
+libraries. File sizes exclude SDKs, caches, external libraries and space
+used after installation.

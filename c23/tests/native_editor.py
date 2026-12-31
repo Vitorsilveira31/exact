@@ -1,4 +1,4 @@
-"""Replay the upstream Linux editor on the Linux and Android models."""
+"""Replay the upstream Linux editor on native models."""
 
 import argparse
 import os
@@ -50,7 +50,7 @@ with TemporaryDirectory() as tmp:
         if mode == 'submit':
             case = case.replace('input id="editor"', 'textarea id="editor" submit=dismiss')
         app.write_text(case)
-        for host in ['linux', 'android']:
+        for host in ['linux', 'android', 'macos', 'ios']:
             if mode == 'submit':
                 check = subprocess.run([args.compiler, '--check', host, app], capture_output=True)
                 assert check.returncode == 1 and b'lower-handler-tag' in check.stderr, check

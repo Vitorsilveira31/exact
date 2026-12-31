@@ -246,6 +246,22 @@ def test(compiler, rust, work):
     layout_reads(check)
     web_corpus(check)
     native_corpus(check)
+    page = view('text "Window"')
+    for key, value in [('width', 300), ('height', 200), ('minWidth', 0), ('minHeight', -1)]:
+        config = {**manifest, 'host': {'macos': {'window': {key: value}}}}
+        check('macos', page, 'host.macos.window', meta=config, builds=False)
+    window = {'width': 400.5, 'height': 700, 'minWidth': 300, 'minHeight': 420}
+    config = {**manifest, 'host': {'macos': {'window': window}}}
+    assert b'#define EX_MAC_WINDOW 400.5,700,300,420' in check('macos', page, meta=config)
+    assert b'#define EX_MAC_WINDOW 900,640,320,240' in check('macos', page)
+    assert b'EX_MAC_WINDOW' not in check('ios', page, meta=config)
+    icons = view('column:\n      button aria-label="Add":\n        image "symbol:add"\n'
+                 '      image "symbol:sf/flag.checkered" alt="Finish"')
+    for host in ('macos', 'ios'):
+        header = check(host, icons)
+        for name in ('plus', 'flag.checkered'):
+            encoded = ''.join(f'\\{ord(c):03o}' for c in name).encode()
+            assert b'asset=(const unsigned char *)"' + encoded + b'"' in header, (host, name)
     for host in ('web', 'linux', 'android', 'windows', 'ios', 'macos'):
         check(host, alert, '' if host in ('ios', 'macos') else '-exact-return-presses')
         check(host, alert.replace(' -exact-return-presses="default"', ''))

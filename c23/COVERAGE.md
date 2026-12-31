@@ -28,7 +28,8 @@ matched 192 standard GTK pairs, 16 Fieldbook and 20 Terminal frames. A separate
 interaction test matched 172/172 frames by default and 172/172 with full redraw.
 The nested [local Notebook](#local-notebook-on-linux) matched all 28
 GTK frames with normal redraws. It is outside the top-level table.
-On Android, 143 states from 21 apps matched in Robolectric.
+The [Apple compiler survey](HOST_CHECKS.md#apple-compiler-comparison)
+reports accepted and refused sources separately.
 Each result covers the views, inputs and rendering settings
 listed below. See the [Linux limits](desktop/README.md#remaining-linux-comparisons) for untested states.
 
@@ -36,7 +37,6 @@ listed below. See the [Linux limits](desktop/README.md#remaining-linux-compariso
 | --- | ---: | ---: | ---: |
 | Web | 39 | 22 | 17 |
 | Linux | 39 | 26 | 13 |
-| Android (Robolectric) | 39 | 21 | 18 |
 
 | App | Checks |
 | --- | --- |
@@ -214,12 +214,6 @@ survey. Set `EXACT_TS_TOOLS_DIR` if the tools are outside the default
 cache. Repeat the survey from `c23` with
 `python3 tests/nested_targets.py build/contract --rust "$RUST_EXACT"`.
 
-The Android packaging check built and verified four signed ARM64
-debug APKs with the SDK and NDK. It covered `web-fixture/expr`,
-`web-fixture/nodes`, `web-fixture/wprops` and the original editor
-Contract extracted from the Linux tests. Widget checks ran separately
-in Robolectric on the host JVM.
-
 ### Top-level compiler comparison
 
 All **117** host checks agreed for the 39 non-game apps. This brings
@@ -331,20 +325,15 @@ to the absolute path of the Rust CLI when running `make -C c23 test-compiler`.
 
 ### Image sources on Android
 
-The [model checks](tests/android-images.c) and
-[Robolectric tests](android/tests/ImageSourcesFixture.java) exercise
-the original `web-fixture/nodes` and `web-fixture/wprops`. Android
-retains image addresses from root-relative strings, state and product
-records, including replacement URLs after refresh. The tests inspect
-the layout size, accessible text and absence of an unexpected socket
-or bundled asset. The two data responses come from a mock connection.
+The [model checks](tests/android-images.c) exercise the original
+`web-fixture/nodes` and `web-fixture/wprops`.
 
-These fixtures use paths like `/image.svg`. Android has no site origin
-for resolving them. The [Rust host](../android/hybrid/app/src/main/java/exact/android/images/ImageStore.kt)
-and [C23 host](android/Images.java) leave the image area empty. C23
-does not open such paths from disk or infer an origin from a request.
-Only explicit literal `assets/` references can package local files.
-The test covers unresolved addresses, with no pixel comparison.
+These fixtures use paths like `/image.svg`, which have no site origin to
+resolve against. The [Rust host](../android/hybrid/app/src/main/java/exact/android/images/ImageStore.kt)
+leaves the image area empty. C23 does not open such paths from disk or infer
+an origin from a request. Only explicit literal `assets/` references can
+package local files. The test covers unresolved addresses, with no pixel
+comparison.
 
 ### Native expression rows
 
@@ -353,28 +342,22 @@ uses one reusable row template for a column of nested text on Web,
 Linux and Android. The [model test](tests/native_fragments.py) binds
 the native rows in both directions, reverses the input, checks an empty
 response and rejects a stale reply. The [GTK test](tests/expr-gtk.c)
-under Xvfb at scales 1 and 2 and the [Android test](android/tests/ExprFixture.java)
-in Robolectric each mounted all 636 text labels in order, including
+under Xvfb at scales 1 and 2 mounted all 636 text labels in order, including
 empty text. Every ID and value matched the upstream
 [Chromium record](../web/tests/expr-chrome.json) after a repeated update.
 GTK also checked that the labels occupied separate lines. Only the Web
-test compared the full screenshot with Rust. All three tests use
+test compared the full screenshot with Rust. The tests use
 `rows.json` from the app without contacting the example server.
 
-Run `make test-linux-expr` with a display and
-`bash android/tests/widgets.sh web-fixture/expr` with the Android test
-dependencies. The model checks run as part of `make test-compiler`.
+Run `make test-linux-expr` with a display. The model checks run as part of `make test-compiler`.
 
 ### Native input and scrolling
 
 The original [events fixture](../apps/web-fixture/events/app.contract)
-runs in [GTK](tests/input-events-gtk.c) under Xvfb at scales 1 and 2
-and in [Android](android/tests/EventsFixture.java) under Robolectric.
+runs in [GTK](tests/input-events-gtk.c) under Xvfb at scales 1 and 2.
 The tests cover editing, committing on blur, changing focus, and both
 scroll axes. GTK checks Enter, Escape and Tab through three listeners.
-Android text fields leave those listeners silent, consistent with the
-Rust target warnings. GTK runs without the HTTP adapter. The Android
-test returns a simulated list response.
+GTK runs without the HTTP adapter.
 
 The [focus tests](tests/focus_route.py) extract two contracts and their
 expected logs from [the Linux host suite](../host/linux/tests/desktop/editor.rs).
@@ -393,17 +376,12 @@ variant with explicit submit. Returning to the initial value suppresses
 
 [GTK](tests/editor-gtk.c) also checks that a delayed blur from an earlier
 session cannot dismiss a newly focused editor. The GTK test includes
-the platform effects adapter used by normal builds. The
-[Android test](android/tests/EditorFixture.java) covers repeated keyboard
-confirmation and a second variant where Enter adds a newline in a
-`textarea` without a submit handler. Neither host duplicates `change`
-on a subsequent blur. These comparisons check event order and displayed
+the platform effects adapter used by normal builds. GTK does not duplicate `change` on a subsequent blur. These comparisons check event order and displayed
 state against expected values in the source tests. Full IME composition,
 physical devices and pixel comparisons of the editor remain unverified.
 
 ~~~sh
 xvfb-run -a make -C c23 test-linux-events test-linux-editor
-make -C c23 test-android APPS="apple-fields notes apple-list"
 ~~~
 
 ## Other example entry points
@@ -636,8 +614,8 @@ It is excluded from the counts above.
 
 [Route text](tests/location-values.mjs) tests cover mixed-case names,
 long paths, malformed UTF-8 and decoded zero bytes. Direct text bindings
-retain embedded zeroes through `ex_text_length`, the Web renderer and
-[Android JNI](android/tests/LocationText.java). Operations requiring a
+retain embedded zeroes through `ex_text_length` and the Web renderer.
+Operations requiring a
 terminated C string still reject this input. The GTK label API does
 not preserve embedded zeroes.
 
@@ -1033,8 +1011,8 @@ can share a template with a bound of 256 values by default, up to 1,024
 when the compiler infers a larger literal range. Stateful and
 nested rows remain subject to the compiler's expansion limits.
 
-The [logical spacing tests](README.md#logical-spacing) cover Web, Linux
-and Android. They check the same six rectangles across two changes of
+The [logical spacing tests](README.md#logical-spacing) cover Web and
+Linux. They check the same six rectangles across two changes of
 writing direction and reject conflicts with physical edges.
 The [page background tests](tests/page-ground.mjs) cover the first
 paint before activation, responsive color and scheme changes, and
@@ -1406,53 +1384,6 @@ Starter. Keyboard focus still requests a full button redraw.
 With `--full-redraw` on both GTK hosts, all **172/172** matched without
 an intervening resize. That option changes repaint cost. The comparison
 keeps incremental redraws as its default.
-
-### Android
-
-The [Android comparison](android/compare/README.md) runs the original
-Kotlin canvas with Rust JNI and the C23 Java activity with C JNI on
-the same Android 15 Robolectric graphics backend. Both use libraries
-compiled for the Linux JVM. The Hello and Apple Tabs Rust plans matched
-the plans in the original ARM64 APKs byte for byte.
-
-| Original app | Identical RGBA pairs | States |
-| --- | ---: | --- |
-| hello | 1/1 | Opening screen |
-| process-identity | 4/4 | Pending, real process ID, refresh pending, same ID |
-| frame | 4/4 | Camera explanation, sample, grid, return with access denied |
-| stocktake | 2/2 | Empty inventory, sample QR and manual code entry |
-| sentry | 1/1 | Ready screen with the original worker and an offline initialization reply |
-| koma | 3/3 | Ready, pending and completed with the test window's dimensions. No display capture |
-| apple-navigation | 8/8 | Initial header, transparent, hidden, reset, two detail visits and two returns via system Back |
-| apple-tabs | 13/13 | Loading, loaded, detail, search, saved, tab return, system Back, covered and uncovered |
-| apple-alerts | 6/6 | Initial, Keep, Remove, Cancel, guarded dismissal and resized sheet closure |
-| apple-appearance | 10/10 | Pointer overrides, disabled, half and full opacity, two list scrolls |
-| product-tabs | 12/12 | Tab changes, radio selection, sorting, reload, progress, promo and inline alert |
-| notes | 14/14 | List and detail errors, retries, editing, failed save, successful retry and Back during a read |
-| apple-gestures | 24/24 | Swipe, drawer, reorder, cross-list drag, reset, photo pan, double tap, hold, height changes, sheet and remount |
-| apple-fields | 3/3 | Opening form and two Next actions with the editable field layer |
-| apple-images | 4/4 | Loaded gallery with one pending request, tint change, replacement with cancellation and removal |
-| sdui-demo | 1/1 | Artifact preview with the sandbox closed. The remote feed and interactive widgets are outside this count. |
-| forma-starter | 5/5 | Initial, all three text actions and the add symbol |
-| apple-text | 1/1 | Headings, clamping, line heights, literal spaces, decoration, opacity and a horizontal strip |
-| apple-vectors | 6/6 | Initial, stroke change, disable, enable, toggle back and update a separate counter |
-| apple-list | 13/13 | Search delay, results, cancellation, four pages, end of list and return to the top |
-| studio | 8/8 | Board, refused selection, refresh, deselection, color edit, refusal and retry |
-
-All 52,887,120 pixels, label counts and test ID counts matched.
-Both hosts also matched on keyboard and autofill settings in all 25 states with visible fields.
-Apple List checks offscreen rows at fixed scroll offsets using the four original JSON replies with 160 records.
-The [Reorder tab](android/compare/README.md) keeps offscreen rows mounted and accepts a drop into the empty Done list.
-Notes preserves fixed colors, caption sizes and text alignment on blur. Opening another note leaves focus off the title.
-Before the product reply arrives, the test opens a detail, covers and uncovers it, then uses system Back
-to return to the pending list. Some states share the same image.
-The viewport was 402 × 920 at mdpi in light mode with font scale 1
-and zero system insets. The test controls product, list and note responses.
-It excludes open dialogs, the software keyboard, system bars, hardware,
-device fonts and other screen sizes.
-The [widget tests](android/tests/README.md) exercise more examples
-with controlled inputs and have no Rust dependency.
-The [Files diagnostic](android/compare/README.md#files-diagnostic) is excluded. The Rust native loader rejects the original fragment link.
 
 ## Remaining Web references
 

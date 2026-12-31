@@ -5,7 +5,7 @@ static struct {
     ObjectStorage feed, reply;
 } channel;
 static int connection_sequence;
-static const Json *live_connection(const char *id, int attempt, int enabled) {
+[[maybe_unused]] static const Json *live_connection(const char *id, int attempt, int enabled) {
     int thread = thread_index(id);
     if (!enabled || !*LIVE_URL || thread < 0) {
         channel.token = channel.open = channel.failed = 0;
@@ -70,7 +70,7 @@ static bool incoming_frame(const char *json) {
     }
     return true;
 }
-static void live_sync(Result *r, const char *id, int attempt, int failed) {
+[[maybe_unused]] static void live_sync(Result *r, const char *id, int attempt, int failed) {
     int thread = thread_index(id);
     bool active = thread >= 0 && thread == channel.thread && channel.token && channel.attempt == attempt;
     bool advanced = false;
@@ -102,7 +102,7 @@ static void live_sync(Result *r, const char *id, int attempt, int failed) {
     *r = (Result){.external = reply};
     channel.changed = 0;
 }
-static void live_deliver(Result *r, const char *id, int attempt) {
+[[maybe_unused]] static void live_deliver(Result *r, const char *id, int attempt) {
     *r = (Result){0};
     if (!channel.open || !channel.resumed || channel.gap || *channel.sending ||
         attempt != channel.attempt || thread_index(id) != channel.thread)

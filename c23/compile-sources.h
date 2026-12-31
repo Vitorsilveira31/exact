@@ -22,8 +22,10 @@ typedef struct {
     char *graphql;
     char *headers[8], *values[8], *normalized[8];
     int header_count;
+    int stream_parameter;
     int count;
 } SourceDecl;
+static SourceDecl product_source;
 typedef struct {
     char *name, *prepare;
     SourceDecl *source;
@@ -39,7 +41,8 @@ static bool fieldbook, files_app;
 // Fixed "data" literals can specialize a view that selects one icon by ID.
 static struct {char *list,*ids[EX_ROWS];int count;} fixed_ids[64];
 static int data_count;
-static bool remote_mutations, local_chat, chat_history, player;
+static bool remote_mutations, chat_history, player;
+static SourceDecl *local_chat;
 static int array_sites, selections;
 static Shape shapes[MAX_SHAPES];
 static SourceDecl sources[MAX_REQUESTS];
@@ -88,15 +91,34 @@ static Expr parse_id(void) {
 static char *optional_id(char *field);
 static Type function_type(void) {
     Type t=type();
-    if (t==NUMBERS && declared_flags) t=BOOLS;
+    if ((t & ~OPTIONAL) == NUMBERS && declared_flags) t = BOOLS | (t & OPTIONAL);
     return take("?") ? t|OPTIONAL : t;
+}
+
+static Type declared_record(LocalName ref) {
+    for (int i = 0; i < shape_count; ++i)
+        if ((!shapes[i].owner || shapes[i].owner == ref.owner) && eq(shapes[i].name, ref.name))
+            return shapes[i].vocabulary ? shapes[i].vocabulary : (Type)(RECORD + i);
+    return 0;
+}
+
+// An explicit import can bind Entry to a record with a different name.
+static bool take_stack_entry(void) {
+    char *start = p;
+    if (!take("Entry")) return false;
+    if (declared_record(resolve_local("Entry"))) {
+        p = start;
+        return false;
+    }
+    for (int i = 0; i < shape_count; ++i)
+        if (eq(shapes[i].name, "Entry")) fail("[contract-use-missing] import the record 'Entry' explicitly");
+    return true;
 }
 
 static Type record_type(void) {
     LocalName ref = resolve_local(name());
-    for (int i = 0; i < shape_count; ++i)
-        if ((!shapes[i].owner || shapes[i].owner == ref.owner) && eq(shapes[i].name, ref.name))
-            return shapes[i].vocabulary ? shapes[i].vocabulary : (Type)(RECORD + i);
+    Type declared = declared_record(ref);
+    if (declared) return declared;
     if (web_target && eq(ref.name,"AtomEvent")) return atom_shape();
     if ((web_target || native_model_target) && eq(ref.name,"Geometry")) return geometry_shape();
     if (eq(ref.name,"InputEvent")) {
@@ -127,7 +149,8 @@ static Type record_type(void) {
         intersection_event_type=(Type)(RECORD+shape_count++);
         return intersection_event_type;
     }
-    if (web_target && eq(ref.name,"ScrollEvent")) {
+    if ((web_target || shop_app) && eq(ref.name,"ScrollEvent")) {
+        if (scroll_event_type) return scroll_event_type;
         if (shape_count==MAX_SHAPES) fail("too many shapes");
         shapes[shape_count]=(Shape){.name="ScrollEvent",.count=8,
             .fields={"scrollLeft","scrollTop","scrollWidth","scrollHeight","clientWidth","clientHeight",
@@ -192,6 +215,7 @@ static Type record_type(void) {
     fail("unknown shape '%s'", ref.name);
 }
 static void check_function_name(char *id) {
+    check_binding_name(id);
     check_local(id);
     for (int i=0;i<function_count;++i)
         if (functions[i].owner==path && eq(id,functions[i].name)) fail("duplicate function");
@@ -204,6 +228,7 @@ static void check_function_name(char *id) {
 
 static char *function_parameter(const Function *f) {
     char *id=name();
+    check_binding_name(id);
     for (int i=0;i<f->count;++i)
         if (eq(id,f->params[i])) fail("syntax-duplicate-declaration: duplicate parameter '%s'",id);
     return id;
@@ -237,7 +262,6 @@ static void shape_decl(bool object) {
     s->declaration_line = line;
     s->name = name();
     check_local(s->name);
-    if (eq(s->name,"Entry")) entry_shape=true;
     for (int i = 0; i < shape_count; ++i)
         if ((!shapes[i].owner || shapes[i].owner == path) && eq(s->name, shapes[i].name)) fail("duplicate shape");
     if (object) {need("=");need("{");}
@@ -256,7 +280,7 @@ static void shape_decl(bool object) {
         s->fields[s->count] = key;
         need(":");
         s->types[s->count] = type();
-        s->open_numbers[s->count]=s->types[s->count]==NUMBERS && open_number_list;
+        s->open_numbers[s->count]=(s->types[s->count]&~OPTIONAL)==NUMBERS && open_number_list;
         s->bounds[s->count] = declared_limit;
         s->flags[s->count++] = declared_flags;
         if (object) {
@@ -276,7 +300,7 @@ static void shape_decl(bool object) {
 static char *list_buffer(void);
 static int builder_count;
 static Expr project(Type t, char *code) {
-    if (t == NUMBERS) code=format("number_array(%s)",code);
+    if (t == NUMBERS || t == BOOLS) code=format("number_array(%s)",code);
     if (numeric_id_list(t)) code=format("record_ids(%s,%s)",list_buffer(),code);
     else if (text_list(t)) code = format("json_list(%s,%s)", list_buffer(), code);
     if (stored_text(t)) code = format("json_text(%s)", code);
@@ -288,11 +312,16 @@ enum { EDITOR_ROWS=512 };
 static const char *editor_list;
 static bool *editor_field;
 static bool reads_density;
+static void catalog_projection(const char *, const char *, const char *);
+static Type member_type(const Shape *shape, int i) {
+    Type t = shape->types[i];
+    if (shape->flags[i] && (t & ~OPTIONAL) == NUMBERS) return BOOLS | (t & OPTIONAL);
+    return t;
+}
 static Expr record_member(Expr obj) {
     if (obj.type < RECORD || obj.type >= ARRAY) fail("expected a known record type");
     char *key = name();
     if (eq(key,"devicePixelRatio")) reads_density=true;
-    if(duo && eq(key,"arrangementAvailable"))return (Expr){BOOL,"0"};
     Shape *s = &shapes[obj.type - RECORD];
     if (eq(key,"id") && !strncmp(obj.code,"json_item(d",11)) {
         int slot,row,n=0;
@@ -317,7 +346,9 @@ static Expr record_member(Expr obj) {
             if (text_list(s->types[i]) && take(".") && take("length"))
                 return (Expr){NUMBER,format("json_count(%s)",field)};
             p=start;
-            Expr member=project(s->types[i],field);
+            Expr member=project(member_type(s,i),field);
+            if (shop_app && (text_list(member.type) || (member.type & ARRAY)))
+                catalog_projection(s->fields[i], obj.code, member.code);
             if (web_target && s->open_numbers[i] && !strncmp(obj.code,"source_value(&resources[",24)) {
                 editor_list=member.code;
                 editor_field=&s->editor[i];
@@ -378,9 +409,9 @@ static bool account_header(SourceDecl *s);
 static void check_target_request(const SourceDecl *s, const char *reader);
 // desktop/gtk-http.h already sends Content-Type for JSON bodies. Consume
 // the equivalent explicit declaration once, never forward a second copy.
-static bool linux_json_header(bool *seen) {
+static bool json_content_type(bool *seen) {
     space();
-    if (!target || !eq(target,"linux") || *p!='"' || (p[1]!='C' && p[1]!='c' && p[1]!='\\'))
+    if (*p!='"' || (p[1]!='C' && p[1]!='c' && p[1]!='\\'))
         return false;
     char *start=p, key[CAP], value[CAP];
     if (!decoded_bytes(string(),key)) fail("expected HTTP header name");
@@ -394,15 +425,7 @@ static bool linux_json_header(bool *seen) {
     *seen=true;
     return true;
 }
-static void source_at(int parent,const char *api,const char *origin) {
-    if (source_count == MAX_REQUESTS) fail("too many sources");
-    SourceDecl *s = &sources[source_count++];
-    s->name = name();
-    if (api) {
-        s->name=format("%s.%s",api,s->name);
-        for (int j=0;j<source_count-1;++j)
-            if (eq(sources[j].name,s->name)) fail("duplicate API source '%s'",s->name);
-    }
+static void source_parameters(SourceDecl *s) {
     need("(");
     if (!take(")")) {
         do {
@@ -425,6 +448,18 @@ static void source_at(int parent,const char *api,const char *origin) {
         } while (take(","));
         need(")");
     }
+}
+static void bind_post_stream(SourceDecl *s,const char *url,bool loopback);
+static void source_at(int parent,const char *api,const char *origin) {
+    if (source_count == MAX_REQUESTS) fail("too many sources");
+    SourceDecl *s = &sources[source_count++];
+    s->name = name();
+    if (api) {
+        s->name=format("%s.%s",api,s->name);
+        for (int j=0;j<source_count-1;++j)
+            if (eq(sources[j].name,s->name)) fail("duplicate API source '%s'",s->name);
+    }
+    source_parameters(s);
     if (!take("->")) {
         need("as");
         if (take("remote")) {
@@ -433,7 +468,7 @@ static void source_at(int parent,const char *api,const char *origin) {
                 fail("expected one X3RS showcase source");
             remote_name=s->name;
             block(0); need("url");
-            need("\"https://sdui-demo.example/api/screen?section={section}\"");
+            need(format("\"https://sdui-demo.example/api/screen?section={%s}\"",s->params[0]));
             next(); --source_count;
             return;
         }
@@ -479,7 +514,6 @@ static void source_at(int parent,const char *api,const char *origin) {
         int len = strcspn(authority, "/?\"");
         if (!len || strcspn(authority, "{}@\\ \t") < (size_t)len) fail("expected a literal HTTPS host");
     }
-    if (eq(p,"\"http://127.0.0.1:11434/api/chat\"")) local_chat=true;
     s->url_literal = p;
     s->url = string();
     char url[CAP];
@@ -501,7 +535,7 @@ static void source_at(int parent,const char *api,const char *origin) {
         if (take("header")) {
             if (account_header(s)) {
                 // The Linux account host supplies this header at dispatch only.
-            } else if (linux_json_header(&content_type)) {
+            } else if (target && eq(target,"linux") && json_content_type(&content_type)) {
                 // The body directive can follow its header.
                 s->explicit_json=true;
             } else if (!accept && take("\"Accept\"")) {
@@ -557,9 +591,52 @@ static void source_at(int parent,const char *api,const char *origin) {
         for (int k=0;k<s->count;++k)
             if (s->payload || s->post || s->types[k]&ARRAY) fail("structured parameters require JSON");
     if (indent > parent) fail("unsupported source directive");
+    bind_post_stream(s,url,loopback);
 }
 static void source_decl(void) {
     source_at(0,NULL,NULL);
+}
+static bool bind_catalog(char *id, const SourceDecl *ops, int count);
+static void post_api(char *id, int member, SourceDecl api) {
+    api.post = api.json = true;
+    char url[CAP];
+    if (!decoded_bytes(api.url, url) || strncmp(url, "https://", 8) ||
+        strpbrk(url, " {}#\\\t\n\r")) fail("expected a fixed HTTPS endpoint");
+    const char *host = url + 8;
+    size_t length = strcspn(host, "/?");
+    if (!length || memchr(host, '@', length)) fail("expected a literal HTTPS host");
+    need("header");
+    if (!json_content_type(&api.explicit_json)) fail("expected a JSON content type");
+    next();
+    need("body"); need("json"); next();
+    SourceDecl ops[MAX_REQUESTS];
+    int count = 0;
+    while (indent == member && take("source")) {
+        if (count == MAX_REQUESTS) fail("too many API sources");
+        SourceDecl s = api;
+        s.name = format("%s.%s", id, name());
+        for (int j = 0; j < count; ++j)
+            if (eq(ops[j].name, s.name)) fail("duplicate API source '%s'", s.name);
+        source_parameters(&s);
+        need("->");
+        s.result = type();
+        block(member);
+        need("pointer");
+        s.pointer = string();
+        next();
+        for (int k = 0; k < s.count; ++k)
+            if (numeric_id(s.types[k])) s.payload = true;
+        ops[count++] = s;
+    }
+    if (indent > 0 || !count) fail("expected API sources");
+    if (bind_catalog(id, ops, count)) return;
+    if (!web_target) fail("unsupported shared POST endpoint for this target");
+    for (int i = 0; i < count; ++i) {
+        if (source_count == MAX_REQUESTS) fail("too many sources");
+        for (int j = 0; j < source_count; ++j)
+            if (eq(sources[j].name, ops[i].name)) fail("duplicate API source '%s'", ops[i].name);
+        sources[source_count++] = ops[i];
+    }
 }
 static void api_decl(void) {
     char *api=name(), origin[CAP];
@@ -571,10 +648,21 @@ static void api_decl(void) {
         if (indent!=member) fail("expected API origin");
     }
     need("url");
-    if (!decoded_bytes(string(),origin) || strncmp(origin,"https://",8) || !origin[8] ||
+    space();
+    SourceDecl endpoint = {.url_literal=p};
+    endpoint.url = string();
+    next();
+    if (indent == member && take("method")) {
+        need("\"POST\"");
+        endpoint.timeout = timeout;
+        next();
+        post_api(api, member, endpoint);
+        return;
+    }
+    if (!web_target) fail("unsupported API for this target");
+    if (!decoded_bytes(endpoint.url,origin) || strncmp(origin,"https://",8) || !origin[8] ||
         origin[8+strspn(origin+8,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.:-")])
         fail("expected a literal HTTPS origin");
-    next();
     int first=source_count;
     while (indent==member) {
         if (take("timeout")) {
@@ -590,9 +678,10 @@ static void api_decl(void) {
     for (int i=first;i<source_count;++i)
         if (!sources[i].has_timeout) sources[i].timeout=timeout;
 }
+static SourceDecl *shop_home_source;
 static char *source_name(void) {
     char *id=name();
-    if ((web_target || (shop_http && eq(id,"shopApi"))) && take(".")) return format("%s.%s",id,name());
+    if ((web_target || (shop_api && eq(id,shop_api))) && take(".")) return format("%s.%s",id,name());
     return id;
 }
 static int resource_index(char *id) {
@@ -604,9 +693,11 @@ static int resource_index(char *id) {
         if (eq(id, resources[i].name)) return i;
     fail("unknown resource '%s'", id);
 }
-static Expr resource_status(char *key) {
-    int i = resource_index(name());
-    need(")");
+static bool catalog_status(const char *id, const char *status, Expr *value);
+static Expr read_resource_status(char *id, char *key) {
+    Expr local;
+    if (shop_app && catalog_status(id, key, &local)) return local;
+    int i = resource_index(id);
     if (resources[i].pages) return (Expr){BOOL,format("pages%d.%s",i,key)};
     if (eq(key,"pendingMore") || eq(key,"failedMore") || eq(key,"hasMore") || eq(key,"capped"))
         fail("%s requires a paginated resource",key);
@@ -620,13 +711,24 @@ static Expr resource_status(char *key) {
     }
     if(eq(key,"pending") && resources[i].source->live)
         return (Expr){BOOL,format("(resources[%d].changed || (resources[%d].token && !resources[%d].quiet))",i,i,i)};
-    if(eq(key,"pending"))return (Expr){BOOL,format("(resources[%d].changed || resources[%d].token)",i,i)};
-    return (Expr){BOOL, eq(key, "current") ? format("source_current(&resources[%d])", i)
+    if (eq(key,"pending")) return (Expr){BOOL,format("source_pending(&resources[%d])",i)};
+    return (Expr){BOOL, eq(key, "current") ? format("source_answer_current(&resources[%d])", i)
                                              : format("source_failed(&resources[%d])", i)};
 }
 static Expr look_expression(int *out, bool full);
 static int address_reads;
+static Expr resource_status(char *key) {
+    char *id = name();
+    need(")");
+    return read_resource_status(id, key);
+}
 static Expr source_argument(SourceDecl *source,int index);
+static char *request_field(SourceDecl *s,int k) {
+    if (s!=local_chat || k!=s->stream_parameter) return field_init(s->params[k],s->types[k]);
+    // Capture the submitted flag even if the expression reads state changed later in the action.
+    return format("{.key=\"%s\",.kind=J_BOOL,.number=(pending.streaming=%s)},",
+                  s->params[k],as(source_argument(s,k),BOOL));
+}
 // Evaluate each argument once. The URL and canonical JSON body share the same values.
 static char *request_fields(SourceDecl *s,const char *headers) {
     http_payload=true;
@@ -647,7 +749,7 @@ static char *request_fields(SourceDecl *s,const char *headers) {
         } else if (web_target && s->in_address[k] && (s->types[k]==STRING || id_type(s->types[k]))) {
             const char *value=as(source_argument(s,k),s->types[k]);
             fields=format("%s{.key=\"%s\",.kind=J_STRING,.text=%s},",fields,s->params[k],value);
-        } else fields=format("%s%s",fields,field_init(s->params[k],s->types[k]));
+        } else fields=format("%s%s",fields,request_field(s,k));
     }
     char *options="";
     if (s->templated) {
@@ -682,6 +784,33 @@ static Expr source_argument(SourceDecl *source,int index) {
 static void add_address_reads(int head);
 static bool launch_dependency(int head);
 #include "compile-providers.h"
+static void bind_post_stream(SourceDecl *s,const char *url,bool loopback) {
+    const Json *posts=json_member(manifest,"ndjson_posts");
+    const Json *row=json_member(posts,s->name);
+    if (!row) return;
+    if (local_chat || posts->count!=1 || row->kind!=J_OBJECT || row->count!=5)
+        fail("ndjson_posts requires one source with five options");
+    if (!loopback || !s->post || !s->json || s->patch || s->graphql ||
+        s->result<RECORD || s->result>=ARRAY)
+        fail("ndjson_posts requires a loopback JSON POST returning a record");
+    const char *authority=url+strlen("http://");
+    const char *grant=format("net.fetch http://%.*s",(int)strcspn(authority,"/"),authority);
+    const Json *grants=json_member(manifest,"grants");
+    const Json *g=grants && grants->kind==J_ARRAY ? grants->first : NULL;
+    while (g && !eq(json_text(g),grant)) g=g->next;
+    if (!g) fail("ndjson_posts requires the grant '%s'",grant);
+    const Json *idle=json_member(row,"idle_ms");
+    if (!idle || !idle->u32 || idle->number<100 || idle->number>3600000)
+        fail("ndjson_posts needs idle_ms from 100 to 3600000");
+    const char *flag=json_text(json_member(row,"when_body"));
+    for (int k=0;k<s->count;++k)
+        if (eq(s->params[k],flag) && s->types[k]==BOOL && !s->in_address[k] && !s->in_header[k]) {
+            s->stream_parameter=k;
+            local_chat=s;
+            return;
+        }
+    fail("ndjson_posts needs a boolean when_body parameter in the request body");
+}
 static void checked_provider(char *binding,char *id);
 // read(id) for id in ids: reserve one host slot per distinct, live key.
 // The family is prepared at its last slot, after any derives read by ids.
@@ -714,7 +843,7 @@ static void member_resource(int i, SourceDecl *s, char *item) {
                                 setup,i,i,list,s->url,s->params[0],i);
     Type result=t==STRING ? LIST : t==NUMBER ? NUMBERS : t==BOOL ? BOOLS : t|ARRAY;
     char *value=format("&family%d.value",i);
-    bind(r->name,result==BOOLS ? (Expr){BOOLS,format("number_array(%s)",value)} : project(result,value),false);
+    bind(r->name,project(result,value),false);
     next();
 }
 #include "compile-pagination.h"
@@ -728,7 +857,7 @@ static void resource_decl(void) {
     for (int j = 0; j < source_count; ++j)
         if (eq(sources[j].name, id)) r->source = &sources[j];
     SourceDecl *s = r->source;
-    if (!s && eq(id,"readHost")) {
+    if (!s && eq(id,"readHost") && manifest_package("local/diagnostics")) {
         if (check_only) app_worker_use(id);
         static SourceDecl identity={.name="readHost",.result=STRING,.pointer="\"\"",
                                     .url="\"local:processIdentity\""};
@@ -796,7 +925,7 @@ static void resource_decl(void) {
         if (take("?")) result |= OPTIONAL;
         if (result != s->result) fail("incorrect response type for '%s'", id);
         if (result==NUMBERS && !open_number_list) fail("expected number[] response");
-    } else if (!web_target && !(shop_http && eq(s->name,"shopApi.home"))) fail("expected resource shape");
+    } else if (!web_target && s != shop_home_source) fail("expected resource shape");
     char *value=format("source_value(&resources[%d])",i);
     if (take("else")) {
         need("empty"); need("(");
@@ -816,11 +945,13 @@ static void resource_decl(void) {
     }
     if (web_target) for (int k=0;k<s->count;++k)
         if (s->in_address[k]) add_address_reads(inputs[k]);
+    char *refresh=format("model.refresh[%d]",i);
+    if (!r->events) refresh=format("source_refresh(&resources[%d],%s)",i,refresh);
     if (s->post)
-        r->prepare=format("source_post(&resources[%d],&query_bodies[%d],(%s)?%s:\"\",%s,model.refresh[%d]);",
-                          i,post_reads++,active,s->url,args,i);
-    else r->prepare = format("source_prepare(&resources[%d],(%s)?%s:\"\",(const SourceArg[]){%s{0}},model.refresh[%d]);",
-                        i, active, s->url, args, i);
+        r->prepare=format("source_post(&resources[%d],&query_bodies[%d],(%s)?%s:\"\",%s,%s);",
+                          i,post_reads++,active,s->url,args,refresh);
+    else r->prepare = format("source_prepare(&resources[%d],(%s)?%s:\"\",(const SourceArg[]){%s{0}},%s);",
+                        i, active, s->url, args, refresh);
     if (context || s->live || s->timeout) {
         http_members=true;
         r->prepare=format("resources[%d].member=true;%s%s",i,r->prepare,context ? context : "");
@@ -836,18 +967,51 @@ static void resource_decl(void) {
     next();
 }
 
-// Only opt in for these exact examples and their original declarations.
-// Changing an endpoint or compiling another app retains the normal transport.
-static bool sample_app(const char *name) {
-    const char *file = format("%s/app.contract",name);
-    size_t n = strlen(path), tail = strlen(file);
-    return n >= tail && (n == tail || path[n-tail-1] == '/') && eq(path+n-tail,file);
+// sample_reply serves one set of requests by URL. Bind the complete set
+// before replacing the host transport, including the wire types of each reply.
+enum {
+    SAMPLE_NOTES = 1, SAMPLE_NOTE = 2, SAMPLE_RENAME = 4,
+    SAMPLE_PAGE = 8, SAMPLE_SEARCH = 16, SAMPLE_PRODUCTS = 32,
+};
+
+static bool sample_note(Type type) {
+    const Shape *record = worker_record(type);
+    const Type *id = worker_field(record, "id");
+    if (!id || (*id != NUMBER && (!numeric_id(*id) || (*id & OPTIONAL)))) return false;
+    if (!provider_has_field(type, "title", STRING)) return false;
+    if (record->count == 2) return true;
+    if (record->count != 3) return false;
+    for (int j = 0; j < record->count; ++j)
+        if (eq(record->fields[j], "pinned")) return record->types[j] == BOOL && record->default_false[j];
+    return false;
 }
 
-static bool sample_source(int index, const char *name, const char *url, bool patch) {
-    SourceDecl *s = &sources[index];
-    return eq(s->name,name) && s->post == patch && s->patch == patch &&
-           s->url_literal && eq(s->url_literal,format("\"%s\"",url));
+static unsigned sample_source(const SourceDecl *s) {
+    char url[CAP];
+    if (!s->url_literal || !decoded_bytes(s->url, url) || s == account_profile ||
+        s->header_count || s->accept_json || s->explicit_json || s->live || s->has_timeout ||
+        s->post != s->patch || s->json != s->patch || !eq(s->pointer, "\"\"")) return 0;
+    Type result = s->result;
+    if (!s->count && !s->patch && (result & ARRAY)) {
+        Type row = result & ~ARRAY;
+        if (eq(url, "https://notes.example/notes") && sample_note(row)) return SAMPLE_NOTES;
+        if (eq(url, "https://products.example/items") &&
+            RETURNS_FIELDS(row, {"id", NUMBER}, {"title", STRING})) return SAMPLE_PRODUCTS;
+    }
+    if (s->count != (s->patch ? 2 : 1) || !s->in_address[0]) return 0;
+    if (eq(url, "https://notes.example/notes/{id}") && stored_text(s->types[0]) &&
+        !numeric_id(s->types[0]) && sample_note(result)) {
+        if (!s->patch) return SAMPLE_NOTE;
+        if (eq(s->params[1], "title") && s->types[1] == STRING) return SAMPLE_RENAME;
+    }
+    if (s->patch) return 0;
+    bool page = s->types[0] == NUMBER && eq(url, format("https://list.example/rows/{%s}", s->params[0]));
+    bool search = s->types[0] == STRING && eq(url, format("https://list.example/search/{%s}", s->params[0]));
+    if (!page && !search) return 0;
+    Type row = provider_row(result, "rows", page ? 2 : 1, 2);
+    if (!RETURNS_FIELDS(row, {"id", STRING}, {"title", STRING})) return 0;
+    if (page && !provider_has_field(result, "last", BOOL)) return 0;
+    return page ? SAMPLE_PAGE : SAMPLE_SEARCH;
 }
 
 static int read_bundle_file(char *, int, const char *);
@@ -865,22 +1029,24 @@ static void sample_json(const char *symbol, const char *name) {
 static bool emit_samples(void) {
     const char *flag = getenv("SAMPLE_DATA");
     if (!flag || !eq(flag,"1")) return false;
-    if (sample_app("notes") && source_count == 3 && resource_count == 3 &&
-        sample_source(0,"allNotes","https://notes.example/notes",false) &&
-        sample_source(1,"oneNote","https://notes.example/notes/{id}",false) &&
-        sample_source(2,"rename","https://notes.example/notes/{id}",true)) {
+    unsigned requests = 0;
+    for (int i = 0; i < resource_count; ++i) {
+        const ResourceDecl *r = &resources[i];
+        if (r->events || r->family || r->pages) return false;
+        unsigned operation = sample_source(r->source);
+        if (!operation) return false;
+        requests |= operation;
+    }
+    if (requests == (SAMPLE_NOTES | SAMPLE_NOTE | SAMPLE_RENAME)) {
         puts("#define EX_SAMPLE_NOTES 1");
         sample_json("sample_notes","notes");
         sample_json("sample_first","note-1");
         sample_json("sample_second","note-2");
-    } else if (sample_app("apple-list") && source_count == 2 && resource_count == 3 &&
-               sample_source(0,"page","https://list.example/rows/{n}",false) &&
-               sample_source(1,"search","https://list.example/search/{text}",false)) {
+    } else if (requests == (SAMPLE_PAGE | SAMPLE_SEARCH)) {
         puts("#define EX_SAMPLE_LIST 1");
         for (int i=1; i<=4; ++i) sample_json(format("sample_page%d",i),format("page-%d",i));
         sample_json("sample_search","search");
-    } else if (sample_app("apple-tabs") && source_count == 1 && resource_count == 1 &&
-               sample_source(0,"products","https://products.example/items",false)) {
+    } else if (requests == SAMPLE_PRODUCTS) {
         // The /items response in host/linux/trials/gtk/desktop_test.py, connected().
         puts("#define EX_SAMPLE_TABS 1");
     } else return false;

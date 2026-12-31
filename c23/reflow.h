@@ -31,7 +31,7 @@ static double rf_bounce(double x, double hi) {
     if (v < 0) v += 2 * hi;
     return (int)((v > hi ? 2 * hi - v : v) + 0.5);
 }
-static const Json *reflow_balls(double elapsed, double w, double h) {
+[[maybe_unused]] static const Json *reflow_balls(double elapsed, double w, double h) {
     static ObjectStorage objects[3], root;
     static Json rows[3];
     static const struct {
@@ -79,7 +79,7 @@ static void rf_outline(char *out, const short points[][2], int count, float scal
     }
     append_text(out, 1536, n, path ? " Z')" : ")");
 }
-static const Json *reflow_dragon(float width, float dx, float dy, float height) {
+[[maybe_unused]] static const Json *reflow_dragon(float width, float dx, float dy, float height) {
     static ObjectStorage root;
     static char polygon[1536], path[1536], belly[1536];
     static float last;
@@ -128,7 +128,7 @@ static int rf_ink(float x, float y, float w, float lx, float ly, float lz) {
     }
     return rf_pixel(rf_clamp(ink, 0, 1) * 12);
 }
-static const Json *reflow_ascii(float elapsed, int measured, float width) {
+[[maybe_unused]] static const Json *reflow_ascii(float elapsed, int measured, float width) {
     static const char *const ramp[] = {" ", ".", "·", ":", "-", "~", "=", "+", "*", "x", "#", "%", "@"};
     static char text[32][804], keys[32][24];
     static Json rows[32];
