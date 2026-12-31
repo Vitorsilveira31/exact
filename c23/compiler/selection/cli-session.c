@@ -1656,6 +1656,10 @@ static struct cli_outcome selection_answer(const struct session_client *client,
 }
 
 static struct cli_outcome verb_select(const struct cli_session_params *params) {
+    struct session_client client = {};
+    struct json diagnostic = {};
+    if (!attach(params->cwd, params->op->verb, &client, &diagnostic))
+        return attach_refused(diagnostic);
     struct slice name = params->has_target ? params->target : (struct slice){};
     const struct json *point = arg_get(params, TEXT("point"));
     struct json target = json_object();
@@ -1685,10 +1689,6 @@ static struct cli_outcome verb_select(const struct cli_session_params *params) {
     else
         return refused_one(explained(&SESSION_REFUSED,
                                      TEXT("give one test id, node number or web point")));
-    struct session_client client = {};
-    struct json diagnostic = {};
-    if (!attach(params->cwd, params->op->verb, &client, &diagnostic))
-        return attach_refused(diagnostic);
     struct json query = json_object();
     json_set(&query, TEXT("select"), target);
     struct json selection = {};
