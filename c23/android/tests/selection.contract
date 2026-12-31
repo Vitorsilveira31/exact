@@ -1,0 +1,16 @@
+component App:
+  view:
+    column:
+      text "Plain"
+      text "Copy this" user-select="text"
+      text user-select="text" font-size=15 text-wrap="balance":
+        text "Inline "
+        strong "bold"
+      column user-select="text":
+        text "Inherited"
+        row user-select="none":
+          text "Excluded group"
+        text "Excluded label" user-select="none"
+        text user-select="none":
+          text "Plain "
+          em "span"

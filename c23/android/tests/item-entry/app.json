@@ -1,0 +1,4 @@
+{
+  "app": {"id": "dev.exact.entry", "name": "Entry"},
+  "packages": ["local/item-entry", "local/item-code"]
+}

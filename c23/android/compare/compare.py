@@ -97,6 +97,22 @@ if __name__ == "__main__":
         PHASES = {"files": ("initial", "loaded", "selected", "preview")}
     elif sys.argv[2:] == ["--modules-only"]:
         PHASES = {app: PHASES[app] for app in ("process-identity", "frame", "stocktake")}
+    elif sys.argv[2:] == ["--fixtures"]:
+        print("Nested Contracts. Excluded from original app totals.")
+        PHASES = {
+            "web-fixture/tabs": ("initial", "incremented", "collection", "search", "cart", "retained", "second"),
+            "web-fixture/texts": ("initial", "added", "third"),
+            "web-fixture/dialog-command": ("initial", "closed"),
+        }
+    elif len(sys.argv) > 3 and sys.argv[2] == "--apps":
+        selected = {}
+        for app in sys.argv[3:]:
+            if app not in PHASES:
+                sys.exit(f"Unknown comparison app: {app}")
+            if app in selected:
+                sys.exit(f"Repeated comparison app: {app}")
+            selected[app] = PHASES[app]
+        PHASES = selected
     elif len(sys.argv) != 2:
-        sys.exit("Usage: compare.py OUTPUT [--probe-files|--modules-only]")
+        sys.exit("Usage: compare.py OUTPUT [--probe-files|--modules-only|--fixtures|--apps APP [APP ...]]")
     sys.exit(compare(Path(sys.argv[1])))

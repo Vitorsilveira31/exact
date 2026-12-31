@@ -1,7 +1,12 @@
 # Android widget tests
 
-Run in `c23/` on Linux with Make, a C23 compiler, Maven, unzip, JDK 21
+The host that this page describes is no longer in the tree. The C23 engine
+is meant to run under the project's own Kotlin host, which stays unchanged.
+
+Run in `c23/` on Linux or macOS with Make, a C23 compiler, Maven, unzip, JDK 21
 and Android SDK platform 35 (`JAVA_HOME` and `ANDROID_HOME` set).
+Set `SDK_PLATFORM=android-36` to compile the widget suite against SDK 36.
+Robolectric still runs the widgets at API 35.
 The APK build has no Maven or Robolectric dependency.
 Use Maven once to populate the test classpath, including Android 15.
 AndroidX supplies its classes inside AAR archives.
@@ -15,7 +20,7 @@ for lib in "$deps"/*.aar; do
 done
 ```
 
-With the dependencies in place, `make test-jni-text` builds a Linux JNI
+On Linux with SDK 35, `make test-jni-text` builds a JNI
 library for the original route location values contract and runs it under
 Robolectric. The test checks embedded zero bytes and long UTF-8 values
 at the Java boundary. Override `WIDGET_DEPS` for a shared dependency cache.
@@ -23,9 +28,21 @@ at the Java boundary. Override `WIDGET_DEPS` for a shared dependency cache.
 Compile the Activity and JNI declarations once. Each Contract has its own
 shared library and JVM so no state or native bindings carry between cases.
 
+To run just a few apps, use `make build/contract` and
+`bash android/tests/widgets.sh caltrain files shop tier2-text`.
+Run `python3 tests/android_manifest.py` to check the APK manifest rule
+independently. It uses temporary feature headers and needs no SDK.
+
 The tests exercise light and dark vector pixels, tab navigation and history,
 alert cancellation and resizing, per-field keyboard hints, hover events,
-line clamping, text spans and reflow at three widths. Forma Starter uses
+line clamping, text spans and reflow. Tier2 Text checks the initial 280 pt
+column and the 190, 270 and 330 pt actions. It checks greedy and balanced
+breaks, the updated subtitle bitmap, fit-content labels and the drawable
+callback that releases the button ripple. The same command runs
+[`selection.contract`](selection.contract) to check explicit, inherited
+and disabled text selection on labels and styled spans. The separate
+[emulator comparison](../compare/README.md#tier2-text-on-an-android-emulator)
+checks the rendered pixels against the Android Rust host. Forma Starter uses
 Robolectric native graphics for the same font metrics as the screenshot
 test. It checks the default 34 dp button height, 16 sp add symbol and
 all four counter increments. Apple Tabs and
@@ -87,7 +104,7 @@ The Make target runs the persistence, input, logical spacing, action,
 worker, surface and Web fixtures followed by all 39 original apps. Koma runs twice to
 cover both entry points. Set `APPS` to select specific examples. The
 fixtures still run, including all five [logical spacing cases](../../README.md#logical-spacing).
-The [action tests](ActionsFixture.java) mount four original Contracts.
+The action tests mount four original Contracts.
 `let` reads the measured height of the parent and exercises child state.
 `insets` checks the editing label while focus moves from the field to the
 dismiss button. This test does not simulate a software keyboard.
@@ -108,10 +125,10 @@ An unknown Apple name has no asset. A second test switches a state
 value from a filled star to a URL and then to an outlined heart.
 Each change replaces both the image source and the attached path.
 
-[WorkerFixture](WorkerFixture.java) supplies data to ten unchanged
+WorkerFixture supplies data to ten unchanged
 Contracts through an Android Application. It checks arguments and replies
 with nested data, quotes, accents and supplementary Unicode characters.
-[SurfaceFixture](SurfaceFixture.java) exercises five original canvas
+SurfaceFixture exercises five original canvas
 Contracts using a native view supplied by the Application. The tests cover
 the view lifecycle, rendering below Contract children, messages and updates
 to multiple readers of the same surface.
@@ -176,7 +193,8 @@ draft recovery, saves and deletion. The suite also exercises notes in
 the virtual list, Markdown preview, the focus timer and narrow windows.
 Files receives synthetic cursors, UTF-8 text and a generated PNG from an
 in-memory document provider. The test covers cancellation, retry, folders,
-multi-selection, clipboard, text search, Markdown, images and pagination.
+multi-selection, clipboard, relative paths, UTF-8 decoding, search excerpts,
+keyboard navigation, the local preview link, Markdown, images and pagination.
 The real Android storage picker and provider permissions need a device.
 Sheet needs Bun for its local test data. The suite compiles and runs the
 original TypeScript using Stock.tsv and a synthetic two-row table, then
@@ -186,12 +204,18 @@ submission, undo, redo, copying, TSV export and discard confirmation.
 The Android System WebView integration still needs a device.
 
 Shop exercises the local catalog and search lists, paging, sort, navigation,
-the original JKT-12 example via both submission paths, photo geometry,
-variant selection and cart quantities. It checks that checkout cannot open
+first-row text colors, row spacing, field alignment, the original JKT-12
+example, photo geometry, gallery indicators on scroll
+and resize, variant selection and cart quantities. It also opens
+[`item-entry`](item-entry/app.contract) without the catalog and checks
+the native field and its submission. It checks that checkout cannot open
 an external activity and that the HTTP request queue stays empty.
+The [item entry comparison](../compare/Shop.md) also checks the original
+Kotlin component's pixels and submission behavior.
 
 Caltrain checks the seeded Mountain View board, map geometry and train pixels,
-the clock, artwork selection, fanned cards, station search, hover and focus,
+the clock, artwork selection, CRT scanline spacing, light motion, card depth
+and opacity after 100 ms, station search, hover and focus,
 the Palo Alto route and the Android deck card. A simulated permission grant
 exercises starting, delaying and ending a departure notification.
 

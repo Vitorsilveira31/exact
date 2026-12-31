@@ -1,5 +1,8 @@
 # Android
 
+The host that this page describes is no longer in the tree. The C23 engine
+is meant to run under the project's own Kotlin host, which stays unchanged.
+
 The Activity creates Android views for the compiled Contract. Taps and edits
 run the C23 actions through JNI on the UI thread. One process owns one document.
 An `input` handler runs on each edit. A `change` handler runs on the editor
@@ -21,10 +24,35 @@ adb shell am start -n dev.exact.c23/.Main
 ```
 
 Set `ANDROID_HOME` to the SDK directory before running these commands.
+With SDK platform 36 and Build Tools 36.0.0, pass
+`SDK_PLATFORM=android-36 BUILD_TOOLS=36.0.0` to Make. The manifest still
+targets API 35. The [manifest rule](manifest.awk) selects permissions,
+receivers and document types from the compiled Contract.
 
 The NDK uses `-Oz` for size. Duo Lab defaults to `-O0` to speed up compilation
 of the generated code for its thousands of nodes. To prioritize APK size for
 that example, run `make -C c23 android APP=../apps/duo-lab/app.contract NDK_OPT=-Oz`.
+
+## Text layout
+
+On API 31 and newer, a document with `text-wrap="balance"` measures supported
+labels in logical units. LineBreaks uses the platform line
+boundaries and the shaping advances. It balances up to six lines with at most
+256 break opportunities. Longer paragraphs use greedy wrapping.
+LogicalText orders bidirectional runs on each line,
+applies explicit line heights and centers text using its shaping advance.
+GlyphLine draws the glyphs at display density.
+LogicalColumn carries fractional heights through
+vertical layout and divides a width deficit among fit-content labels.
+
+API 30 uses the system text layout. Letter spacing, preserved
+whitespace, truncated lines and bidirectional text with styled spans also
+use the system layout. Text selection requires
+`user-select="text"` on the label or an ancestor. A descendant can
+opt out with `user-select="none"`. Selection in a styled
+paragraph uses Android's native layout, so line breaks can change during
+selection. See the [emulator comparison](compare/README.md#tier2-text-on-an-android-emulator)
+for the scope of the pixel tests.
 
 ## App-provided Android code
 
@@ -37,9 +65,9 @@ make -C c23 android APP=../contract/corpus/canvas.contract \
     APPLICATION_SOURCE=/absolute/path/to/ExactApplication.java
 ```
 
-Implement [`ContractSurface.Provider`](ContractSurface.java) to supply a native
+Implement `ContractSurface.Provider` to supply a native
 view under a canvas's Contract children. Return `null` for unhandled names.
-For local operations implement [`ContractWorker`](ContractWorker.java) and
+For local operations implement `ContractWorker` and
 return JSON from `invoke(String operation, String arguments, boolean mutation)`.
 The arguments form a JSON array. Return `null` on failure. Both interfaces
 can share the same Application. Omit `APPLICATION_SOURCE` to build the default
@@ -51,9 +79,9 @@ stays the same. A changed argument or a reopened condition triggers a new
 call. A mutation captures its arguments during the action. Queued sends,
 parallel sends and chained completions are outside this adapter's scope.
 The adapter does not compile an app's TypeScript or Rust implementations.
-The [worker tests](tests/WorkerFixture.java) show how to supply operations.
+The worker tests show how to supply operations.
 
-The [surface tests](tests/SurfaceFixture.java) show how to receive a
+The surface tests show how to receive a
 canvas's ordered arguments and send messages to the Contract. The channel
 delivers updates on the main thread and stops when the canvas closes.
 Omitting a renderer leaves the drawing area empty and preserves its
@@ -279,11 +307,16 @@ Files starts with Android's local folder picker. The provider uses temporary
 read access within that tree. It gives C opaque identifiers, lists up to
 1,024 direct children per directory and keeps at most 16,384 handles in the
 session. Text search and preview read plain UTF-8 Markdown and text files
-up to 12 KiB. Photo preview accepts up to 8 MiB and 40 megapixels, samples
+up to 12 KiB. The reader strips a leading UTF-8 byte order mark, rejects
+binary control characters and shows paths relative to the chosen tree.
+Search excerpts start up to 16 code points before a match and contain up
+to 160 code points of the text. Photo preview accepts up to 8 MiB and 40 megapixels, samples
 large images for display and uses the device's available decoders. Virtual
 and partial documents are skipped. A long press opens the entry menu.
 The search field and ellipsized labels shrink before fixed-width actions
-overflow. The [layout diagnostic](compare/README.md#files-diagnostic)
+overflow. The preview link dispatches its local action even when the
+fragment appears after the initial render.
+The [layout diagnostic](compare/README.md#files-diagnostic)
 explains the native Rust loader's restriction on fragment links.
 
 For Sheet, install Bun or set `BUN` to its executable path. Only this APK
@@ -299,8 +332,10 @@ with MIME type `text/csv` or `text/tab-separated-values`. The input limit
 is 64 KiB of UTF-8. Save a copy opens the system destination picker.
 
 Shop uses the original local catalog data. Search accepts names or item
-codes. The native item-entry field submits only on Search or Enter. The
-catalog supports paging and sorting, product variants and an in-memory
+codes. The native item-entry field also works without the catalog. It
+submits on Search, the keyboard action or Enter. The gallery keeps its
+selected image on resize and starts from the first image on a new visit.
+The catalog supports paging and sorting, product variants and an in-memory
 cart. The fixture provides reserved-domain image URLs without local photos.
 Android keeps the image dimensions, backgrounds and accessibility labels.
 Checkout is disabled. No Internet permission is needed.

@@ -41,7 +41,7 @@ open class RustRender {
         scene.dialogTailHook = { buf ->
             ExactDialogHost.decodeTail(buf)?.let { (specs, order) ->
                 check(order == specs.filter { it.open }.map { it.node })
-                if (APP != "apple-alerts") check(order.isEmpty())
+                if (APP != "apple-alerts" && APP != "web-fixture/dialog-command") check(order.isEmpty())
                 dialogs = specs
             }
         }
@@ -196,8 +196,29 @@ open class RustRender {
                 check(!disabled("send") && !disabled("message"))
             } else if (APP == "process-identity") {
                 exerciseModule(activity, handle, ::press) { phase, label -> capture(phase, label) }
+            } else if (APP == "web-fixture/dialog-command") {
+                capture("initial", "0")
+                press("reveal")
+                syncScene("open")
+                val close = dialogs.single { it.open }.actions.single { it.testId == "close" }
+                check(close.enabled && close.title == "Close")
+                check(DialogNative.activateDialogAction(handle, scene.revision, close.node,
+                    close.generation, SystemClock.uptimeMillis()))
+                capture("closed", "1")
             } else if (APP == "hello") {
                 capture("initial", "Hello world")
+            } else if (APP == "web-fixture/tabs") {
+                capture("initial", "home")
+                press("increment"); capture("incremented", "Home 1")
+                press("push-collection"); capture("collection", "collection")
+                press("tab-search"); capture("search", "search")
+                press("tab-cart"); capture("cart", "cart")
+                press("tab-home"); capture("retained", "collection")
+                press("increment"); capture("second", "Home 2")
+            } else if (APP == "web-fixture/texts") {
+                capture("initial", "1 items")
+                press("run"); capture("added", "2 items")
+                press("run"); capture("third", "3 items")
             } else if (APP == "koma") {
                 capture("initial", "Press Control+Shift+PrintScreen to capture once.")
                 check(ready == 0)

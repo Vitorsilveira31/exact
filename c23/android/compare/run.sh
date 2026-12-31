@@ -1,6 +1,35 @@
 #!/usr/bin/env bash
 # Compare original apps on the same Android API level, metrics and native Skia.
 set -euo pipefail
+modules=(process-identity frame stocktake)
+apps=("${modules[@]}" sentry koma sdui-demo apple-images apple-navigation product-tabs apple-appearance
+      apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
+# The separate Files diagnostic must never contribute to the original app totals.
+if [[ $# == 1 && $1 == --probe-files ]]; then
+    apps=(files)
+elif [[ $# == 1 && $1 == --modules-only ]]; then
+    apps=("${modules[@]}")
+elif [[ $# == 1 && $1 == --fixtures ]]; then
+    apps=(web-fixture/tabs web-fixture/texts web-fixture/dialog-command)
+elif [[ $# -gt 1 && $1 == --apps ]]; then
+    seen=
+    for app in "${@:2}"; do
+        if [[ ! $app =~ ^[a-z0-9-]+$ || " ${apps[*]} " != *" $app "* ]]; then
+            echo "Unknown comparison app: $app" >&2
+            exit 2
+        fi
+        if [[ " $seen " == *" $app "* ]]; then
+            echo "Repeated comparison app: $app" >&2
+            exit 2
+        fi
+        seen+=" $app"
+    done
+    apps=("${@:2}")
+elif [[ $# != 0 ]]; then
+    echo "Usage: bash run.sh [--probe-files|--modules-only|--fixtures|--apps APP [APP ...]]" >&2
+    exit 2
+fi
+
 here=$(cd "$(dirname "$0")" && pwd)
 root=${EXACT_ROOT:-$(cd "$here/../../.." && pwd)}
 deps=${WIDGET_DEPS:-$root/c23/build/widget-deps}
@@ -10,7 +39,14 @@ stdlib=${KOTLIN_STDLIB:-$(dirname "$(realpath "$(command -v "$compiler")")")/../
 contract=${RUST_CONTRACT:-$root/target/host-dev/contract}
 android_tool=${EXACT_ANDROID_TOOL:-$(dirname "$contract")/exact-android-tool}
 core_link=${EXACT_CORE_LINK:-$(dirname "$contract")/exact-core-link}
-jni=${EXACT_ANDROID_JNI:?Set EXACT_ANDROID_JNI to the Linux libexact_android.so}
+case $(uname -s) in
+    Linux) platform=linux; suffix=so ;;
+    Darwin) platform=darwin; suffix=dylib ;;
+    *) echo "Run the Android comparisons on Linux or macOS." >&2; exit 2 ;;
+esac
+library=libexact_android.$suffix
+jni=${EXACT_ANDROID_JNI:?Set EXACT_ANDROID_JNI to the host $library}
+export PATH="$JAVA_HOME/bin:$PATH"
 for file in "$sdk" "$stdlib" "$contract" "$android_tool" "$core_link" "$jni" "$root/c23/build/contract"; do
     if [[ ! -r $file ]]; then echo "Missing $file" >&2; exit 2; fi
 done
@@ -19,26 +55,14 @@ out=$(mktemp -d "${CAPTURE_DIR:-$root/c23/build}"/android-comparison.XXXXXXXX)
 echo "Outputs in $out"
 java="$out/java"
 mkdir "$java"
-modules=(process-identity frame stocktake)
-apps=("${modules[@]}" sentry koma sdui-demo apple-images apple-navigation product-tabs apple-appearance
-      apple-list apple-text forma-starter studio notes apple-vectors hello apple-tabs apple-alerts apple-fields apple-gestures)
-# The separate Files diagnostic must never contribute to the original app totals.
-if [[ $# == 1 && $1 == --probe-files ]]; then
-    apps=(files)
-elif [[ $# == 1 && $1 == --modules-only ]]; then
-    apps=("${modules[@]}")
-elif [[ $# != 0 ]]; then
-    echo "Usage: bash run.sh [--probe-files|--modules-only]" >&2
-    exit 2
-fi
 # All plans that use named Material styles request the same window sample.
 # Generate the Kotlin side of the JNI signature as android/hybrid/build.sh does.
 sizes=
 plans=("${apps[@]}")
-if [[ $# != 0 ]]; then plans+=(apple-text); fi
+if [[ " ${apps[*]} " != *" apple-text "* ]]; then plans+=(apple-text); fi
 for app in "${plans[@]}"; do
     dir="$out/$app"
-    mkdir "$dir"
+    mkdir -p "$dir"
     "$contract" build "$root/apps/$app/app.contract" --target android -o "$dir/app.plan" --json > "$dir/build.json"
     row=$("$core_link" --material-sp "$dir/app.plan")
     if [[ $row != 0 ]]; then
@@ -55,10 +79,11 @@ printf '\nprivate val materialSp = intArrayOf(%s)\n' "$sizes" >> "$out/WindowFon
 
 # Compare canvas content and native single-line fields with the keyboard closed.
 src="$root/android/hybrid/app/src/main/java/exact/android"
-shopt -s globstar
+# The Bash shipped with macOS lacks globstar. Keep the source list ordered.
+find -H "$src" -type f -name '*.kt' -print0 | LC_ALL=C sort -z > "$out/host-sources"
 javac --release 11 -encoding UTF-8 -cp "$sdk:$deps/*" -proc:none -d "$java" -h "$java" \
     "$root"/c23/android/*.java "$root"/c23/android/tests/*.java
-if [[ ${1:-} != --probe-files ]]; then
+if [[ " ${apps[*]} " == *" stocktake "* ]]; then
     ZXING=${ZXING:-$root/apps/stocktake/modules/labels/android/core-3.5.3.jar}
     echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $ZXING" | shasum -a 256 -c -
     javac --release 11 -cp "$sdk:$ZXING:$java" -proc:none -d "$java" "$root"/c23/android/stock/*.java
@@ -74,7 +99,9 @@ compile_host() {
     if [[ $app == stocktake ]]; then extra=:$ZXING; fi
     if [[ $app == sentry ]]; then sources+=("$src/clock/ExactWallClock.kt"); fi
     if [[ -d $dir/src ]]; then
-        sources+=("$src/localcalls/ExactLocalCalls.kt" "$dir"/src/**/*.kt)
+        sources+=("$src/localcalls/ExactLocalCalls.kt")
+        find "$dir/src" -type f -name '*.kt' -print0 | LC_ALL=C sort -z > "$dir/module-sources"
+        while IFS= read -r -d '' path; do sources+=("$path"); done < "$dir/module-sources"
         if [[ -f $dir/src/nv_entry.kt ]]; then
             sources+=("$src"/nativeviews/*.kt)
         else
@@ -86,7 +113,7 @@ compile_host() {
             "$src/fields/FieldCommands.kt" "$src/lists/ListReveals.kt" "$src/press/ContextPress.kt"
             "$src/gestures/TapPositions.kt" "$src"/dialogs/{Popover,PopoverAnchor}.kt)
     fi
-    for path in "$src"/**/*.kt; do
+    while IFS= read -r -d '' path; do
         case ${path##*/} in
             ExactLocalCallsStub.kt) [[ ! -d $dir/src ]] || continue;;
             ExactWallClockStub.kt) [[ $app != sentry ]] || continue;;
@@ -124,7 +151,7 @@ compile_host() {
                 *Stub.kt|*/predictiveback/*.kt|*/ChildOrder.kt|*/VirtualHitTest.kt|*/FieldLength.kt) sources+=("$path");;
             esac
         fi
-    done
+    done < "$out/host-sources"
     kotlin=("$compiler" -jvm-target 17 -no-stdlib -no-reflect)
     "${kotlin[@]}" -cp "$sdk:$stdlib$extra" "${sources[@]}" -d "$host"
     javac --release 11 -encoding UTF-8 -cp "$sdk:$java:$deps/*" -proc:none -d "$test" \
@@ -192,15 +219,15 @@ for app in "${apps[@]}"; do
     fi
     "$root/c23/build/contract" --target android "$source" > "$dir/app.h"
     "${CC:-cc}" -std=c23 -shared -fPIC -I"$root/c23" -I"$dir" -I"$java" \
-        -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-        "$root/c23/exact.c" "$root/c23/android/bridge.c" -lm -o "$dir/libexact.so"
+        -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/$platform" \
+        "$root/c23/exact.c" "$root/c23/android/bridge.c" -lm -o "$dir/libexact.$suffix"
     libs=$(dirname "$(realpath "$jni")")
     if [[ -d $dir/src ]]; then
         libs="$libs/modules"
-        [[ -r "$libs/libexact_android.so" ]] || { echo "Missing JNI for local modules" >&2; exit 2; }
+        [[ -r "$libs/$library" ]] || { echo "Missing JNI for local modules" >&2; exit 2; }
     elif [[ $linked == 1 ]]; then
         libs="$libs/$app"
-        [[ -r "$libs/libexact_android.so" ]] || { echo "Missing linked provider for $app" >&2; exit 2; }
+        [[ -r "$libs/$library" ]] || { echo "Missing linked provider for $app" >&2; exit 2; }
     fi
     plan="$dir/app.plan"
     if [[ $app == files ]]; then

@@ -21,6 +21,8 @@ sources := $(filter-out ExactApplication.java,$(wildcard *.java))
 NDK_OPT ?= $(if $(shell grep -s '^.define EX_DUO ' ../build/app.h),-O0,-Oz)
 out := ../build/android
 lib := $(out)/lib/$(ABI)/libexact.so
+manifest := $(out)/AndroidManifest.xml
+package := $(out)/$(ABI)/exact.apk
 
 # Separate bytecode directories prevent a previous Stocktake build from
 # leaving scanner classes or ZXing in the next app's APK.
@@ -47,7 +49,14 @@ $(java)/dev_exact_c23_Native.h: $(ZXING) | check-zxing
 endif
 
 .PHONY: apk
-apk: $(out)/$(ABI)/exact.apk
+apk: $(package)
+
+# Make 3.81 can give consecutive builds the same timestamp. Track each
+# output separately so an interrupted build or an ABI switch is safe.
+contract_hash := $(firstword $(shell shasum -a 256 ../build/app.h))
+.PHONY: contract-changed
+check_contract = $(if $(filter $(contract_hash),$(shell cat $(1).app-sha256 2>/dev/null)),,contract-changed)
+record_contract = @printf '%s\n' '$(contract_hash)' > $@.app-sha256
 
 # Changing the optimization level alone must also relink an existing APK.
 ndkflags := $(out)/$(ABI)/ndk-flags
@@ -55,7 +64,7 @@ ndkflags := $(out)/$(ABI)/ndk-flags
 $(ndkflags): check-flags
 	@mkdir -p $(@D)
 	@if ! printf '%s\n' '$(NDK_OPT)' | cmp -s - $@; then printf '%s\n' '$(NDK_OPT)' > $@; fi
-$(lib): $(ndkflags) ../logical-box.h ../worker.h ../surfaces.h
+$(lib): $(ndkflags) ../logical-box.h ../worker.h ../surfaces.h $(call check_contract,$(lib))
 
 # A replacement source can have an older timestamp. Share the selected
 # implementation between javac and the manifest, including the default.
@@ -100,47 +109,24 @@ $(lib): bridge.c ../decimal.h ../parse-number.h ../persist.h ../duo.h ../duo-eve
 	mkdir -p $(@D)
 	"$(clang)" -std=c23 -Wall -Wextra $(NDK_OPT) -fPIC -fvisibility=hidden -shared -s \
 		-Wl,-z,max-page-size=16384,--no-undefined -I.. -I../build -I$(java) bridge.c ../exact.c -o $@ -lm
+	$(record_contract)
 
 $(out)/debug.keystore:
 	mkdir -p $(out)
 	keytool -genkeypair -keystore $@ -keyalg RSA -keysize 2048 -validity 3650 \
 		-alias androiddebugkey -storepass android -keypass android -dname "CN=Android Debug"
 
-# Keep offline apps free of network permissions.
-$(out)/AndroidManifest.xml: AndroidManifest.xml ../build/app.h Makefile $(selection)
+$(manifest): AndroidManifest.xml ../build/app.h manifest.awk Makefile $(selection) $(call check_contract,$(manifest))
 	mkdir -p $(@D)
-	@if grep -Eq '^#define (EX_HTTP_SOURCES|EX_REMOTE_VIDEO|EX_STREAMS|EX_STORM|EX_MAP|EX_LIVE_SOCKET|EX_SENTRY|EX_VIEWER) ' ../build/app.h; then \
-		sed '/<application /i\    <uses-permission android:name="android.permission.INTERNET" />' $< > $@; \
-	else cp $< $@; fi
-ifneq ($(APPLICATION_SOURCE),)
-	sed 's/<application /<application android:name="dev.exact.c23.ExactApplication" /' $@ > $@.app
-	mv $@.app $@
-endif
-	@if grep -q '^#define EX_SHEET ' ../build/app.h; then \
-		sed -i '/<\/activity>/i\            <intent-filter>\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <data android:scheme="content" android:mimeType="text/csv" />\n                <data android:scheme="content" android:mimeType="text/tab-separated-values" />\n            </intent-filter>' $@; \
-	fi
-	@if grep -Eq '^#define (EX_STOCK|EX_FRAME) ' ../build/app.h; then \
-		sed -i '/<application /i\    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />' $@; \
-	fi
-	@if grep -Eq '^#define (EX_GEO|EX_FENCES) ' ../build/app.h; then \
-		sed -i '/<application /i\    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />' $@; \
-	fi
-	@if grep -q '^#define EX_FENCES ' ../build/app.h; then \
-		sed -i '/<application /i\    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />' $@; \
-		sed -i '/<activity /i\        <receiver android:name=".Fences" android:exported="false" />' $@; \
-	fi
-	@if grep -q '^#define EX_ACTIVITIES ' ../build/app.h; then \
-		sed -i '/<application /i\    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />' $@; \
-	fi
-	@if grep -q '^#define EX_CONTACTS ' ../build/app.h; then \
-		sed -i '/<application /i\    <uses-permission android:name="android.permission.READ_CONTACTS" />\n    <uses-permission android:name="android.permission.READ_CALENDAR" />\n    <uses-permission android:name="android.permission.WRITE_CALENDAR" />' $@; \
-	fi
+	awk -v custom=$(if $(APPLICATION_SOURCE),1,0) -f manifest.awk ../build/app.h $< > $@
+	$(record_contract)
 
-$(out)/$(ABI)/exact.apk: $(lib) $(java)/classes.dex $(out)/debug.keystore $(out)/AndroidManifest.xml $(worksheet)
+$(package): $(lib) $(java)/classes.dex $(out)/debug.keystore $(manifest) $(worksheet) $(call check_contract,$(package))
 	mkdir -p $(@D)
-	"$(tools)/aapt2" link -I "$(platform)" --manifest $(out)/AndroidManifest.xml $(assets) -o $(@D)/base.apk
+	"$(tools)/aapt2" link -I "$(platform)" --manifest $(manifest) $(assets) -o $(@D)/base.apk
 	cp $(java)/classes.dex $(out)/classes.dex
 	cd $(out) && zip -q -0 $(ABI)/base.apk classes.dex lib/$(ABI)/libexact.so
 	"$(tools)/zipalign" -f -P 16 4 $(@D)/base.apk $(@D)/aligned.apk
 	"$(tools)/apksigner" sign --ks $(out)/debug.keystore --ks-pass pass:android --out $@ $(@D)/aligned.apk
 	"$(tools)/apksigner" verify $@
+	$(record_contract)

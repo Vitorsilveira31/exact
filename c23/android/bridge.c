@@ -407,6 +407,9 @@ JNIEXPORT void JNICALL Java_dev_exact_c23_Native_terminalZoom(JNIEnv *, jclass, 
 JNIEXPORT void JNICALL Java_dev_exact_c23_Native_terminalScroll(JNIEnv *, jclass, jint i, jdouble lines) {
     ex_terminal_scroll(i, lines);
 }
+JNIEXPORT jdouble JNICALL Java_dev_exact_c23_Native_terminalOffset(JNIEnv *, jclass, jint i, jint shown) {
+    return ex_terminal_offset(i, shown);
+}
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_gesture(JNIEnv *, jclass, jint i, jint kind,
         jdouble x, jdouble y, jdouble scale, jdouble vx, jdouble vy, jdouble vs) {
@@ -438,11 +441,6 @@ JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_duoFocus(JNIEnv *,jclass,jint n
 
 JNIEXPORT jint JNICALL Java_dev_exact_c23_Native_duoTakeBlur(JNIEnv *,jclass) {
     return ex_duo_take_blur();
-}
-
-JNIEXPORT void JNICALL Java_dev_exact_c23_Native_duoFrame(JNIEnv *,jclass,jint node,jdouble x,
-                                                          jdouble y,jdouble width,jdouble height) {
-    ex_duo_frame(node,x,y,width,height);
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_exact_c23_Native_caltrain(JNIEnv *,jclass) {

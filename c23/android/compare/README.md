@@ -1,10 +1,14 @@
 # Compare Android rendering with the Rust host
 
+The Java side of this comparison is no longer in the tree, so `run.sh` does
+not run as it stands. The Kotlin side stays, to compare the project's own host
+over the Rust engine and over the C23 engine.
+
 The test compares 143 states from Hello, Koma, Apple Tabs, Apple Alerts, Notes,
 Apple Fields, Apple List, Studio, Apple Gestures, Apple Text, Apple Vectors,
 Forma Starter, Product Tabs, Apple Navigation, Apple Images, SDUI Demo,
 Apple Appearance, Process Identity, Frame, Stocktake and Sentry.
-Both JNI libraries run on Linux with the same API 35 Robolectric
+Both JNI libraries run on Linux or macOS with the same API 35 Robolectric
 native graphics backend. The Kotlin host uses the light theme from the
 hybrid Android manifest and draws Rust scene deltas through ExactCanvasView.
 It mounts native EditText views
@@ -19,7 +23,7 @@ the upstream Kotlin sources, Kotlin 2.2.21, Python 3.10+ and Pillow.
 Set `WIDGET_DEPS`, `KOTLINC` and `KOTLIN_STDLIB` to absolute paths when
 using custom locations. Run the following at the repository root with the
 Rust workspace dependencies cached. For Android workers, follow the
-[upstream setup](../../../docs/site/pages/start.md) for Linux x86-64 with
+[upstream setup](../../../docs/site/pages/start.md) with host builds of
 esbuild 0.28.2, TypeScript 7.0.2 and `bin/exact-ts-build`. Set
 `EXACT_TS_TOOLS_DIR` to the directory containing the versioned toolchain
 and that binary. Set `ZXING` to the absolute path of
@@ -31,10 +35,12 @@ make -C c23 build/contract
 cargo build --offline --locked --profile host-dev -p contract --bin contract
 cargo build --offline --locked --profile host-dev -p exact-android-tool -p exact-core-link --bins
 bash c23/android/compare/build-jni.sh
-EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" bash c23/android/compare/run.sh
+library=$(rustc --print file-names --crate-type cdylib --crate-name exact_android - </dev/null)
+export EXACT_ANDROID_JNI="$PWD/target/debug/$library"
+bash c23/android/compare/run.sh
 ```
 
-The [reference build](build-jni.sh) produces the ordinary Linux JNI
+The [reference build](build-jni.sh) produces the ordinary host JNI
 library, the module library under `debug/modules` and two provider
 libraries under `debug/koma` and `debug/files`.
 The original Rust loader checks the ordered list of app sources at boot.
@@ -47,6 +53,18 @@ in its `debug` directory. To update only the worker and native view
 reference, use `build-jni.sh --modules-only`. Use `run.sh --modules-only`
 with the same environment to compare the three apps that load their
 original Kotlin providers (Process Identity, Frame and Stocktake).
+
+To compare selected apps, pass their directory names after `--apps`.
+For example, `bash c23/android/compare/run.sh --apps hello apple-text`
+compares the initial state of both apps. A subset uses the same pixel
+and metadata checks as the full suite. Only batches that include Stocktake
+need the ZXing JAR.
+
+Run `bash c23/android/compare/run.sh --fixtures` for the three independent
+entry points under `apps/web-fixture`. The comparison covers seven tab
+states, three language states and two dialog states. All twelve match on
+API 35. This batch is separate from the 143 states above and does not
+exercise the top-level Web Fixture app.
 
 The script asks `exact-core-link` which Kotlin palette, progress, link
 and app source implementations each plan needs. It compiles each
@@ -87,7 +105,7 @@ and acknowledges only `local/reporter.initialize`. The Rust test checks
 that both buttons start disabled and become enabled. The C23 test runs
 with a socket factory that refuses connections. This checks the ready
 screen without loading a reporting SDK, sending events or comparing
-timestamps and event IDs. The [separate C23 tests](../tests/SentryFixture.java)
+timestamps and event IDs. The separate C23 tests
 check the outgoing envelopes in memory.
 
 Koma checks the opening page, a button press with the request pending
@@ -106,7 +124,7 @@ for remote screens and widgets still needs a separate comparison using
 the same server replies.
 
 Apple Images uses the original `assets/sample.png` and
-[shared response data](../tests/PhotoData.java) for twelve rows.
+shared response data for twelve rows.
 Eleven photos share a URL. The twelfth request stays pending while the
 gallery changes tint. The test then changes that request to the small
 image, verifies cancellation and removes the gallery. All four captures
@@ -229,7 +247,7 @@ differences in 23 states across Apple Fields, Apple List, Notes and Studio.
 The two Stocktake states bring the number of captures with fields to 25.
 
 The viewport is 402 by 920 at mdpi with light mode, font scale 1 and no
-system insets. This checks the app content surface on a Linux JVM. A device
+system insets. This checks the app content surface on the host JVM. A device
 can differ in fonts, graphics drivers, density, system chrome and input.
 The test sets input values on the native EditText views with the keyboard
 closed. Pixels inside separate dialog windows,
@@ -249,8 +267,7 @@ To isolate layout while that refusal remains, run the separate diagnostic
 with the dependencies and libraries above.
 
 ```sh
-EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.so" \
-  bash c23/android/compare/run.sh --probe-files
+bash c23/android/compare/run.sh --probe-files
 ```
 
 The diagnostic first requires that specific failure on the original plan.
@@ -262,7 +279,58 @@ the same three entries and text. The opening, listing, selection and
 preview states matched in all four comparisons. This does not test drag
 navigation. The four states are excluded from the 143 comparisons above.
 
-## Apps awaiting a visual comparison
+## Tier2 Text on an Android emulator
+
+The Rust [shaping bridge](../../../text/android/src/lib.rs) requires an
+Android target. Use a dedicated portrait emulator with API 31 or newer,
+visible system bars, `adb` on the path and Pillow installed. The
+[comparison](tier2.py) starts both apps, waits for their accessibility
+trees to report the selected width, and requires two identical captures
+before accepting a frame. Only the Android status and navigation bars
+are cropped. The viewport must match between apps.
+
+Build the Rust host from the original Contract with a temporary package
+identity. The source directory has no `app.json`. Run from the repository
+root with the [Android prerequisites](../README.md) installed. Substitute
+the emulator's serial for `emulator-5554`.
+
+```sh
+work=$(mktemp -d)
+cp apps/tier2-text/app.contract "$work/"
+printf '%s\n' '{"app":{"id":"dev.exact.fixture","name":"Fixture"}}' > "$work/app.json"
+sh android/hybrid/build.sh "$work" --profile host-dev --core --tier2 --out "$work/rust.apk"
+make -C c23 android APP=../apps/tier2-text/app.contract
+serial=emulator-5554
+adb -s "$serial" install -r "$work/rust.apk"
+adb -s "$serial" install -r c23/build/android/arm64-v8a/exact.apk
+python3 c23/android/compare/tier2.py "$serial" "$work/frames"
+```
+
+The initial width is 280 pt. The script then taps 190, 270 and 330 pt.
+Any differing RGBA pixel fails the comparison. On an ARM64 API 37 emulator
+all twelve frames matched across these three configurations.
+
+| Display | Density | Compared content | Matches |
+| --- | ---: | --- | ---: |
+| 402 × 968 | 160 dpi | 402 × 920 | 4/4 |
+| 1080 × 2400 | 420 dpi | 1080 × 2274 | 4/4 |
+| 402 × 2304 | 160 dpi | 402 × 2256 | 4/4 |
+
+The tall viewport also shows the paragraphs below the original fold,
+including Arabic, Hebrew, Korean, Devanagari, Thai and the mixed-direction
+emoji line. At 280 pt on the shorter mdpi display, both hosts also drew
+identical frames at the end of the scroll and after returning to the top.
+Holding the bold span for 1.2 seconds opened no selection menu on either
+host. This contract does not declare `user-select="text"`.
+
+Across all twelve frames the accessibility bounds matched for 313 text
+nodes and 36 buttons. At the bottom of the shorter mdpi viewport the 24
+visible text nodes also matched. The Rust tree repeats the three button
+titles on the button and its text child.
+Keyboard focus and the scroll container bounds also differ. The emulator
+results are separate from the 143 Robolectric states.
+
+## Gaps in visual parity
 
 Both [compiler checks](../../HOST_CHECKS.md) accept 25 of the 39 original
 Android apps when the Rust TypeScript tools are installed. The other 14
@@ -274,7 +342,7 @@ lists the inputs or host features required for a meaningful comparison.
 
 | App | What the two hosts need to exercise |
 | --- | --- |
-| Caltrain | Register the [timetable source](../../../apps/caltrain/data/src/lib.rs), start both clocks at the same time and mount the glass, map and stack surfaces on the home screen. |
+| Caltrain | With the [timetable source](../../../apps/caltrain/data/src/lib.rs) registered, the original Android host loads the board and handles the embedded card. The clocks still need a common start and the Rust host lacks the glass, map and stack drawings. |
 | Files | The original Rust session must admit the fragment link. See the [separate diagnostic](#files-diagnostic). |
-| Shop | Mount the item entry and item code modules, supply the same catalogue replies and images, and enable Tier 2 text. |
-| Tier2 Text | Run the Rust shaper on Android. The [JNI installer](../../../android/hybrid/src/tier2_text.rs) and [shaping bridge](../../../text/android/src/lib.rs) are both conditional on the Android target. Robolectric here loads a Linux library. |
+| Shop | The [emulator replay](Shop.md) exercises six screens with the recorded catalogue. Image boxes and text placement still differ. The item entry test compares the native modules in isolation. |
+| Tier2 Text | The [emulator comparison](#tier2-text-on-an-android-emulator) checks pixels. Exercise opt-in selection and copying and verify accessibility bounds and labels on a physical device. |

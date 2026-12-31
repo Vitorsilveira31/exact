@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Rust reference libraries for the Linux JVM. Never used by a C23 APK.
+# Build the Rust reference libraries for the host JVM. Never used by a C23 APK.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "${EXACT_ROOT:-$here/../../..}"
@@ -17,17 +17,16 @@ if [[ $# -gt 1 || ($# == 1 && $1 != --providers-only && $1 != --modules-only) ]]
     echo "Usage: bash build-jni.sh [--providers-only|--modules-only]" >&2
     exit 2
 fi
+library=$(rustc --print file-names --crate-type cdylib --crate-name exact_android - </dev/null)
 if [[ $# == 0 ]]; then cargo build "${options[@]}"; fi
 
 # Isolate Cargo's output so enabling the worker cannot overwrite the plain JNI.
 if [[ ${1:-} != --providers-only ]]; then
-    (
-        RUSTFLAGS+=" --cfg exact_scene_admission --cfg exact_local_calls --cfg exact_native_views --cfg exact_wall_clock"
+    RUSTFLAGS="$RUSTFLAGS --cfg exact_scene_admission --cfg exact_local_calls --cfg exact_native_views --cfg exact_wall_clock" \
         cargo build "${options[@]}" --features ibex-carrier,app-modules,clipboard-writer \
             --target-dir "$CARGO_TARGET_DIR/modules"
-        mkdir -p "$CARGO_TARGET_DIR/debug/modules"
-        cp "$CARGO_TARGET_DIR/modules/debug/libexact_android.so" "$CARGO_TARGET_DIR/debug/modules/"
-    )
+    mkdir -p "$CARGO_TARGET_DIR/debug/modules"
+    cp "$CARGO_TARGET_DIR/modules/debug/$library" "$CARGO_TARGET_DIR/debug/modules/"
     if [[ $# != 0 ]]; then exit 0; fi
 fi
 
@@ -42,15 +41,15 @@ manifest=$(mktemp "$out/providers.XXXXXXXX")
 trap 'rm -f -- "$manifest"' EXIT
 cargo rustc "${options[@]}" --features clipboard-writer --crate-type rlib \
     --message-format=json-render-diagnostics > "$manifest"
-python3 - "$manifest" "$here" "$out" <<'PY'
+python3 - "$manifest" "$here" "$out" "$library" <<'PY'
 from pathlib import Path
 import json, subprocess, sys
 
-manifest, here, out = map(Path, sys.argv[1:])
+manifest, here, out, library = map(Path, sys.argv[1:])
 with manifest.open() as stream:
     libs = [(row["target"]["name"], Path(file)) for row in map(json.loads, stream)
             if row["reason"] == "compiler-artifact"
-            for file in row["filenames"] if file.endswith((".rlib", ".so"))]
+            for file in row["filenames"] if file.endswith((".rlib", library.suffix))]
 # Cargo can put each dependency in a separate output directory.
 args = ["rustc", "--edition=2021", "--crate-type=cdylib", "-Cstrip=symbols"]
 args.extend(f"-Ldependency={d}" for d in sorted({p.parent for _, p in libs}))
@@ -62,7 +61,7 @@ for crate in ("exact_android", "exact_plan"):
 for app in ("koma", "files"):
     (out / app).mkdir(exist_ok=True)
     result = subprocess.run([*args, "--cfg", app, here / "provider.rs",
-                             "-o", out / app / "libexact_android.so"])
+                             "-o", out / app / library])
     if result.returncode:
         sys.exit(result.returncode)
 PY

@@ -1,0 +1,18 @@
+use item-entry from "local/item-entry"
+use normalize as clean from "local/item-code"
+
+component Reference:
+  state result = "waiting"
+  mutation answer as shape string then show
+  action submit(value: string):
+    send answer = clean(value=value)
+  action show:
+    match answer:
+      some(code):
+        result = code
+      none:
+        result = "missing"
+  view:
+    column:
+      item-entry(prompt="Reference", entered=submit, testId="ref", height=44)
+      text result testId="result"
