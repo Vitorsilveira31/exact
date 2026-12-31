@@ -1,12 +1,15 @@
 // session/src/cli.rs, session/src/client.rs, session/src/directories.rs and session/api/src/lib.rs
 #include "cli-session.h"
+#include "cli-session-internal.h"
 #include "../base/file.h"
 #include "../base/outside.h"
 #include "../diag/diag.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 // ---- Diagnostics ----------------------------------------------------------------
@@ -87,14 +90,6 @@ static struct slice session_socket(struct slice dir) {
 }
 
 // ---- The client ---------------------------------------------------------------------
-
-struct session_client {
-    int fd;
-    FILE *in;
-    uint64_t seq;
-    struct slice checkpoint;
-    struct slice verb;
-};
 
 static void verdict_fix(struct slice verdict, struct slice *out) {
     static const struct { const char *name, *fix; } FIXES[] = {
@@ -228,6 +223,33 @@ static const struct json *variant_payload(const struct json *answer, struct slic
 
 // ---- Attach and shaped outcomes -------------------------------------------------------
 
+static bool connect_at(struct slice cwd, struct slice verb, struct session_client *client) {
+    *client = (struct session_client){.verb = verb};
+    struct slice error = {};
+    struct slice dir = session_dir(cwd, &error);
+    if (!dir.length)
+        return false;
+    struct slice path = session_socket(dir);
+    if (path.length >= sizeof(((struct sockaddr_un *)0)->sun_path))
+        return false;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+        return false;
+    struct sockaddr_un address = {};
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path, path.at, path.length);
+    if (connect(fd, (struct sockaddr *)&address, sizeof address) != 0) {
+        close(fd);
+        return false;
+    }
+    int dupfd = dup(fd);
+    client->fd = fd;
+    client->in = fdopen(dupfd, "r");
+    if (!client->in)
+        return false;
+    return true;
+}
+
 static bool attach(struct slice cwd, struct slice verb, struct session_client *client,
                    struct json *diagnostic) {
     *client = (struct session_client){.verb = verb};
@@ -237,34 +259,7 @@ static bool attach(struct slice cwd, struct slice verb, struct session_client *c
         *diagnostic = no_app;
         return false;
     }
-    struct slice error = {};
-    struct slice dir = session_dir(cwd, &error);
-    if (!dir.length) {
-        *diagnostic = internal_diag(error);
-        return false;
-    }
-    struct slice path = session_socket(dir);
-    if (path.length >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
-        *diagnostic = not_running_diag();
-        return false;
-    }
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) {
-        *diagnostic = not_running_diag();
-        return false;
-    }
-    struct sockaddr_un address = {};
-    address.sun_family = AF_UNIX;
-    memcpy(address.sun_path, path.at, path.length);
-    if (connect(fd, (struct sockaddr *)&address, sizeof address) != 0) {
-        close(fd);
-        *diagnostic = not_running_diag();
-        return false;
-    }
-    int dupfd = dup(fd);
-    client->fd = fd;
-    client->in = fdopen(dupfd, "r");
-    if (!client->in) {
+    if (!connect_at(cwd, verb, client)) {
         *diagnostic = not_running_diag();
         return false;
     }
@@ -1024,7 +1019,7 @@ static struct json reply_of(const struct cli_session_params *params, struct slic
         json_set(&reply, TEXT("headers"), json_array((struct json_list){}));
         json_set(&reply, TEXT("body"), json_array(byte_values));
         struct json wrapped = json_object();
-        json_set(&wrapped, TEXT("response"), reply);
+        json_set(&wrapped, TEXT("Response"), reply);
         return wrapped;
     }
     if (!body && failed && failed->kind == JSON_STRING && !has_status) {
@@ -1032,7 +1027,7 @@ static struct json reply_of(const struct cli_session_params *params, struct slic
         json_set(&reply, TEXT("kind"), json_text(TEXT("network")));
         json_set(&reply, TEXT("message"), json_text(failed->string));
         struct json wrapped = json_object();
-        json_set(&wrapped, TEXT("failed"), reply);
+        json_set(&wrapped, TEXT("Failed"), reply);
         return wrapped;
     }
     *bad = true;
@@ -1771,6 +1766,60 @@ static struct cli_outcome verb_reopen(const struct cli_session_params *params) {
     return outcome_or_refused(&client, ok, outcome, diagnostic);
 }
 
+// ---- Internal surface for cli-session-open.c ---------------------------------------
+
+struct slice cli_session_dir(struct slice cwd, struct slice *error) {
+    return session_dir(cwd, error);
+}
+bool cli_session_connect_at(struct slice cwd, struct slice verb, struct session_client *client) {
+    return connect_at(cwd, verb, client);
+}
+bool cli_session_argv_flag(const struct cli_session_params *params, struct slice name) {
+    return argv_flag(params, name);
+}
+struct cli_outcome cli_session_conflicting(struct slice message) {
+    return conflicting(message);
+}
+struct json cli_session_explained(const struct id *id, struct slice message) {
+    return explained(id, message);
+}
+struct json cli_session_internal_diag(struct slice message) {
+    return internal_diag(message);
+}
+struct json cli_session_not_running_diag(void) {
+    return not_running_diag();
+}
+struct cli_outcome cli_session_refused_one(struct json diagnostic) {
+    return refused_one(diagnostic);
+}
+bool cli_session_call_variant(struct session_client *client, struct json op, struct slice variant,
+                              struct json *payload, struct json *diagnostic) {
+    return call_variant(client, op, variant, payload, diagnostic);
+}
+bool cli_session_call_progress(struct session_client *client, struct json *progress,
+                               struct json *diagnostic) {
+    return call_progress(client, progress, diagnostic);
+}
+const struct json *cli_session_variant_payload(const struct json *answer, struct slice key) {
+    return variant_payload(answer, key);
+}
+struct slice cli_session_member_text(const struct json *object, struct slice key) {
+    return member_text(object, key);
+}
+bool cli_session_member_u64(const struct json *object, struct slice key, uint64_t *out) {
+    return member_u64(object, key, out);
+}
+bool cli_session_settle(struct session_client *client, uint64_t from, bool has_reply,
+                        uint64_t reply, struct cli_outcome *out, struct json *progress_out,
+                        struct json *diagnostic) {
+    return settle(client, from, has_reply, reply, out, progress_out, diagnostic);
+}
+struct cli_outcome cli_session_outcome_or_refused(struct session_client *client, bool ok,
+                                                 struct cli_outcome outcome,
+                                                 struct json diagnostic) {
+    return outcome_or_refused(client, ok, outcome, diagnostic);
+}
+
 struct cli_outcome cli_session_run(const struct cli_session_params *params) {
     struct slice verb = params->op->verb;
     if (slice_is(verb, "checkpoint"))
@@ -1803,5 +1852,7 @@ struct cli_outcome cli_session_run(const struct cli_session_params *params) {
         return verb_deselect(params);
     if (slice_is(verb, "reopen"))
         return verb_reopen(params);
+    if (slice_is(verb, "open"))
+        return cli_session_open_verb(params);
     return refused_one(internal_diag(TEXT("this session verb is not ported yet")));
 }

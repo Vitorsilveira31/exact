@@ -9,6 +9,7 @@
 #include "driver/fixed-answers.h"
 #include "web/cli.h"
 #include "selection/cli-builtin.h"
+#include "selection/session-serve.h"
 #if EXACT_MACOS_STAGE
 #include "macos/macos.h"
 #endif
@@ -107,6 +108,13 @@ static bool write_plan(struct slice target, struct slice path, struct slice outp
 }
 
 int main(int argc, char **argv) {
+    if (argc >= 2 && slice_is(slice_of(argv[1]), "--session")) {
+        if (argc < 4) {
+            print(TEXT("usage: exact --session <app> <dir>\n"));
+            return 2;
+        }
+        return session_serve_main(slice_of(argv[2]), slice_of(argv[3]));
+    }
     if (cli_builtin_wants(argc, argv))
         return cli_builtin_run(argc, argv);
     bool game = argc >= 4 && slice_is(slice_of(argv[1]), "site-game");

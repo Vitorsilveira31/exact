@@ -1038,7 +1038,7 @@ bool cli_builtin_wants(int argc, char **argv) {
     return slice_in(matched->verb, "help", "version", "ops", "explain", "fix", "governs",
                     "feedback", "cache", "why", "lsp", "leases", "checkpoint", "handles", "close",
                     "requests", "answer", "wait", "press", "type", "back", "show", "scroll",
-                    "clock", "select", "deselect", "reopen");
+                    "clock", "select", "deselect", "reopen", "open");
 }
 
 int cli_builtin_run(int argc, char **argv) {
@@ -1087,9 +1087,9 @@ int cli_builtin_run(int argc, char **argv) {
             outcome = run_feedback(&parsed.request);
         else if (slice_is(op_verb, "why"))
             outcome = cli_why_run(parsed.request.has_target, parsed.request.target);
-        else if (slice_in(op_verb, "checkpoint", "handles", "close", "requests", "answer", "wait",
-                         "press", "type", "back", "show", "scroll", "clock", "select", "deselect",
-                         "reopen")) {
+        else if (slice_in(op_verb, "open", "checkpoint", "handles", "close", "requests", "answer",
+                         "wait", "press", "type", "back", "show", "scroll", "clock", "select",
+                         "deselect", "reopen")) {
             struct cli_session_params params = {
                 .cwd = cli_cwd(),
                 .op = parsed.request.op,
