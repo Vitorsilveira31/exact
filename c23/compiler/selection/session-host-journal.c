@@ -211,13 +211,15 @@ struct slice record_debug(const struct json *record) {
         } else if (value && value->kind == JSON_OBJECT) {
             if (json_get(value, TEXT("remove"))) {
                 put(&detail, TEXT("Remove"));
+            } else if (json_get(value, TEXT("Remove"))) {
+                put(&detail, TEXT("Remove"));
             } else {
                 put(&detail, TEXT("Set("));
                 debug_json_string(&detail, json_get(value, TEXT("set")));
                 put_byte(&detail, ')');
             }
         } else {
-            put(&detail, json_print(*value));
+            put(&detail, TEXT("Remove"));
         }
         put(&detail, TEXT(" }"));
         return format("Record({})", built(&detail));

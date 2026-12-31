@@ -23,6 +23,7 @@ void session_web_close(struct session_host *host);
 struct slice session_host_revision_of(struct slice design, struct slice source);
 struct slice session_web_design_file(struct session_host *host);
 struct slice session_web_design_text(struct session_host *host);
+struct slice session_web_source_text(struct session_host *host);
 
 struct web_edit_result {
     bool edited;
@@ -35,5 +36,14 @@ bool session_web_edit_token(struct session_host *host, const struct json *record
 bool session_web_undo_token(struct session_host *host, const struct json *record,
                             struct slice before_design, struct web_edit_result *out,
                             struct slice *error);
+bool session_web_apply_edit(struct session_host *host, const struct json *record,
+                            struct slice file, struct slice new_text,
+                            struct web_edit_result *out, struct slice *error);
+bool session_web_style_edit(struct session_host *host, struct json record, struct slice file,
+                            struct slice after_text, struct web_edit_result *out,
+                            struct slice *error);
+bool session_web_undo_file(struct session_host *host, const struct json *record, struct slice file,
+                           struct slice before_text, struct web_edit_result *out,
+                           struct slice *error);
 
 #endif

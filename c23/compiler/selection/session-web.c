@@ -755,26 +755,38 @@ static bool copy_app_except_exact(struct slice from, struct slice to, struct sli
     return true;
 }
 
-static struct slice html_strip_styles(struct slice html) {
+static struct slice html_normalize(struct slice html) {
     struct builder out = {};
     uint32_t at = 0;
-    for (;;) {
-        uint32_t found = NONE;
-        for (uint32_t i = at; i + 7 <= html.length; i++)
-            if (memcmp(html.at + i, "style=\"", 7) == 0) {
-                found = i;
-                break;
-            }
-        if (found == NONE) {
-            put(&out, slice_from(html, at));
-            break;
+    while (at < html.length) {
+        if (at + 7 <= html.length && memcmp(html.at + at, "style=\"", 7) == 0) {
+            uint32_t end = at + 7;
+            while (end < html.length && html.at[end] != '"')
+                end++;
+            if (end < html.length)
+                end++;
+            at = end;
+            continue;
         }
-        put(&out, slice_range(html, at, found + 7));
-        uint32_t end = found + 7;
-        while (end < html.length && html.at[end] != '"')
-            end++;
-        put_byte(&out, '"');
-        at = end < html.length ? end + 1 : end;
+        if (at + 10 <= html.length && memcmp(html.at + at, " style=\"", 8) == 0) {
+            uint32_t end = at + 8;
+            while (end < html.length && html.at[end] != '"')
+                end++;
+            if (end < html.length)
+                end++;
+            at = end;
+            continue;
+        }
+        if (at + 10 <= html.length && memcmp(html.at + at, "hostSites=", 10) == 0) {
+            put(&out, TEXT("hostSites=SITES"));
+            uint32_t end = at + 10;
+            while (end + 17 <= html.length
+                   && memcmp(html.at + end, ";const hostStyles", 17) != 0)
+                end++;
+            at = end;
+            continue;
+        }
+        put_byte(&out, html.at[at++]);
     }
     return built(&out);
 }
@@ -855,9 +867,10 @@ static bool extract_hostsites_and_styles(struct slice html, struct json *sites,
     return true;
 }
 
-static bool build_candidate_publication(struct session_host *host, struct slice new_design,
-                                        struct json *new_styles, struct json *new_sites,
-                                        struct slice *key, struct slice *error) {
+static bool build_candidate_publication(struct session_host *host, struct slice file,
+                                        struct slice new_text, struct json *new_styles,
+                                        struct json *new_sites, struct slice *key,
+                                        struct slice *error) {
     struct session_web *web = host->web;
     struct slice candidate_app = path_join(web->dir, TEXT("candidate-app"));
     struct slice candidate_pub = path_join(web->dir, TEXT("candidate-pub"));
@@ -868,11 +881,7 @@ static bool build_candidate_publication(struct session_host *host, struct slice 
         directory_remove_all(candidate_pub, &io);
     if (!copy_app_except_exact(web->app, candidate_app, error))
         return false;
-    if (!web->design_file.length) {
-        *error = TEXT("The app has no selected design. Add app.forma or select a design in app.json.");
-        return false;
-    }
-    if (!file_write_text(path_join(candidate_app, web->design_file), new_design, &io)) {
+    if (!file_write_text(path_join(candidate_app, file), new_text, &io)) {
         *error = io.text;
         return false;
     }
@@ -904,8 +913,8 @@ static bool build_candidate_publication(struct session_host *host, struct slice 
         *error = io.text;
         return false;
     }
-    struct slice old_stripped = html_strip_styles(old_html);
-    struct slice new_stripped = html_strip_styles(html);
+    struct slice old_stripped = html_normalize(old_html);
+    struct slice new_stripped = html_normalize(html);
     if (!slice_equal(old_stripped, new_stripped)) {
         *error = TEXT("The edited page differs beyond its styles, so it cannot be kept in place; reopen the page on the edited source");
         return false;
@@ -981,11 +990,13 @@ static bool helper_exchange_line(struct session_host *host, const struct json *c
     return read_web_line(web, reply, &closed, error);
 }
 
-static bool web_apply_design_offer(struct session_host *host, const struct json *record,
-                                   struct slice new_design, struct web_edit_result *out,
-                                   struct slice *error) {
+bool session_web_apply_edit(struct session_host *host, const struct json *record,
+                            struct slice file, struct slice new_design,
+                            struct web_edit_result *out, struct slice *error) {
     struct session_web *web = host->web;
-    struct slice before_design = web->design_text;
+    struct slice old_file_text = {};
+    struct file_error before_io = {};
+    file_read_text(path_join(web->app, file), &old_file_text, &before_io);
     struct json new_styles = json_object(), new_sites = json_array((struct json_list){});
     struct slice key = {};
     struct slice build_error = {};
@@ -998,7 +1009,7 @@ static bool web_apply_design_offer(struct session_host *host, const struct json 
                                          &web->current_styles, &state_error);
         }
     }
-    if (!build_candidate_publication(host, new_design, &new_styles, &new_sites, &key, &build_error)) {
+    if (!build_candidate_publication(host, file, new_design, &new_styles, &new_sites, &key, &build_error)) {
         out->edited = false;
         out->answer = edit_error_answer(host, build_error);
         out->diff = json_array((struct json_list){});
@@ -1020,12 +1031,14 @@ static bool web_apply_design_offer(struct session_host *host, const struct json 
         {TEXT("styles"), styles_changed}, {TEXT("sites"), new_sites},
         {TEXT("inputs_sha256"), json_text(key)});
     uint64_t offer = ++web->next_offer;
-    struct json body = json_clone(*json_get(record, TEXT("set_token")));
+    struct slice record_key = json_get(record, TEXT("set_token")) ? TEXT("set_token")
+                                                               : TEXT("set_style");
+    struct json body = json_clone(*json_get(record, record_key));
     if (body.kind != JSON_OBJECT)
         body = json_object();
     json_set(&body, TEXT("publication"), publication);
     json_set(&body, TEXT("offer"), json_u64(offer));
-    struct json command = OBJECT({TEXT("set_token"), body});
+    struct json command = OBJECT({record_key, body});
     struct json reply = {};
     if (!helper_exchange_line(host, &command, &reply, error))
         return false;
@@ -1084,7 +1097,7 @@ static bool web_apply_design_offer(struct session_host *host, const struct json 
         return true;
     }
     struct file_error io = {};
-    if (!file_write_text(path_join(web->app, web->design_file), new_design, &io)) {
+    if (!file_write_text(path_join(web->app, file), new_design, &io)) {
         struct json refuse = OBJECT({TEXT("edit_decision"),
                                      OBJECT({TEXT("id"), json_u64(offer)},
                                             {TEXT("accept"), json_bool(false)})});
@@ -1104,7 +1117,7 @@ static bool web_apply_design_offer(struct session_host *host, const struct json 
     struct json decided = {};
     struct slice decision_error = {};
     if (!helper_exchange_line(host, &decision, &decided, &decision_error)) {
-        file_write_text(path_join(web->app, web->design_file), before_design, &io);
+        file_write_text(path_join(web->app, file), old_file_text, &io);
         web->has_offer = false;
         out->edited = false;
         out->answer = edit_error_answer(host, decision_error);
@@ -1116,7 +1129,7 @@ static bool web_apply_design_offer(struct session_host *host, const struct json 
     const struct json *acknowledged = json_get(&decided, TEXT("editAcknowledged"));
     if ((decision_error_value && decision_error_value->kind == JSON_STRING)
         || !acknowledged || acknowledged->kind != JSON_BOOL || !acknowledged->boolean) {
-        file_write_text(path_join(web->app, web->design_file), before_design, &io);
+        file_write_text(path_join(web->app, file), old_file_text, &io);
         web->has_offer = false;
         struct slice why = decision_error_value && decision_error_value->kind == JSON_STRING
                                ? decision_error_value->string
@@ -1128,8 +1141,15 @@ static bool web_apply_design_offer(struct session_host *host, const struct json 
         return true;
     }
     web->has_offer = false;
-    web->design_text = new_design;
-    web->design_revision = session_host_revision_of(new_design, web->source_text);
+    if (slice_equal(file, web->design_file)) {
+        web->design_text = new_design;
+        web->design_revision = session_host_revision_of(new_design, web->source_text);
+    } else if (slice_is(file, "app.contract")) {
+        web->source_text = new_design;
+        web->source_revision = session_host_revision_of(web->design_text, new_design);
+        host->source_revision = web->source_revision;
+        web->design_revision = web->source_revision;
+    }
     web->current_styles = new_styles;
     web->current_sites = new_sites;
     host->design_revision = web->design_revision;
@@ -1148,7 +1168,7 @@ static bool web_apply_design_offer(struct session_host *host, const struct json 
     out->edited = true;
     out->answer = OBJECT({TEXT("at"), out_at},
                          {TEXT("result"), *result});
-    out->diff = json_diff_lines(before_design, new_design);
+    out->diff = json_diff_lines(old_file_text, new_design);
     out->design = web->design_revision;
     return true;
 }
@@ -1208,7 +1228,7 @@ bool session_web_edit_token(struct session_host *host, const struct json *record
                                                                   : TEXT("the design refused the edit"));
         return true;
     }
-    return web_apply_design_offer(host, record, capture.design, out, error);
+    return session_web_apply_edit(host, record, web->design_file, capture.design, out, error);
 }
 
 bool session_web_undo_token(struct session_host *host, const struct json *record,
@@ -1217,7 +1237,7 @@ bool session_web_undo_token(struct session_host *host, const struct json *record
     out->edited = false;
     out->diff = json_array((struct json_list){});
     out->design = host->design_revision;
-    return web_apply_design_offer(host, record, before_design, out, error);
+    return session_web_apply_edit(host, record, host->web->design_file, before_design, out, error);
 }
 
 struct slice session_web_design_file(struct session_host *host) {
@@ -1226,4 +1246,21 @@ struct slice session_web_design_file(struct session_host *host) {
 
 struct slice session_web_design_text(struct session_host *host) {
     return host->web ? host->web->design_text : (struct slice){};
+}
+
+struct slice session_web_source_text(struct session_host *host) {
+    return host->web ? host->web->source_text : (struct slice){};
+}
+
+
+bool session_web_style_edit(struct session_host *host, struct json record,
+                            struct slice file, struct slice after_text,
+                            struct web_edit_result *out, struct slice *error) {
+    return session_web_apply_edit(host, &record, file, after_text, out, error);
+}
+
+bool session_web_undo_file(struct session_host *host, const struct json *record,
+                           struct slice file, struct slice before_text,
+                           struct web_edit_result *out, struct slice *error) {
+    return session_web_apply_edit(host, record, file, before_text, out, error);
 }

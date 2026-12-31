@@ -1363,28 +1363,33 @@ bool session_hosts_handle(struct session_hosts *hosts, const struct json *op, st
     }
     if (slice_is(key, "edit_style")) {
         const struct json *host = json_get(body, TEXT("host"));
-        struct slice host_name = host && host->kind == JSON_STRING ? host->string : (struct slice){};
-        if (!host_name.length) {
+        const struct json *test_id = json_get(body, TEXT("test_id"));
+        const struct json *property = json_get(body, TEXT("property"));
+        const struct json *value = json_get(body, TEXT("value"));
+        const struct json *remove = json_get(body, TEXT("remove"));
+        if (!host || host->kind != JSON_STRING || !property || property->kind != JSON_STRING) {
             *refused = (struct session_refused){.refused = true, .code = TEXT("malformed"),
                                                 .message = TEXT("invalid host edit request")};
             return true;
         }
-        struct json diagnostic = cli_diagnostic_new(&SESSION_REFUSED,
-                                                    TEXT("host style edits are not ported yet"));
-        json_set(&diagnostic, TEXT("lost"), json_text(TEXT("Nothing ran.")));
-        cli_diagnostic_add_fix(&diagnostic,
-                               cli_fix_command(TEXT("Read the rule for session.refused"),
-                                               APPLICABILITY_NONE,
-                                               (struct slice_list){
-                                                   .at = (struct slice[]){TEXT("exact"), TEXT("explain"),
-                                                                          TEXT("session.refused")},
-                                                   .count = 3, .room = 3}));
-        *answer = OBJECT({TEXT("host"),
-                          OBJECT({TEXT("at"),
-                                  OBJECT({TEXT("applied"), json_u64(0)},
-                                         {TEXT("presented"), json_u64(0)})},
-                                 {TEXT("result"), OBJECT({TEXT("Err"), diagnostic})})});
-        *checkpoint = checkpoint_of_host(hosts, host_name);
+        bool removing = (value && value->kind == JSON_NULL)
+                        || (remove && remove->kind == JSON_BOOL && remove->boolean);
+        struct slice text = {};
+        if (value && value->kind == JSON_STRING)
+            text = value->string;
+        else if (value && value->kind == JSON_OBJECT) {
+            const struct json *set = json_get(value, TEXT("Set"));
+            if (!set)
+                set = json_get(value, TEXT("set"));
+            if (set && set->kind == JSON_STRING)
+                text = set->string;
+        }
+        struct slice test = test_id && test_id->kind == JSON_STRING ? test_id->string
+                                                                   : (struct slice){};
+        if (!hosts_edit_style(hosts, host->string, test, property->string, text, removing,
+                              answer, refused))
+            return true;
+        *checkpoint = checkpoint_of_host(hosts, host->string);
         return true;
     }
     return false;

@@ -242,8 +242,10 @@ bool hosts_undo(struct session_hosts *hosts, struct slice host, struct slice exp
         *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
         return true;
     }
-    struct slice current = session_web_design_text(held);
-    if (!slice_equal(current, accepted->after_text)) {
+    struct slice current = {};
+    struct file_error read_io = {};
+    if (!file_read_text(path_join(hosts->app, accepted->file), &current, &read_io)
+        || !slice_equal(current, accepted->after_text)) {
         *answer = OBJECT({TEXT("host"),
                           source_moved(held, accepted->file, accepted->id)});
         return true;
@@ -252,7 +254,8 @@ bool hosts_undo(struct session_hosts *hosts, struct slice host, struct slice exp
     struct json record_copy = accepted->record;
     struct web_edit_result result = {};
     struct slice transport_error = {};
-    if (!session_web_undo_token(held, &record_copy, reverted, &result, &transport_error)) {
+    if (!session_web_undo_file(held, &record_copy, accepted->file, reverted, &result,
+                               &transport_error)) {
         struct json diagnostic = cli_diagnostic_new(&CLI_INTERNAL, transport_error);
         *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
         return true;
@@ -306,5 +309,379 @@ bool hosts_undo(struct session_hosts *hosts, struct slice host, struct slice exp
     /* Append after copying fields out of the accepted entry. */
     PUSH(&held->edits, undo_edit);
     *answer = edited_payload(&result, edit_id, place, true, undid, true);
+    return true;
+}
+
+
+struct style_edit_location {
+    bool found;
+    bool remove;
+    bool bound;
+    struct slice bound_value;
+    uint32_t start;
+    uint32_t end;
+    struct slice was;
+    struct slice written;
+    struct slice after_text;
+    struct slice message;
+};
+
+static bool style_ident_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+           || c == '_' || c == '-' || c == '.';
+}
+
+static bool is_number_literal(struct slice value) {
+    if (!value.length)
+        return false;
+    uint32_t at = 0;
+    if (value.at[at] == '-' || value.at[at] == '+')
+        at++;
+    if (at >= value.length)
+        return false;
+    bool digit = false;
+    while (at < value.length && value.at[at] >= '0' && value.at[at] <= '9') {
+        at++;
+        digit = true;
+    }
+    if (at < value.length && value.at[at] == '.') {
+        at++;
+        while (at < value.length && value.at[at] >= '0' && value.at[at] <= '9') {
+            at++;
+            digit = true;
+        }
+    }
+    return digit && at == value.length;
+}
+
+static struct slice quote_style_value(struct slice value) {
+    if (is_number_literal(value) || slice_is(value, "true") || slice_is(value, "false"))
+        return value;
+    struct builder out = {};
+    put_byte(&out, '"');
+    for (uint32_t i = 0; i < value.length; i++) {
+        if (value.at[i] == '"' || value.at[i] == '\\')
+            put_byte(&out, '\\');
+        put_byte(&out, value.at[i]);
+    }
+    put_byte(&out, '"');
+    return built(&out);
+}
+
+static struct style_edit_location locate_style_edit(struct slice source, struct slice test_id,
+                                                    struct slice property, struct slice value,
+                                                    bool remove) {
+    struct style_edit_location out = {};
+    uint32_t at = 0, line_start = 0;
+    bool in_string = false, in_backtick = false;
+    uint32_t found_test_start = NONE, found_test_end = NONE, test_line_start = 0;
+    int test_count = 0;
+    while (at < source.length) {
+        char c = source.at[at];
+        if (c == '\n') {
+            line_start = at + 1;
+            in_string = false;
+            in_backtick = false;
+            at++;
+            continue;
+        }
+        if (in_string) {
+            if (c == '\\' && at + 1 < source.length) {
+                at += 2;
+                continue;
+            }
+            if (c == '"')
+                in_string = false;
+            at++;
+            continue;
+        }
+        if (in_backtick) {
+            if (c == '`')
+                in_backtick = false;
+            at++;
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+            at++;
+            continue;
+        }
+        if (c == '`') {
+            in_backtick = true;
+            at++;
+            continue;
+        }
+        if ((c == '/' && at + 1 < source.length && source.at[at + 1] == '/')) {
+            while (at < source.length && source.at[at] != '\n')
+                at++;
+            continue;
+        }
+        if ((at == line_start || source.at[at - 1] == ' ' || source.at[at - 1] == '\t')
+            && at + 6 <= source.length && memcmp(source.at + at, "testId", 6) == 0
+            && (at + 6 == source.length || !style_ident_char(source.at[at + 6]))) {
+            uint32_t p = at + 6;
+            while (p < source.length && (source.at[p] == ' ' || source.at[p] == '\t'))
+                p++;
+            if (p < source.length && source.at[p] == '=') {
+                p++;
+                while (p < source.length && (source.at[p] == ' ' || source.at[p] == '\t'))
+                    p++;
+                if (p < source.length && source.at[p] == '"') {
+                    uint32_t value_start = p + 1, value_end = value_start;
+                    while (value_end < source.length && source.at[value_end] != '"')
+                        value_end++;
+                    if (value_end < source.length
+                        && slice_equal(slice_range(source, value_start, value_end), test_id)) {
+                        found_test_start = at;
+                        found_test_end = value_end + 1;
+                        test_line_start = line_start;
+                        test_count++;
+                    }
+                    at = value_end < source.length ? value_end + 1 : value_end;
+                    continue;
+                }
+            }
+        }
+        at++;
+    }
+    if (test_count != 1) {
+        out.message = test_count ? TEXT("more than one element writes this test id")
+                                 : TEXT("no element writes this test id");
+        return out;
+    }
+    line_start = test_line_start;
+    uint32_t line_end = found_test_start;
+    while (line_end < source.length && source.at[line_end] != '\n')
+        line_end++;
+    // Find an authored property attribute on this element line outside strings.
+    uint32_t prop_start = NONE, prop_quote_start = NONE, prop_quote_end = NONE;
+    at = line_start;
+    in_string = false;
+    in_backtick = false;
+    while (at < line_end) {
+        char c = source.at[at];
+        if (in_string) {
+            if (c == '\\' && at + 1 < line_end) {
+                at += 2;
+                continue;
+            }
+            if (c == '"')
+                in_string = false;
+            at++;
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+            at++;
+            continue;
+        }
+        if (c == '`') {
+            in_backtick = !in_backtick;
+            at++;
+            continue;
+        }
+        if (!in_backtick
+            && (at == line_start || source.at[at - 1] == ' ' || source.at[at - 1] == '\t')
+            && at + property.length <= line_end
+            && memcmp(source.at + at, property.at, property.length) == 0
+            && (at + property.length == line_end
+                || !style_ident_char(source.at[at + property.length]))) {
+            uint32_t p = at + property.length;
+            while (p < line_end && (source.at[p] == ' ' || source.at[p] == '\t'))
+                p++;
+            if (p < line_end && source.at[p] == '=') {
+                p++;
+                while (p < line_end && (source.at[p] == ' ' || source.at[p] == '\t'))
+                    p++;
+                if (p < line_end && source.at[p] == '"') {
+                    uint32_t value_end = p + 1;
+                    while (value_end < line_end && source.at[value_end] != '"')
+                        value_end++;
+                    prop_start = at;
+                    prop_quote_start = p;
+                    prop_quote_end = value_end < line_end ? value_end + 1 : value_end;
+                    out.bound_value = slice_range(source, p + 1, value_end);
+                    bool has_dot = false;
+                    for (uint32_t k = 0; k < out.bound_value.length; k++)
+                        if (out.bound_value.at[k] == '.')
+                            has_dot = true;
+                    out.bound = has_dot && out.bound_value.length
+                                && out.bound_value.at[0] != '#'
+                                && !(out.bound_value.at[0] >= '0' && out.bound_value.at[0] <= '9');
+                    break;
+                }
+            }
+        }
+        at++;
+    }
+    if (out.bound) {
+        out.found = false;
+        out.message = format("`{}` binds `{}` to \"{}\". Edit its source expression or use set-token on its declaration.",
+                             test_id, property, out.bound_value);
+        return out;
+    }
+    if (remove) {
+        if (prop_start == NONE) {
+            out.message = format("no authored `{}` on the element", property);
+            return out;
+        }
+        uint32_t start = prop_start;
+        while (start > line_start && (source.at[start - 1] == ' ' || source.at[start - 1] == '\t'))
+            start--;
+        struct slice suffix = slice_from(source, prop_quote_end);
+        out.after_text = format("{}{}", slice_range(source, 0, start), suffix);
+        out.start = start;
+        out.end = prop_quote_end;
+        out.was = slice_range(source, start, prop_quote_end);
+        out.written = (struct slice){};
+        out.remove = true;
+        out.found = true;
+        return out;
+    }
+    if (prop_start != NONE) {
+        struct slice rendered = format("\"{}\"", value);
+        struct builder edit_builder = {};
+        put(&edit_builder, slice_range(source, 0, prop_quote_start));
+        put(&edit_builder, rendered);
+        put(&edit_builder, slice_from(source, prop_quote_end));
+        out.after_text = built(&edit_builder);
+        out.start = prop_quote_start;
+        out.end = prop_quote_end;
+        out.was = slice_range(source, prop_quote_start, prop_quote_end);
+        uint32_t end_after = out.after_text.length - (source.length - prop_quote_end);
+        out.written = slice_range(out.after_text, prop_quote_start, end_after);
+        out.found = true;
+        return out;
+    }
+    uint32_t insert = line_end;
+    while (insert > line_start && (source.at[insert - 1] == ' ' || source.at[insert - 1] == '\t'))
+        insert--;
+    if (insert > line_start && source.at[insert - 1] == ':')
+        insert--;
+    struct slice rendered = quote_style_value(value);
+    struct builder edit_builder = {};
+    put(&edit_builder, slice_range(source, 0, insert));
+    put_byte(&edit_builder, ' ');
+    put(&edit_builder, property);
+    put_byte(&edit_builder, '=');
+    put(&edit_builder, rendered);
+    put(&edit_builder, slice_from(source, insert));
+    out.after_text = built(&edit_builder);
+    out.start = insert;
+    out.end = insert;
+    out.was = (struct slice){};
+    uint32_t end_after = out.after_text.length - (source.length - insert);
+    out.written = slice_range(out.after_text, insert, end_after);
+    out.found = true;
+    return out;
+}
+
+bool hosts_edit_style(struct session_hosts *hosts, struct slice host, struct slice test_id,
+                      struct slice property, struct slice value, bool remove,
+                      struct json *answer, struct session_refused *refused) {
+    struct session_host *held = nullptr;
+    if (!hosts_get(hosts, host, &held, refused))
+        return false;
+    hosts->sent++;
+    if (held->live) {
+        struct json diagnostic = cli_diagnostic_new(
+            &SESSION_REFUSED,
+            format("Live time disables `set-style`. First close {} and open without --live.",
+                   held->live_name));
+        *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
+        return true;
+    }
+    if (!test_id.length) {
+        struct json diagnostic = cli_diagnostic_new(
+            &SESSION_NO_SELECTION,
+            TEXT("No node is selected. Run exact select <host> <test id | node n | --point x,y> and retry."));
+        json_set(&diagnostic, TEXT("lost"), json_text(TEXT("Nothing ran.")));
+        struct slice_list argv = {
+            .at = (struct slice[]){TEXT("exact"), TEXT("select"), TEXT("<host>"),
+                                   TEXT("<test id | node n | --point x,y>")},
+            .count = 4, .room = 4};
+        cli_diagnostic_add_fix(&diagnostic,
+                               cli_fix_command(TEXT("Select a mounted node"), APPLICABILITY_NONE,
+                                               argv));
+        *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
+        return true;
+    }
+    struct slice source = session_web_source_text(held);
+    struct style_edit_location location =
+        locate_style_edit(source, test_id, property, value, remove);
+    if (!location.found) {
+        bool bound = location.bound_value.length != 0;
+        struct json diagnostic = cli_diagnostic_new(bound ? &SESSION_NO_TARGET : &SESSION_REFUSED,
+                                                    location.message);
+        if (bound) {
+            json_set(&diagnostic, TEXT("lost"), json_text(TEXT("Nothing ran.")));
+            struct slice_list argv = {.at = (struct slice[]){TEXT("exact"), TEXT("explain"),
+                                                              TEXT("session.no-target")},
+                                      .count = 3, .room = 3};
+            cli_diagnostic_add_fix(&diagnostic,
+                                   cli_fix_command(TEXT("Read the rule for session.no-target"),
+                                                   APPLICABILITY_NONE, argv));
+        }
+        *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
+        return true;
+    }
+    struct json record_body = OBJECT({TEXT("test_id"), json_text(test_id)},
+                                     {TEXT("property"), json_text(property)},
+                                     {TEXT("value"),
+                                      remove ? json_null() : json_text(value)});
+    struct json record = OBJECT({TEXT("set_style"), record_body});
+    struct web_edit_result result = {};
+    struct slice transport_error = {};
+    if (!session_web_style_edit(held, record, TEXT("app.contract"), location.after_text, &result,
+                                &transport_error)) {
+        struct json diagnostic = cli_diagnostic_new(&CLI_INTERNAL, transport_error);
+        *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
+        return true;
+    }
+    if (!result.edited) {
+        *answer = OBJECT({TEXT("host"), result.answer});
+        return true;
+    }
+    struct slice after_text = session_web_source_text(held);
+    uint64_t serial = ++hosts->edit_serial;
+    struct slice edit_id = format("host-{}", serial);
+    struct slice record_text = record_debug(&record);
+    struct slice inner = record_text.length > 9 ? slice_range(record_text, 7, record_text.length - 1)
+                                                : record_text;
+    struct builder styled_debug = {};
+    put(&styled_debug, TEXT("Styled("));
+    put(&styled_debug, inner);
+    put(&styled_debug, TEXT(", \"app.contract\", None)"));
+    struct session_sent sent = {.kind = SENT_STYLED, .record = json_clone(record),
+                                .file = TEXT("app.contract"),
+                                .debug = built(&styled_debug)};
+    struct slice journal_error = {};
+    if (!publish_edit_journal(hosts, held, sent, &journal_error)) {
+        *refused = (struct session_refused){.refused = true, .code = TEXT("malformed"),
+                                            .message = journal_error};
+        return false;
+    }
+    int last_index = held->edits.count ? (int)held->edits.count - 1 : -1;
+    int previous = last_index >= 0 ? held->edits.at[last_index].head : -1;
+    PUSH(&held->edits, ((struct session_edit){
+                           .point = held->journal.count,
+                           .id = edit_id,
+                           .file = TEXT("app.contract"),
+                           .before_text = source,
+                           .after_text = after_text,
+                           .was = location.was,
+                           .written = location.written,
+                           .start = location.start,
+                           .barrier = false,
+                           .head = (int)(held->edits.count),
+                           .previous = previous,
+                           .undid = -1,
+                           .record = json_clone(record),
+                       }));
+    struct json place = OBJECT({TEXT("file"), json_text(TEXT("app.contract"))},
+                               {TEXT("start"), json_u64(location.start)},
+                               {TEXT("end"), json_u64(location.end)},
+                               {TEXT("was"), json_text(location.was)});
+    *answer = edited_payload(&result, edit_id, place, true, (struct slice){}, false);
     return true;
 }

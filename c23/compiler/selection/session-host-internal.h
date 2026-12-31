@@ -34,5 +34,8 @@ bool hosts_edit_token(struct session_hosts *hosts, struct slice host, const stru
                       struct json *answer, struct session_refused *refused);
 bool hosts_undo(struct session_hosts *hosts, struct slice host, struct slice expect,
                 struct json *answer, struct session_refused *refused);
+bool hosts_edit_style(struct session_hosts *hosts, struct slice host, struct slice test_id,
+                      struct slice property, struct slice value, bool remove,
+                      struct json *answer, struct session_refused *refused);
 
 #endif

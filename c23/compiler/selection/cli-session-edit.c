@@ -183,7 +183,47 @@ struct cli_outcome cli_session_undo_verb(const struct cli_session_params *params
 }
 
 struct cli_outcome cli_session_set_style_verb(const struct cli_session_params *params) {
-    (void)params;
-    return cli_session_refused_one(
-        cli_session_explained(&SESSION_REFUSED, TEXT("set-style is not ported yet")));
+    const struct json *value_json = arg(params, TEXT("value"));
+    bool remove = cli_session_argv_flag(params, TEXT("remove"));
+    if ((value_json != nullptr) == remove)
+        return cli_session_refused_one(
+            cli_session_explained(&SESSION_REFUSED,
+                                  TEXT("Use exactly one of --value and --remove.")));
+    struct session_client client = {};
+    struct json diagnostic = {};
+    if (!connect_for(params, &client, &diagnostic))
+        return cli_session_refused_one(diagnostic);
+    if (!params->has_host) {
+        return cli_session_refused_one(
+            cli_session_explained(&SESSION_REFUSED, TEXT("engine style edits are not ported yet")));
+    }
+    struct slice property = arg_text(params, TEXT("property"));
+    struct json fields = json_object();
+    json_set(&fields, TEXT("host"), json_text(params->host));
+    json_set(&fields, TEXT("test_id"),
+             params->has_target ? json_text(params->target) : json_null());
+    json_set(&fields, TEXT("property"), json_text(property));
+    if (remove) {
+        json_set(&fields, TEXT("value"), json_null());
+        json_set(&fields, TEXT("remove"), json_bool(true));
+    } else {
+        struct slice value = value_json && value_json->kind == JSON_STRING
+                                 ? value_json->string : (struct slice){};
+        json_set(&fields, TEXT("value"), json_text(value));
+        json_set(&fields, TEXT("remove"), json_bool(false));
+    }
+    struct slice expect = arg_text(params, TEXT("expect"));
+    json_set(&fields, TEXT("expect"), expect.length ? json_text(expect) : json_null());
+    struct json op = OBJECT({TEXT("edit_style"), fields});
+    struct json answer = {};
+    bool ok = cli_session_call_answer(&client, op, &answer, &diagnostic);
+    if (!ok) {
+        if (slice_is(cli_session_member_text(&diagnostic, TEXT("id")), "cli.host-unsupported"))
+            json_set(&diagnostic, TEXT("host_fact"),
+                     OBJECT({TEXT("host"), json_text(params->host)},
+                            {TEXT("fact"), json_text(TEXT("the session holds no host by this name"))}));
+        return cli_session_outcome_or_refused(&client, false, (struct cli_outcome){}, diagnostic);
+    }
+    struct cli_outcome outcome = host_edit_outcome(&client, answer, false, false, &diagnostic);
+    return cli_session_outcome_or_refused(&client, !diagnostic.kind, outcome, diagnostic);
 }
