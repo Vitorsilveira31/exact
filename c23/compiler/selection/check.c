@@ -95,10 +95,22 @@ static struct json receipt(const struct check_options *options, int64_t started)
                   {TEXT("elapsed_ms"), json_u64((clock_monotonic() - started) / 1000000)});
 }
 
+static void collect_read(struct slice_list *read_files, const struct check_report *report) {
+    if (!read_files)
+        return;
+    EACH (entry, report->files)
+        if (!slice_list_has(*read_files, entry->key))
+            PUSH(read_files, entry->key);
+}
+
 static int check_source(struct slice host, struct slice path, struct slice source, bool strict,
-                        struct json_list *findings, struct json_list *holes) {
+                        struct json_list *findings, struct json_list *holes,
+                        const struct slice_slice_map *overlays, struct slice_list *read_files) {
     struct slice_option target = {host.length != 0, host};
     struct compile_session session = compile_session_for_target(target);
+    if (overlays)
+        EACH (entry, *overlays)
+            slice_slice_map_put(&session.contract_overlays, entry->key, entry->value);
     struct check_report report = compile_session_check_path_source_for_target(&session, path, source, target);
     bool web = slice_is(host, "web");
     bool preview = !host.length && strict;
@@ -117,16 +129,21 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
         check_diagnostic_details(item, &report, &diagnostic, holes);
         PUSH(findings, diagnostic);
     }
-    if (!admit)
+    if (!admit) {
+        collect_read(read_files, &report);
         return report.ok ? 0 : 1;
+    }
 
     // Admission and publication must see the same editor buffer as the language check.
     slice_slice_map_put(&session.contract_overlays, path, source);
     struct slice canonical;
     if (path_canonical(path, &canonical, nullptr))
         slice_slice_map_put(&session.contract_overlays, canonical, source);
-    if (web)
-        return web_check_site(path, &session, findings);
+    if (web) {
+        int result = web_check_site(path, &session, findings);
+        collect_read(read_files, &report);
+        return result;
+    }
     struct port_compiled compiled = {};
     struct compile_error_list errors = {};
     bool ok = compile_session_check_target_files(&session, path, &report.files, &compiled, &errors);
@@ -157,13 +174,14 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
     }
     EACH (error, errors)
         PUSH(findings, finding(error, &report));
+    collect_read(read_files, &report);
     return ok && report.ok ? 0 : 1;
 }
 
 int check_one_host(struct slice host, struct slice path, struct slice source, bool strict,
                    struct json_list *findings) {
     struct json_list holes = {};
-    return check_source(host, path, source, strict, findings, &holes);
+    return check_source(host, path, source, strict, findings, &holes, nullptr, nullptr);
 }
 
 static struct slice parse_options(struct check_options *options, int argc, char **argv) {
@@ -252,7 +270,8 @@ int check_contract(int argc, char **argv) {
         }
         PUSH(&findings, diagnostic);
     } else {
-        status = check_source(options.host, file, source, options.strict, &findings, &holes);
+        status = check_source(options.host, file, source, options.strict, &findings, &holes, nullptr,
+                              nullptr);
         if (!options.host.length)
             check_configured(file, source, &findings, &status);
     }
@@ -291,4 +310,51 @@ int check_contract(int argc, char **argv) {
                                 {TEXT("next"), empty}, {TEXT("receipt"), receipt(&options, started)});
     print(format("{}\n", json_print_pretty(report)));
     return status;
+}
+
+struct lsp_host_finding {
+    struct json diagnostic;
+    struct slice_list names;
+};
+LIST(lsp_host_finding_list, struct lsp_host_finding);
+
+void check_lsp_hosts(struct slice_list hosts, struct slice path, struct slice source,
+                     const struct slice_slice_map *overlays, struct json_list *findings,
+                     struct slice_list *read_files) {
+    struct slice_list read = {};
+    struct json_list holes = {};
+    check_source((struct slice){}, path, source, false, findings, &holes, overlays, &read);
+    struct lsp_host_finding_list found = {};
+    EACH (host, hosts) {
+        struct json_list own = {};
+        struct json_list own_holes = {};
+        check_source(*host, path, source, false, &own, &own_holes, overlays, &read);
+        EACH (item, own) {
+            bool known = false;
+            EACH (existing, *findings)
+                known |= json_equal(*existing, *item);
+            if (known)
+                continue;
+            struct lsp_host_finding *slot = nullptr;
+            EACH (candidate, found)
+                if (!slot && json_equal(candidate->diagnostic, *item))
+                    slot = candidate;
+            if (slot) {
+                if (!slice_list_has(slot->names, *host))
+                    PUSH(&slot->names, *host);
+            } else
+                PUSH(&found, ((struct lsp_host_finding){*item, {}}));
+            if (!slot)
+                PUSH(&found.at[found.count - 1].names, *host);
+        }
+    }
+    EACH (own, found) {
+        struct json message = json_member(&own->diagnostic, TEXT("message"));
+        struct slice text = message.kind == JSON_STRING ? message.string : (struct slice){};
+        json_set(&own->diagnostic, TEXT("message"),
+                 json_text(format("[{}] {}", slice_join(own->names, TEXT(", ")), text)));
+        PUSH(findings, own->diagnostic);
+    }
+    if (read_files)
+        *read_files = read;
 }
