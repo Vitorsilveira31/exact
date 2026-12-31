@@ -344,8 +344,6 @@ static bool host_session(struct web_projection *context, struct builder *out, st
                       "if(!hostStarted)hostStart();return {Ok:'/'}}"));
     }
     TRY(host_inspector(context, out, error));
-    if (!context->recording->embed && !context->recording->has_fragment)
-        put(out, TEXT("document.currentScript?.remove();"));
     put(out, slice_replace(state, TEXT("const held=read()"), TEXT("const held=state")));
     put(out, TEXT("open:hostOpen,frame(){const active=hostRequests();return {"
                   "at:{applied:hostApplied,presented:hostPresented},url:hostURL(),verdict:hostVerdict,input:hostInput,"
@@ -355,6 +353,8 @@ static bool host_session(struct web_projection *context, struct builder *out, st
                   "cancelled:()=>hostCancelled.splice(0),refusal:()=>turn.error,reply:hostReply,"
                   "calling:()=>hostRequests().filter(e=>e.req.share||e.req.module&&(e.send||e.row.pending||e.row.pendingMore))"
                   ".map(e=>e.capability)};}"));
+    if (!context->recording->embed && !context->recording->has_fragment)
+        put(out, TEXT("document.currentScript?.remove();"));
     return true;
 }
 

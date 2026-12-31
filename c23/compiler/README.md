@@ -30,11 +30,11 @@ the compiler checks the language and the hosts configured in the manifest.
 `--strict` also checks preview admission and treats warnings as failures.
 Use `test` to run Contract tests with the C engine. A test that needs an
 unavailable host reports an incomplete result. Tests can supply replies
-to module calls and exercise local `origin` collections ordered by key.
-The runner keeps each collection in memory and delivers write confirmations
-when it processes pending events. The order of those events can differ from
-the Rust runner's asynchronous write history. The C runner rejects paged,
-projected, account-specific and server-backed collections.
+to module calls and exercise local `origin` collections ordered by key,
+paged and projected reads, account partitions that keep sealed values, and
+collections served over HTTP. The runner keeps each collection in memory
+and delivers write confirmations when it processes pending events. The order
+of those events can differ from the Rust runner's asynchronous write history.
 
 ```sh
 c23/build/ported/compiler/exact-c check ios apps/forma-starter --json

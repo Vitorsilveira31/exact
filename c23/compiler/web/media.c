@@ -412,6 +412,13 @@ bool web_media_runtime(struct web_projection *context, struct builder *out, stru
             text = slice_replace(text, TEXT("const st = mediaState(el);"),
                                  TEXT("if(el._mediaSources){el.append(...el._mediaSources);"
                                       "delete el._mediaSources;el.load()}const st = mediaState(el);"));
+            // WebKit ignores load() on an element inside a template fragment. Connect it
+            // while it releases the media, then put it back in place.
+            text = slice_replace(text, TEXT("node.load();"),
+                                 TEXT("if(node.getRootNode().nodeType===11){"
+                                      "const p=node.parentNode,x=node.nextSibling;"
+                                      "document.body.appendChild(node);node.load();p.insertBefore(node,x)}"
+                                      "else node.load();"));
         }
         if (media->listed || media->parts || media->metadata || media->picture || commands) {
             put(out, TEXT("function mediaListen(el,st,type,fn,opts){"
