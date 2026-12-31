@@ -6,6 +6,7 @@
 #include "cli-governs.h"
 #include "cli-feedback.h"
 #include "cli-cache.h"
+#include "cli-why.h"
 #include "../base/file.h"
 
 // ---- The command line ---------------------------------------------------------
@@ -952,8 +953,31 @@ bool cli_builtin_wants(int argc, char **argv) {
     }
     if (!matched)
         return true;
+    if (slice_is(matched->verb, "why")) {
+        // Only the build-record branch is ported: a path-like subject (or the macOS
+        // publication record). Session subjects belong to the session port.
+        const struct cli_table *table2 = cli_table();
+        uint32_t verb_end = at + slice_split(matched->verb, TEXT(" ")).count;
+        for (uint32_t i = verb_end; i < (uint32_t)argc; i++) {
+            struct slice word = slice_of(argv[i]);
+            if (slice_starts(word, TEXT("--property")))
+                return false;
+            if (word.length > 1 && word.at[0] == '-')
+                continue;
+            bool is_host = false;
+            EACH (h, table2->hosts)
+                if (slice_equal(*h, word))
+                    is_host = true;
+            if (is_host)
+                return false;
+            return slice_is(word, "macos/publication") || slice_is(word, ".")
+                   || slice_is(word, "..") || slice_starts(word, TEXT("/"))
+                   || slice_starts(word, TEXT("./")) || slice_starts(word, TEXT("../"));
+        }
+        return false;
+    }
     return slice_in(matched->verb, "help", "version", "ops", "explain", "fix", "governs",
-                    "feedback", "cache");
+                    "feedback", "cache", "why");
 }
 
 int cli_builtin_run(int argc, char **argv) {
@@ -998,6 +1022,8 @@ int cli_builtin_run(int argc, char **argv) {
                 cli_cwd());
         else if (slice_is(op_verb, "feedback"))
             outcome = run_feedback(&parsed.request);
+        else if (slice_is(op_verb, "why"))
+            outcome = cli_why_run(parsed.request.has_target, parsed.request.target);
         else if (slice_is(op_verb, "cache"))
             outcome = cli_cache_run(parsed.request.has_target
                                         ? (struct slice_option){true, parsed.request.target}
