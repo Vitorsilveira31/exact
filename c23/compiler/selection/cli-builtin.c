@@ -9,6 +9,7 @@
 #include "cli-why.h"
 #include "cli-lsp.h"
 #include "cli-leases.h"
+#include "cli-session.h"
 #include "../base/file.h"
 
 // ---- The command line ---------------------------------------------------------
@@ -434,6 +435,8 @@ struct cli_parse_result {
     struct cli_line line;
 };
 
+static struct slice_list redacted_argv(struct slice_list raw, const struct cli_op_spec *op);
+
 static struct cli_parse_result parse_command(int argc, char **argv) {
     const struct cli_table *table = cli_table();
     struct cli_parse_result result = {};
@@ -441,8 +444,6 @@ static struct cli_parse_result parse_command(int argc, char **argv) {
     PUSH(&argv_list, TEXT("exact"));
     for (int i = 1; i < argc; i++)
         PUSH(&argv_list, slice_of(argv[i]));
-    struct cli_line line = make_line(argv_list);
-    result.line = line;
     result.has_verb = false;
 
     uint32_t count = argv_list.count;
@@ -465,6 +466,9 @@ static struct cli_parse_result parse_command(int argc, char **argv) {
                 matched = op;
         }
     }
+    struct slice_list display_list = redacted_argv(argv_list, matched);
+    struct cli_line line = make_line(display_list);
+    result.line = line;
     struct u32_list flags = {}, words = {};
     struct cli_value_token_list values = {};
     uint32_t verb_words_count = 0;
@@ -791,13 +795,57 @@ static struct cli_parse_result parse_command(int argc, char **argv) {
         .flag_json = has_flag(argv_list, flags, TEXT("json")),
         .flag_strict = has_flag(argv_list, flags, TEXT("strict")),
         .flag_help = has_flag(argv_list, flags, TEXT("help")),
-        .argv = argv_list,
+        .argv = display_list,
         .line = line,
     };
     result.ok = true;
     result.has_verb = true;
     result.verb = final_op->verb;
     return result;
+}
+
+
+static bool private_argument(struct slice name) {
+    return slice_in(name, "sign-identity", "provisioning-profile", "device", "text");
+}
+
+static struct slice_list redacted_argv(struct slice_list raw, const struct cli_op_spec *op) {
+    struct slice_list out = {};
+    PUSH(&out, raw.at[0]);
+    bool redact_next = false;
+    for (uint32_t i = 1; i < raw.count; i++) {
+        struct slice arg = raw.at[i];
+        struct slice option = slice_starts(arg, TEXT("--")) ? slice_from(arg, 2) : (struct slice){};
+        uint32_t cut = NONE;
+        for (uint32_t k = 0; k < option.length; k++)
+            if (option.at[k] == '=' || option.at[k] == ' ' || option.at[k] == '\t') {
+                cut = k;
+                break;
+            }
+        struct slice key = cut != NONE ? slice_to(option, cut) : option;
+        struct slice value = cut != NONE ? slice_from(option, cut + 1) : (struct slice){};
+        bool declared = false;
+        if (slice_starts(arg, TEXT("--"))) {
+            struct slice body = slice_from(arg, 2);
+            uint32_t eq = slice_find(body, TEXT("="), 0);
+            struct slice name = eq != NONE ? slice_to(body, eq) : body;
+            struct slice_list names = flag_names(op);
+            EACH (f, names)
+                declared |= slice_equal(*f, name);
+            if (op)
+                EACH (a, op->args)
+                    declared |= slice_equal(a->name, name);
+        } else if (slice_is(arg, "-h"))
+            declared = true;
+        if (cut != NONE && private_argument(key))
+            PUSH(&out, format("{}[redacted]", slice_to(arg, arg.length - value.length)));
+        else if (redact_next && !declared)
+            PUSH(&out, TEXT("[redacted]"));
+        else
+            PUSH(&out, arg);
+        redact_next = private_argument(option);
+    }
+    return out;
 }
 
 static uint32_t target_at(const struct cli_line *line, bool has_target, struct slice target) {
@@ -979,17 +1027,21 @@ bool cli_builtin_wants(int argc, char **argv) {
         return false;
     }
     return slice_in(matched->verb, "help", "version", "ops", "explain", "fix", "governs",
-                    "feedback", "cache", "why", "lsp", "leases");
+                    "feedback", "cache", "why", "lsp", "leases", "checkpoint", "handles", "close",
+                    "requests", "answer", "wait", "press", "type", "back", "show", "scroll",
+                    "clock");
 }
 
 int cli_builtin_run(int argc, char **argv) {
     int64_t started = clock_monotonic();
     struct arena *arena = arena_begin();
     struct cli_parse_result parsed = parse_command(argc, argv);
-    struct slice_list receipt_argv = {};
-    PUSH(&receipt_argv, TEXT("exact"));
-    for (int i = 1; i < argc; i++)
-        PUSH(&receipt_argv, slice_of(argv[i]));
+    struct slice_list receipt_argv = parsed.line.argv;
+    if (!receipt_argv.count) {
+        PUSH(&receipt_argv, TEXT("exact"));
+        for (int i = 1; i < argc; i++)
+            PUSH(&receipt_argv, slice_of(argv[i]));
+    }
     bool strict = false;
     bool json = false;
     for (int i = 1; i < argc; i++) {
@@ -1026,7 +1078,20 @@ int cli_builtin_run(int argc, char **argv) {
             outcome = run_feedback(&parsed.request);
         else if (slice_is(op_verb, "why"))
             outcome = cli_why_run(parsed.request.has_target, parsed.request.target);
-        else if (slice_is(op_verb, "leases"))
+        else if (slice_in(op_verb, "checkpoint", "handles", "close", "requests", "answer", "wait",
+                         "press", "type", "back", "show", "scroll", "clock")) {
+            struct cli_session_params params = {
+                .cwd = cli_cwd(),
+                .op = parsed.request.op,
+                .has_host = parsed.request.has_host,
+                .host = parsed.request.host,
+                .has_target = parsed.request.has_target,
+                .target = parsed.request.target,
+                .args = parsed.request.args,
+                .argv = parsed.request.argv,
+            };
+            outcome = cli_session_run(&params);
+        } else if (slice_is(op_verb, "leases"))
             outcome = cli_leases_run();
         else if (slice_is(op_verb, "cache"))
             outcome = cli_cache_run(parsed.request.has_target
