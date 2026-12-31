@@ -5,6 +5,7 @@
 #include "cli-explain.h"
 #include "cli-governs.h"
 #include "cli-feedback.h"
+#include "cli-cache.h"
 #include "../base/file.h"
 
 // ---- The command line ---------------------------------------------------------
@@ -952,7 +953,7 @@ bool cli_builtin_wants(int argc, char **argv) {
     if (!matched)
         return true;
     return slice_in(matched->verb, "help", "version", "ops", "explain", "fix", "governs",
-                    "feedback");
+                    "feedback", "cache");
 }
 
 int cli_builtin_run(int argc, char **argv) {
@@ -997,6 +998,10 @@ int cli_builtin_run(int argc, char **argv) {
                 cli_cwd());
         else if (slice_is(op_verb, "feedback"))
             outcome = run_feedback(&parsed.request);
+        else if (slice_is(op_verb, "cache"))
+            outcome = cli_cache_run(parsed.request.has_target
+                                        ? (struct slice_option){true, parsed.request.target}
+                                        : (struct slice_option){});
         else
             outcome = describe(&parsed.request);
     }
