@@ -1,6 +1,7 @@
 // web/src/ground.rs
 #include "styles-ground.h"
 #include "live-styles.h"
+#include "development.h"
 #include "choices.h"
 #include "viewport-pointer.h"
 #include "sdui.h"
@@ -157,6 +158,9 @@ void web_ground(struct web_projection *context, const struct nodes_row *node, st
     if (!whole(style, fades, &opaque))
         return;
     bool live_paint = false, live_scheme = false, live_accent = false;
+    // A development publication can edit the root's style at once, so the page keeps
+    // following the root's declaration even when its initial value is a literal.
+    bool edited = web_development(context);
     EACH (binding, bindings) {
         if (binding->kind != BINDING_KIND_STYLE)
             continue;
@@ -169,7 +173,7 @@ void web_ground(struct web_projection *context, const struct nodes_row *node, st
             continue;
         if (web_pointer_style(context, site, id, false))
             return;
-        if (!varies(context, binding))
+        if (!edited && !varies(context, binding))
             continue;
         if (id == GENERATED_STYLE_ID_COLOR_SCHEME)
             live_scheme = true;
