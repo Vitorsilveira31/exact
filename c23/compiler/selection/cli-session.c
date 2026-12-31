@@ -1460,10 +1460,11 @@ static struct slice describe_selection(const struct json *selection) {
         member_u64(place, TEXT("start"), &place_start);
         member_u64(place, TEXT("end"), &place_end);
     }
+    uint64_t presented = 0;
+    member_u64(mounted, TEXT("presented_revision"), &presented);
     return format("selected {} at {}:{}..{}, source {}, presented {}", label,
                   member_text(place, TEXT("file")), place_start, place_end,
-                  member_text(mounted, TEXT("source_revision")),
-                  member_text(mounted, TEXT("presented_revision")));
+                  member_text(mounted, TEXT("source_revision")), presented);
 }
 
 static struct cli_outcome verb_show(const struct cli_session_params *params) {
@@ -1569,6 +1570,207 @@ static struct cli_outcome verb_show(const struct cli_session_params *params) {
     return outcome_or_refused(&client, ok, outcome, diagnostic);
 }
 
+
+// ---- Selection -------------------------------------------------------------------
+
+enum selection_kind { SELECTION_MOUNTED, SELECTION_ABSENT, SELECTION_STALE };
+
+static enum selection_kind selection_kind_of(const struct json *selection) {
+    if (json_get(selection, TEXT("node")))
+        return SELECTION_MOUNTED;
+    struct slice reason = member_text(selection, TEXT("reason"));
+    if (slice_in(reason, "unselected", "not_mounted", "ambiguous", "foreign_publication"))
+        return SELECTION_ABSENT;
+    return SELECTION_STALE;
+}
+
+static struct slice absence_text(struct slice reason) {
+    if (slice_is(reason, "unselected"))
+        return TEXT("no node is selected");
+    if (slice_is(reason, "not_mounted"))
+        return TEXT("the authored site is not mounted");
+    if (slice_is(reason, "ambiguous"))
+        return TEXT("the authored site is ambiguous");
+    return TEXT("the element belongs to another publication");
+}
+
+static bool ask_selection(const struct cli_session_params *params, struct session_client *client,
+                          struct json query, struct json *selection, struct json *diagnostic) {
+    struct json op = json_object();
+    json_set(&op, TEXT("host"), params->has_host ? json_text(params->host) : json_null());
+    json_set(&op, TEXT("query"), query);
+    struct json wrapped = json_object();
+    json_set(&wrapped, TEXT("selection"), op);
+    struct json answer = {};
+    if (!client_call(client, wrapped, &answer, diagnostic))
+        return false;
+    const struct json *sel = variant_payload(&answer, TEXT("selection"));
+    if (sel) {
+        const struct json *ok = variant_payload(sel, TEXT("Ok"));
+        if (ok) {
+            *selection = *ok;
+            return true;
+        }
+        const struct json *err = variant_payload(sel, TEXT("Err"));
+        *diagnostic = explained(&SESSION_REFUSED,
+                                err && err->kind == JSON_STRING ? err->string : (struct slice){});
+        return false;
+    }
+    const struct json *host_value = variant_payload(&answer, TEXT("host"));
+    if (host_value) {
+        struct json answered = {}, host_diag = {};
+        if (!host_answer(host_value, &answered, &host_diag)) {
+            *diagnostic = host_diag;
+            return false;
+        }
+        *diagnostic = internal_diag(TEXT("the host answered another kind"));
+        return false;
+    }
+    *diagnostic = internal_diag(format("an answer of another kind: {}", json_print(answer)));
+    return false;
+}
+
+static bool finite_number(struct slice text, double *out) {
+    char buffer[64];
+    struct slice trimmed = slice_trim(text);
+    if (!trimmed.length || trimmed.length >= sizeof buffer)
+        return false;
+    memcpy(buffer, trimmed.at, trimmed.length);
+    buffer[trimmed.length] = '\0';
+    char *end = nullptr;
+    double value = strtod(buffer, &end);
+    if (!end || *end || !(value == value) || value == __builtin_huge_val()
+        || value == -__builtin_huge_val())
+        return false;
+    *out = value;
+    return true;
+}
+
+static struct cli_outcome selection_answer(const struct session_client *client,
+                                           struct json selection) {
+    struct slice described = describe_selection(&selection);
+    struct json result = json_object();
+    json_set(&result, TEXT("checkpoint"), json_text(client->checkpoint));
+    json_set(&result, TEXT("selection"), selection);
+    return cli_outcome_new(result, format("{}\n", described));
+}
+
+static struct cli_outcome verb_select(const struct cli_session_params *params) {
+    struct slice name = params->has_target ? params->target : (struct slice){};
+    const struct json *point = arg_get(params, TEXT("point"));
+    struct json target = json_object();
+    if (params->has_target && !point) {
+        if (slice_starts(name, TEXT("node "))) {
+            uint64_t number = 0;
+            if (!slice_u64(slice_from(name, 5), &number))
+                return refused_one(explained(&SESSION_REFUSED,
+                                             TEXT("give a current node number after `node`")));
+            json_set(&target, TEXT("node"), json_u64(number));
+        } else
+            json_set(&target, TEXT("test_id"), json_text(name));
+    } else if (!params->has_target && point && point->kind == JSON_STRING
+               && params->has_host && slice_is(params->host, "web")) {
+        struct slice text = point->string;
+        uint32_t comma = slice_find(text, TEXT(","), 0);
+        double x = 0, y = 0;
+        if (comma == NONE || !finite_number(slice_to(text, comma), &x)
+            || !finite_number(slice_from(text, comma + 1), &y))
+            return refused_one(explained(&SESSION_REFUSED,
+                                         TEXT("give two finite CSS pixel coordinates as `--point x,y`")));
+        json_set(&target, TEXT("point"), JSON_LIST(json_f64(x), json_f64(y)));
+        name = point->string;
+    } else if (!params->has_target && point)
+        return refused_one(explained(&SESSION_REFUSED,
+                                     TEXT("points are read on the web host; give a test id on the engine")));
+    else
+        return refused_one(explained(&SESSION_REFUSED,
+                                     TEXT("give one test id, node number or web point")));
+    struct session_client client = {};
+    struct json diagnostic = {};
+    if (!attach(params->cwd, params->op->verb, &client, &diagnostic))
+        return attach_refused(diagnostic);
+    struct json query = json_object();
+    json_set(&query, TEXT("select"), target);
+    struct json selection = {};
+    bool ok = ask_selection(params, &client, query, &selection, &diagnostic);
+    struct cli_outcome outcome = {};
+    if (ok) {
+        enum selection_kind kind = selection_kind_of(&selection);
+        if (kind == SELECTION_MOUNTED)
+            return selection_answer(&client, selection);
+        if (kind == SELECTION_STALE) {
+            diagnostic = explained(&SESSION_REFUSED, describe_selection(&selection));
+            ok = false;
+        } else {
+            diagnostic = explained(&SESSION_NO_TARGET,
+                                   format("`{}`: {}; select a uniquely mounted test id or point", name,
+                                          absence_text(member_text(&selection, TEXT("reason")))));
+            ok = false;
+        }
+    }
+    return outcome_or_refused(&client, ok, outcome, diagnostic);
+}
+
+static struct cli_outcome verb_deselect(const struct cli_session_params *params) {
+    struct session_client client = {};
+    struct json diagnostic = {};
+    if (!attach(params->cwd, params->op->verb, &client, &diagnostic))
+        return attach_refused(diagnostic);
+    struct json selection = {};
+    bool ok = ask_selection(params, &client, json_text(TEXT("deselect")), &selection, &diagnostic);
+    struct cli_outcome outcome = {};
+    if (ok)
+        outcome = selection_answer(&client, selection);
+    return outcome_or_refused(&client, ok, outcome, diagnostic);
+}
+
+static struct cli_outcome verb_reopen(const struct cli_session_params *params) {
+    struct session_client client = {};
+    struct json diagnostic = {};
+    if (!attach(params->cwd, params->op->verb, &client, &diagnostic))
+        return attach_refused(diagnostic);
+    struct json op = json_object();
+    if (params->has_host) {
+        struct json inner = json_object();
+        json_set(&inner, TEXT("host"), json_text(params->host));
+        json_set(&inner, TEXT("checkpoint"), json_text(params->target));
+        json_set(&op, TEXT("reopen_host"), inner);
+    } else
+        json_set(&op, TEXT("reopen"), json_text(params->target));
+    struct json answer = {};
+    bool ok = client_call(&client, op, &answer, &diagnostic);
+    struct cli_outcome outcome = {};
+    if (ok) {
+        const struct json *url_value = variant_payload(&answer, TEXT("url"));
+        const struct json *reopened = variant_payload(&answer, TEXT("reopened_host"));
+        struct slice url = {};
+        bool has_text_verified = false;
+        bool text_verified = false;
+        if (url_value && url_value->kind == JSON_STRING)
+            url = url_value->string;
+        else if (reopened && reopened->kind == JSON_OBJECT) {
+            url = member_text(reopened, TEXT("url"));
+            const struct json *verified = json_get(reopened, TEXT("text_verified"));
+            if (verified && verified->kind == JSON_BOOL) {
+                has_text_verified = true;
+                text_verified = verified->boolean;
+            }
+        }
+        struct builder text = {};
+        put_format(&text, "{} at {}\n", url, client.checkpoint);
+        struct json result = json_object();
+        json_set(&result, TEXT("checkpoint"), json_text(client.checkpoint));
+        json_set(&result, TEXT("url"), json_text(url));
+        if (has_text_verified) {
+            json_set(&result, TEXT("text_verified"), json_bool(text_verified));
+            if (!text_verified)
+                put(&text, TEXT("Text was not verified for this checkpoint.\n"));
+        }
+        outcome = cli_outcome_new(result, built(&text));
+    }
+    return outcome_or_refused(&client, ok, outcome, diagnostic);
+}
+
 struct cli_outcome cli_session_run(const struct cli_session_params *params) {
     struct slice verb = params->op->verb;
     if (slice_is(verb, "checkpoint"))
@@ -1595,5 +1797,11 @@ struct cli_outcome cli_session_run(const struct cli_session_params *params) {
         return verb_clock(params);
     if (slice_is(verb, "show"))
         return verb_show(params);
+    if (slice_is(verb, "select"))
+        return verb_select(params);
+    if (slice_is(verb, "deselect"))
+        return verb_deselect(params);
+    if (slice_is(verb, "reopen"))
+        return verb_reopen(params);
     return refused_one(internal_diag(TEXT("this session verb is not ported yet")));
 }

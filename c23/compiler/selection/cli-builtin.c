@@ -988,7 +988,7 @@ bool cli_builtin_wants(int argc, char **argv) {
     if (!at)
         return true;
     struct slice first = slice_of(argv[at]);
-    if (slice_in(first, "plan", "build", "select", "mobile", "module", "test", "check", "site",
+    if (slice_in(first, "plan", "build", "mobile", "module", "test", "check", "site",
                  "site-game", "macos-stage"))
         return false;
     const struct cli_table *table = cli_table();
@@ -1003,6 +1003,15 @@ bool cli_builtin_wants(int argc, char **argv) {
     }
     if (!matched)
         return true;
+    if (slice_is(matched->verb, "select")) {
+        // The plan selector helper keeps its own `select` spelling.
+        for (int i = 1; i < argc; i++) {
+            struct slice word = slice_of(argv[i]);
+            if (slice_is(word, "--font-stacks") || slice_ends(word, TEXT(".plan")))
+                return false;
+        }
+        return true;
+    }
     if (slice_is(matched->verb, "why")) {
         // Only the build-record branch is ported: a path-like subject (or the macOS
         // publication record). Session subjects belong to the session port.
@@ -1029,7 +1038,7 @@ bool cli_builtin_wants(int argc, char **argv) {
     return slice_in(matched->verb, "help", "version", "ops", "explain", "fix", "governs",
                     "feedback", "cache", "why", "lsp", "leases", "checkpoint", "handles", "close",
                     "requests", "answer", "wait", "press", "type", "back", "show", "scroll",
-                    "clock");
+                    "clock", "select", "deselect", "reopen");
 }
 
 int cli_builtin_run(int argc, char **argv) {
@@ -1079,7 +1088,8 @@ int cli_builtin_run(int argc, char **argv) {
         else if (slice_is(op_verb, "why"))
             outcome = cli_why_run(parsed.request.has_target, parsed.request.target);
         else if (slice_in(op_verb, "checkpoint", "handles", "close", "requests", "answer", "wait",
-                         "press", "type", "back", "show", "scroll", "clock")) {
+                         "press", "type", "back", "show", "scroll", "clock", "select", "deselect",
+                         "reopen")) {
             struct cli_session_params params = {
                 .cwd = cli_cwd(),
                 .op = parsed.request.op,
