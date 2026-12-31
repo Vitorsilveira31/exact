@@ -315,12 +315,14 @@ static bool member_u64(const struct json *object, struct slice key, uint64_t *ou
 // ---- Host records --------------------------------------------------------------
 
 static bool host_answer(const struct json *value, struct json *answered, struct json *diagnostic) {
-    const struct json *ok = variant_payload(value, TEXT("ok"));
+    const struct json *result =
+        value && value->kind == JSON_OBJECT ? json_get(value, TEXT("result")) : nullptr;
+    const struct json *ok = variant_payload(result, TEXT("Ok"));
     if (ok) {
         *answered = *ok;
         return true;
     }
-    const struct json *err = variant_payload(value, TEXT("err"));
+    const struct json *err = variant_payload(result, TEXT("Err"));
     *diagnostic = err ? *err : internal_diag(TEXT("the host answered another kind"));
     return false;
 }
@@ -533,7 +535,9 @@ static bool step(struct session_client *client, struct slice host, struct json r
     if (through_value) {
         struct slice through = TEXT("platform");
         if (through_value->kind == JSON_OBJECT) {
-            const struct json *engine = json_get(through_value, TEXT("Engine"));
+            const struct json *engine = json_get(through_value, TEXT("engine"));
+            if (!engine)
+                engine = json_get(through_value, TEXT("Engine"));
             if (engine)
                 through = format("engine: {}", engine->kind == JSON_STRING ? engine->string
                                                                            : json_print(*engine));

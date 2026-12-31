@@ -340,7 +340,7 @@ static bool host_session(struct web_projection *context, struct builder *out, st
                       "r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return hostVerdict}}"));
     } else {
         put(out, TEXT("const hostURL=()=>'/';function hostOpen(raw){"
-                      "if(raw!=='/')return {Err:{reason:'UnknownRoute',detail:raw,fix:'Open /'}};"
+                      "if(raw!=='/')return {Err:{reason:'UnknownRoute',detail:raw,fix:'This app declares no routes; open /'}};"
                       "if(!hostStarted)hostStart();return {Ok:'/'}}"));
     }
     TRY(host_inspector(context, out, error));

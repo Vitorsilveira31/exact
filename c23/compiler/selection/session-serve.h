@@ -5,5 +5,5 @@
 
 // Run the resident session for `app` keeping its state under `dir`. Prints ready, attached or
 // refused and runs until a client closes it.
-int session_serve_main(struct slice app, struct slice dir);
+int session_serve_main(struct slice app, struct slice dir, bool deferred);
 #endif

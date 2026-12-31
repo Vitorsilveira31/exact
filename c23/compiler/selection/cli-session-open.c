@@ -111,13 +111,12 @@ static struct cli_outcome wait_for_handle(struct session_client *client, struct 
     const struct json *findings = json_get(&payload, TEXT("findings"));
     bool refused = (!result || result->kind == JSON_NULL)
                    && findings && findings->kind == JSON_ARRAY && findings->array.count;
-    if (refused) {
+    if (refused)
         outcome.result = OBJECT({TEXT("checkpoint"), json_text(client->checkpoint)});
-        if (findings)
-            outcome.findings = findings->array;
-    } else {
+    else
         outcome.result = result ? *result : json_null();
-    }
+    if (findings && findings->kind == JSON_ARRAY)
+        outcome.findings = findings->array;
     outcome.text = cli_session_member_text(&payload, TEXT("text"));
     return outcome;
 }

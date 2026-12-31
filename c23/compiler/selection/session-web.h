@@ -1,0 +1,19 @@
+// session/web/src/{lib,build}.rs: the web host carrier over the browser helper
+#ifndef EXACT_SELECTION_SESSION_WEB_H
+#define EXACT_SELECTION_SESSION_WEB_H
+#include "session-hosts.h"
+
+struct session_web;
+
+bool session_web_launch(struct session_host *host, struct slice app, struct slice dir,
+                        struct slice session_id, struct slice *error);
+bool session_web_exchange(struct session_host *host, const struct json *record,
+                          struct json *answer, enum session_host_disposition *disposition,
+                          struct slice *error);
+bool session_web_build(struct session_host *host, struct json *build_record);
+bool session_web_begin_replay(struct session_host *host, struct slice *error);
+bool session_web_finish_replay(struct session_host *host, bool accept, struct slice *error);
+void session_web_close(struct session_host *host);
+struct slice session_host_revision_of(struct slice design, struct slice source);
+
+#endif

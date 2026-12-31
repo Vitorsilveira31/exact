@@ -113,7 +113,11 @@ int main(int argc, char **argv) {
             print(TEXT("usage: exact --session <app> <dir>\n"));
             return 2;
         }
-        return session_serve_main(slice_of(argv[2]), slice_of(argv[3]));
+        bool deferred = argc >= 5
+                        && (slice_is(slice_of(argv[4]), "web")
+                            || slice_is(slice_of(argv[4]), "verify")
+                            || slice_is(slice_of(argv[4]), "ios"));
+        return session_serve_main(slice_of(argv[2]), slice_of(argv[3]), deferred);
     }
     if (cli_builtin_wants(argc, argv))
         return cli_builtin_run(argc, argv);
