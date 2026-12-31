@@ -11,6 +11,12 @@ bool session_web_exchange(struct session_host *host, const struct json *record,
                           struct json *answer, enum session_host_disposition *disposition,
                           struct slice *error);
 bool session_web_build(struct session_host *host, struct json *build_record);
+bool session_web_select(struct session_host *host, const struct json *select_node,
+                        struct json *answer, struct slice *error);
+bool session_web_position(struct session_host *host, bool selection, struct json *reopened,
+                          struct slice *error);
+struct slice session_web_source_revision(struct session_host *host);
+struct slice session_web_design_revision(struct session_host *host);
 bool session_web_begin_replay(struct session_host *host, struct slice *error);
 bool session_web_finish_replay(struct session_host *host, bool accept, struct slice *error);
 void session_web_close(struct session_host *host);

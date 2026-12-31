@@ -192,7 +192,7 @@ static void remember_capability(struct session_host *host, const struct json *ca
     PUSH(&host->released, json_clone(*capability));
 }
 
-static void remember_work(struct session_host *host, const struct json *work) {
+void remember_work(struct session_host *host, const struct json *work) {
     if (!work || work->kind != JSON_ARRAY)
         return;
     EACH (item, work->array) {
@@ -426,7 +426,7 @@ bool sent_admits(const struct session_sent *sent, const struct json *ok) {
     return answered_admits(ok);
 }
 
-static uint64_t publish_sent(struct session_host *host, struct session_sent sent, uint32_t reached) {
+uint64_t publish_sent(struct session_host *host, struct session_sent sent, uint32_t reached) {
     uint64_t at = host->points.at[host->points.count - 1].digest;
     uint64_t digest = session_digest_fmt(at, sent.debug);
     if (sent.kind == SENT_SECURE_TYPE && !host->has_first_secure) {
@@ -1176,38 +1176,6 @@ static bool hosts_wait_handle(struct session_hosts *hosts, struct slice handle, 
 
 // ---- Selection and edits (minimal host surface) --------------------------------
 
-static struct json unselected_selection(void) {
-    return OBJECT({TEXT("reason"), json_text(TEXT("unselected"))});
-}
-
-static bool host_selection(struct session_hosts *hosts, struct slice host, const struct json *query,
-                           struct json *answer, struct session_refused *refused) {
-    bool current = query && query->kind == JSON_STRING && slice_is(query->string, "current");
-    struct session_host *held = find_host(hosts, host);
-    if (!held) {
-        if (current) {
-            *answer = OBJECT({TEXT("Ok"), unselected_selection()});
-            return true;
-        }
-        *refused = (struct session_refused){
-            .refused = true,
-            .code = TEXT("busy"),
-            .message = format("open `{}` before selecting a node", host)};
-        return false;
-    }
-    if (current) {
-        struct json selection = unselected_selection();
-        if (held->selections.count && held->selections.at[held->selections.count - 1].has_identity)
-            selection = held->selections.at[held->selections.count - 1].identity;
-        *answer = OBJECT({TEXT("Ok"), selection});
-        return true;
-    }
-    *answer = OBJECT({TEXT("Ok"), unselected_selection()});
-    return true;
-}
-
-// ---- Waits ---------------------------------------------------------------------
-
 // ---- Operation entry ------------------------------------------------------------
 
 bool session_hosts_target(const struct json *op, struct slice *name) {
@@ -1333,7 +1301,7 @@ bool session_hosts_handle(struct session_hosts *hosts, const struct json *op, st
             return true;
         }
         struct json selection = {};
-        if (!host_selection(hosts, host->string, query, &selection, refused))
+        if (!hosts_selection(hosts, host->string, query, &selection, refused))
             return true;
         *answer = OBJECT({TEXT("selection"), selection});
         *checkpoint = checkpoint_of_host(hosts, host->string);

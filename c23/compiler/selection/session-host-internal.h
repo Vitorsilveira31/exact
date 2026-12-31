@@ -24,5 +24,9 @@ const struct json *answer_err(const struct json *answer);
 bool capability_ticket(const struct json *cap, uint64_t *ticket);
 bool hosts_reopen(struct session_hosts *hosts, struct slice name, struct slice id,
                   struct json *answer, struct session_refused *refused, struct slice *checkpoint);
+void remember_work(struct session_host *host, const struct json *work);
+uint64_t publish_sent(struct session_host *host, struct session_sent sent, uint32_t reached);
+bool hosts_selection(struct session_hosts *hosts, struct slice host, const struct json *query,
+                     struct json *answer, struct session_refused *refused);
 
 #endif

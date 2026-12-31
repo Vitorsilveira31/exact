@@ -72,6 +72,7 @@ struct session_host {
     enum session_host_kind kind;
     struct session_web *web;
     struct slice dir;
+    struct slice source_revision, design_revision;
     uint64_t at_applied, at_presented;
     struct session_sent_list journal;
     struct session_point_list points;

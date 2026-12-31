@@ -199,7 +199,9 @@ static bool host_inspector(struct web_projection *context, struct builder *out, 
         *error = TEXT("Missing inspector style declaration");
         return false;
     }
-    TRY(web_alternative(&style, TEXT("mounted-caller"), false, error));
+    bool session_selection = context->recording && context->recording->session_selection;
+    bool components = context->plan->component_uses.count > 0;
+    TRY(web_alternative(&style, TEXT("mounted-caller"), components && session_selection, error));
     TRY(web_alternative(&style, TEXT("selection"), false, error));
     TRY(web_alternative(&style, TEXT("token-links"), false, error));
     TRY(web_alternative(&mounted, TEXT("slot-frames"), true, error));
@@ -352,7 +354,21 @@ static bool host_session(struct web_projection *context, struct builder *out, st
                   "capabilities:hostCaps,cancelled:hostCancelled.slice()}},"
                   "cancelled:()=>hostCancelled.splice(0),refusal:()=>turn.error,reply:hostReply,"
                   "calling:()=>hostRequests().filter(e=>e.req.share||e.req.module&&(e.send||e.row.pending||e.row.pendingMore))"
-                  ".map(e=>e.capability)};}"));
+                  ".map(e=>e.capability)};"));
+    if (context->recording && context->recording->session_selection) {
+        static const char selection_js[] = {
+#embed "../../../web/src/host-dev-selection.js"
+        };
+        static const char ranges_js[] = {
+#embed "../../../web/src/host-edit-ranges.js"
+        };
+        put(out, (struct slice){selection_js, sizeof selection_js});
+        struct slice shifts = {ranges_js, sizeof ranges_js};
+        TRY(web_alternative(&shifts, TEXT("mounted-caller"),
+                            context->plan->component_uses.count > 0, error));
+        put(out, shifts);
+    }
+    put(out, TEXT("}"));
     if (!context->recording->embed && !context->recording->has_fragment)
         put(out, TEXT("document.currentScript?.remove();"));
     return true;

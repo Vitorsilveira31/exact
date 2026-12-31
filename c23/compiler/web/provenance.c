@@ -207,6 +207,8 @@ bool web_host_sites(const struct web_projection *page, struct builder *script, s
         }
         struct json origins = OBJECT({TEXT("bindings"), bindings}, {TEXT("tokens"), json_object()});
         struct json detail = OBJECT({TEXT("source"), source}, {TEXT("tokens"), json_array((struct json_list){})});
+        if (page->recording && page->recording->session_selection)
+            json_set(&detail, TEXT("declaration"), json_u64(site));
         struct json position = JSON_LIST(json_u64(node->span.line), json_u64(node->span.col),
                                          json_u64(node->end.line), json_u64(node->end.end_col));
         struct json entry = OBJECT({TEXT("file"), json_member(&base, TEXT("file"))}, {TEXT("position"), position},

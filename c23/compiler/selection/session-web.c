@@ -393,6 +393,8 @@ bool session_web_launch(struct session_host *host, struct slice app, struct slic
                                {TEXT("steps"), steps});
     host->web = web;
     host->dir = dir;
+    host->source_revision = web->source_revision;
+    host->design_revision = web->design_revision;
     if (!spawn_helper(web, helper, session_id, error)) {
         directory_remove_all(dir, nullptr);
         return false;
@@ -640,5 +642,78 @@ bool session_web_finish_replay(struct session_host *host, bool accept, struct sl
         *error = format("Web replay: {}", json_print(reply));
         return false;
     }
+    return true;
+}
+
+struct slice session_web_source_revision(struct session_host *host) {
+    return host->web ? host->web->source_revision : (struct slice){};
+}
+
+struct slice session_web_design_revision(struct session_host *host) {
+    return host->web ? host->web->design_revision : (struct slice){};
+}
+
+bool session_web_position(struct session_host *host, bool selection, struct json *reopened,
+                          struct slice *error) {
+    struct session_web *web = host->web;
+    if (!web->input || !web->output) {
+        *error = TEXT("Web carrier closed before answering");
+        return false;
+    }
+    struct json command = OBJECT({TEXT("position"),
+                                  selection ? json_text(TEXT("selection")) : json_bool(true)});
+    struct slice line = format("{}\n", json_print(command));
+    if (fwrite(line.at, 1, line.length, web->input) != line.length || fflush(web->input) != 0) {
+        *error = TEXT("Web carrier closed before answering");
+        return false;
+    }
+    struct json reply = {};
+    bool closed = false;
+    if (!read_web_line(web, &reply, &closed, error))
+        return false;
+    const struct json *error_value = json_get(&reply, TEXT("error"));
+    if (error_value && error_value->kind == JSON_STRING) {
+        *error = error_value->string;
+        return false;
+    }
+    *reopened = reply;
+    return true;
+}
+
+bool session_web_select(struct session_host *host, const struct json *select_node,
+                        struct json *answer, struct slice *error) {
+    struct session_web *web = host->web;
+    if (!web->input || !web->output) {
+        *error = TEXT("Web carrier closed before answering");
+        return false;
+    }
+    struct json body = json_clone(*select_node);
+    json_set(&body, TEXT("source_revision"), json_text(web->source_revision));
+    struct json wire = OBJECT({TEXT("select_node"), body});
+    struct slice line = format("{}\n", json_print(wire));
+    if (fwrite(line.at, 1, line.length, web->input) != line.length || fflush(web->input) != 0) {
+        *error = TEXT("Web carrier closed before answering");
+        return false;
+    }
+    struct json reply = {};
+    bool closed = false;
+    if (!read_web_line(web, &reply, &closed, error))
+        return false;
+    if (reply.kind != JSON_OBJECT) {
+        *error = TEXT("Web carrier did not answer a record");
+        return false;
+    }
+    const struct json *error_value = json_get(&reply, TEXT("error"));
+    if (error_value && error_value->kind == JSON_STRING) {
+        *error = error_value->string;
+        return false;
+    }
+    const struct json *at = json_get(&reply, TEXT("at"));
+    const struct json *result = json_get(&reply, TEXT("result"));
+    if (!at || !result) {
+        *error = TEXT("Web answer: missing field `at` or `result`");
+        return false;
+    }
+    *answer = OBJECT({TEXT("at"), *at}, {TEXT("result"), *result});
     return true;
 }
