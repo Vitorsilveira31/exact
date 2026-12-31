@@ -8,6 +8,7 @@
 #include "driver/scrolling.h"
 #include "driver/fixed-answers.h"
 #include "web/cli.h"
+#include "selection/cli-builtin.h"
 #if EXACT_MACOS_STAGE
 #include "macos/macos.h"
 #endif
@@ -106,6 +107,8 @@ static bool write_plan(struct slice target, struct slice path, struct slice outp
 }
 
 int main(int argc, char **argv) {
+    if (cli_builtin_wants(argc, argv))
+        return cli_builtin_run(argc, argv);
     bool game = argc >= 4 && slice_is(slice_of(argv[1]), "site-game");
     bool site = game || (argc >= 4 && slice_is(slice_of(argv[1]), "site"));
     bool record = false, report = false, development = false;
