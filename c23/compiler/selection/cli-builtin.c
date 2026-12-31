@@ -8,6 +8,7 @@
 #include "cli-cache.h"
 #include "cli-why.h"
 #include "cli-lsp.h"
+#include "cli-leases.h"
 #include "../base/file.h"
 
 // ---- The command line ---------------------------------------------------------
@@ -978,7 +979,7 @@ bool cli_builtin_wants(int argc, char **argv) {
         return false;
     }
     return slice_in(matched->verb, "help", "version", "ops", "explain", "fix", "governs",
-                    "feedback", "cache", "why", "lsp");
+                    "feedback", "cache", "why", "lsp", "leases");
 }
 
 int cli_builtin_run(int argc, char **argv) {
@@ -1025,6 +1026,8 @@ int cli_builtin_run(int argc, char **argv) {
             outcome = run_feedback(&parsed.request);
         else if (slice_is(op_verb, "why"))
             outcome = cli_why_run(parsed.request.has_target, parsed.request.target);
+        else if (slice_is(op_verb, "leases"))
+            outcome = cli_leases_run();
         else if (slice_is(op_verb, "cache"))
             outcome = cli_cache_run(parsed.request.has_target
                                         ? (struct slice_option){true, parsed.request.target}
