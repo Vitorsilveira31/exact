@@ -16,6 +16,7 @@ enum : uint32_t {
     DEV_MAX_HEADER_LINE = 8 * 1024,
     DEV_MAX_HEADER_BYTES = 32 * 1024,
     DEV_MAX_HEADERS = 64,
+    DEV_MAX_CONNECTIONS = 64,
 };
 
 enum : int64_t {
@@ -48,6 +49,7 @@ struct dev_publication {
     struct condition *changed;
     struct dev_active *active;
     bool lan;
+    uint32_t connections;
 };
 
 struct dev_server {
@@ -927,6 +929,10 @@ static void *connection_thread(void *raw) {
     struct dev_connection *connection = raw;
     struct arena *arena = arena_begin();
     serve_connection(connection);
+    mutex_lock(connection->state->lock);
+    connection->state->connections--;
+    condition_broadcast(connection->state->changed);
+    mutex_unlock(connection->state->lock);
     arena_end(arena);
     return nullptr;
 }
@@ -946,6 +952,14 @@ static void *server_thread(void *raw) {
         struct socket_address peer = {};
         if (!tcp_accept(server->listener, &fd, &peer, &io))
             continue;
+        mutex_lock(server->state->lock);
+        if (server->state->connections >= DEV_MAX_CONNECTIONS) {
+            mutex_unlock(server->state->lock);
+            socket_close(fd);
+            continue;
+        }
+        server->state->connections++;
+        mutex_unlock(server->state->lock);
         socket_nonblocking(fd, false, nullptr);
         struct dev_connection *connection = NEW(struct dev_connection);
         *connection = (struct dev_connection){.fd = fd, .port = server->port,
@@ -954,6 +968,10 @@ static void *server_thread(void *raw) {
         if (!thread_spawn(TEXT("exact-dev-connection"), 0, connection_thread, connection, &thread,
                           &io)) {
             socket_close(fd);
+            mutex_lock(server->state->lock);
+            server->state->connections--;
+            condition_broadcast(server->state->changed);
+            mutex_unlock(server->state->lock);
             continue;
         }
         thread_detach(thread);
@@ -1092,6 +1110,15 @@ static struct dev_build_outcome publish(struct dev_server *server, bool force) {
         EACH (warning, build.layout_warnings)
             PUSH(&warnings, format("warning: {}", *warning));
     }
+    struct slice_list source_paths = {};
+    EACH (input, recording.inputs) {
+        if (!input->key.length || input->key.at[0] == '\0')
+            continue;
+        struct slice path = path_is_absolute(input->key) ? input->key
+                                                         : path_join(server->app, input->key);
+        if (path_is_file(path))
+            PUSH(&source_paths, path);
+    }
     struct dev_publication *state = server->state;
     mutex_lock(state->lock);
     struct dev_active *active = state->active;
@@ -1141,7 +1168,7 @@ static struct dev_build_outcome publish(struct dev_server *server, bool force) {
     mutex_unlock(state->lock);
     if (has_expired)
         directory_remove_all(expired, nullptr);
-    return (struct dev_build_outcome){.source_paths = (struct slice_list){},
+    return (struct dev_build_outcome){.source_paths = source_paths,
                                       .passed = passed, .revision = revision,
                                       .summary = summary, .warnings = warnings,
                                       .repeated = repeated};
@@ -1293,6 +1320,10 @@ void dev_server_shutdown(struct dev_server *server) {
         thread_join(server->worker);
         server->worker = nullptr;
     }
+    mutex_lock(server->state->lock);
+    while (server->state->connections)
+        condition_wait(server->state->changed, server->state->lock);
+    mutex_unlock(server->state->lock);
     if (server->listener != SOCKET_NONE) {
         socket_close(server->listener);
         server->listener = SOCKET_NONE;
