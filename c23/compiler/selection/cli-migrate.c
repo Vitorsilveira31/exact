@@ -134,13 +134,15 @@ static struct slice rewrite_slate_tokens(struct slice source) {
                 struct raw_token before = tokens.at[j - 1];
                 if (before.line != token.line)
                     break;
+                if (before.kind == RAW_KIND_PUNCT && slice_is(raw_token_text(before, source), "="))
+                    break;
                 if (before.kind == RAW_KIND_IDENT && slice_is(raw_token_text(before, source), "fn")) {
                     replacement = TEXT(" ->");
                     break;
                 }
             }
         } else if (token.kind == RAW_KIND_IDENT && slice_in(word, "and", "or", "not")) {
-            struct slice before = previous < i ? raw_token_text(tokens.at[previous], source) : (struct slice){};
+            struct slice before = previous ? raw_token_text(tokens.at[previous - 1], source) : (struct slice){};
             struct slice after = next < tokens.count ? raw_token_text(tokens.at[next], source) : (struct slice){};
             if (!slice_in(before, ".", "?.") && !slice_in(after, "=", ":"))
                 replacement = slice_is(word, "and") ? TEXT("&&")
@@ -224,10 +226,15 @@ static struct slice rewrite_slate_blocks(struct slice source) {
                 continue;
             }
         }
-        bool opens = source_line && code.length && code.at[code.length - 1] == '{'
-                     && slate_block_header(code);
+        bool opens = source_line && code.length && code.at[code.length - 1] == '{';
         if (opens) {
             struct slice head = trim_ascii(slice_range(code, 0, code.length - 1));
+            opens = slate_block_header(head);
+            if (!opens) {
+                put(&out, line);
+                put_byte(&out, '\n');
+                continue;
+            }
             put(&out, slice_range(line, 0, indent));
             put(&out, head);
             put_byte(&out, ':');
