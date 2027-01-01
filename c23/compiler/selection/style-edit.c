@@ -383,10 +383,19 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
             return out;
         }
         struct syntax_span value_span = literal_span(&style_attr->value);
-        const struct syntax_span *extent =
-            syntax_span_syntax_span_map_get(file.names.extents, value_span);
-        struct syntax_span span = extent ? *extent : value_span;
-        uint32_t start = byte_at(source, span), end = span_end(source, span);
+        struct syntax_span_syntax_span_pair_option expression =
+            name_spans_expression(&file.names, &style_attr->value);
+        uint32_t start = 0, end = 0;
+        if (expression.some) {
+            start = byte_at(source, expression.value.first);
+            end = span_end(source, expression.value.second);
+        } else {
+            const struct syntax_span *extent =
+                syntax_span_syntax_span_map_get(file.names.extents, value_span);
+            struct syntax_span span = extent ? *extent : value_span;
+            start = byte_at(source, span);
+            end = span_end(source, span);
+        }
         if (remove) {
             uint32_t left = byte_at(source, style_attr->span);
             uint32_t right = attribute_end(source, &file, style_attr);
