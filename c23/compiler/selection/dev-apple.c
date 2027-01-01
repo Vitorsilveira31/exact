@@ -262,6 +262,20 @@ static bool apple_process(struct slice_list words, struct slice directory,
     return false;
 }
 
+static bool apple_sign_simulator(struct slice bundle, struct slice directory,
+                                 struct slice *error) {
+    struct slice_list words =
+        TEXTS(TEXT("/usr/bin/codesign"), TEXT("--force"), TEXT("--sign"), TEXT("-"));
+    PUSH(&words, bundle);
+    struct process_result result = {};
+    if (!apple_process(words, directory, &result, error))
+        return false;
+    if (result.code != 0)
+        return apple_refuse(error, format("ad-hoc sign iOS development bundle `{}`: {}",
+                                          bundle, result.errors));
+    return true;
+}
+
 static bool apple_simulator(const struct cli_session_params *params, struct slice *udid,
                             struct slice *error) {
 #if !defined(__APPLE__)
@@ -441,21 +455,21 @@ bool dev_apple_session_start(struct dev_apple_session *session, struct slice *er
         if (!session->simulator.length
             && !apple_simulator(&session->params, &session->simulator, error))
             return false;
+        if (!apple_sign_simulator(session->ios_product.bundle, session->params.cwd, error))
+            return false;
         struct slice_list boot = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("boot"));
         PUSH(&boot, session->simulator);
         struct process_result result = {};
         if (!apple_process(boot, session->params.cwd, &result, error))
             return false;
-        if (result.code != 0) {
-            struct slice_list wait = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("bootstatus"));
-            PUSH(&wait, session->simulator);
-            PUSH(&wait, TEXT("-b"));
-            if (!apple_process(wait, session->params.cwd, &result, error))
-                return false;
-            if (result.code != 0)
-                return apple_refuse(error, format("boot iOS Simulator {}: {}",
-                                                   session->simulator, result.errors));
-        }
+        struct slice_list wait = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("bootstatus"));
+        PUSH(&wait, session->simulator);
+        PUSH(&wait, TEXT("-b"));
+        if (!apple_process(wait, session->params.cwd, &result, error))
+            return false;
+        if (result.code != 0)
+            return apple_refuse(error, format("wait for iOS Simulator {} to boot: {}",
+                                              session->simulator, result.errors));
         struct slice_list install = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("install"));
         PUSH(&install, session->simulator);
         PUSH(&install, session->ios_product.bundle);
@@ -500,6 +514,8 @@ bool dev_apple_session_reload(struct dev_apple_session *session, struct slice *e
         struct dev_apple_ios_product next = {};
         uint64_t next_generation = session->generation + 1;
         if (!dev_apple_build_ios(&session->params, next_generation, &next, error))
+            return false;
+        if (!apple_sign_simulator(next.bundle, session->params.cwd, error))
             return false;
         struct slice_list stop = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("terminate"));
         PUSH(&stop, session->simulator);
