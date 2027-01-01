@@ -10,9 +10,50 @@
 #include "ios-modules-release.h"
 #include "plist.h"
 #include <string.h>
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include "../base/windows-text.h"
+#include <io.h>
+#else
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
+
+static bool module_rewind_file(int32_t file, struct file_error *error) {
+#if defined(_WIN32)
+    LARGE_INTEGER start = {};
+    HANDLE handle = (HANDLE)_get_osfhandle(file);
+    if (SetFilePointerEx(handle, start, nullptr, FILE_BEGIN))
+        return true;
+    return windows_fail(GetLastError(), error);
+#else
+    if (lseek(file, 0, SEEK_SET) < 0) {
+        *error = file_error_last();
+        return false;
+    }
+    return true;
+#endif
+}
+
+static bool module_copy_permissions(int32_t output, uint32_t mode, struct file_error *error) {
+#if defined(_WIN32)
+    HANDLE handle = (HANDLE)_get_osfhandle(output);
+    FILE_BASIC_INFO info;
+    if (!GetFileInformationByHandleEx(handle, FileBasicInfo, &info, sizeof info))
+        return windows_fail(GetLastError(), error);
+    if (mode & FILE_ATTRIBUTE_READONLY)
+        info.FileAttributes |= FILE_ATTRIBUTE_READONLY;
+    else
+        info.FileAttributes &= ~FILE_ATTRIBUTE_READONLY;
+    return SetFileInformationByHandle(handle, FileBasicInfo, &info, sizeof info)
+           || windows_fail(GetLastError(), error);
+#else
+    if (fchmod(output, mode & 07777) != 0) {
+        *error = file_error_last();
+        return false;
+    }
+    return true;
+#endif
+}
 
 static struct slice module_arg(const struct cli_session_params *params, const char *key) {
     struct json value = json_member(&params->args, slice_of(key));
@@ -236,31 +277,20 @@ static struct cli_outcome module_new(const struct cli_session_params *params,
     bool opened = file_open(temp, (struct file_options){.write = true, .create_new = true},
                             &output, &io);
     bool created = opened;
-#if defined(_WIN32)
-    if (created) {
-        file_close(output);
-        output = -1;
-        created = file_copy(manifest_path, temp, &io)
-                  && file_open(temp, (struct file_options){.write = true, .truncate = true},
-                               &output, &io);
-    }
-#else
-    if (created && fchmod(output, manifest_info.mode & 07777) != 0) {
-        io = file_error_last();
-        created = false;
-    }
-#endif
+    if (created)
+        created = module_copy_permissions(output, manifest_info.mode, &io);
     bool wrote = created && file_write_to(output, updated, &io);
     if (output >= 0)
         file_close(output);
     struct file_information held_info = {}, current_info = {};
-    struct slice current_bytes = {};
+    struct u8_list current_bytes = {};
     if (wrote
         && (!file_status_of(manifest_file, &held_info, &io)
             || !file_link_status(manifest_path, &current_info, &io)
             || held_info.device != current_info.device || held_info.node != current_info.node
-            || !file_read_text(manifest_path, &current_bytes, &io)
-            || !slice_equal(current_bytes, original))) {
+            || !module_rewind_file(manifest_file, &io)
+            || !file_read_from(manifest_file, &current_bytes, &io)
+            || !slice_equal(text_of_bytes(current_bytes), original))) {
         wrote = false;
         if (!io.text.length)
             io = file_error_other(TEXT("app.json changed during module creation"));
