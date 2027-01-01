@@ -218,10 +218,18 @@ static bool numeric_candidate(struct slice value) {
     if (!value.length)
         return false;
     uint32_t i = value.at[0] == '+' || value.at[0] == '-' ? 1 : 0;
-    return i < value.length
-           && ((value.at[i] >= '0' && value.at[i] <= '9')
-               || (value.at[i] == '.' && i + 1 < value.length
-                   && value.at[i + 1] >= '0' && value.at[i + 1] <= '9'));
+    if (i == value.length
+        || !((value.at[i] >= '0' && value.at[i] <= '9')
+             || (value.at[i] == '.' && i + 1 < value.length
+                 && value.at[i + 1] >= '0' && value.at[i + 1] <= '9')))
+        return false;
+    for (uint32_t j = i; j < value.length; j++) {
+        uint8_t c = value.at[j];
+        if (!((c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E' || c == '+'
+              || c == '-'))
+            return false;
+    }
+    return true;
 }
 
 static struct slice value_spelling(struct slice value) {

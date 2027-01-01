@@ -222,16 +222,13 @@ static bool resolve_component(struct graph_loader *loader, uint32_t source, stru
 
 static void record_component(struct graph_loader *loader, uint32_t source, uint32_t component,
                              struct style_param_values values,
-                             struct style_component_stack *stack) {
-    for (uint32_t i = 0; i < stack->count; i++)
-        if (stack->at[i].source == source && stack->at[i].component == component)
-            return;
-    PUSH(stack, ((struct style_component_key){source, component}));
+                             struct style_component_stack *stack);
+
+static void record_nodes(struct graph_loader *loader, uint32_t source, struct ast_node_list nodes,
+                         struct style_param_values values, struct style_component_stack *stack) {
     const struct loaded_unit *unit = &loader->units.at[source];
-    const struct ast_component *declaration = &unit->file.components.at[component];
-    struct ast_node_ref_list nodes = ast_node_walk(declaration->view);
     for (uint32_t i = 0; i < nodes.count; i++) {
-        const struct ast_node *node = nodes.at[i];
+        const struct ast_node *node = &nodes.at[i];
         if (node->kind == AST_NODE_ELEMENT) {
             for (uint32_t a = 0; a < node->element.attrs.count; a++) {
                 const struct ast_attr *attr = &node->element.attrs.at[a];
@@ -255,35 +252,54 @@ static void record_component(struct graph_loader *loader, uint32_t source, uint3
                 }
             }
         }
-        if (node->kind != AST_NODE_USE)
-            continue;
-        uint32_t callee_source = 0, callee_component = 0;
-        if (!resolve_component(loader, source, node->use.name, &callee_source, &callee_component))
-            continue;
-        const struct ast_component *callee =
-            &loader->units.at[callee_source].file.components.at[callee_component];
-        const struct ast_file *callee_file = &loader->units.at[callee_source].file;
-        struct style_param_values child = {};
-        for (uint32_t p = 0; p < callee->props.count; p++) {
-            const struct syntax_ast_param *prop = &callee->props.at[p];
-            struct slice value = {};
-            bool supplied = false;
-            for (uint32_t a = 0; a < node->use.args.count; a++)
-                if (slice_equal(node->use.args.at[a].name, prop->name)) {
-                    supplied = true;
-                    value = expression_literal(&node->use.args.at[a].value, values);
+        if (node->kind == AST_NODE_USE) {
+            uint32_t callee_source = 0, callee_component = 0;
+            if (resolve_component(loader, source, node->use.name, &callee_source,
+                                  &callee_component)) {
+                const struct ast_component *callee =
+                    &loader->units.at[callee_source].file.components.at[callee_component];
+                const struct ast_file *callee_file = &loader->units.at[callee_source].file;
+                struct style_param_values child = {};
+                for (uint32_t p = 0; p < callee->props.count; p++) {
+                    const struct syntax_ast_param *prop = &callee->props.at[p];
+                    struct slice value = {};
+                    bool supplied = false;
+                    for (uint32_t a = 0; a < node->use.args.count; a++)
+                        if (slice_equal(node->use.args.at[a].name, prop->name)) {
+                            supplied = true;
+                            value = expression_literal(&node->use.args.at[a].value, values);
+                        }
+                    if (!supplied) {
+                        struct expr_option default_value =
+                            ast_file_filled_default(callee_file, callee->name, prop->name);
+                        if (default_value.some && default_value.value.kind == EXPR_STR)
+                            value = default_value.value.str.text;
+                    }
+                    if (value.length)
+                        PUSH(&child, ((struct style_param_value){prop->name, value}));
                 }
-            if (!supplied) {
-                struct expr_option default_value =
-                    ast_file_filled_default(callee_file, callee->name, prop->name);
-                if (default_value.some && default_value.value.kind == EXPR_STR)
-                    value = default_value.value.str.text;
+                record_component(loader, callee_source, callee_component, child, stack);
             }
-            if (value.length)
-                PUSH(&child, ((struct style_param_value){prop->name, value}));
         }
-        record_component(loader, callee_source, callee_component, child, stack);
+        EACH (child_list, ast_node_scoped_child_lists(node)) {
+            struct style_param_values scoped = {};
+            for (uint32_t p = 0; p < values.count; p++)
+                if (!binds_contains(child_list->second, values.at[p].name))
+                    PUSH(&scoped, values.at[p]);
+            record_nodes(loader, source, child_list->first, scoped, stack);
+        }
     }
+}
+
+static void record_component(struct graph_loader *loader, uint32_t source, uint32_t component,
+                             struct style_param_values values,
+                             struct style_component_stack *stack) {
+    for (uint32_t i = 0; i < stack->count; i++)
+        if (stack->at[i].source == source && stack->at[i].component == component)
+            return;
+    PUSH(stack, ((struct style_component_key){source, component}));
+    const struct ast_component *declaration = &loader->units.at[source].file.components.at[component];
+    record_nodes(loader, source, declaration->view, values, stack);
     stack->count--;
 }
 
