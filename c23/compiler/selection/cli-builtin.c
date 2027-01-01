@@ -12,6 +12,8 @@
 #include "cli-session.h"
 #include "cli-dev.h"
 #include "cli-verify.h"
+#include "cli-migrate.h"
+#include "cli-symbolicate.h"
 #include "../base/file.h"
 
 // ---- The command line ---------------------------------------------------------
@@ -1041,7 +1043,7 @@ bool cli_builtin_wants(int argc, char **argv) {
                     "feedback", "cache", "why", "lsp", "leases", "checkpoint", "handles", "close",
                     "requests", "answer", "wait", "press", "type", "back", "show", "scroll",
                     "clock", "select", "deselect", "reopen", "open", "set-token", "set-style",
-                    "undo", "dev", "verify");
+                    "undo", "dev", "verify", "migrate", "symbolicate");
 }
 
 int cli_builtin_run(int argc, char **argv) {
@@ -1090,7 +1092,31 @@ int cli_builtin_run(int argc, char **argv) {
             outcome = run_feedback(&parsed.request);
         else if (slice_is(op_verb, "why"))
             outcome = cli_why_run(parsed.request.has_target, parsed.request.target);
-        else if (slice_in(op_verb, "open", "checkpoint", "handles", "close", "requests", "answer",
+        else if (slice_is(op_verb, "migrate")) {
+            struct cli_session_params params = {
+                .cwd = cli_cwd(),
+                .op = parsed.request.op,
+                .has_host = parsed.request.has_host,
+                .host = parsed.request.host,
+                .has_target = parsed.request.has_target,
+                .target = parsed.request.target,
+                .args = parsed.request.args,
+                .argv = parsed.request.argv,
+            };
+            outcome = cli_migrate(&params);
+        } else if (slice_is(op_verb, "symbolicate")) {
+            struct cli_session_params params = {
+                .cwd = cli_cwd(),
+                .op = parsed.request.op,
+                .has_host = parsed.request.has_host,
+                .host = parsed.request.host,
+                .has_target = parsed.request.has_target,
+                .target = parsed.request.target,
+                .args = parsed.request.args,
+                .argv = parsed.request.argv,
+            };
+            outcome = cli_symbolicate(&params);
+        } else if (slice_in(op_verb, "open", "checkpoint", "handles", "close", "requests", "answer",
                          "wait", "press", "type", "back", "show", "scroll", "clock", "select",
                          "deselect", "reopen", "set-token", "set-style", "undo")) {
             struct cli_session_params params = {

@@ -1,0 +1,434 @@
+// cli/src/ops/release/migration.rs and contract/syntax/src/parser/migration.rs.
+#include "cli-migrate.h"
+#include "../base/file.h"
+#include "../syntax/syntax.h"
+#include <string.h>
+
+static struct cli_outcome migration_refusal(struct slice message) {
+    struct json_list findings = {};
+    PUSH(&findings, cli_diagnostic_new(&CHECK_FINDING, message));
+    return cli_outcome_refused(findings);
+}
+
+static uint32_t byte_at_line_column(struct slice source, uint32_t line, uint32_t column) {
+    uint32_t offset = 0, current = 1;
+    while (offset < source.length && current < line)
+        if (source.at[offset++] == '\n')
+            current++;
+    uint32_t at = offset, wanted = column ? column - 1 : 0;
+    while (at < source.length && wanted) {
+        uint8_t c = (uint8_t)source.at[at++];
+        if ((c & 0xC0) != 0x80)
+            wanted--;
+    }
+    return at;
+}
+
+static bool has_flag(const struct cli_session_params *params, struct slice flag) {
+    EACH (arg, params->argv)
+        if (slice_equal(*arg, flag))
+            return true;
+    return false;
+}
+
+static struct slice apply_migration(struct slice source, struct migrate_edit_list edits) {
+    struct builder out = {};
+    uint32_t cursor = 0;
+    for (uint32_t i = 0; i < edits.count; i++) {
+        struct migrate_edit edit = edits.at[i];
+        uint32_t start = byte_at_line_column(source, edit.start.line, edit.start.col);
+        uint32_t end = byte_at_line_column(source, edit.end.line, edit.end.col);
+        if (start < cursor || end < start || end > source.length)
+            return source;
+        put(&out, slice_range(source, cursor, start));
+        put(&out, edit.text);
+        cursor = end;
+    }
+    put(&out, slice_range(source, cursor, source.length));
+    return built(&out);
+}
+
+static struct slice trim_ascii(struct slice text) {
+    uint32_t start = 0, end = text.length;
+    while (start < end && (text.at[start] == ' ' || text.at[start] == '\t' || text.at[start] == '\r'))
+        start++;
+    while (end > start
+           && (text.at[end - 1] == ' ' || text.at[end - 1] == '\t' || text.at[end - 1] == '\r'))
+        end--;
+    return slice_range(text, start, end);
+}
+
+static bool shape_name(struct slice name) {
+    if (!name.length)
+        return false;
+    for (uint32_t i = 0; i < name.length; i++) {
+        char c = name.at[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+              || (i && c >= '0' && c <= '9')))
+            return false;
+    }
+    return true;
+}
+
+static struct slice rewrite_shape_blocks(struct slice source, bool *changed) {
+    struct slice_list lines = slice_lines(source);
+    struct builder out = {};
+    *changed = false;
+    for (uint32_t i = 0; i < lines.count;) {
+        struct slice line = lines.at[i];
+        struct slice trimmed = trim_ascii(line);
+        uint32_t comment_at = slice_find(trimmed, TEXT("//"), 0);
+        struct slice code = comment_at == NONE ? trimmed : slice_range(trimmed, 0, comment_at);
+        struct slice comment = comment_at == NONE ? (struct slice){} : slice_from(trimmed, comment_at);
+        struct slice header = trim_ascii(code);
+        bool component = slice_starts(header, TEXT("component ")) && header.at[header.length - 1] != ':';
+        bool view = slice_is(header, "view");
+        if (component || view) {
+            uint32_t indent = (uint32_t)(trimmed.at - line.at);
+            put(&out, slice_range(line, 0, indent));
+            put(&out, header);
+            put_byte(&out, ':');
+            if (comment.length) {
+                put_byte(&out, ' ');
+                put(&out, comment);
+            }
+            put_byte(&out, '\n');
+            *changed = true;
+            i++;
+            continue;
+        }
+        if (line.length != trimmed.length || !slice_starts(trimmed, TEXT("shape "))) {
+            put(&out, line);
+            put_byte(&out, '\n');
+            i++;
+            continue;
+        }
+
+        struct slice rest = trim_ascii(slice_from(code, 6));
+        uint32_t brace = slice_find(rest, TEXT("{"), 0);
+        struct slice name = brace == NONE ? trim_ascii(rest) : trim_ascii(slice_range(rest, 0, brace));
+        if (name.length && name.at[name.length - 1] == ':')
+            name = slice_range(name, 0, name.length - 1);
+        if (!shape_name(name)) {
+            put(&out, line);
+            put_byte(&out, '\n');
+            i++;
+            continue;
+        }
+
+        bool braced = brace != NONE;
+        struct slice after_brace = braced ? trim_ascii(slice_from(rest, brace + 1)) : (struct slice){};
+        uint32_t close = braced ? slice_find(after_brace, TEXT("}"), 0) : NONE;
+        bool inline_body = close != NONE;
+        put(&out, format("type {} = {{", name));
+        if (comment.length) {
+            put_byte(&out, ' ');
+            put(&out, comment);
+        }
+        put_byte(&out, '\n');
+        if (inline_body) {
+            struct slice fields = trim_ascii(slice_range(after_brace, 0, close));
+            if (fields.length) {
+                put(&out, TEXT("  "));
+                put(&out, fields);
+                if (fields.at[fields.length - 1] != ',')
+                    put_byte(&out, ',');
+                put_byte(&out, '\n');
+            }
+            put(&out, TEXT("}\n"));
+            *changed = true;
+            i++;
+            continue;
+        }
+
+        uint32_t first = i + 1, end = first;
+        while (end < lines.count) {
+            struct slice field_line = lines.at[end];
+            struct slice field_trimmed = trim_ascii(field_line);
+            bool closing_brace = braced && slice_is(field_trimmed, "}");
+            bool next_top_level = !braced && field_trimmed.length
+                                  && field_line.length == field_trimmed.length;
+            if (closing_brace || next_top_level)
+                break;
+            end++;
+        }
+        uint32_t trailing_blanks = 0;
+        while (end > first && !trim_ascii(lines.at[end - 1]).length) {
+            end--;
+            trailing_blanks++;
+        }
+        for (uint32_t j = first; j < end; j++) {
+            struct slice field_line = lines.at[j];
+            struct slice field_trimmed = trim_ascii(field_line);
+            if (!field_trimmed.length) {
+                put_byte(&out, '\n');
+                continue;
+            }
+            if (slice_starts(field_trimmed, TEXT("//"))) {
+                put(&out, field_line);
+                put_byte(&out, '\n');
+                continue;
+            }
+            uint32_t field_comment = slice_find(field_trimmed, TEXT("//"), 0);
+            struct slice field_code = field_comment == NONE
+                                          ? field_trimmed
+                                          : trim_ascii(slice_range(field_trimmed, 0, field_comment));
+            struct slice suffix = field_comment == NONE ? (struct slice){}
+                                                        : slice_from(field_trimmed, field_comment);
+            if (field_code.length && field_code.at[field_code.length - 1] == ';')
+                field_code = trim_ascii(slice_range(field_code, 0, field_code.length - 1));
+            put(&out, TEXT("  "));
+            put(&out, field_code);
+            if (field_code.length && field_code.at[field_code.length - 1] != ',')
+                put_byte(&out, ',');
+            if (suffix.length) {
+                put_byte(&out, ' ');
+                put(&out, suffix);
+            }
+            put_byte(&out, '\n');
+        }
+        put(&out, TEXT("}\n"));
+        for (uint32_t j = 0; j < trailing_blanks; j++)
+            put_byte(&out, '\n');
+        i = end + trailing_blanks;
+        if (braced && i < lines.count && slice_is(trim_ascii(lines.at[i]), "}"))
+            i++;
+        *changed = true;
+    }
+    struct slice rewritten = built(&out);
+    return *changed ? rewritten : source;
+}
+
+static bool migrated_source(struct slice before, struct slice *after, struct slice *error) {
+    bool shape_changed = false;
+    struct slice converted = rewrite_shape_blocks(before, &shape_changed);
+    struct ast_file_partial_result_migrate_edit_list_pair parsed =
+        migration_parsed_with_edits(converted, 0);
+    if (!parsed.first.ok) {
+        if (parsed.first.error.errors.count) {
+            struct syntax_error *diagnostic = &parsed.first.error.errors.at[0];
+            *error = format("{}: {}", diagnostic->id, diagnostic->message);
+        } else {
+            *error = TEXT("source parser rejected the file");
+        }
+        return false;
+    }
+    *after = apply_migration(converted, parsed.second);
+    struct ast_file_partial_result_migrate_edit_list_pair checked =
+        migration_parsed_with_edits(*after, 0);
+    if (!checked.first.ok) {
+        if (checked.first.error.errors.count) {
+            struct syntax_error *diagnostic = &checked.first.error.errors.at[0];
+            *error = format("{}: {}", diagnostic->id, diagnostic->message);
+        } else {
+            *error = TEXT("converted source did not pass parser validation");
+        }
+        return false;
+    }
+    (void)shape_changed;
+    return true;
+}
+
+static struct json stability_inventory(void) {
+    return JSON_LIST(
+        OBJECT({TEXT("id"), json_text(TEXT("authoring-surface"))},
+               {TEXT("family"), json_text(TEXT("Primary authoring surface & CSS vocabulary"))},
+               {TEXT("owner_llp"), json_text(TEXT("LLP 1207 D6 / LLP 1209.009"))},
+               {TEXT("status"), json_text(TEXT("experimental"))},
+               {TEXT("freeze_gate"), json_text(TEXT("1.0.0-rc.1 after LLP 1207 D6 settles"))}),
+        OBJECT({TEXT("id"), json_text(TEXT("plan-format"))},
+               {TEXT("family"), json_text(TEXT("Plan IR format & per-cohort OTA compilation"))},
+               {TEXT("owner_llp"), json_text(TEXT("LLP 1172.014 / LLP 1209.008 D1"))},
+               {TEXT("status"), json_text(TEXT("frozen"))},
+               {TEXT("freeze_gate"), json_text(TEXT("1.0.0-rc.1 after 200-screen cold-load reading"))}),
+        OBJECT({TEXT("id"), json_text(TEXT("module-schema"))},
+               {TEXT("family"), json_text(TEXT("Native module schema & decentralized external package format"))},
+               {TEXT("owner_llp"), json_text(TEXT("LLP 1172.008 / LLP 1209.003 D3"))},
+               {TEXT("status"), json_text(TEXT("frozen"))},
+               {TEXT("freeze_gate"), json_text(TEXT("1.0.0-rc.1"))}),
+        OBJECT({TEXT("id"), json_text(TEXT("embedding-api"))},
+               {TEXT("family"), json_text(TEXT("Embedding API (ExactSession, ExactView, <exact-app>)"))},
+               {TEXT("owner_llp"), json_text(TEXT("LLP 1172.017 / LLP 1209.010 D1"))},
+               {TEXT("status"), json_text(TEXT("frozen"))},
+               {TEXT("freeze_gate"), json_text(TEXT("1.0.0-rc.1"))}),
+        OBJECT({TEXT("id"), json_text(TEXT("js-rust-logic-api"))},
+               {TEXT("family"), json_text(TEXT("TS & Rust logic APIs and E14 runtime floor"))},
+               {TEXT("owner_llp"), json_text(TEXT("LLP 1198.001 / LLP 1209.001 D1"))},
+               {TEXT("status"), json_text(TEXT("frozen"))},
+               {TEXT("freeze_gate"), json_text(TEXT("1.0.0-rc.1"))}),
+        OBJECT({TEXT("id"), json_text(TEXT("storage-driver-port"))},
+               {TEXT("family"), json_text(TEXT("External storage & sync driver port (C-ABI/Wasm)"))},
+               {TEXT("owner_llp"), json_text(TEXT("LLP 1203 D1 / LLP 1209.000 D2"))},
+               {TEXT("status"), json_text(TEXT("frozen"))},
+               {TEXT("freeze_gate"), json_text(TEXT("1.0.0-rc.1"))}),
+        OBJECT({TEXT("id"), json_text(TEXT("fault-telemetry-sink"))},
+               {TEXT("family"), json_text(TEXT("Release fault capture, symbolication, and RUM sink contract"))},
+               {TEXT("owner_llp"), json_text(TEXT("LLP 1209.004 D1-D3"))},
+               {TEXT("status"), json_text(TEXT("frozen"))},
+               {TEXT("freeze_gate"), json_text(TEXT("1.0.0-rc.1"))}),
+        OBJECT({TEXT("id"), json_text(TEXT("manifest-cli-envelope"))},
+               {TEXT("family"), json_text(TEXT("App manifest, toolchainRelease receipt, and CLI JSON envelopes"))},
+               {TEXT("owner_llp"), json_text(TEXT("LLP 1172.025 / LLP 1209.002"))},
+               {TEXT("status"), json_text(TEXT("frozen"))},
+               {TEXT("freeze_gate"), json_text(TEXT("1.0.0-rc.1"))}),
+        OBJECT({TEXT("id"), json_text(TEXT("store-wire-format"))},
+               {TEXT("family"), json_text(TEXT("Framework byte-store format & directional schema evolution"))},
+               {TEXT("owner_llp"), json_text(TEXT("LLP 1172.026.004 / LLP 1209.000 D3"))},
+               {TEXT("status"), json_text(TEXT("frozen"))},
+               {TEXT("freeze_gate"), json_text(TEXT("1.0.0-rc.1"))}));
+}
+
+static struct json os_support_policy(void) {
+    return OBJECT(
+        {TEXT("required_ga_platforms"), JSON_LIST(json_text(TEXT("web")), json_text(TEXT("ios")),
+                                                 json_text(TEXT("android")), json_text(TEXT("macos")))},
+        {TEXT("conditional_ga_platforms"), JSON_LIST(json_text(TEXT("windows")))},
+        {TEXT("post_1_0_platforms"), JSON_LIST(json_text(TEXT("linux")), json_text(TEXT("watchos")),
+                                               json_text(TEXT("tvos")))},
+        {TEXT("prior_minor_overlap_months"), json_u64(6)},
+        {TEXT("deprecation_min_minors"), json_u64(2)},
+        {TEXT("deprecation_min_months"), json_u64(6)});
+}
+
+struct migration_walk {
+    struct json_list checklist;
+    uint32_t entries;
+    bool truncated;
+};
+
+static bool excluded_directory(struct slice name) {
+    return slice_in(name, ".git", "target", "node_modules");
+}
+
+static bool migration_walk_directory(struct slice root, struct slice relative, uint32_t depth,
+                                     struct migration_walk *walk, struct slice *error) {
+    if (depth > 128) {
+        walk->truncated = true;
+        return true;
+    }
+    struct directory_entry_list entries = {};
+    struct file_error io = {};
+    if (!directory_entries(path_join(root, relative), &entries, &io)) {
+        *error = format("Cannot inspect {}: {}", path_join(root, relative), io.text);
+        return false;
+    }
+    sort(entries.at, entries.count, sizeof *entries.at, slice_order);
+    for (uint32_t i = 0; i < entries.count; i++) {
+        struct directory_entry *entry = &entries.at[i];
+        if (entry->kind == FILE_LINK || entry->kind == FILE_SPECIAL)
+            continue;
+        if (entry->kind == FILE_DIRECTORY && excluded_directory(entry->name))
+            continue;
+        if (++walk->entries > 100000) {
+            walk->truncated = true;
+            return true;
+        }
+        struct slice child = slice_is(relative, ".") ? entry->name : path_join(relative, entry->name);
+        if (entry->kind == FILE_DIRECTORY) {
+            if (!migration_walk_directory(root, child, depth + 1, walk, error))
+                return false;
+            continue;
+        }
+        if (entry->kind != FILE_REGULAR || !slice_ends(entry->name, TEXT(".contract")))
+            continue;
+        struct slice path = path_join(root, child), source = {};
+        struct file_error io = {};
+        if (!file_read_text(path, &source, &io)) {
+            PUSH(&walk->checklist, json_text(format("{}: {}", child, io.text)));
+            continue;
+        }
+        struct slice after = {}, failure = {};
+        if (!migrated_source(source, &after, &failure)) {
+            PUSH(&walk->checklist, json_text(format("{}: {}", child, failure)));
+            continue;
+        }
+        struct slice status = slice_equal(source, after)
+                                  ? TEXT("unchanged")
+                                  : TEXT("ready for `exact migrate --write`.");
+        PUSH(&walk->checklist, json_text(format("{}: {}", child, status)));
+    }
+    return true;
+}
+
+static struct cli_outcome migration_inventory(bool from_exact2, bool include_inventory,
+                                              struct json_list checklist) {
+    struct json result = json_object();
+    json_set(&result, TEXT("from_exact2"), json_bool(from_exact2));
+    json_set(&result, TEXT("stability_inventory"),
+             include_inventory ? stability_inventory() : json_null());
+    json_set(&result, TEXT("os_support_policy"), os_support_policy());
+    json_set(&result, TEXT("checklist"), json_array(checklist));
+    struct slice text = include_inventory
+                            ? TEXT("1.0 stability inventory: 9 surface families")
+                            : TEXT("");
+    if (!include_inventory)
+        EACH (step, checklist)
+            text = format("{}{}{}", text, text.length ? TEXT("\n") : TEXT(""), step->string);
+    return cli_outcome_new(result, text);
+}
+
+static struct cli_outcome migration_guide(void) {
+    struct json checklist = JSON_LIST(
+        json_text(TEXT("Ready means the rewriter can update the syntax. Run `exact migrate <file.contract> --write` on a copy, then `exact check <host>` for each target.")),
+        json_text(TEXT("data-layer: on all five hosts, replace `answer` with one named export per app source in `app.ts`. Declare HTTP requests in Contract `source` blocks. Standalone iOS supports TypeScript and images in an account app. iOS and single-window macOS account builds fill `{secret:name}` headers. Linux allows only GET /api/me at the issuer. Android can read the current identity for the life of the activity with a browser Auth Tab and UserInfo.")),
+        json_text(TEXT("For cookie sessions, set `auth.web.origin` only when the account server uses another origin. For browser PKCE, set it to the API origin.")),
+        json_text(TEXT("For two APIs at one issuer, give each a distinct origin. Configure the second client in `auth.web.additionalClients` for browser PKCE or `auth.apple.additionalClients` for iOS and macOS.")),
+        json_text(TEXT("collection: macOS and Linux admit local rows. iOS, single-window macOS and Linux admit account rows. Web and Android refuse collections. Local iOS rows require a qualification build.")),
+        json_text(TEXT("tests: replace hold fetch by omitting its answer and checking expect request. Test completion separately with answer fetch before the trigger. Replace scroll with an action calling scrollIntoView and assert the position with expect layout.")),
+        json_text(TEXT("streams: web, iOS, macOS, Android, Linux and Windows support declared SSE and NDJSON via `event_streams` (LLP 1016.000). Web, iOS and macOS also support declared WebSocket streams. WebSocket actors are planned for web, iOS and Android (LLP 1209.001 D3).")),
+        json_text(TEXT("packages: run `exact check <host>` for each target. \"Where packages run\" in modules/PACKAGES.md lists the calls that each host accepts.")),
+        json_text(TEXT("sounds: a line below names the hosts that refuse a file's declared sounds. No host runs `sequence`, `exactTransport()`, `exactMIDI()`, `requestMIDIAccess()` or `sendMIDI()`. On standalone iOS, Android and web, install `local/audio` with `exact module install audio` for timed sounds and run `exact module install midi` for notes from a MIDI keyboard with their times. On Android and web, run `exact module install microphone` in place of live samples from `@exact/media-capture`, such as `pcmTap`.")),
+        json_text(TEXT("persist: declare root settings on web, iOS, Android, macOS and Linux. Exact 2 migration by declaration is planned (LLP 1209.008 D4).")),
+        json_text(TEXT("secret.keep: allow for sign-in again. Preserving Exact 2 credentials under the same app ID in Apple Keychain and Android Keystore is planned (LLP 1209.008 D4).")),
+        json_text(TEXT("storage.fs: use `exact module install storage` on iOS, macOS or Android and `import.meta.storage.fs` on the web. For an in-place upgrade with the app-owned Apple storage module, call AppFiles.importIfAbsent before opening the files. See modules/AUTHORING.md.")),
+        json_text(TEXT("storage.sqlite: no host ships an importer. The native `@exact/migrate-v2` reader and web export scripts are planned (LLP 1209.008 D4).")),
+        json_text(TEXT("ota: ship a new mobile binary. The iOS standalone build and an Android build from source can bundle `delivery.json`. Automatic trust handoff and cleanup of Exact 2 updates are planned (LLP 1209.008 D4).")));
+    return migration_inventory(false, false, checklist.array);
+}
+
+struct cli_outcome cli_migrate(const struct cli_session_params *params) {
+    bool inventory = has_flag(params, TEXT("--stability-inventory"));
+    bool write = has_flag(params, TEXT("--write"));
+    bool from_exact2 = write || (!inventory && has_flag(params, TEXT("--from-exact2")));
+    if (inventory)
+        return migration_inventory(false, true, (struct json_list){});
+    if (has_flag(params, TEXT("--from-exact2")) && !write) {
+        struct slice root = path_join(params->cwd, params->has_target ? params->target : TEXT("."));
+        if (!path_is_directory(root))
+            return migration_refusal(format("Cannot inspect {}: not a directory", root));
+        struct cli_outcome guide = migration_guide();
+        struct json baseline = json_member(&guide.result, TEXT("checklist"));
+        struct migration_walk walk = {.checklist = baseline.array};
+        struct slice error = {};
+        if (!migration_walk_directory(root, TEXT("."), 0, &walk, &error))
+            return migration_refusal(error);
+        if (walk.truncated)
+            PUSH(&walk.checklist, json_text(TEXT(
+                "The directory walk reached its depth or entry limit. Run the checklist in the remaining subdirectory.")));
+        return migration_inventory(from_exact2, false, walk.checklist);
+    }
+    if (!write)
+        return migration_guide();
+    if (!params->has_target || !slice_ends(params->target, TEXT(".contract")))
+        return migration_refusal(TEXT("Run `exact migrate <file.contract> --write` on one source file."));
+    struct slice path = params->target.length && params->target.at[0] == '/'
+                            ? params->target
+                            : format("{}/{}", params->cwd, params->target);
+    bool do_write = write;
+    struct u8_list bytes = {};
+    struct file_error io = {};
+    if (!file_read(path, &bytes, &io))
+        return migration_refusal(format("{}: {}", params->target, io.text));
+    struct slice before = text_of_bytes(bytes);
+    struct slice after = {}, failure = {};
+    if (!migrated_source(before, &after, &failure))
+        return migration_refusal(format("{}: {}", params->target, failure));
+    struct slice status = slice_equal(before, after) ? TEXT("unchanged") : TEXT("migrated");
+    if (do_write && !slice_equal(before, after) && !file_write_text(path, after, &io))
+        return migration_refusal(format("{}: {}", params->target, io.text));
+
+    struct json_list entries = {};
+    PUSH(&entries, json_text(format("{}: {}", params->target,
+                                    do_write ? status : TEXT("ready for `exact migrate --write`."))));
+    return migration_inventory(from_exact2, false, entries);
+}
