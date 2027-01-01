@@ -3,6 +3,8 @@
 #include "check-mobile.h"
 #include "check-diagnostics.h"
 #include "check-hosts.h"
+#include "queries.h"
+#include "../apple/apple.h"
 #include "../driver/check-target.h"
 #include "../lower/lower.h"
 #include "../web/decorations.h"
