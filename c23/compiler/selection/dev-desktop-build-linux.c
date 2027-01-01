@@ -121,6 +121,14 @@ static bool linux_symbol(struct slice source, struct u8_list *out, struct slice 
     return true;
 }
 
+static bool linux_native_symbol(struct slice source) {
+    struct slice name = {};
+    return slice_strip_prefix(source, TEXT("symbol:"), &name)
+           && slice_in(name, "star-fill", "alert", "add", "remove", "search", "close", "back",
+                       "forward", "delete", "edit", "save", "settings", "refresh", "home",
+                       "sf/arrowtriangle.forward.fill", "sf/arrowtriangle.down.fill");
+}
+
 static bool linux_assets(const struct plan *plan, struct slice root,
                          struct slice_slice_map *files, struct slice *error) {
     uint64_t total = 0;
@@ -139,6 +147,8 @@ static bool linux_assets(const struct plan *plan, struct slice root,
             if (!source.str.length)
                 continue;
             if (slice_starts(source.str, TEXT("symbol:"))) {
+                if (linux_native_symbol(source.str))
+                    continue;
                 if (slice_slice_map_get(*files, source.str)) continue;
                 struct u8_list glyph = {};
                 if (!linux_symbol(source.str, &glyph, error)) return false;
@@ -152,6 +162,10 @@ static bool linux_assets(const struct plan *plan, struct slice root,
             EACH (part, path_components(source.str))
                 if (part->kind == PATH_PARENT || part->kind == PATH_PREFIX || part->kind == PATH_ROOT)
                     return linux_build_error(error, format("image path `{}` must stay under assets/", source.str));
+            if (!slice_ends(slice_ascii_lower(source.str), TEXT(".png")))
+                return linux_build_error(
+                    error, format("Linux app.exact currently packages PNG images only; convert `{}` to PNG",
+                                  source.str));
             if (slice_slice_map_get(*files, source.str))
                 continue;
             struct slice path = path_join(canonical_root, source.str), real = {};
