@@ -1,5 +1,6 @@
 // cli/src/ops/release/migration.rs and contract/syntax/src/parser/migration.rs.
 #include "cli-migrate.h"
+#include "cli-fix.h"
 #include "../base/file.h"
 #include "../syntax/syntax.h"
 #include <string.h>
@@ -89,6 +90,222 @@ static bool shape_name(struct slice name) {
             return false;
     }
     return true;
+}
+
+static struct slice rewrite_slate_tokens(struct slice source) {
+    struct raw_token_list tokens = lex_raw_scan_raw(source);
+    struct builder out = {};
+    uint32_t cursor = 0;
+    for (uint32_t i = 0; i < tokens.count; i++) {
+        struct raw_token token = tokens.at[i];
+        struct slice replacement = {};
+        uint32_t end = token.end;
+        uint32_t previous = i, next = i + 1;
+        while (previous && raw_token_is_trivia(tokens.at[previous - 1]))
+            previous--;
+        while (next < tokens.count && raw_token_is_trivia(tokens.at[next]))
+            next++;
+        struct slice word = token.kind == RAW_KIND_IDENT ? raw_token_text(token, source) : (struct slice){};
+        struct slice punct = token.kind == RAW_KIND_PUNCT ? raw_token_text(token, source) : (struct slice){};
+        if (slice_is(punct, ":") && previous < i
+            && slice_is(raw_token_text(tokens.at[previous], source), ")")) {
+            for (uint32_t j = previous; j > 0; j--) {
+                struct raw_token before = tokens.at[j - 1];
+                if (before.line != token.line)
+                    break;
+                if (before.kind == RAW_KIND_IDENT && slice_is(raw_token_text(before, source), "fn")) {
+                    replacement = TEXT(" ->");
+                    break;
+                }
+            }
+        } else if (token.kind == RAW_KIND_IDENT && slice_in(word, "and", "or", "not")) {
+            struct slice before = previous < i ? raw_token_text(tokens.at[previous], source) : (struct slice){};
+            struct slice after = next < tokens.count ? raw_token_text(tokens.at[next], source) : (struct slice){};
+            if (!slice_in(before, ".", "?.") && !slice_in(after, "=", ":"))
+                replacement = slice_is(word, "and") ? TEXT("&&")
+                              : slice_is(word, "or") ? TEXT("||")
+                                                     : TEXT("!");
+            if (slice_is(word, "not") && replacement.length && next < tokens.count
+                && tokens.at[next].line == token.line)
+                end = tokens.at[next].start;
+        } else if (token.kind == RAW_KIND_IDENT && slice_is(word, "else") && next < tokens.count
+                   && tokens.at[next].kind == RAW_KIND_IDENT
+                   && slice_is(raw_token_text(tokens.at[next], source), "if")) {
+            replacement = TEXT("elif");
+            end = tokens.at[next].end;
+        } else if (token.kind == RAW_KIND_IDENT && slice_is(word, "as") && next < tokens.count
+                   && tokens.at[next].kind == RAW_KIND_IDENT
+                   && slice_is(raw_token_text(tokens.at[next], source), "shape")) {
+            replacement = TEXT("->");
+            end = tokens.at[next].end;
+        }
+        if (!replacement.length)
+            continue;
+        put(&out, slice_range(source, cursor, token.start));
+        put(&out, replacement);
+        cursor = end;
+        if (end > token.end && next < tokens.count)
+            i = next;
+    }
+    put(&out, slice_range(source, cursor, source.length));
+    return built(&out);
+}
+
+static bool slate_block_header(struct slice code) {
+    return slice_starts(code, TEXT("component ")) || slice_is(code, "view")
+           || slice_starts(code, TEXT("if ")) || slice_starts(code, TEXT("else"))
+           || slice_starts(code, TEXT("elif ")) || slice_starts(code, TEXT("for "))
+           || slice_starts(code, TEXT("while ")) || slice_starts(code, TEXT("fn "));
+}
+
+static struct slice rewrite_slate_blocks(struct slice source) {
+    struct slice_list lines = slice_lines(source);
+    struct builder out = {};
+    uint32_t depth = 0;
+    for (uint32_t i = 0; i < lines.count; i++) {
+        struct slice line = lines.at[i], trimmed = trim_ascii(line);
+        uint32_t comment_at = slice_find(trimmed, TEXT("//"), 0);
+        struct slice code = trim_ascii(comment_at == NONE ? trimmed : slice_range(trimmed, 0, comment_at));
+        struct slice comment = comment_at == NONE ? (struct slice){} : slice_from(trimmed, comment_at);
+        uint32_t indent = (uint32_t)(trimmed.at - line.at);
+        bool close = slice_is(code, "}");
+        if (close && depth) {
+            depth--;
+            if (comment.length) {
+                put(&out, slice_range(line, 0, indent));
+                put(&out, comment);
+                put_byte(&out, '\n');
+            }
+            continue;
+        }
+        if ((slice_starts(code, TEXT("} else")) || slice_starts(code, TEXT("} elif"))) && depth) {
+            depth--;
+            struct slice rest = trim_ascii(slice_from(code, 1));
+            if (slice_starts(rest, TEXT("else if ")))
+                rest = format("elif {}", slice_from(rest, 8));
+            else if (slice_is(rest, "else"))
+                rest = TEXT("else");
+            if (slate_block_header(rest)) {
+                put(&out, slice_range(line, 0, indent));
+                put(&out, rest);
+                put_byte(&out, ':');
+                if (comment.length) {
+                    put_byte(&out, ' ');
+                    put(&out, comment);
+                }
+                put_byte(&out, '\n');
+                depth++;
+                continue;
+            }
+        }
+        bool opens = code.length && code.at[code.length - 1] == '{' && slate_block_header(code);
+        if (opens) {
+            struct slice head = trim_ascii(slice_range(code, 0, code.length - 1));
+            put(&out, slice_range(line, 0, indent));
+            put(&out, head);
+            put_byte(&out, ':');
+            if (comment.length) {
+                put_byte(&out, ' ');
+                put(&out, comment);
+            }
+            put_byte(&out, '\n');
+            depth++;
+            continue;
+        }
+        struct slice content = line;
+        if (depth && code.length && code.at[code.length - 1] == ';') {
+            uint32_t semi = (uint32_t)(code.at - line.at) + code.length - 1;
+            content = slice_range(line, 0, semi);
+            if (comment.length)
+                content = format("{} {}", content, comment);
+        }
+        put(&out, content);
+        put_byte(&out, '\n');
+    }
+    return built(&out);
+}
+
+static struct slice rewrite_legacy_enums(struct slice source) {
+    struct slice_list lines = slice_lines(source);
+    struct builder out = {};
+    for (uint32_t i = 0; i < lines.count;) {
+        struct slice line = lines.at[i], trimmed = trim_ascii(line);
+        uint32_t comment_at = slice_find(trimmed, TEXT("//"), 0);
+        struct slice code = trim_ascii(comment_at == NONE ? trimmed : slice_range(trimmed, 0, comment_at));
+        struct slice comment = comment_at == NONE ? (struct slice){} : slice_from(trimmed, comment_at);
+        if (line.length != trimmed.length || !slice_starts(code, TEXT("enum "))
+            || slice_find(code, TEXT("="), 0) != NONE) {
+            put(&out, line);
+            put_byte(&out, '\n');
+            i++;
+            continue;
+        }
+        struct slice name = trim_ascii(slice_from(code, 5));
+        bool braced = name.length && name.at[name.length - 1] == '{';
+        if (braced)
+            name = trim_ascii(slice_range(name, 0, name.length - 1));
+        if (!shape_name(name)) {
+            put(&out, line);
+            put_byte(&out, '\n');
+            i++;
+            continue;
+        }
+        struct slice_list variants = {};
+        struct slice_list comments = {};
+        uint32_t end = i + 1;
+        for (; end < lines.count; end++) {
+            struct slice row = lines.at[end], row_trimmed = trim_ascii(row);
+            if (braced && slice_is(row_trimmed, "}"))
+                break;
+            if (!braced && row_trimmed.length && row.length == row_trimmed.length)
+                break;
+            uint32_t row_comment = slice_find(row_trimmed, TEXT("//"), 0);
+            struct slice row_code = trim_ascii(row_comment == NONE
+                                                   ? row_trimmed
+                                                   : slice_range(row_trimmed, 0, row_comment));
+            struct slice row_suffix = row_comment == NONE ? (struct slice){}
+                                                           : slice_from(row_trimmed, row_comment);
+            if (!row_code.length) {
+                if (row_suffix.length) {
+                    PUSH(&variants, (struct slice){});
+                    PUSH(&comments, row_suffix);
+                }
+                continue;
+            }
+            if (row_code.at[row_code.length - 1] == ';')
+                row_code = trim_ascii(slice_range(row_code, 0, row_code.length - 1));
+            PUSH(&variants, row_code);
+            PUSH(&comments, row_suffix);
+        }
+        if (!variants.count) {
+            put(&out, line);
+            put_byte(&out, '\n');
+            i++;
+            continue;
+        }
+        put(&out, format("enum {} =", name));
+        if (comment.length) {
+            put_byte(&out, ' ');
+            put(&out, comment);
+        }
+        put_byte(&out, '\n');
+        for (uint32_t j = 0; j < variants.count; j++) {
+            if (!variants.at[j].length) {
+                put(&out, TEXT("  "));
+                put(&out, comments.at[j]);
+            } else {
+                put(&out, TEXT("  | "));
+                put(&out, variants.at[j]);
+                if (comments.at[j].length) {
+                    put_byte(&out, ' ');
+                    put(&out, comments.at[j]);
+                }
+            }
+            put_byte(&out, '\n');
+        }
+        i = braced && end < lines.count ? end + 1 : end;
+    }
+    return built(&out);
 }
 
 static struct slice rewrite_shape_blocks(struct slice source, bool *changed) {
@@ -220,9 +437,26 @@ static struct slice rewrite_shape_blocks(struct slice source, bool *changed) {
     return *changed ? rewritten : source;
 }
 
+static bool is_slate_legacy(struct slice id) {
+    return slice_in(id, "syntax-legacy-shape", "syntax-legacy-enum", "syntax-legacy-fn-return",
+                    "syntax-legacy-boolean-op", "syntax-legacy-else-if", "syntax-legacy-brace-block");
+}
+
 static bool migrated_source(struct slice before, struct slice *after, struct slice *error) {
+    struct ast_file_partial_result_migrate_edit_list_pair initial =
+        migration_parsed_with_edits(before, 0);
+    bool needs_slate = false;
+    if (!initial.first.ok)
+        EACH (item, initial.first.error.errors)
+            needs_slate |= is_slate_legacy(item->id);
+    struct slice converted = before;
+    if (needs_slate) {
+        converted = rewrite_slate_tokens(converted);
+        converted = rewrite_slate_blocks(converted);
+        converted = rewrite_legacy_enums(converted);
+    }
     bool shape_changed = false;
-    struct slice converted = rewrite_shape_blocks(before, &shape_changed);
+    converted = rewrite_shape_blocks(converted, &shape_changed);
     struct ast_file_partial_result_migrate_edit_list_pair parsed =
         migration_parsed_with_edits(converted, 0);
     if (!parsed.first.ok) {
@@ -452,8 +686,11 @@ struct cli_outcome cli_migrate(const struct cli_session_params *params) {
     if (!migrated_source(before, &after, &failure))
         return migration_refusal(format("{}: {}", params->target, failure));
     struct slice status = slice_equal(before, after) ? TEXT("unchanged") : TEXT("migrated");
-    if (do_write && !slice_equal(before, after) && !file_write_text(path, after, &io))
-        return migration_refusal(format("{}: {}", params->target, io.text));
+    if (do_write && !slice_equal(before, after)) {
+        struct slice why = {};
+        if (!cli_fix_write_source(path, before, after, &why))
+            return migration_refusal(format("{}: {}", params->target, why));
+    }
 
     struct json_list entries = {};
     PUSH(&entries, json_text(format("{}: {}", params->target,
