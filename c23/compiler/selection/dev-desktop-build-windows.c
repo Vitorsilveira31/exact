@@ -275,6 +275,12 @@ static bool windows_assets(const struct plan *plan, struct slice root,
                       64u * 1024u * 1024u, &decoded, &decode_error))
             return windows_build_error(error, format("cannot decode app image `{}`: {}",
                                                      source.str, decode_error));
+        uint64_t pixels = (uint64_t)decoded.width * decoded.height;
+        if (!decoded.width || decoded.width > 8192 || !decoded.height || decoded.height > 8192
+            || pixels > 4u * 1024u * 1024u)
+            return windows_build_error(
+                error, format("app image `{}` must be within 8192 pixels per side and 4 megapixels",
+                              source.str));
         total += bytes.count;
         slice_slice_map_put(pictures, source.str, (struct slice){(const char *)bytes.at, bytes.count});
     }
