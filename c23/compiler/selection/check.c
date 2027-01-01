@@ -39,6 +39,20 @@ static bool linux_activity_provider_selected(const struct plan *plan, const stru
            || code_any_instruction(plan, linux_activity_send_instruction, (void *)plan);
 }
 
+static bool macos_launches_documents(const struct json *manifest) {
+    struct json launch = json_member(manifest, TEXT("launch_handler"));
+    struct json mode = json_member(&launch, TEXT("client_mode"));
+    struct json_list values = mode.kind == JSON_ARRAY ? mode.array : (struct json_list){&mode, 1, 0};
+    EACH (item, values)
+        if (item->kind == JSON_STRING) {
+            if (slice_is(item->string, "navigate-new"))
+                return true;
+            if (slice_in(item->string, "auto", "navigate-existing", "focus-existing"))
+                return false;
+        }
+    return false;
+}
+
 static struct json range_for(struct slice_slice_map files, struct slice file, struct syntax_span span) {
     const struct slice *text = slice_slice_map_get(files, file);
     if (!span.line || !text)
@@ -254,7 +268,11 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
                 bool parsed = macos_parse_config(&manifest.json, name.some ? name.value : TEXT("app"),
                                                  &config, &config_error);
                 struct slice prohibited = {};
-                if (path_is_file(path_join(root, TEXT("app.ibc"))))
+                if (parsed
+                    && (config.window.keep_running || config.accessory || config.workspace.some
+                        || config.document.kind == JSON_OBJECT || macos_launches_documents(&manifest.json)))
+                    prohibited = TEXT("The macOS account collection supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
+                else if (path_is_file(path_join(root, TEXT("app.ibc"))))
                     prohibited = TEXT("Remove bundled `app.ibc` from this macOS account collection.");
                 else if (path_is_file(path_join(root, TEXT("app.ts"))))
                     prohibited = TEXT("Remove app.ts from this macOS account collection.");
