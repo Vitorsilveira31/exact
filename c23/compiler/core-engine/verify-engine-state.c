@@ -1,0 +1,227 @@
+// engine/core-engine/src/canonical.rs (LLP 1196 D1a).
+#include "verify-engine-state.h"
+#include "development-state.h"
+#include "publisher.h"
+#include "verify-plan-state.h"
+#include "../core-plan/core-plan.h"
+#include "../route/route.h"
+#include <string.h>
+
+LIST(verify_canonical_ids, struct u64_u64_pair);
+LIST(verify_canonical_tree_row, struct text_node_slot_id_list_pair);
+
+static void verify_canonical_u8(struct builder *out, uint8_t value) {
+    put_byte(out, (char)value);
+}
+
+static void verify_canonical_u32(struct builder *out, uint32_t value) {
+    uint8_t bytes[4];
+    for (uint32_t i = 0; i < 4; i++)
+        bytes[i] = (uint8_t)(value >> (8 * i));
+    put(out, (struct slice){(const char *)bytes, sizeof bytes});
+}
+
+static void verify_canonical_u64(struct builder *out, uint64_t value) {
+    uint8_t bytes[8];
+    for (uint32_t i = 0; i < 8; i++)
+        bytes[i] = (uint8_t)(value >> (8 * i));
+    put(out, (struct slice){(const char *)bytes, sizeof bytes});
+}
+
+static void verify_canonical_f32(struct builder *out, float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    verify_canonical_u32(out, bits);
+}
+
+static void verify_canonical_f64(struct builder *out, double value) {
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    verify_canonical_u64(out, bits);
+}
+
+static void verify_canonical_blob(struct builder *out, struct slice bytes) {
+    verify_canonical_u64(out, bytes.length);
+    put(out, bytes);
+}
+
+static void verify_canonical_timer(struct builder *out, const struct timer_slot *timer) {
+    verify_canonical_u8(out, timer->armed);
+    if (timer->armed)
+        verify_canonical_f64(out, timer->next_ms);
+}
+
+static uint64_t verify_canonical_visit_id(struct verify_canonical_ids *ids, uint64_t raw) {
+    EACH (item, *ids)
+        if (item->first == raw)
+            return item->second;
+    uint64_t normalized = ids->count;
+    PUSH(ids, ((struct u64_u64_pair){raw, normalized}));
+    return normalized;
+}
+
+static bool verify_canonical_router(struct state_session *session, struct builder *out) {
+    struct core_route_routes_ref_plan_value_ref_pair_option route = state_session_route(session);
+    if (!route.some) {
+        verify_canonical_u8(out, 0);
+        return true;
+    }
+    struct router_option router = core_route_routes_router(route.value.first, route.value.second);
+    if (!router.some) {
+        verify_canonical_u8(out, 0);
+        return true;
+    }
+    verify_canonical_u8(out, 1);
+    verify_canonical_blob(out, router.value.tab);
+    verify_canonical_u64(out, router.value.tabs.count);
+    struct verify_canonical_ids ids = {};
+    EACH (tab, router.value.tabs) {
+        verify_canonical_blob(out, tab->name);
+        verify_canonical_u64(out, tab->stack.count);
+        EACH (entry, tab->stack) {
+            verify_canonical_u64(out, verify_canonical_visit_id(&ids, entry->id));
+            verify_canonical_blob(out, entry->url);
+            verify_canonical_blob(out, entry->fragment);
+        }
+    }
+    return true;
+}
+
+static bool verify_canonical_tree(struct state_session *session,
+                                  const struct slot_id_list *roots,
+                                  struct builder *out, struct slice *error) {
+    struct reader_projection reader = state_session_reader(session);
+    struct text_node_slot_id_list_pair_core_fault_result_list preorder =
+        reader_projection_preorder(&reader, *roots);
+    struct verify_canonical_tree_row rows = {};
+    EACH (result, preorder) {
+        if (!result->ok) {
+            if (error)
+                *error = TEXT("canonical scene preorder contains a stale slot");
+            return false;
+        }
+        PUSH(&rows, result->value);
+    }
+    verify_canonical_u64(out, rows.count);
+    for (uint32_t i = 0; i < rows.count; i++) {
+        struct text_node_slot_id_list_pair *row = &rows.at[i];
+        uint32_t depth = 0;
+        for (uint32_t parent = 0; parent < i; parent++) {
+            bool child = false;
+            EACH (id, rows.at[parent].second)
+                if (slot_id_equal(*id, rows.at[i].first.id)) {
+                    depth = 1;
+                    uint32_t ancestor = parent;
+                    for (;;) {
+                        bool found = false;
+                        for (uint32_t prior = 0; prior < ancestor; prior++)
+                            EACH (candidate, rows.at[prior].second)
+                                if (slot_id_equal(*candidate, rows.at[ancestor].first.id)) {
+                                    depth++;
+                                    ancestor = prior;
+                                    found = true;
+                                    break;
+                                }
+                        if (!found)
+                            break;
+                    }
+                    child = true;
+                    break;
+                }
+            if (child)
+                break;
+        }
+        struct u32_option site = state_session_node_site(session, row->first.id);
+        verify_canonical_u32(out, depth);
+        verify_canonical_u32(out, site.some ? site.value : UINT32_MAX);
+        struct slice text = row->first.text.value;
+        if (!text.length)
+            verify_canonical_u8(out, 0);
+        else {
+            verify_canonical_u8(out, 1);
+            verify_canonical_blob(out, text);
+        }
+    }
+    return true;
+}
+
+static void verify_canonical_session_limits(const struct core_engine_core_engine *engine,
+                                            struct builder *out) {
+    verify_canonical_u64(out, engine->queue.count);
+    verify_canonical_u64(out, engine->window.intents.count);
+    verify_canonical_u64(out, engine->window.surface_messages.count);
+}
+
+static bool verify_canonical_session(struct core_engine_core_engine *engine,
+                                     struct builder *out, struct slice *error) {
+    struct state_session *session = &engine->session.value;
+    struct state_state *state = mounted_state_as_ref(&session->state);
+    verify_canonical_f64(out, session->now_ms);
+    if (!state) {
+        verify_canonical_u8(out, 0);
+        return true;
+    }
+    verify_canonical_u8(out, 1);
+    verify_canonical_f64(out, state->settled_ms);
+    if (!verify_canonical_router(session, out))
+        return false;
+    struct slice_list modals = modals_open(&state->modals);
+    verify_canonical_u64(out, modals.count);
+    EACH (modal, modals)
+        verify_canonical_blob(out, *modal);
+    verify_canonical_u64(out, state->timers.count);
+    EACH (timer, state->timers)
+        verify_canonical_timer(out, timer);
+    if (state->instance_timers.count) {
+        verify_canonical_u64(out, state->instance_timers.count);
+        EACH (entry, state->instance_timers) {
+            verify_canonical_u64(out, entry->key.first);
+            verify_canonical_blob(out, entry->key.second);
+            verify_canonical_u64(out, entry->value.order);
+            verify_canonical_timer(out, &entry->value.slot);
+        }
+    }
+    return verify_canonical_tree(session, &engine->view.sites.roots, out, error);
+}
+
+bool verify_engine_state(const struct core_engine_core_engine *engine, struct builder *out,
+                         struct slice *error) {
+    if (!engine || !out) {
+        if (error)
+            *error = TEXT("missing engine or output");
+        return false;
+    }
+    put(out, TEXT("EXC1"));
+    struct api_viewport viewport = dev_current_viewport(engine);
+    verify_canonical_f32(out, viewport.width);
+    verify_canonical_f32(out, viewport.height);
+    verify_canonical_f32(out, viewport.font);
+    verify_canonical_blob(out, engine->url);
+    struct env_layout_env env = window_state_layout_env(&engine->window);
+    verify_canonical_u8(out, env.fold.cols >= 2);
+    verify_canonical_u8(out, env.fold.posture);
+    verify_canonical_u8(out, env.fold.cols);
+    verify_canonical_u8(out, env.fold.rows);
+    verify_canonical_u8(out, env.fold.separating);
+    verify_canonical_u8(out, env.regions.present);
+    verify_canonical_f32(out, env.keyboard_height);
+    verify_canonical_u8(out, engine->window.rooted | (engine->window.back_to_first_tab << 1));
+    verify_canonical_u8(out, engine->session.some);
+    if (engine->session.some && !verify_canonical_session((struct core_engine_core_engine *)engine,
+                                                          out, error))
+        return false;
+    if (!verify_plan_state(engine, out, error))
+        return false;
+#if !EXACT_NATIVE
+    struct bool_bool_bool_triple stamp = publisher_canonical_stamp(&engine->view.scene);
+    verify_canonical_u8(out, stamp.first);
+    verify_canonical_u8(out, stamp.second);
+    verify_canonical_u8(out, stamp.third);
+#else
+    verify_canonical_u8(out, 0);
+    verify_canonical_u8(out, 0);
+    verify_canonical_u8(out, 0);
+#endif
+    verify_canonical_session_limits(engine, out);
+    return true;
+}
