@@ -389,6 +389,9 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
             uint32_t line_end = right;
             while (line_end < source.length && source.at[line_end] != '\n')
                 line_end++;
+            uint32_t value_line_start = right;
+            while (value_line_start > 0 && source.at[value_line_start - 1] != '\n')
+                value_line_start--;
             uint32_t next_start = source.length;
             uint32_t attr_start = left;
             for (uint32_t i = 0; i < selected_node->element.attrs.count; i++) {
@@ -398,12 +401,16 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
                     uint32_t other_line_start = other_start;
                     while (other_line_start > 0 && source.at[other_line_start - 1] != '\n')
                         other_line_start--;
-                    if (other_line_start == line_start)
+                    if (other_line_start == line_start || (other_start >= right
+                                                          && other_line_start == value_line_start))
                         next_start = other_start;
                 }
             }
             bool leading_only = horizontal_space(slice_range(source, line_start, left));
-            if (next_start < source.length) {
+            if (next_start >= right && next_start < source.length
+                && value_line_start != line_start) {
+                return splice(source, left, right, (struct slice){}, true);
+            } else if (next_start < source.length) {
                 if (leading_only) {
                     right = next_start;
                 } else {
