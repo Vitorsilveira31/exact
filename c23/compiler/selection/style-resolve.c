@@ -15,10 +15,20 @@ struct loaded_units {
     uint32_t count, room;
 };
 
+struct style_match {
+    uint32_t source;
+    const struct ast_node *node;
+};
+struct style_matches {
+    struct style_match *at;
+    uint32_t count, room;
+};
+
 struct graph_loader {
     struct loaded_units units;
     struct style_resolved_target *result;
     struct slice root;
+    struct style_matches matches;
 };
 
 struct mapped_compile_input {
@@ -236,8 +246,16 @@ static void record_nodes(struct graph_loader *loader, uint32_t source, struct as
                     continue;
                 struct slice literal = expression_literal(&attr->value, values);
                 if (literal.length && slice_equal(literal, loader->result->requested)) {
-                    loader->result->matches++;
-                    if (loader->result->matches == 1) {
+                    bool seen = false;
+                    for (uint32_t m = 0; m < loader->matches.count; m++)
+                        if (loader->matches.at[m].source == source
+                            && loader->matches.at[m].node == node)
+                            seen = true;
+                    if (!seen) {
+                        PUSH(&loader->matches, ((struct style_match){source, node}));
+                        loader->result->matches++;
+                    }
+                    if (loader->result->matches == 1 && !seen) {
                         loader->result->source = source;
                         loader->result->node = node;
                         loader->result->path = unit->path;
