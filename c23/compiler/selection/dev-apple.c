@@ -516,32 +516,41 @@ bool dev_apple_session_reload(struct dev_apple_session *session, struct slice *e
         if (!dev_apple_build_ios(&session->params, next_generation, &next, error))
             return false;
         if (!apple_sign_simulator(next.bundle, session->params.cwd, error))
-            return false;
-        struct slice_list stop = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("terminate"));
-        PUSH(&stop, session->simulator);
-        PUSH(&stop, session->ios_product.identifier);
+            goto discard;
         struct process_result result = {};
-        if (!apple_process(stop, session->params.cwd, &result, error))
-            return false;
         struct slice_list install = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("install"));
         PUSH(&install, session->simulator);
         PUSH(&install, next.bundle);
         if (!apple_process(install, session->params.cwd, &result, error))
-            return false;
-        if (result.code != 0)
-            return apple_refuse(error, format("install reloaded iOS bundle on Simulator {}: {}",
-                                               session->simulator, result.errors));
-        struct slice_list launch = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("launch"));
+            goto discard;
+        if (result.code != 0) {
+            apple_refuse(error, format("install reloaded iOS bundle on Simulator {}: {}",
+                                       session->simulator, result.errors));
+            goto discard;
+        }
+        struct slice_list launch =
+            TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("launch"),
+                  TEXT("--terminate-running-process"));
         PUSH(&launch, session->simulator);
         PUSH(&launch, next.identifier);
         if (!apple_process(launch, session->params.cwd, &result, error))
-            return false;
-        if (result.code != 0)
-            return apple_refuse(error, format("launch reloaded iOS app on Simulator {}: {}",
-                                               session->simulator, result.errors));
+            goto discard;
+        if (result.code != 0) {
+            apple_refuse(error, format("launch reloaded iOS app on Simulator {}: {}",
+                                       session->simulator, result.errors));
+            goto discard;
+        }
         session->generation = next_generation;
         session->ios_product = next;
         return true;
+
+    discard: {
+        struct file_error cleanup = {};
+        if (!directory_remove_all(next.bundle, &cleanup))
+            *error = format("{}; cannot remove failed staged iOS reload `{}`: {}",
+                            *error, next.bundle, cleanup.text);
+        return false;
+    }
     }
     struct dev_apple_macos_product prior = session->product;
     struct dev_apple_macos_product next = {};
