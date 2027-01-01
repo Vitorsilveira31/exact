@@ -265,6 +265,17 @@ static bool windows_assets(const struct plan *plan, struct slice root,
             return windows_build_error(error, format("{}: {}", path, io.text));
         if (bytes.count > 8u * 1024u * 1024u || total > 16u * 1024u * 1024u - bytes.count)
             return windows_build_error(error, TEXT("app images exceed the 16 MiB desktop package limit"));
+        if (!slice_ends(slice_ascii_lower(source.str), TEXT(".png")))
+            return windows_build_error(
+                error, format("Windows app.exact currently packages PNG images only; convert `{}` to PNG",
+                              source.str));
+        struct png_picture decoded = {};
+        struct slice decode_error = {};
+        if (!png_read((struct slice){(const char *)bytes.at, bytes.count}, PNG_TO_COLOR8,
+                      64u * 1024u * 1024u, &decoded, &decode_error))
+            return windows_build_error(error, format("cannot decode app image `{}`: {}",
+                                                     source.str, decode_error));
+        free(decoded.pixels.at);
         total += bytes.count;
         slice_slice_map_put(pictures, source.str, (struct slice){(const char *)bytes.at, bytes.count});
     }
