@@ -262,13 +262,23 @@ static void record_component(struct graph_loader *loader, uint32_t source, uint3
             continue;
         const struct ast_component *callee =
             &loader->units.at[callee_source].file.components.at[callee_component];
+        const struct ast_file *callee_file = &loader->units.at[callee_source].file;
         struct style_param_values child = {};
         for (uint32_t p = 0; p < callee->props.count; p++) {
             const struct syntax_ast_param *prop = &callee->props.at[p];
             struct slice value = {};
+            bool supplied = false;
             for (uint32_t a = 0; a < node->use.args.count; a++)
-                if (slice_equal(node->use.args.at[a].name, prop->name))
+                if (slice_equal(node->use.args.at[a].name, prop->name)) {
+                    supplied = true;
                     value = expression_literal(&node->use.args.at[a].value, values);
+                }
+            if (!supplied) {
+                struct expr_option default_value =
+                    ast_file_filled_default(callee_file, callee->name, prop->name);
+                if (default_value.some && default_value.value.kind == EXPR_STR)
+                    value = default_value.value.str.text;
+            }
             if (value.length)
                 PUSH(&child, ((struct style_param_value){prop->name, value}));
         }

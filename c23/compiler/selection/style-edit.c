@@ -183,16 +183,21 @@ static struct slice json_quoted(struct slice value) {
 static bool numeric_spelling(struct slice value) {
     if (!value.length)
         return false;
-    uint32_t i = (value.at[0] == '+' || value.at[0] == '-') ? 1 : 0;
-    bool digit = false;
+    uint32_t i = value.at[0] == '-' ? 1 : 0;
+    bool whole = false;
     for (; i < value.length && value.at[i] >= '0' && value.at[i] <= '9'; i++)
-        digit = true;
+        whole = true;
+    if (!whole)
+        return false;
     if (i < value.length && value.at[i] == '.') {
         i++;
+        bool fraction = false;
         while (i < value.length && value.at[i] >= '0' && value.at[i] <= '9') {
-            digit = true;
+            fraction = true;
             i++;
         }
+        if (!fraction)
+            return false;
     }
     if (i < value.length && (value.at[i] == 'e' || value.at[i] == 'E')) {
         i++;
@@ -206,7 +211,17 @@ static bool numeric_spelling(struct slice value) {
         if (!exponent)
             return false;
     }
-    return digit && i == value.length;
+    return i == value.length;
+}
+
+static bool numeric_candidate(struct slice value) {
+    if (!value.length)
+        return false;
+    uint32_t i = value.at[0] == '+' || value.at[0] == '-' ? 1 : 0;
+    return i < value.length
+           && ((value.at[i] >= '0' && value.at[i] <= '9')
+               || (value.at[i] == '.' && i + 1 < value.length
+                   && value.at[i + 1] >= '0' && value.at[i + 1] <= '9'));
 }
 
 static struct slice value_spelling(struct slice value) {
@@ -328,6 +343,11 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
                                  test_id, property);
             return out;
         }
+        if (numeric_candidate(value) && !numeric_spelling(value)) {
+            out.message = format("`{}` is not a Contract number; use digits before and after a decimal point, or remove the leading `+`.",
+                                 value);
+            return out;
+        }
         struct syntax_span value_span = literal_span(&style_attr->value);
         const struct syntax_span *extent =
             syntax_span_syntax_span_map_get(file.names.extents, value_span);
@@ -407,6 +427,11 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
         insert--;
     if (!parenthesized && insert > head_start && source.at[insert - 1] == ':')
         insert--;
+    if (numeric_candidate(value) && !numeric_spelling(value)) {
+        out.message = format("`{}` is not a Contract number; use digits before and after a decimal point, or remove the leading `+`.",
+                             value);
+        return out;
+    }
     struct slice rendered = value_spelling(value);
     struct slice addition;
     if (parenthesized) {
