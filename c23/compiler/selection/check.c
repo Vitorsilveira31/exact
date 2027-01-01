@@ -32,12 +32,11 @@ static bool linux_activity_send_instruction(void *context, struct bytecode_instr
 static bool linux_activity_provider_selected(const struct plan *plan, const struct json *manifest) {
     struct json host = json_member(manifest, TEXT("host"));
     struct json linux = json_member(&host, TEXT("linux"));
-    if (json_member(&linux, TEXT("drawing")).kind != JSON_NULL)
-        return false;
     EACH (module, plan->modules)
         if (slice_equal(local_provider_interface(plan_str(plan, module->package)), NOTIFICATIONS))
             return false;
-    return code_any_instruction(plan, linux_activity_send_instruction, (void *)plan);
+    return json_member(&linux, TEXT("drawing")).kind != JSON_NULL
+           || code_any_instruction(plan, linux_activity_send_instruction, (void *)plan);
 }
 
 static struct json range_for(struct slice_slice_map files, struct slice file, struct syntax_span span) {
