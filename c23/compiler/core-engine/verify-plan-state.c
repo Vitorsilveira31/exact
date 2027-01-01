@@ -53,7 +53,6 @@ bool verify_plan_state_prefix(const struct core_engine_core_engine *engine, stru
         uint64_t bits;
     } now = {.number = session->now_ms};
 
-    put(out, TEXT("EXC1"));
     verify_plan_state_u64(out, now.bits);
     put_byte(out, 1);
     verify_plan_state_u64(out, settled.bits);
