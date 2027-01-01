@@ -37,11 +37,92 @@ static struct syntax_span literal_span(const struct expr *value) {
     }
 }
 
+static uint32_t element_header_end(struct slice source, struct syntax_span element,
+                                   bool *parenthesized, uint32_t *open_paren) {
+    uint32_t at = span_end(source, element);
+    *parenthesized = false;
+    *open_paren = 0;
+    if (at < source.length && source.at[at] == '#') {
+        at++;
+        while (at < source.length && source.at[at] != '(' && source.at[at] != ':'
+               && source.at[at] != ' ' && source.at[at] != '\t' && source.at[at] != '\n')
+            at++;
+    }
+    if (at < source.length && source.at[at] == '(') {
+        *parenthesized = true;
+        *open_paren = at;
+        uint32_t depth = 0;
+        uint8_t quote = 0;
+        bool escaped = false;
+        for (; at < source.length; at++) {
+            uint8_t c = source.at[at];
+            if (quote) {
+                if (escaped)
+                    escaped = false;
+                else if (c == '\\')
+                    escaped = true;
+                else if (c == quote)
+                    quote = 0;
+            } else if (c == '"' || c == '\'' || c == '`') {
+                quote = c;
+            } else if (c == '(') {
+                depth++;
+            } else if (c == ')' && --depth == 0) {
+                return at + 1;
+            }
+        }
+        return source.length;
+    }
+    uint32_t parens = 0, brackets = 0, braces = 0;
+    uint8_t quote = 0;
+    bool escaped = false;
+    for (; at < source.length; at++) {
+        uint8_t c = source.at[at];
+        if (quote) {
+            if (escaped)
+                escaped = false;
+            else if (c == '\\')
+                escaped = true;
+            else if (c == quote)
+                quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'' || c == '`') {
+            quote = c;
+        } else if (c == '(') {
+            parens++;
+        } else if (c == ')' && parens) {
+            parens--;
+        } else if (c == '[') {
+            brackets++;
+        } else if (c == ']' && brackets) {
+            brackets--;
+        } else if (c == '{') {
+            braces++;
+        } else if (c == '}' && braces) {
+            braces--;
+        } else if (!parens && !brackets && !braces && c == ':') {
+            return at + 1;
+        } else if (!parens && !brackets && !braces && c == '\n') {
+            return at;
+        }
+    }
+    return source.length;
+}
+
+static uint32_t attribute_end(struct slice source, const struct ast_file *file,
+                              const struct ast_attr *attr) {
+    struct syntax_span value_span = literal_span(&attr->value);
+    const struct syntax_span *extent = syntax_span_syntax_span_map_get(file->names.extents, value_span);
+    return span_end(source, extent ? *extent : value_span);
+}
+
 static const struct ast_attr *find_id_attr(struct ast_node_ref_list nodes, struct slice id,
                                            struct slice property, uint32_t *head_start,
-                                           uint32_t *head_end, const struct ast_file *file,
-                                           struct slice source, uint32_t *matches,
-                                           bool *computed_id) {
+                                           uint32_t *head_end, bool *parenthesized,
+                                           uint32_t *open_paren, struct slice source,
+                                           uint32_t *matches, bool *computed_id,
+                                           const struct ast_node **matched_node) {
     const struct ast_attr *result = nullptr;
     for (uint32_t i = 0; i < nodes.count; i++) {
         const struct ast_node *node = nodes.at[i];
@@ -66,9 +147,8 @@ static const struct ast_attr *find_id_attr(struct ast_node_ref_list nodes, struc
             continue;
         result = style_attr;
         *head_start = byte_at(source, node->element.span);
-        const struct syntax_span *extent =
-            syntax_span_syntax_span_map_get(file->names.extents, node->element.span);
-        *head_end = extent ? span_end(source, *extent) : *head_start;
+        *head_end = element_header_end(source, node->element.span, parenthesized, open_paren);
+        *matched_node = node;
     }
     return result;
 }
@@ -147,7 +227,8 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
                              error.span.line, error.span.col);
         return out;
     }
-    uint32_t matches = 0, head_start = 0, head_end = 0;
+    uint32_t matches = 0, head_start = 0, head_end = 0, open_paren = 0;
+    bool parenthesized = false;
     bool computed_id = false;
     const struct ast_attr *style_attr = nullptr;
     const struct ast_node *selected_node = nullptr;
@@ -165,7 +246,6 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
                 if (start == selected_start && (selected_end <= end || selected_end == start)) {
                     selected_node = node;
                     head_start = start;
-                    head_end = end;
                     break;
                 }
             }
@@ -180,13 +260,15 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
             if (attr->written && same_name(attr->name, property))
                 style_attr = attr;
         }
+        head_end =
+            element_header_end(source, selected_node->element.span, &parenthesized, &open_paren);
         matches = 1;
     } else {
         for (uint32_t c = 0; c < file.components.count; c++) {
             struct ast_node_ref_list nodes = ast_node_walk(file.components.at[c].view);
             const struct ast_attr *found =
-                find_id_attr(nodes, test_id, property, &head_start, &head_end, &file, source,
-                             &matches, &computed_id);
+                find_id_attr(nodes, test_id, property, &head_start, &head_end, &parenthesized,
+                             &open_paren, source, &matches, &computed_id, &selected_node);
             if (found)
                 style_attr = found;
         }
@@ -211,23 +293,67 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
         struct syntax_span span = extent ? *extent : value_span;
         uint32_t start = byte_at(source, span), end = span_end(source, span);
         if (remove) {
-            const struct syntax_span *attribute_extent =
-                syntax_span_syntax_span_map_get(file.names.extents, style_attr->span);
             uint32_t left = byte_at(source, style_attr->span);
-            uint32_t right = attribute_extent ? span_end(source, *attribute_extent) : end;
+            uint32_t right = attribute_end(source, &file, style_attr);
+            if (parenthesized) {
+                uint32_t after = right;
+                while (after < source.length
+                       && (source.at[after] == ' ' || source.at[after] == '\t'
+                           || source.at[after] == '\r' || source.at[after] == '\n'))
+                    after++;
+                if (after < source.length && source.at[after] == ',') {
+                    right = after + 1;
+                    while (right < source.length
+                           && (source.at[right] == ' ' || source.at[right] == '\t'
+                               || source.at[right] == '\r' || source.at[right] == '\n'))
+                        right++;
+                } else {
+                    uint32_t before = left;
+                    while (before > open_paren + 1
+                           && (source.at[before - 1] == ' ' || source.at[before - 1] == '\t'
+                               || source.at[before - 1] == '\r' || source.at[before - 1] == '\n'))
+                        before--;
+                    if (before > open_paren + 1 && source.at[before - 1] == ',')
+                        left = before - 1;
+                }
+                return splice(source, left, right, (struct slice){}, true);
+            }
             uint32_t line_start = left;
             while (line_start > 0 && source.at[line_start - 1] != '\n')
                 line_start--;
             uint32_t line_end = right;
             while (line_end < source.length && source.at[line_end] != '\n')
                 line_end++;
-            if (horizontal_space(slice_range(source, line_start, left))) {
+            uint32_t next_start = source.length;
+            uint32_t attr_start = left;
+            for (uint32_t i = 0; i < selected_node->element.attrs.count; i++) {
+                const struct ast_attr *other = &selected_node->element.attrs.at[i];
+                uint32_t other_start = byte_at(source, other->span);
+                if (other_start > attr_start && other_start < next_start) {
+                    uint32_t other_line_start = other_start;
+                    while (other_line_start > 0 && source.at[other_line_start - 1] != '\n')
+                        other_line_start--;
+                    if (other_line_start == line_start)
+                        next_start = other_start;
+                }
+            }
+            bool leading_only = horizontal_space(slice_range(source, line_start, left));
+            if (next_start < source.length) {
+                if (leading_only)
+                    left = line_start;
+                else
+                    while (left > line_start
+                           && (source.at[left - 1] == ' ' || source.at[left - 1] == '\t'))
+                        left--;
+                right = next_start;
+            } else if (leading_only) {
                 left = line_start;
                 right = line_end < source.length ? line_end + 1 : line_end;
             } else {
                 while (left > line_start
                        && (source.at[left - 1] == ' ' || source.at[left - 1] == '\t'))
                     left--;
+                right = line_end < source.length ? line_end + 1 : line_end;
             }
             return splice(source, left, right, (struct slice){}, true);
         }
@@ -239,12 +365,29 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
         return out;
     }
     uint32_t insert = head_end;
+    if (parenthesized && insert)
+        insert--;
     while (insert > head_start && (source.at[insert - 1] == ' ' || source.at[insert - 1] == '\t'))
         insert--;
-    if (insert > head_start && source.at[insert - 1] == ':')
+    if (!parenthesized && insert > head_start && source.at[insert - 1] == ':')
         insert--;
     struct slice rendered = value_spelling(value);
-    struct slice addition = format(" {}={}", property, rendered);
+    struct slice addition;
+    if (parenthesized) {
+        uint32_t content = open_paren + 1;
+        while (content < insert
+               && (source.at[content] == ' ' || source.at[content] == '\t'
+                   || source.at[content] == '\r' || source.at[content] == '\n'))
+            content++;
+        if (content == insert)
+            addition = format("{}={}", property, rendered);
+        else if (source.at[insert - 1] == ',')
+            addition = format(" {}={}", property, rendered);
+        else
+            addition = format(", {}={}", property, rendered);
+    } else {
+        addition = format(" {}={}", property, rendered);
+    }
     return splice(source, insert, insert, addition, false);
 }
 
