@@ -2,6 +2,7 @@
 #include "cli-migrate.h"
 #include "cli-fix.h"
 #include "../base/file.h"
+#include "../driver/driver.h"
 #include "../syntax/syntax.h"
 #include <string.h>
 
@@ -564,6 +565,18 @@ struct press_migration {
     struct slice *error;
 };
 
+static bool press_value_range(const struct press_migration *migration, const struct ast_attr *attr,
+                              uint32_t *start, uint32_t *end) {
+    struct syntax_span_syntax_span_pair_option range =
+        name_spans_expression(&migration->file->names, &attr->value);
+    if (!range.some)
+        return false;
+    *start = byte_at_line_column(migration->source, range.value.first.line, range.value.first.col);
+    *end = byte_at_line_column(migration->source, range.value.second.line,
+                               range.value.second.end_col);
+    return *start <= *end;
+}
+
 static struct slice press_property(struct slice name) {
     if (slice_is(name, "-exact-press-background-color"))
         return TEXT("background-color");
@@ -681,8 +694,43 @@ static bool press_owner(struct press_migration *migration, struct ast_attr_list 
             return false;
         }
         uint32_t start = byte_at_line_column(migration->source, attr->span.line, attr->span.col);
-        uint32_t end = byte_at_line_column(migration->source, attr->span.line, attr->span.end_col);
-        press_add_edit(&migration->edits, start, end, replacement);
+        uint32_t name_end = byte_at_line_column(migration->source, attr->span.line, attr->span.end_col);
+        uint32_t value_start = 0, value_end = 0;
+        if (!press_value_range(migration, attr, &value_start, &value_end)) {
+            *migration->error = format("cannot rename `{}` in `:active`: its value range is unavailable",
+                                       old);
+            return false;
+        }
+        struct slice text = replacement;
+        if (slice_is(replacement, "scale")) {
+            if (style_owner) {
+                *migration->error = TEXT("cannot migrate `-exact-press-scale`: a node may apply this style over its own `scale`");
+                return false;
+            }
+            double rest = 1;
+            if (!press_rest_scale(migration, attrs, &rest))
+                return false;
+            if (rest != 1) {
+                if (rest == 0 || attr->value.kind != EXPR_NUMBER) {
+                    *migration->error = TEXT("cannot migrate `-exact-press-scale`: its factor cannot be composed with the resting `scale`");
+                    return false;
+                }
+                double held = rest * attr->value.number.value;
+                if (!isfinite(held) || held <= 0) {
+                    *migration->error = TEXT("cannot migrate `-exact-press-scale`: the held scale is not positive and finite");
+                    return false;
+                }
+                text = format("{}{}{}", replacement,
+                              slice_range(migration->source, name_end, value_start), held);
+            } else {
+                text = format("{}{}", replacement,
+                              slice_range(migration->source, name_end, value_end));
+            }
+        } else {
+            text = format("{}{}", replacement,
+                          slice_range(migration->source, name_end, value_end));
+        }
+        press_add_edit(&migration->edits, start, value_end, text);
     }
     struct press_row_list {
         struct press_row *at;
@@ -692,11 +740,13 @@ static bool press_owner(struct press_migration *migration, struct ast_attr_list 
         struct slice name = press_property(attr->name);
         if (!name.length)
             continue;
-        struct syntax_span value_span = expr_span(&attr->value);
         uint32_t start = byte_at_line_column(migration->source, attr->span.line, attr->span.col);
         uint32_t name_end = byte_at_line_column(migration->source, attr->span.line, attr->span.end_col);
-        uint32_t value_start = byte_at_line_column(migration->source, value_span.line, value_span.col);
-        uint32_t finish = byte_at_line_column(migration->source, value_span.line, value_span.end_col);
+        uint32_t value_start = 0, finish = 0;
+        if (!press_value_range(migration, attr, &value_start, &finish)) {
+            *migration->error = format("cannot migrate `{}`: its value range is unavailable", attr->name);
+            return false;
+        }
         struct slice row = {};
         if (slice_is(name, "scale")) {
             if (style_owner) {
@@ -760,7 +810,9 @@ static bool press_owner(struct press_migration *migration, struct ast_attr_list 
     }
     uint32_t last_line = owner_span.line;
     for (uint32_t i = 0; i < rows.count; i++) {
-        struct syntax_span span = expr_span(&rows.at[i].attr->value);
+        struct syntax_span_syntax_span_pair_option range =
+            name_spans_expression(&migration->file->names, &rows.at[i].attr->value);
+        struct syntax_span span = range.some ? range.value.second : expr_span(&rows.at[i].attr->value);
         if (span.line > last_line)
             last_line = span.line;
     }
@@ -832,7 +884,38 @@ static bool rewrite_press_attributes(struct slice source, const struct ast_file 
     return true;
 }
 
-static bool migrated_source(struct slice before, struct slice *after, struct slice *error) {
+static bool rewrite_record_copies(struct slice path, struct slice *source, struct slice *error) {
+    struct compile_session session = compile_session_for_target((struct slice_option){});
+    for (;;) {
+        struct check_report report =
+            compile_session_check_path_source_for_target(&session, path, *source,
+                                                         (struct slice_option){});
+        const struct compile_error *copy = nullptr;
+        EACH (diagnostic, report.diagnostics)
+            if (slice_is(diagnostic->error.id, "type-legacy-record-copy")
+                && diagnostic->error.span.source_id == 0) {
+                copy = &diagnostic->error;
+                break;
+            }
+        if (!copy)
+            return true;
+        struct text_replacement_option replacement =
+            slate_legacy_record_copy_replacement(*source, copy->span);
+        if (!replacement.some || replacement.value.start > replacement.value.end
+            || replacement.value.end > source->length) {
+            *error = TEXT("cannot migrate a legacy record copy: its replacement range is unavailable");
+            return false;
+        }
+        struct builder out = {};
+        put(&out, slice_range(*source, 0, replacement.value.start));
+        put(&out, replacement.value.text);
+        put(&out, slice_from(*source, replacement.value.end));
+        *source = built(&out);
+    }
+}
+
+static bool migrated_source(struct slice path, struct slice before, struct slice *after,
+                            struct slice *error) {
     struct ast_file_partial_result_migrate_edit_list_pair initial =
         migration_parsed_with_edits(before, 0);
     bool needs_slate = false;
@@ -894,6 +977,8 @@ static bool migrated_source(struct slice before, struct slice *after, struct sli
         }
         *after = pressed;
     }
+    if (!rewrite_record_copies(path, after, error))
+        return false;
     (void)shape_changed;
     return true;
 }
@@ -1007,7 +1092,7 @@ static bool migration_walk_directory(struct slice root, struct slice relative, u
             continue;
         }
         struct slice after = {}, failure = {};
-        if (!migrated_source(source, &after, &failure)) {
+        if (!migrated_source(path, source, &after, &failure)) {
             PUSH(&walk->checklist, json_text(format("{}: {}", child, failure)));
             continue;
         }
@@ -1090,7 +1175,7 @@ struct cli_outcome cli_migrate(const struct cli_session_params *params) {
         return migration_refusal(format("{}: {}", params->target, io.text));
     struct slice before = text_of_bytes(bytes);
     struct slice after = {}, failure = {};
-    if (!migrated_source(before, &after, &failure))
+    if (!migrated_source(path, before, &after, &failure))
         return migration_refusal(format("{}: {}", params->target, failure));
     struct slice status = slice_equal(before, after) ? TEXT("unchanged") : TEXT("migrated");
     if (do_write && !slice_equal(before, after)) {
