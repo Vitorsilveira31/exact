@@ -35,16 +35,15 @@ $(COMPILER_ADMISSION): EXTRA_FLAGS += -DEXACT_COMPILER=1
 SOURCES := $(filter-out core-engine/draw%.c,$(SOURCES))
 SOURCES += $(wildcard selection/*.c web/*.c ../vendor/brotli/common/*.c ../vendor/brotli/enc/*.c)
 SOURCES += apple/inset-readers.c surface/shader-keys.c surface/assets/bundle.c surface/assets/model.c
+SOURCES += $(wildcard macos/*.c)
 ifeq ($(shell uname -s),Darwin)
-LDLIBS += -framework ImageIO -framework CoreGraphics -framework CoreFoundation -lobjc
+LDLIBS += -framework ImageIO -framework CoreGraphics -framework CoreFoundation -lobjc -lcompression
 endif
 APK_DELIVERY := delivery/manifest.c delivery/record.c delivery/delivery.c delivery/evolution.c $(wildcard delivery/trust/*.c)
 SOURCES += $(APK_DELIVERY)
 $(addprefix $(DIR)/,$(APK_DELIVERY:.c=.o)): EXTRA_FLAGS += -DEXACT_DELIVERY=1
 ifeq ($(MACOS_STAGE),1)
 $(DIR)/main.o: CPPFLAGS += -DEXACT_MACOS_STAGE=1
-SOURCES += $(wildcard macos/*.c)
-LDLIBS += -lcompression
 endif
 else ifeq ($(PLATFORM),macos)
 FLAGS += -DEXACT_MACOS=1 -DEXACT_HOST_APPKIT=1

@@ -45,6 +45,11 @@ bool macos_app_icon(struct slice app, const struct json *manifest, struct u8_lis
 // Compile a Contract entry and create a new Contents directory. The parent directory must already exist.
 bool macos_compile_stage(struct slice contract, struct slice contents, struct slice *executable_name,
                          struct slice *error);
+bool macos_compile_stage_with_plan(struct slice contract, struct slice contents,
+                                   struct slice *executable_name, struct plan *plan,
+                                   struct slice *error);
+bool macos_compile_plan(struct slice contract, struct slice target, struct plan *plan,
+                        struct slice *error);
 
 // The caller owns a private, empty Contents directory. Discard the stage on any failure.
 // On success link the executable under MacOS/, then sign and publish the resulting bundle.

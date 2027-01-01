@@ -191,8 +191,9 @@ bool macos_stage_bundle(struct slice app_dir, struct slice contents, const struc
     return stage_compiled(app_dir, contents, plan, nullptr, executable_name, error);
 }
 
-bool macos_compile_stage(struct slice contract, struct slice contents, struct slice *executable_name,
-                         struct slice *error) {
+bool macos_compile_stage_with_plan(struct slice contract, struct slice contents,
+                                   struct slice *executable_name, struct plan *plan_out,
+                                   struct slice *error) {
     struct file_error e;
     struct slice entry;
     if (!path_canonical(contract, &entry, &e)) {
@@ -225,9 +226,46 @@ bool macos_compile_stage(struct slice contract, struct slice contents, struct sl
     bool collection = compiled.kind == PORT_COMPILED_COLLECTION;
     const struct plan *plan = collection ? &compiled.collection.plan.plan : &compiled.ordinary.first;
     const struct u8_list *origin = collection ? &compiled.collection.envelope : nullptr;
-    if (stage_compiled(parent.value, contents, plan, origin, executable_name, error))
+    if (stage_compiled(parent.value, contents, plan, origin, executable_name, error)) {
+        if (plan_out)
+            *plan_out = *plan;
         return true;
+    }
     if (!directory_remove_all(contents, &e))
         *error = format("{}\nremove incomplete stage {}: {}", *error, contents, e.text);
     return false;
+}
+
+bool macos_compile_stage(struct slice contract, struct slice contents, struct slice *executable_name,
+                         struct slice *error) {
+    return macos_compile_stage_with_plan(contract, contents, executable_name, nullptr, error);
+}
+
+bool macos_compile_plan(struct slice contract, struct slice target, struct plan *plan_out,
+                        struct slice *error) {
+    struct file_error io;
+    struct slice entry;
+    if (!path_canonical(contract, &entry, &io)) {
+        *error = format("resolve {}: {}", contract, io.text);
+        return false;
+    }
+    struct compile_session session = compile_session_for_target((struct slice_option){true, target});
+    struct port_compiled compiled = {};
+    struct compile_error_list errors = {};
+    if (!compile_session_compile_path_ported_for_target(&session, entry, target, &compiled, &errors)) {
+        struct slice_list messages = {};
+        EACH (reason, errors) {
+            struct slice file = reason->file.some ? reason->file.value : contract;
+            PUSH(&messages, format("{}:{}:{} [{}] {}", file, reason->span.line,
+                                   reason->span.col, reason->id, reason->message));
+        }
+        *error = slice_join(messages, TEXT("\n"));
+        return false;
+    }
+    if (compiled.kind == PORT_COMPILED_COLLECTION) {
+        *error = TEXT("the C23 iOS bundle preparer does not yet stamp account collections.");
+        return false;
+    }
+    *plan_out = compiled.ordinary.first;
+    return true;
 }

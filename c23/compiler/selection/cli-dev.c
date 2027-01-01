@@ -5,11 +5,20 @@
 #include "../base/file.h"
 #include "../base/thread.h"
 #include "../base/command.h"
+#include "../modules/modules.h"
 #include "../web/output.h"
 #include "../web/publish.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if __has_include("dev-apple.h")
+#include "dev-apple.h"
+#define DEV_HAS_APPLE 1
+#endif
+#if __has_include("dev-desktop.h")
+#include "dev-desktop.h"
+#define DEV_HAS_DESKTOP 1
+#endif
 #ifndef _WIN32
 #include <termios.h>
 #include <unistd.h>
@@ -97,6 +106,107 @@ static struct cli_outcome dev_result(struct slice host, bool has_host, struct sl
     return cli_outcome_new(result, text);
 }
 
+static bool desktop_platform_run(const struct cli_session_params *params, struct slice platform,
+                                 struct slice *error) {
+    if (slice_equal(platform, TEXT("linux")) || slice_equal(platform, TEXT("windows"))) {
+#ifdef DEV_HAS_DESKTOP
+        return dev_desktop_run(params, platform, error);
+#else
+        *error = format("the C23 desktop dev backend is not linked for `{}`", platform);
+        return false;
+#endif
+    }
+    *error = format("unsupported dev host `{}`", platform);
+    return false;
+}
+
+static struct cli_outcome run_platform(const struct cli_session_params *params,
+                                       struct slice platform) {
+    struct slice error = {};
+    if (!desktop_platform_run(params, platform, &error))
+        return refused_diag(dev_refused_diag(error, (struct slice){}));
+    return dev_result(platform, true, (struct slice){}, false, 1, false,
+                      format("exact dev: {} host stopped.\n", platform));
+}
+
+#ifdef DEV_HAS_APPLE
+static struct dev_apple_session *apple_session_start(const struct cli_session_params *params,
+                                                     struct slice platform, bool pick,
+                                                     struct slice *error) {
+    struct cli_session_params selected = *params;
+    if (pick && !has_flag(&selected, TEXT("--pick")))
+        PUSH(&selected.argv, TEXT("--pick"));
+    struct dev_apple_session *session =
+        dev_apple_session_open(&selected, platform, error);
+    if (!session)
+        return nullptr;
+    if (slice_equal(platform, TEXT("ios"))) {
+        struct slice simulator = {};
+        if (!dev_apple_session_select_simulator(session, &simulator, error))
+            goto failed;
+        fprintf(stderr, "exact dev (ios): selected simulator %.*s\n",
+                (int)simulator.length, simulator.at);
+    }
+    if (!dev_apple_session_start(session, error))
+        goto failed;
+    return session;
+
+failed:
+    {
+        struct slice end_error = {};
+        if (!dev_apple_session_end(session, &end_error) && end_error.length)
+            fprintf(stderr, "exact dev (%.*s): session cleanup: %.*s\n",
+                    (int)platform.length, platform.at,
+                    (int)end_error.length, end_error.at);
+    }
+    return nullptr;
+}
+
+static bool apple_session_end(struct dev_apple_session **session, struct slice platform,
+                              struct slice *error) {
+    if (!*session)
+        return true;
+    if (!dev_apple_session_end(*session, error)) {
+        if (error->length)
+            fprintf(stderr, "exact dev (%.*s): session cleanup: %.*s\n",
+                    (int)platform.length, platform.at,
+                    (int)error->length, error->at);
+        return false;
+    }
+    *session = nullptr;
+    return true;
+}
+
+static bool apple_session_reload(struct dev_apple_session *session, struct slice platform,
+                                 struct slice *error) {
+    if (!session) {
+        *error = TEXT("start an Apple development session first");
+        return false;
+    }
+    if (!dev_apple_session_reload(session, error))
+        return false;
+    fprintf(stderr, "exact dev (%.*s): reloaded\n",
+            (int)platform.length, platform.at);
+    return true;
+}
+
+static bool apple_session_logs(struct dev_apple_session *session, struct slice platform,
+                               struct slice *error) {
+    if (!session) {
+        *error = TEXT("start an Apple development session first");
+        return false;
+    }
+    struct slice logs = {};
+    if (!dev_apple_session_logs(session, &logs, error))
+        return false;
+    fprintf(stderr, "exact dev (%.*s): logs\n%.*s",
+            (int)platform.length, platform.at, (int)logs.length, logs.at);
+    if (logs.length && logs.at[logs.length - 1] != '\n')
+        fputc('\n', stderr);
+    return true;
+}
+#endif
+
 static struct cli_outcome once_web(struct slice app, bool has_host, struct slice host) {
     struct slice out_dir = path_join(dev_cache(app, TEXT("dev-web")),
                                      format("once-{}", once_run_id()));
@@ -145,7 +255,7 @@ static bool watch_name_ignored(struct slice name) {
     return slice_ends(name, TEXT(".log"));
 }
 
-static void watch_walk(struct slice dir, struct watch_file_list *out) {
+static void watch_walk(struct slice app, struct slice dir, struct watch_file_list *out) {
     struct directory_entry_list entries = {};
     if (!directory_entries(dir, &entries, nullptr))
         return;
@@ -154,10 +264,24 @@ static void watch_walk(struct slice dir, struct watch_file_list *out) {
         if (watch_name_ignored(name))
             continue;
         struct file_information info = {};
-        if (!file_status(entries.at[i].path, &info, nullptr))
+        if (!file_link_status(entries.at[i].path, &info, nullptr))
             continue;
         if (info.kind == FILE_DIRECTORY) {
-            watch_walk(entries.at[i].path, out);
+            watch_walk(app, entries.at[i].path, out);
+        } else if (info.kind == FILE_LINK) {
+            struct slice_option parent = path_parent(entries.at[i].path);
+            struct slice modules = path_join(app, TEXT("modules"));
+            struct slice resolved = {};
+            struct slice ignored = {};
+            if (parent.some && slice_equal(parent.value, modules)
+                && linked_module(app, name, (struct slice_option){}, &resolved, &ignored)
+                && path_is_directory(resolved)) {
+                PUSH(out, ((struct watch_file){.path = entries.at[i].path, .size = info.size,
+                                               .modified = info.modified, .changed = info.changed,
+                                               .device = info.device, .node = info.node,
+                                               .kind = info.kind}));
+                watch_walk(app, entries.at[i].path, out);
+            }
         } else if (info.kind == FILE_REGULAR) {
             PUSH(out, ((struct watch_file){.path = entries.at[i].path, .size = info.size,
                                            .modified = info.modified, .changed = info.changed,
@@ -172,12 +296,36 @@ static int watch_file_order(const void *left, const void *right) {
     return path_order(a->path, b->path);
 }
 
-static struct dev_snapshot watch_capture(struct slice app) {
+static struct dev_snapshot watch_capture(struct slice app, struct slice_list sources) {
     struct dev_snapshot snapshot = {.has_strings =
                                         path_is_directory(path_join(app, TEXT("strings")))};
-    watch_walk(app, &snapshot.files);
+    watch_walk(app, app, &snapshot.files);
+    EACH (source, sources) {
+        struct file_information info = {};
+        struct slice path = *source;
+        if (path_is_absolute(path) && file_status(path, &info, nullptr)
+            && info.kind == FILE_REGULAR)
+            PUSH(&snapshot.files, ((struct watch_file){
+                .path = path, .size = info.size, .modified = info.modified,
+                .changed = info.changed, .device = info.device, .node = info.node,
+                .kind = info.kind}));
+        else if (!path_is_absolute(path)
+                 && file_status(path_join(app, path), &info, nullptr)
+                 && info.kind == FILE_REGULAR)
+            PUSH(&snapshot.files, ((struct watch_file){
+                .path = path_join(app, path), .size = info.size, .modified = info.modified,
+                .changed = info.changed, .device = info.device, .node = info.node,
+                .kind = info.kind}));
+    }
     if (snapshot.files.count > 1)
         qsort(snapshot.files.at, snapshot.files.count, sizeof *snapshot.files.at, watch_file_order);
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < snapshot.files.count; i++) {
+        if (kept && slice_equal(snapshot.files.at[kept - 1].path, snapshot.files.at[i].path))
+            continue;
+        snapshot.files.at[kept++] = snapshot.files.at[i];
+    }
+    snapshot.files.count = kept;
     return snapshot;
 }
 
@@ -209,7 +357,7 @@ static bool terminal_enter(struct dev_terminal *terminal) {
     if (tcgetattr(STDIN_FILENO, &terminal->saved) != 0)
         return false;
     struct termios raw = terminal->saved;
-    raw.c_lflag &= (tcflag_t) ~(ICANON | ECHO);
+    raw.c_lflag &= (tcflag_t) ~(ICANON | ECHO | ISIG);
     raw.c_cc[VMIN] = 0;
     raw.c_cc[VTIME] = 1;
     if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0)
@@ -234,7 +382,8 @@ static void terminal_leave(struct dev_terminal *terminal) {
 
 static bool stdout_is_tty(void) {
 #ifndef _WIN32
-    return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
+    return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)
+           && getenv("CI") == nullptr && getenv("EXACT_NON_INTERACTIVE") == nullptr;
 #else
     return false;
 #endif
@@ -279,23 +428,29 @@ struct cli_outcome cli_dev_run(const struct cli_session_params *params) {
         return refused_diag(dev_no_app_diag());
     bool has_host = params->has_host;
     struct slice host = has_host ? params->host : (struct slice){};
-    if (has_host && (slice_equal(host, TEXT("linux")) || slice_equal(host, TEXT("windows")))) {
-        if (has_flag(params, TEXT("--lan")))
-            return refused_diag(dev_refused_diag(
-                slice_equal(host, TEXT("linux"))
-                    ? TEXT("`--lan` is only available for the web dev server on Linux")
-                    : TEXT("`--lan` is not available for the Windows dev host"),
-                (struct slice){}));
-        return refused_diag(dev_refused_diag(TEXT("this dev host is not supported by the C23 port"),
-                                            (struct slice){}));
-    }
     bool pick = has_flag(params, TEXT("--pick"));
     bool once = has_flag(params, TEXT("--once"));
     bool lan = has_flag(params, TEXT("--lan"));
     bool no_interactive = has_flag(params, TEXT("--no-interactive"));
     bool json = has_flag(params, TEXT("--json"));
-    if (pick && (!has_host || slice_equal(host, TEXT("web"))
-                 || slice_equal(host, TEXT("macos")))) {
+    bool can_tty = !no_interactive && !once && !json && stdout_is_tty();
+    if (has_host && (slice_equal(host, TEXT("linux")) || slice_equal(host, TEXT("windows")))) {
+        bool linux = slice_equal(host, TEXT("linux"));
+        if (lan)
+            return refused_diag(dev_refused_diag(
+                linux
+                    ? TEXT("`--lan` is only available for the web dev server on Linux")
+                    : TEXT("`--lan` is not available for the Windows dev host"),
+                (struct slice){}));
+        if (pick || arg_value(params, TEXT("sim")) || arg_value(params, TEXT("port")))
+            return refused_diag(dev_refused_diag(
+                linux ? TEXT("Linux dev takes no simulator, picker or port")
+                      : TEXT("Windows dev takes no simulator, picker or port"),
+                (struct slice){}));
+        return run_platform(params, host);
+    }
+    if (pick && (!can_tty || !has_host || slice_equal(host, TEXT("web"))
+                  || slice_equal(host, TEXT("macos")))) {
         struct slice reason = slice_equal(host, TEXT("web"))
                                   ? TEXT("`--pick` selects an iOS Simulator and cannot be combined with host `web`")
                               : slice_equal(host, TEXT("macos"))
@@ -303,12 +458,35 @@ struct cli_outcome cli_dev_run(const struct cli_session_params *params) {
                                   : TEXT("`--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)");
         return refused_diag(dev_refused_diag(reason, TEXT("--sim <udid|name>")));
     }
-    if (has_host && (slice_equal(host, TEXT("ios")) || slice_equal(host, TEXT("macos"))))
-        return refused_diag(dev_refused_diag(TEXT("this dev host is not supported by the C23 port"),
-                                            (struct slice){}));
-    if (once)
-        return once_web(app, has_host, host);
-    struct dev_snapshot seen = watch_capture(app);
+    bool apple_host = has_host
+                      && (slice_equal(host, TEXT("ios")) || slice_equal(host, TEXT("macos")));
+    struct dev_apple_session *apple_session = nullptr;
+    struct slice apple_platform = {};
+    if (apple_host) {
+#ifdef DEV_HAS_APPLE
+        struct slice error = {};
+        apple_session = apple_session_start(params, host, pick, &error);
+        if (!apple_session)
+            return refused_diag(dev_refused_diag(error, (struct slice){}));
+        apple_platform = host;
+#else
+        return refused_diag(dev_refused_diag(
+            format("the C23 Apple dev backend is not linked for `{}`", host),
+            (struct slice){}));
+#endif
+    }
+    if (once) {
+        if (!apple_host)
+            return once_web(app, has_host, host);
+#ifdef DEV_HAS_APPLE
+        struct slice error = {};
+        (void)apple_session_end(&apple_session, apple_platform, &error);
+#endif
+        return dev_result(host, true, (struct slice){}, false, 1, false,
+                          format("exact dev --once: {} build passed.\n", host));
+    }
+    struct slice_list watched_sources = {};
+    struct dev_snapshot seen = watch_capture(app, watched_sources);
 
     const struct json *port_value = arg_value(params, TEXT("port"));
     int64_t port = 0;
@@ -319,7 +497,6 @@ struct cli_outcome cli_dev_run(const struct cli_session_params *params) {
         else if (port_value->kind == JSON_SIGNED)
             port = port_value->negative;
     }
-    bool can_tty = !no_interactive && !json && stdout_is_tty();
     struct dev_server *server = nullptr;
     struct slice url = {};
     if (!has_host || slice_equal(host, TEXT("web"))) {
@@ -328,6 +505,8 @@ struct cli_outcome cli_dev_run(const struct cli_session_params *params) {
         if (!server)
             return refused_diag(dev_refused_diag(error, (struct slice){}));
         struct dev_build_outcome first = dev_server_rebuild(server);
+        watched_sources = first.source_paths;
+        seen = watch_capture(app, watched_sources);
         url = dev_server_url(server);
         fprintf(stderr, "exact dev: serving %.*s\n", (int)url.length, url.at);
         if (lan)
@@ -350,11 +529,24 @@ struct cli_outcome cli_dev_run(const struct cli_session_params *params) {
 #ifndef _WIN32
             ssize_t got = read(STDIN_FILENO, &byte, 1);
             if (got == 1) {
-                if (byte == 'q' || byte == 3)
+                if (byte == 'q' || byte == 3) {
+#ifdef DEV_HAS_APPLE
+                    struct slice error = {};
+                    (void)apple_session_end(&apple_session, apple_platform, &error);
+#endif
                     break;
-                if (byte == 'r')
+                }
+                if (byte == 'r') {
                     manual = true;
-                else if (byte == 'w') {
+                    struct slice error = {};
+#ifdef DEV_HAS_APPLE
+                    if (apple_session
+                        && !apple_session_reload(apple_session, apple_platform, &error))
+                        fprintf(stderr, "exact dev (%.*s): %.*s\n",
+                                (int)apple_platform.length, apple_platform.at,
+                                (int)error.length, error.at);
+#endif
+                } else if (byte == 'w') {
                     if (!server) {
                         struct slice error = {};
                         server = dev_server_bind(app, port, has_port, lan, &error);
@@ -374,6 +566,47 @@ struct cli_outcome cli_dev_run(const struct cli_session_params *params) {
                     }
                 } else if (byte == '?') {
                     print_keybar();
+                } else if (byte == 'i' || byte == 'I' || byte == 'm') {
+                    struct slice platform = byte == 'm' ? TEXT("macos") : TEXT("ios");
+                    terminal_leave(&terminal);
+                    struct slice error = {};
+#ifdef DEV_HAS_APPLE
+                    if (apple_session
+                        && !apple_session_end(&apple_session, apple_platform, &error)) {
+                        fprintf(stderr, "exact dev (%.*s): %.*s\n",
+                                (int)apple_platform.length, apple_platform.at,
+                                (int)error.length, error.at);
+                    } else {
+                        apple_platform = (struct slice){};
+                        apple_session = apple_session_start(params, platform, byte == 'I',
+                                                            &error);
+                        if (apple_session)
+                            apple_platform = platform;
+                        else
+                            fprintf(stderr, "exact dev (%.*s): %.*s\n",
+                                    (int)platform.length, platform.at,
+                                    (int)error.length, error.at);
+                    }
+#else
+                    error = format("the C23 Apple dev backend is not linked for `{}`", platform);
+                    fprintf(stderr, "exact dev (%.*s): %.*s\n",
+                            (int)platform.length, platform.at,
+                            (int)error.length, error.at);
+#endif
+                    if (!terminal_enter(&terminal)) {
+                        interactive = false;
+                        fprintf(stderr, "exact dev: interactive keys unavailable\n");
+                    }
+                } else if (byte == 'l') {
+                    struct slice error = {};
+#ifdef DEV_HAS_APPLE
+                    if (!apple_session_logs(apple_session, apple_platform, &error))
+                        fprintf(stderr, "exact dev (%.*s): %.*s\n",
+                                (int)apple_platform.length, apple_platform.at,
+                                (int)error.length, error.at);
+#else
+                    fprintf(stderr, "exact dev: the C23 Apple dev backend is not linked\n");
+#endif
                 }
             }
 #else
@@ -386,7 +619,7 @@ struct cli_outcome cli_dev_run(const struct cli_session_params *params) {
         if (manual || now - last_poll >= (int64_t)interval_ms * 1000000LL) {
             last_poll = now;
             for (;;) {
-                struct dev_snapshot scratch = watch_capture(app);
+                struct dev_snapshot scratch = watch_capture(app, watched_sources);
                 if (!manual && watch_same(&seen, &scratch))
                     break;
                 bool manual_was_set = manual;
@@ -397,8 +630,19 @@ struct cli_outcome cli_dev_run(const struct cli_session_params *params) {
                 if (server) {
                     struct dev_build_outcome built = manual_was_set
                         ? dev_server_rebuild(server) : dev_server_refresh(server);
+                    if (built.passed)
+                        watched_sources = built.source_paths;
                     report_build(&built);
                 }
+#ifdef DEV_HAS_APPLE
+                if (!manual_was_set && apple_session) {
+                    struct slice error = {};
+                    if (!apple_session_reload(apple_session, apple_platform, &error))
+                        fprintf(stderr, "exact dev (%.*s): %.*s\n",
+                                (int)apple_platform.length, apple_platform.at,
+                                (int)error.length, error.at);
+                }
+#endif
             }
         }
     }
@@ -406,6 +650,12 @@ struct cli_outcome cli_dev_run(const struct cli_session_params *params) {
     bool has_url = server != nullptr;
     if (server)
         dev_server_shutdown(server);
+#ifdef DEV_HAS_APPLE
+    {
+        struct slice error = {};
+        (void)apple_session_end(&apple_session, apple_platform, &error);
+    }
+#endif
     terminal_leave(&terminal);
     struct slice note = has_url ? format(" ({})", url) : (struct slice){};
     struct slice text = format("exact dev: stopped after {} build(s){}\n", rebuilds, note);

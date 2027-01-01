@@ -1,0 +1,4 @@
+# Headers follow serde field order in host/linux/api/src/format.rs and host/windows/api/src/package.rs.
+# The payload is the four bytes "plan"; the digest covers header, newline, and payload.
+linux 26d17ac39053c07b32bf323afc84ecfa3e76fd7b47a792782a6bc01651151fe1 {"schema":null,"protocol":"fixture-linux","app":{"id":"local.exact.app","name":"Exact","dev":true,"binding":null}}
+windows 8238205718fed9a9913f74e898e089b49c096d42cdae0418780f9f62e2e8a782 {"protocol":"exact-windows/0.1.0/plain/fixture","app":{"id":"local.exact.app","name":"Exact","version":"0.0.0","start":"/","window":{"width":960.0,"height":720.0,"minWidth":320.0,"minHeight":240.0,"keepRunning":false},"dev":true,"grants":[],"script":false},"plan":4,"module":0,"art":{"pictures":[],"symbols":[],"vectors":[]}}
