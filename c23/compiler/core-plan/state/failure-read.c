@@ -99,10 +99,9 @@ struct u32_list state_session_component_use_chain(struct state_session *self, st
                 continue;
             const struct component_slots_row *sl = &plan->component_slots.at[index];
             while (count) {
-                const struct component_uses_row *caller = plan_component_use(plan, at[count - 1]);
+                const struct component_uses_row *caller = plan_component_use(plan, at[--count]);
                 if (caller && caller->def == sl->def)
                     break;
-                count--;
             }
         }
     }
