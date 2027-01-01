@@ -22,6 +22,24 @@ static bool linux_delivery_command(void *context, struct slice name, uint64_t ar
     return slice_in(name, "deliveryActivate", "deliveryCheck");
 }
 
+static bool linux_activity_send_instruction(void *context, struct bytecode_instruction instruction) {
+    const struct plan *plan = context;
+    return instruction.op == OPCODE_SEND
+           && slice_in(plan_str(plan, (struct str_id){(uint32_t)instruction.args.at[1]}),
+                       "startActivity", "updateActivity", "endActivity");
+}
+
+static bool linux_activity_provider_selected(const struct plan *plan, const struct json *manifest) {
+    struct json host = json_member(manifest, TEXT("host"));
+    struct json linux = json_member(&host, TEXT("linux"));
+    if (json_member(&linux, TEXT("drawing")).kind != JSON_NULL)
+        return false;
+    EACH (module, plan->modules)
+        if (slice_equal(local_provider_interface(plan_str(plan, module->package)), NOTIFICATIONS))
+            return false;
+    return code_any_instruction(plan, linux_activity_send_instruction, (void *)plan);
+}
+
 static struct json range_for(struct slice_slice_map files, struct slice file, struct syntax_span span) {
     const struct slice *text = slice_slice_map_get(files, file);
     if (!span.line || !text)
@@ -270,7 +288,8 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
                 struct json host_config = json_member(&manifest.json, TEXT("host"));
                 struct json linux = json_member(&host_config, TEXT("linux"));
                 struct json updates = json_member(&linux, TEXT("activityUpdates"));
-                if (manifest_live_activities(&manifest, &activities, &activity_error)) {
+                if (linux_activity_provider_selected(checked_plan, &manifest.json)
+                    && manifest_live_activities(&manifest, &activities, &activity_error)) {
                     EACH (activity, activities)
                         if (activity->push && json_member(&updates, activity->kind).kind != JSON_STRING) {
                             struct slice message = format("Activity {} requires push. Set its public HTTPS URL in host.linux.activityUpdates for a signed drawing release.",
