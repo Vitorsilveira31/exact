@@ -85,21 +85,9 @@ static struct cli_outcome module_inspect_refuse(struct slice message) {
     return cli_outcome_refused(findings);
 }
 
-static bool valid_slug(struct slice name) {
-    if (!name.length || name.length > 64 || name.at[0] < 'a' || name.at[0] > 'z')
-        return false;
-    bool hyphen = false;
-    for (uint32_t i = 0; i < name.length; i++) {
-        char c = name.at[i];
-        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
-            hyphen = false;
-            continue;
-        }
-        if (c != '-' || hyphen || i + 1 == name.length)
-            return false;
-        hyphen = true;
-    }
-    return true;
+static bool module_valid_slug(struct slice name) {
+    struct slice slug, error;
+    return local_slug(format("local/{}", name), &slug, &error);
 }
 
 static struct slice pascal_slug(struct slice name) {
@@ -143,7 +131,7 @@ static bool write_new_file(struct slice root, struct slice relative, struct slic
 
 static struct cli_outcome module_new(const struct cli_session_params *params,
                                      struct slice name) {
-    if (!valid_slug(name))
+    if (!module_valid_slug(name))
         return module_refuse(format("invalid local module `local/{}`, expected local/<lowercase-slug>",
                                     name));
     struct json receipt = json_member(&params->args, TEXT("receipt"));
@@ -212,16 +200,25 @@ static struct cli_outcome module_new(const struct cli_session_params *params,
     }
 
     struct slice modules = path_join(app, TEXT("modules"));
+    struct file_information modules_info = {};
+    if (!file_link_status(modules, &modules_info, &io)) {
+        if (io.kind != FILE_NOT_FOUND || !directory_make(modules, &io)
+            || !file_link_status(modules, &modules_info, &io)) {
+            file_unlock(manifest_file);
+            file_close(manifest_file);
+            return module_refuse(format("modules: {}", io.text));
+        }
+    }
+    if (modules_info.kind != FILE_DIRECTORY) {
+        file_unlock(manifest_file);
+        file_close(manifest_file);
+        return module_refuse(TEXT("Expected a regular modules directory inside the app."));
+    }
     struct slice dir = path_join(modules, name);
     if (path_exists(dir)) {
         file_unlock(manifest_file);
         file_close(manifest_file);
         return module_refuse(format("{}: file exists", dir));
-    }
-    if (!directory_make(modules, &io) && !path_is_directory(modules)) {
-        file_unlock(manifest_file);
-        file_close(manifest_file);
-        return module_refuse(format("modules: {}", io.text));
     }
     if (!directory_make(dir, &io)) {
         file_unlock(manifest_file);
