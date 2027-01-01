@@ -234,6 +234,11 @@ bool verify_engine_state(const struct core_engine_core_engine *engine, struct bu
             *error = TEXT("missing engine or output");
         return false;
     }
+    if (engine->queue.count) {
+        if (error)
+            *error = TEXT("exact-state snapshot has pending engine inputs");
+        return false;
+    }
     put(out, TEXT("EXC1"));
     struct api_viewport viewport = dev_current_viewport(engine);
     verify_canonical_f32(out, viewport.width);
