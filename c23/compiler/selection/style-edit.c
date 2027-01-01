@@ -222,6 +222,22 @@ static bool horizontal_space(struct slice value) {
     return true;
 }
 
+static uint32_t skip_paren_trivia(struct slice source, uint32_t at) {
+    for (;;) {
+        while (at < source.length
+               && (source.at[at] == ' ' || source.at[at] == '\t' || source.at[at] == '\r'
+                   || source.at[at] == '\n'))
+            at++;
+        if (at + 1 >= source.length || source.at[at] != '/' || source.at[at + 1] != '/')
+            return at;
+        at += 2;
+        while (at < source.length && source.at[at] != '\n'
+               && !(source.at[at] == '\r' && at + 1 < source.length
+                    && source.at[at + 1] == '\n'))
+            at++;
+    }
+}
+
 static struct advanced_style_edit_location splice(struct slice source, uint32_t start, uint32_t end,
                                                   struct slice replacement, bool remove) {
     struct advanced_style_edit_location out = {.start = start, .end = end, .remove = remove,
@@ -321,11 +337,7 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
             uint32_t left = byte_at(source, style_attr->span);
             uint32_t right = attribute_end(source, &file, style_attr);
             if (parenthesized) {
-                uint32_t after = right;
-                while (after < source.length
-                       && (source.at[after] == ' ' || source.at[after] == '\t'
-                           || source.at[after] == '\r' || source.at[after] == '\n'))
-                    after++;
+                uint32_t after = skip_paren_trivia(source, right);
                 if (after < source.length && source.at[after] == ',') {
                     right = after + 1;
                     while (right < source.length
