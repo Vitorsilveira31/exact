@@ -275,7 +275,6 @@ static bool windows_assets(const struct plan *plan, struct slice root,
                       64u * 1024u * 1024u, &decoded, &decode_error))
             return windows_build_error(error, format("cannot decode app image `{}`: {}",
                                                      source.str, decode_error));
-        free(decoded.pixels.at);
         total += bytes.count;
         slice_slice_map_put(pictures, source.str, (struct slice){(const char *)bytes.at, bytes.count});
     }
