@@ -4,6 +4,7 @@
 #include "../base/file.h"
 #include "../driver/driver.h"
 #include "../syntax/syntax.h"
+#include <math.h>
 #include <string.h>
 
 static struct cli_outcome migration_refusal(struct slice message) {
@@ -671,6 +672,10 @@ static bool press_rest_scale(struct press_migration *migration, struct ast_attr_
             return isfinite(*rest);
         }
         if (scale->value.kind == EXPR_STR) {
+            if (slice_is(slice_trim(scale->value.str.text), "none")) {
+                *rest = 1;
+                return true;
+            }
             struct parse_float_error error = {};
             if (num_parse_f64(slice_trim(scale->value.str.text), rest, &error) && isfinite(*rest))
                 return true;
@@ -683,25 +688,35 @@ static bool press_rest_scale(struct press_migration *migration, struct ast_attr_
         return false;
     }
     if (class_attr) {
-        if (class_attr->value.kind != EXPR_IDENT) {
+        struct slice_list names = {};
+        if (class_attr->value.kind == EXPR_IDENT) {
+            PUSH(&names, class_attr->value.ident.name);
+        } else if (class_attr->value.kind == EXPR_TERNARY
+                   && class_attr->value.ternary.yes->kind == EXPR_IDENT
+                   && class_attr->value.ternary.no->kind == EXPR_IDENT) {
+            PUSH(&names, class_attr->value.ternary.yes->ident.name);
+            PUSH(&names, class_attr->value.ternary.no->ident.name);
+        } else {
             *migration->error = TEXT("cannot migrate `-exact-press-scale`: its `class` is computed");
             return false;
         }
-        bool found = false;
-        EACH (style, migration->file->styles)
-            if (slice_equal(style->name, class_attr->value.ident.name)) {
-                found = true;
-                EACH (attr, style->attrs)
-                    if (slice_is(attr->name, "scale")) {
-                        *migration->error = format("cannot migrate `-exact-press-scale`: its class `{}` writes `scale`",
-                                                   style->name);
-                        return false;
-                    }
+        EACH (name, names) {
+            bool found = false;
+            EACH (style, migration->file->styles)
+                if (slice_equal(style->name, *name)) {
+                    found = true;
+                    EACH (attr, style->attrs)
+                        if (slice_is(attr->name, "scale")) {
+                            *migration->error = format("cannot migrate `-exact-press-scale`: its class `{}` writes `scale`",
+                                                       style->name);
+                            return false;
+                        }
+                }
+            if (!found) {
+                *migration->error = format("cannot migrate `-exact-press-scale`: class `{}` is not declared in this file",
+                                           *name);
+                return false;
             }
-        if (!found) {
-            *migration->error = format("cannot migrate `-exact-press-scale`: class `{}` is not declared in this file",
-                                       class_attr->value.ident.name);
-            return false;
         }
     }
     *rest = 1;
@@ -721,11 +736,13 @@ static bool press_owner(struct press_migration *migration, struct ast_attr_list 
         EACH (other, attrs)
             duplicate |= other != attr && slice_equal(other->name, format(":active {}", replacement));
         EACH (other, attrs) {
-            struct slice other_name =
-                slice_starts(other->name, TEXT(":active "))
-                    ? slice_from(other->name, 8)
-                    : other->name;
-            duplicate |= other != attr && slice_equal(other_name, replacement);
+            bool active_row = slice_starts(other->name, TEXT(":active "));
+            struct slice other_name = active_row ? slice_from(other->name, 8) : (struct slice){};
+            duplicate |= other != attr
+                         && ((active_row
+                              && (slice_equal(other_name, replacement)
+                                  || slice_equal(press_property(other_name), replacement)))
+                             || slice_equal(press_property(other->name), replacement));
         }
         if (duplicate) {
             *migration->error = format("cannot rename `{}` in `:active`: the same paint is already there as `{}`",
@@ -759,6 +776,14 @@ static bool press_owner(struct press_migration *migration, struct ast_attr_list 
                     *migration->error = TEXT("cannot migrate `-exact-press-scale`: the held scale is not positive and finite");
                     return false;
                 }
+                float factor = (float)attr->value.number.value;
+                double candidates[] = {held, nextafter(held, INFINITY), nextafter(held, -INFINITY)};
+                for (uint32_t i = 0; i < sizeof candidates / sizeof *candidates; i++)
+                    if (isfinite(candidates[i]) && candidates[i] > 0
+                        && (float)(candidates[i] / rest) == factor) {
+                        held = candidates[i];
+                        break;
+                    }
                 text = format("{}{}{}", replacement,
                               slice_range(migration->source, name_end, value_start), held);
             } else {
@@ -805,6 +830,14 @@ static bool press_owner(struct press_migration *migration, struct ast_attr_list 
                     *migration->error = TEXT("cannot migrate `-exact-press-scale`: the held scale is not positive and finite");
                     return false;
                 }
+                float factor = (float)attr->value.number.value;
+                double candidates[] = {held, nextafter(held, INFINITY), nextafter(held, -INFINITY)};
+                for (uint32_t i = 0; i < sizeof candidates / sizeof *candidates; i++)
+                    if (isfinite(candidates[i]) && candidates[i] > 0
+                        && (float)(candidates[i] / rest) == factor) {
+                        held = candidates[i];
+                        break;
+                    }
                 row = format("{}{}{}", name, slice_range(migration->source, name_end, value_start), held);
             }
         }
