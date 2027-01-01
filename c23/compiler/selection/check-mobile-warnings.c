@@ -477,14 +477,4 @@ void check_mobile_warnings(const struct plan *plan, const struct source_map *map
         check_mobile_locations(map, plan, &warning->sites, &issue);
         PUSH(out, issue);
     }
-    if (drawers && !map->collection) {
-        if (queries_has_app_sources(plan))
-            host_warning(out, TEXT(""), format("The prebuilt host of `exact dev ios` cannot run `app.ts` in an "
-                                               "app that draws a canvas. A standalone app runs it. {}", standalone_build));
-        else if (plan->fetches.count) {
-            struct slice source = plan_str(plan, plan_source(plan, plan->fetches.at[0].source)->name);
-            host_warning(out, TEXT(""), format("`exact dev ios` cannot send requests for HTTP source `{}` in an "
-                                               "app that draws a canvas. Remove the canvas or the source.", source));
-        }
-    }
 }

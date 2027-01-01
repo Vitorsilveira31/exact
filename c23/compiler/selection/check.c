@@ -7,6 +7,7 @@
 #include "../lower/lower.h"
 #include "../web/decorations.h"
 #include "../web/cli.h"
+#include "../macos/macos.h"
 #include <stdio.h>
 
 struct check_options {
@@ -14,6 +15,12 @@ struct check_options {
     struct slice host, entry, stdin_as;
     bool json, strict, input;
 };
+
+static bool linux_delivery_command(void *context, struct slice name, uint64_t argc) {
+    (void)context;
+    (void)argc;
+    return slice_in(name, "deliveryActivate", "deliveryCheck");
+}
 
 static struct json range_for(struct slice_slice_map files, struct slice file, struct syntax_span span) {
     const struct slice *text = slice_slice_map_get(files, file);
@@ -141,6 +148,17 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
         slice_slice_map_put(&session.contract_overlays, canonical, source);
     if (web) {
         int result = web_check_site(path, &session, findings);
+        struct slice_option parent = path_parent(path);
+        struct manifest manifest = {};
+        struct slice manifest_error = {};
+        if (parent.some && manifest_read(parent.value.length ? parent.value : TEXT("."), &manifest, &manifest_error)) {
+            struct json widgets = json_member(&manifest.json, TEXT("widgets"));
+            if (widgets.kind == JSON_ARRAY && widgets.array.count)
+                PUSH(findings, OBJECT({TEXT("id"), json_text(TEXT("check.warning"))},
+                                      {TEXT("severity"), json_text(TEXT("warning"))},
+                                      {TEXT("message"), json_text(TEXT("`widgets` in app.json has no effect on web. An iPhone app has them: run `exact build ios`."))},
+                                      {TEXT("actual"), json_text(TEXT("widgets"))}));
+        }
         collect_read(read_files, &report);
         return result;
     }
@@ -159,8 +177,23 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
             check_mobile_warnings(plan, map, host, ok && report.ok, strict, &warnings);
         } else {
             ok = check_field_decorations(plan, host, &message);
-            if (ok && slice_is(host, "macos"))
+            if (ok && slice_is(host, "macos")) {
                 ok = check_engine_host(plan, map, host, &message, &errors) && !errors.count;
+                bool account_collection = compiled.kind == PORT_COMPILED_COLLECTION
+                                          && collection_plan_account_partition(&compiled.collection.plan).some;
+                if (account_collection) {
+                    uint32_t kept = 0;
+                    EACH (error, errors) {
+                        if (slice_in(error->id, "completion.exactAccount", "completion.exactSignIn",
+                                     "completion.exactSignOut", "resource.exactAccount",
+                                     "send.exactSignIn", "send.exactSignOut"))
+                            continue;
+                        errors.at[kept++] = *error;
+                    }
+                    errors.count = kept;
+                    ok = !errors.count;
+                }
+            }
         }
         if ((warnings.count || errors.count) && map->sources) {
             const struct sources_sources *sources = map->sources;
@@ -172,10 +205,89 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
         if (!ok && message.length)
             PUSH(&errors, {.message = message});
     }
+    if (!preview && slice_in(host, "macos", "linux")) {
+        struct slice_option parent = path_parent(path);
+        struct manifest manifest = {};
+        struct slice manifest_error = {};
+        if (parent.some && manifest_read(parent.value.length ? parent.value : TEXT("."), &manifest, &manifest_error)) {
+            struct json widgets = json_member(&manifest.json, TEXT("widgets"));
+            if (widgets.kind == JSON_ARRAY && widgets.array.count)
+                PUSH(findings, finding(&((struct compile_error){
+                    .pass = TEXT("mobile-warning"),
+                    .id = TEXT("widgets"),
+                    .message = format("`widgets` in app.json has no effect on {}. An iPhone app has them: run `exact build ios`.", host),
+                }), &report));
+        }
+    }
+    if (ok && !preview && slice_in(host, "macos", "linux")) {
+        struct slice_option parent = path_parent(path);
+        struct manifest manifest = {};
+        struct slice manifest_error = {};
+        if (parent.some && manifest_read(parent.value.length ? parent.value : TEXT("."), &manifest, &manifest_error)) {
+            struct slice root = parent.value.length ? parent.value : TEXT(".");
+            const struct plan *checked_plan = compiled.kind == PORT_COMPILED_ORDINARY
+                                                  ? &compiled.ordinary.first
+                                                  : &compiled.collection.plan.plan;
+            bool account_collection = compiled.kind == PORT_COMPILED_COLLECTION
+                                      && collection_plan_account_partition(&compiled.collection.plan).some;
+            if (slice_is(host, "macos") && account_collection) {
+                struct macos_app_config config = {};
+                struct slice config_error = {};
+                struct slice_option name = path_file_name(root);
+                bool parsed = macos_parse_config(&manifest.json, name.some ? name.value : TEXT("app"),
+                                                 &config, &config_error);
+                struct slice prohibited = {};
+                if (path_is_file(path_join(root, TEXT("app.ibc"))))
+                    prohibited = TEXT("Remove bundled `app.ibc` from this macOS account collection.");
+                else if (path_is_file(path_join(root, TEXT("app.ts"))))
+                    prohibited = TEXT("Remove app.ts from this macOS account collection.");
+                else if (path_exists(path_join(root, TEXT("delivery.json"))))
+                    prohibited = TEXT("Remove delivery.json from this macOS account collection.");
+                else if (parsed && config.store)
+                    prohibited = TEXT("Remove host.macos.store from this macOS account collection.");
+                if (prohibited.length)
+                    PUSH(&errors, ((struct compile_error){.message = prohibited}));
+            }
+            if (slice_is(host, "macos") && queries_has_app_sources(checked_plan)
+                && !path_is_file(path_join(root, TEXT("app.ts")))) {
+                struct macos_app_config config = {};
+                struct slice config_error = {};
+                struct slice_option name = path_file_name(root);
+                if (macos_parse_config(&manifest.json, name.some ? name.value : TEXT("app"), &config,
+                                       &config_error)
+                    && config.rust_package.some) {
+                    bool store = config.store && path_is_file(path_join(root, TEXT("store.rs")));
+                    if (!store)
+                        PUSH(&errors, ((struct compile_error){
+                            .message = format("Use host.macos.store with store.rs to call {} on the Mac, or supply app.ts.",
+                                              config.rust_package.value),
+                        }));
+                }
+            }
+            if (slice_is(host, "linux")) {
+                struct activity_list activities = {};
+                struct slice activity_error = {};
+                struct json host_config = json_member(&manifest.json, TEXT("host"));
+                struct json linux = json_member(&host_config, TEXT("linux"));
+                struct json updates = json_member(&linux, TEXT("activityUpdates"));
+                if (manifest_live_activities(&manifest, &activities, &activity_error)) {
+                    EACH (activity, activities)
+                        if (activity->push && json_member(&updates, activity->kind).kind != JSON_STRING) {
+                            struct slice message = format("Activity {} requires push. Set its public HTTPS URL in host.linux.activityUpdates for a signed drawing release.",
+                                                          activity->kind);
+                            if (queries_any_command(checked_plan, linux_delivery_command, nullptr))
+                                message = format("{} Linux live Rust queries also need support for delivery commands", message);
+                            PUSH(&errors, ((struct compile_error){.message = message}));
+                            break;
+                        }
+                }
+            }
+        }
+    }
     EACH (error, errors)
         PUSH(findings, finding(error, &report));
     collect_read(read_files, &report);
-    return ok && report.ok ? 0 : 1;
+    return ok && report.ok && !errors.count ? 0 : 1;
 }
 
 int check_one_host(struct slice host, struct slice path, struct slice source, bool strict,
