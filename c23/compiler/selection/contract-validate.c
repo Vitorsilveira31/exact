@@ -767,6 +767,34 @@ static bool cv_eval_stmts(struct cv_arena *arena, struct cv_ctx *ctx, struct stm
             break;
         }
         case STMT_COMMAND: {
+            if (slice_in(stmt->command.name, "showPane", "hidePane")) {
+                if (stmt->command.args.count != 1 || stmt->command.args.at[0].kind != EXPR_STR) {
+                    *error = format("{} needs the literal name of a declared split", stmt->command.name);
+                    return false;
+                }
+                struct slice split = stmt->command.args.at[0].str.text;
+                bool handled = false;
+                for (uint32_t i = 0; i < plan->route_splits.count; i++) {
+                    const struct route_splits_row *row = &plan->route_splits.at[i];
+                    if (!slice_equal(plan_str(plan, plan->routes.at[row->route].name), split))
+                        continue;
+                    struct size_u32_pair_list panes = plan_pane_slots(plan);
+                    for (uint32_t j = 0; j < panes.count; j++) {
+                        if (panes.at[j].first == i) {
+                            cv_slot_put(&ctx->slot_vals, panes.at[j].second,
+                                        cv_mk_bool(arena, slice_is(stmt->command.name, "hidePane")));
+                            handled = true;
+                            break;
+                        }
+                    }
+                    break;
+                }
+                if (!handled) {
+                    *error = format("{} needs the literal name of a declared split", stmt->command.name);
+                    return false;
+                }
+                break;
+            }
             struct expr none = {.kind = EXPR_NONE};
             struct expr_ref_list arg_refs = expr_command_args(stmt->command.name, stmt->command.args);
             struct cv_u32_list vs = {};
