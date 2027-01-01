@@ -209,6 +209,8 @@ static struct slice rewrite_slate_blocks(struct slice source) {
                 rest = format("elif {}", slice_from(rest, 8));
             else if (slice_is(rest, "else"))
                 rest = TEXT("else");
+            if (rest.length && rest.at[rest.length - 1] == '{')
+                rest = trim_ascii(slice_range(rest, 0, rest.length - 1));
             if (slate_block_header(rest)) {
                 put(&out, slice_range(line, 0, indent));
                 put(&out, rest);
