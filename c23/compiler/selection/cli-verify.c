@@ -11,6 +11,7 @@
 #include "../core-engine/development-scene.h"
 #include "../core-engine/development-state.h"
 #include "../core-engine/development-scroll.h"
+#include "../core-engine/verify-engine-state.h"
 #include "../model/verdict.h"
 #include "../lower/lower.h"
 #include "../plan/plan.h"
@@ -36,6 +37,61 @@ static const struct slice VERIFY_COVERAGE_NAMES[16] = {
     TEXT("resources"), TEXT("function bodies"),
 };
 
+struct verify_exact_state {
+    struct slice bytes;
+    struct u8_x32 digest;
+};
+
+struct verify_exact_entry {
+    struct verify_exact_state state;
+    uint32_t index;
+};
+LIST(verify_exact_entry_list, struct verify_exact_entry);
+
+struct verify_exact_index {
+    struct verify_exact_entry_list entries;
+};
+
+static void verify_exact_put_u64(struct builder *out, uint64_t value) {
+    uint8_t bytes[8];
+    for (uint32_t i = 0; i < sizeof bytes; i++)
+        bytes[i] = (uint8_t)(value >> (i * 8));
+    put(out, (struct slice){(const char *)bytes, sizeof bytes});
+}
+
+static struct verify_exact_state verify_exact_state_make(struct slice_list components) {
+    struct builder tagged = {};
+    put(&tagged, TEXT("exact-state-v1"));
+    verify_exact_put_u64(&tagged, components.count);
+    EACH (component, components) {
+        verify_exact_put_u64(&tagged, component->length);
+        put(&tagged, *component);
+    }
+    struct slice canonical = built(&tagged);
+    return (struct verify_exact_state){.bytes = canonical, .digest = sha256(canonical)};
+}
+
+static bool verify_exact_index_visit(struct verify_exact_index *self,
+                                     struct verify_exact_state state, uint32_t index,
+                                     uint32_t *existing) {
+    EACH (entry, self->entries) {
+        if (!u8_x32_equal(&entry->state.digest, &state.digest))
+            continue;
+        if (slice_equal(entry->state.bytes, state.bytes)) {
+            *existing = entry->index;
+            return true;
+        }
+    }
+    PUSH(&self->entries, ((struct verify_exact_entry){state, index}));
+    return false;
+}
+
+static bool verify_exact_replay_equal(struct slice left_observation, struct slice left_state,
+                                      struct slice right_observation, struct slice right_state) {
+    return slice_equal(left_observation, right_observation)
+           && slice_equal(left_state, right_state);
+}
+
 // ---- Plan compilation and engine creation -------------------------------------------
 
 struct verify_app {
@@ -43,6 +99,7 @@ struct verify_app {
     struct slice canonical;
     struct plan *plan;
     struct source_map *map;
+    bool exact_state;
 };
 
 static struct slice compile_errors_text(struct compile_error_list errors) {
@@ -210,6 +267,8 @@ struct verify_observed {
 struct verify_state {
     struct verify_input_list path;
     struct verify_observed observed;
+    struct verify_exact_state exact;
+    struct verify_projection_result projection;
 };
 
 LIST(verify_state_list, struct verify_state);
@@ -407,6 +466,8 @@ struct verify_drive_result {
     bool refused_open;
     struct slice error;
     struct verify_observed observed;
+    struct verify_exact_state exact;
+    struct verify_projection_result projection;
 };
 
 static enum verdict verify_post(struct core_engine_core_engine *engine, struct verify_input input) {
@@ -467,6 +528,19 @@ static bool verify_drive(struct verify_app *app, const struct verify_input_list 
     struct api_viewport viewport = {390, 844, 17};
     (void)core_engine_core_engine_resize(engine, viewport);
     verify_observe(engine, app->plan, core_engine_core_engine_url(engine), &result->observed);
+    if (app->exact_state) {
+        struct builder canonical = {};
+        result->projection = verify_engine_state(engine, &canonical);
+        if (result->projection.status == VERIFY_PROJECTION_ERROR) {
+            *error = result->projection.error.length
+                         ? result->projection.error
+                         : TEXT("exact-state projection failed without a diagnostic");
+            return false;
+        }
+        struct slice_list components = {};
+        PUSH(&components, built(&canonical));
+        result->exact = verify_exact_state_make(components);
+    }
     return true;
 }
 
@@ -494,6 +568,9 @@ struct verify_walk {
     int64_t started_ns;
     int64_t elapsed_ms;
     struct slice router;
+    struct verify_projection_opaque_fields projection_opaque;
+    bool projection_degraded;
+    bool exact_falsified;
 };
 
 struct verify_found {
@@ -502,7 +579,35 @@ struct verify_found {
     struct u64_list *keys;
     struct u32_list key_state; // parallel keys: index into states, or UINT32_MAX if cut
     struct u32_list queue;
+    struct verify_exact_index exact;
 };
+
+static bool verify_projection_opaque_contains(const struct verify_projection_opaque_fields *fields,
+                                              enum verify_projection_opaque_field field) {
+    EACH (item, *fields)
+        if (*item == field)
+            return true;
+    return false;
+}
+
+static void verify_projection_record(struct verify_walk *walk,
+                                     const struct verify_projection_result *projection) {
+    if (projection->status == VERIFY_PROJECTION_DEGRADED)
+        walk->projection_degraded = true;
+    EACH (field, projection->opaque)
+        if (!verify_projection_opaque_contains(&walk->projection_opaque, *field))
+            PUSH(&walk->projection_opaque, *field);
+}
+
+static bool verify_projection_equal(const struct verify_projection_result *left,
+                                    const struct verify_projection_result *right) {
+    if (left->status != right->status || left->opaque.count != right->opaque.count)
+        return false;
+    for (uint32_t i = 0; i < left->opaque.count; i++)
+        if (!verify_projection_opaque_contains(&right->opaque, left->opaque.at[i]))
+            return false;
+    return true;
+}
 
 static void verify_collect_routes(struct verify_app *app, struct verify_walk *walk) {
     const struct plan *plan = app->plan;
@@ -564,10 +669,14 @@ static void verify_collect_routes(struct verify_app *app, struct verify_walk *wa
 }
 
 static void verify_visit(struct verify_app *app, struct verify_found *found,
-                         struct verify_input_list path, struct verify_observed observed) {
+                         struct verify_input_list path, struct verify_observed observed,
+                         struct verify_exact_state exact,
+                         const struct verify_projection_result *projection) {
     struct verify_walk *walk = found->walk;
+    if (walk->merge_kind == 1)
+        verify_projection_record(walk, projection);
     uint32_t existing = UINT32_MAX;
-    if (walk->merge_kind != 2) {
+    if (walk->merge_kind == 0) {
         for (uint32_t i = 0; i < found->keys->count; i++) {
             if (found->keys->at[i] != observed.key)
                 continue;
@@ -584,6 +693,66 @@ static void verify_visit(struct verify_app *app, struct verify_found *found,
             existing = i;
             break;
         }
+    } else if (walk->merge_kind == 1 && !walk->exact_falsified) {
+        uint32_t exact_index = UINT32_MAX;
+        if (verify_exact_index_visit(&found->exact, exact, found->keys->count, &exact_index)) {
+            existing = exact_index;
+            if (found->key_state.at[existing] != UINT32_MAX
+                && !verify_projection_equal(
+                    &found->states->at[found->key_state.at[existing]].projection, projection)) {
+                walk->exact_falsified = true;
+                existing = UINT32_MAX;
+            }
+        }
+    }
+    if (existing != UINT32_MAX && walk->merge_kind == 1
+        && found->key_state.at[existing] != UINT32_MAX) {
+        const struct verify_state *prior = &found->states->at[found->key_state.at[existing]];
+        struct verify_input probe = {.kind = VINPUT_BACK};
+        if (prior->observed.presses.count)
+            probe = (struct verify_input){.kind = VINPUT_PRESS,
+                                          .node = prior->observed.presses.at[0]};
+        else if (prior->observed.scrolls.count)
+            probe = (struct verify_input){.kind = VINPUT_SCROLL,
+                                          .node = prior->observed.scrolls.at[0]};
+        else if (prior->observed.has_deadline) {
+            double by_ms = prior->observed.deadline_at - prior->observed.deadline_now;
+            probe = (struct verify_input){.kind = VINPUT_TIMER, .by_ms = by_ms > 0 ? by_ms : 0};
+        }
+        struct verify_input_list left = {.count = prior->path.count, .room = prior->path.count};
+        left.at = allocate((left.count + 1) * sizeof *left.at);
+        if (left.count)
+            memcpy(left.at, prior->path.at, left.count * sizeof *left.at);
+        PUSH(&left, probe);
+        struct verify_input_list right = {.count = path.count, .room = path.count};
+        right.at = allocate((right.count + 1) * sizeof *right.at);
+        if (right.count)
+            memcpy(right.at, path.at, right.count * sizeof *right.at);
+        PUSH(&right, probe);
+        struct verify_drive_result a = {}, b = {};
+        struct slice replay_error = {};
+        bool replayed_a = verify_drive(app, &left, &a, &replay_error);
+        bool replayed_b = verify_drive(app, &right, &b, &replay_error);
+        if (replayed_a)
+            verify_projection_record(walk, &a.projection);
+        if (replayed_b)
+            verify_projection_record(walk, &b.projection);
+        bool same = replayed_a && replayed_b && a.ok == b.ok;
+        if (same && a.ok)
+            same = verify_exact_replay_equal(a.observed.key_text, a.exact.bytes,
+                                             b.observed.key_text, b.exact.bytes)
+                   && verify_projection_equal(&a.projection, &b.projection);
+        else if (same)
+            same = slice_equal(a.error, b.error);
+        if (!same) {
+            PUSH(&walk->declined_paths,
+                 format("merge falsified: {} vs {}", verify_path_text(&prior->path),
+                        verify_path_text(&path)));
+            PUSH(&walk->declined_whys,
+                 TEXT("the common replay probe reached different post-step state"));
+            walk->exact_falsified = true;
+            existing = UINT32_MAX;
+        }
     }
     if (existing != UINT32_MAX)
         return;
@@ -599,10 +768,13 @@ static void verify_visit(struct verify_app *app, struct verify_found *found,
     uint32_t depth = path.count ? path.count - 1 : 0;
     if (depth > walk->deepest)
         walk->deepest = depth;
-    PUSH(found->states, ((struct verify_state){.path = path, .observed = observed}));
+    PUSH(found->states, ((struct verify_state){
+                             .path = path, .observed = observed, .exact = exact,
+                             .projection = *projection}));
 }
 
 static bool verify_walk_run(struct verify_app *app, struct verify_walk *walk, struct slice *error) {
+    app->exact_state = walk->merge_kind == 1;
     verify_collect_routes(app, walk);
     struct verify_found found = {.walk = walk, .states = &walk->states, .keys = &walk->keys};
     struct slice_list refused_urls = {}, refused_whys = {};
@@ -613,7 +785,7 @@ static bool verify_walk_run(struct verify_app *app, struct verify_walk *walk, st
         if (!verify_drive(app, &path, &result, error))
             return false;
         if (result.ok) {
-            verify_visit(app, &found, path, result.observed);
+            verify_visit(app, &found, path, result.observed, result.exact, &result.projection);
         } else {
             PUSH(&refused_urls, walk->roots.at[i]);
             PUSH(&refused_whys, result.error);
@@ -650,7 +822,8 @@ static bool verify_walk_run(struct verify_app *app, struct verify_walk *walk, st
             if (!verify_drive(app, &path, &result, error))
                 return false;
             if (result.ok) {
-                verify_visit(app, &found, path, result.observed);
+                verify_visit(app, &found, path, result.observed, result.exact,
+                             &result.projection);
             } else {
                 struct slice path_text = verify_path_text(&path);
                 PUSH(&walk->declined_paths, path_text);
@@ -714,11 +887,25 @@ static struct json verify_walk_json(const struct verify_walk *walk, const struct
     json_set(&json, TEXT("roots"), json_texts(walk->roots));
     json_set(&json, TEXT("states"), json_u64(walk->states.count));
     json_set(&json, TEXT("varied"), json_texts(*varied));
+    if (walk->merge_kind == 1) {
+        struct slice_list opaque = {};
+        EACH (field, walk->projection_opaque)
+            if (*field == VERIFY_PROJECTION_OPAQUE_CORE_ENGINE_NATIVE)
+                PUSH(&opaque, TEXT("CoreEngine.native"));
+        struct json projection = json_object();
+        json_set(&projection, TEXT("status"),
+                 json_text(walk->projection_degraded ? TEXT("DEGRADED") : TEXT("COMPLETE")));
+        json_set(&projection, TEXT("opaque"), json_texts(opaque));
+        json_set(&json, TEXT("projection"), projection);
+    }
     return json;
 }
 
 static struct slice verify_walk_evidence_kind(const struct verify_walk *walk) {
     if (walk->cut == 0 && walk->merge_kind == 2)
+        return TEXT("exhaustive");
+    if (walk->cut == 0 && walk->merge_kind == 1 && !walk->exact_falsified
+        && !walk->projection_degraded && walk->projection_opaque.count == 0)
         return TEXT("exhaustive");
     return TEXT("tested");
 }
@@ -890,6 +1077,24 @@ static struct slice verify_render_text(const struct verify_app *app, struct json
                 if (roots.kind == JSON_ARRAY)
                     EACH (root, roots.array)
                         put_format(&out, " {}", root->string);
+                struct json projection = json_member(&walk, TEXT("projection"));
+                if (projection.kind == JSON_OBJECT) {
+                    struct json status = json_member(&projection, TEXT("status"));
+                    struct json opaque = json_member(&projection, TEXT("opaque"));
+                    put_format(&out, "; exact-state projection {}",
+                               status.kind == JSON_STRING ? status.string : TEXT("unknown"));
+                    if (opaque.kind == JSON_ARRAY && opaque.array.count) {
+                        put(&out, TEXT(" (opaque: "));
+                        bool first_opaque = true;
+                        EACH (field, opaque.array) {
+                            if (!first_opaque)
+                                put(&out, TEXT(", "));
+                            first_opaque = false;
+                            put(&out, field->string);
+                        }
+                        put_byte(&out, ')');
+                    }
+                }
                 put(&out, TEXT("; varied "));
                 put(&out, verify_join_slices(use_varied, TEXT(", ")));
                 put(&out, TEXT("; fixed "));
@@ -991,6 +1196,9 @@ struct cli_outcome cli_verify_run(const struct cli_session_params *params) {
             return refused;
         }
     }
+    if (walk.merge_kind == 1)
+        PUSH(&walk.fixed,
+             TEXT("process statics fixed across walk; read-only door journal (`Interim.turns`) excluded"));
     if (!verify_walk_run(&prepared, &walk, &error)) {
         struct json diagnostic = cli_session_internal_diag(error);
         struct json_list findings = {};
