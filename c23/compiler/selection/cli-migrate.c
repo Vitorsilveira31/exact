@@ -80,6 +80,26 @@ static struct slice trim_ascii(struct slice text) {
     return slice_range(text, start, end);
 }
 
+static struct raw_token *source_token_at(struct raw_token_list tokens, struct slice source,
+                                         struct slice code) {
+    uint32_t offset = (uint32_t)(code.at - source.at);
+    uint32_t low = 0, high = tokens.count;
+    while (low < high) {
+        uint32_t middle = low + (high - low) / 2;
+        if (tokens.at[middle].start < offset)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low < tokens.count && tokens.at[low].start == offset ? &tokens.at[low] : nullptr;
+}
+
+static bool source_token_starts(struct raw_token_list tokens, struct slice source, struct slice code,
+                                struct slice word) {
+    struct raw_token *token = source_token_at(tokens, source, code);
+    return token && token->kind == RAW_KIND_IDENT && slice_equal(raw_token_text(*token, source), word);
+}
+
 static bool shape_name(struct slice name) {
     if (!name.length)
         return false;
@@ -107,9 +127,10 @@ static struct slice rewrite_slate_tokens(struct slice source) {
             next++;
         struct slice word = token.kind == RAW_KIND_IDENT ? raw_token_text(token, source) : (struct slice){};
         struct slice punct = token.kind == RAW_KIND_PUNCT ? raw_token_text(token, source) : (struct slice){};
-        if (slice_is(punct, ":") && previous < i
-            && slice_is(raw_token_text(tokens.at[previous], source), ")")) {
-            for (uint32_t j = previous; j > 0; j--) {
+        uint32_t prior = previous;
+        if (slice_is(punct, ":") && prior > 0
+            && slice_is(raw_token_text(tokens.at[prior - 1], source), ")")) {
+            for (uint32_t j = prior - 1; j > 0; j--) {
                 struct raw_token before = tokens.at[j - 1];
                 if (before.line != token.line)
                     break;
@@ -160,6 +181,7 @@ static bool slate_block_header(struct slice code) {
 
 static struct slice rewrite_slate_blocks(struct slice source) {
     struct slice_list lines = slice_lines(source);
+    struct raw_token_list tokens = lex_raw_scan_raw(source);
     struct builder out = {};
     uint32_t depth = 0;
     for (uint32_t i = 0; i < lines.count; i++) {
@@ -167,9 +189,10 @@ static struct slice rewrite_slate_blocks(struct slice source) {
         uint32_t comment_at = slice_find(trimmed, TEXT("//"), 0);
         struct slice code = trim_ascii(comment_at == NONE ? trimmed : slice_range(trimmed, 0, comment_at));
         struct slice comment = comment_at == NONE ? (struct slice){} : slice_from(trimmed, comment_at);
+        bool source_line = source_token_at(tokens, source, code) != nullptr;
         uint32_t indent = (uint32_t)(trimmed.at - line.at);
         bool close = slice_is(code, "}");
-        if (close && depth) {
+        if (source_line && close && depth) {
             depth--;
             if (comment.length) {
                 put(&out, slice_range(line, 0, indent));
@@ -178,7 +201,8 @@ static struct slice rewrite_slate_blocks(struct slice source) {
             }
             continue;
         }
-        if ((slice_starts(code, TEXT("} else")) || slice_starts(code, TEXT("} elif"))) && depth) {
+        if (source_line && (slice_starts(code, TEXT("} else")) || slice_starts(code, TEXT("} elif")))
+            && depth) {
             depth--;
             struct slice rest = trim_ascii(slice_from(code, 1));
             if (slice_starts(rest, TEXT("else if ")))
@@ -198,7 +222,8 @@ static struct slice rewrite_slate_blocks(struct slice source) {
                 continue;
             }
         }
-        bool opens = code.length && code.at[code.length - 1] == '{' && slate_block_header(code);
+        bool opens = source_line && code.length && code.at[code.length - 1] == '{'
+                     && slate_block_header(code);
         if (opens) {
             struct slice head = trim_ascii(slice_range(code, 0, code.length - 1));
             put(&out, slice_range(line, 0, indent));
@@ -213,7 +238,7 @@ static struct slice rewrite_slate_blocks(struct slice source) {
             continue;
         }
         struct slice content = line;
-        if (depth && code.length && code.at[code.length - 1] == ';') {
+        if (source_line && depth && code.length && code.at[code.length - 1] == ';') {
             uint32_t semi = (uint32_t)(code.at - line.at) + code.length - 1;
             content = slice_range(line, 0, semi);
             if (comment.length)
@@ -227,6 +252,7 @@ static struct slice rewrite_slate_blocks(struct slice source) {
 
 static struct slice rewrite_legacy_enums(struct slice source) {
     struct slice_list lines = slice_lines(source);
+    struct raw_token_list tokens = lex_raw_scan_raw(source);
     struct builder out = {};
     for (uint32_t i = 0; i < lines.count;) {
         struct slice line = lines.at[i], trimmed = trim_ascii(line);
@@ -234,6 +260,7 @@ static struct slice rewrite_legacy_enums(struct slice source) {
         struct slice code = trim_ascii(comment_at == NONE ? trimmed : slice_range(trimmed, 0, comment_at));
         struct slice comment = comment_at == NONE ? (struct slice){} : slice_from(trimmed, comment_at);
         if (line.length != trimmed.length || !slice_starts(code, TEXT("enum "))
+            || !source_token_starts(tokens, source, code, TEXT("enum"))
             || slice_find(code, TEXT("="), 0) != NONE) {
             put(&out, line);
             put_byte(&out, '\n');
@@ -310,6 +337,7 @@ static struct slice rewrite_legacy_enums(struct slice source) {
 
 static struct slice rewrite_shape_blocks(struct slice source, bool *changed) {
     struct slice_list lines = slice_lines(source);
+    struct raw_token_list tokens = lex_raw_scan_raw(source);
     struct builder out = {};
     *changed = false;
     for (uint32_t i = 0; i < lines.count;) {
@@ -321,7 +349,9 @@ static struct slice rewrite_shape_blocks(struct slice source, bool *changed) {
         struct slice header = trim_ascii(code);
         bool component = slice_starts(header, TEXT("component ")) && header.at[header.length - 1] != ':';
         bool view = slice_is(header, "view");
-        if (component || view) {
+        bool source_header = (component && source_token_starts(tokens, source, header, TEXT("component")))
+                             || (view && source_token_starts(tokens, source, header, TEXT("view")));
+        if (source_header) {
             uint32_t indent = (uint32_t)(trimmed.at - line.at);
             put(&out, slice_range(line, 0, indent));
             put(&out, header);
@@ -335,7 +365,8 @@ static struct slice rewrite_shape_blocks(struct slice source, bool *changed) {
             i++;
             continue;
         }
-        if (line.length != trimmed.length || !slice_starts(trimmed, TEXT("shape "))) {
+        if (line.length != trimmed.length || !slice_starts(trimmed, TEXT("shape "))
+            || !source_token_starts(tokens, source, code, TEXT("shape"))) {
             put(&out, line);
             put_byte(&out, '\n');
             i++;
