@@ -193,13 +193,21 @@ static struct slice ios_xml_text(struct slice text) {
 }
 
 static bool ios_plist_set(struct slice *plist, struct slice key, struct slice value,
-                          struct slice *error) {
+                          bool insert_if_missing, struct slice *error) {
     struct slice key_xml = ios_xml_text(key);
     struct slice value_xml = ios_xml_text(value);
     struct slice start = format("<key>{}</key>", key_xml);
     uint32_t at = slice_find(*plist, start, 0);
-    if (at == NONE)
+    if (at == NONE && !insert_if_missing)
         return ios_refuse(error, format("iOS development host Info.plist has no `{}` key", key));
+    if (at == NONE) {
+        struct slice before = {}, after = {};
+        if (!slice_rsplit_once(*plist, TEXT("</dict>"), &before, &after))
+            return ios_refuse(error, TEXT("iOS development host Info.plist has no closing dictionary."));
+        *plist = format("{}<key>{}</key><string>{}</string></dict>{}", before, key_xml,
+                        value_xml, after);
+        return true;
+    }
     struct slice after = slice_from(*plist, at + start.length);
     struct slice open = TEXT("<string>"), close = TEXT("</string>");
     uint32_t begin = slice_find(after, open, 0);
@@ -209,6 +217,8 @@ static bool ios_plist_set(struct slice *plist, struct slice key, struct slice va
     uint32_t end = slice_find(tail, close, 0);
     if (end == NONE)
         return ios_refuse(error, format("iOS development host Info.plist `{}` string is incomplete", key));
+    if (slice_equal(slice_to(tail, end), value_xml))
+        return true;
     struct slice old_entry = slice_to(tail, end + close.length);
     struct slice new_entry = format("{}</string>", value_xml);
     struct slice replaced_tail = slice_replace_first(tail, old_entry, new_entry);
@@ -315,9 +325,9 @@ bool dev_apple_build_ios(const struct cli_session_params *params, uint64_t gener
         (void)directory_remove_all(destination, nullptr);
         return ios_refuse(error, format("read staged iOS Info.plist `{}`: {}", plist_path, io.text));
     }
-    if (!ios_plist_set(&plist, TEXT("CFBundleIdentifier"), app_id->string, error)
-        || !ios_plist_set(&plist, TEXT("CFBundleDisplayName"), app_name->string, error)
-        || !ios_plist_set(&plist, TEXT("CFBundleName"), app_name->string, error)) {
+    if (!ios_plist_set(&plist, TEXT("CFBundleIdentifier"), app_id->string, false, error)
+        || !ios_plist_set(&plist, TEXT("CFBundleDisplayName"), app_name->string, true, error)
+        || !ios_plist_set(&plist, TEXT("CFBundleName"), app_name->string, false, error)) {
         (void)directory_remove_all(destination, nullptr);
         return false;
     }
