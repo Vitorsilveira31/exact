@@ -67,6 +67,19 @@ static bool manifest_has_rust_drawing(const struct json *manifest) {
            || (surfaces.kind == JSON_OBJECT && surfaces.object.count);
 }
 
+static bool plan_requires_account_menus(const struct plan *plan) {
+    if (core_plan_binds_property(plan, GENERATED_PROP_ID_ACCESSIBILITY_KEY_SHORTCUTS)
+        || core_plan_binds_property(plan, GENERATED_PROP_ID_MENU_REMOVE)
+        || core_plan_binds_property(plan, GENERATED_PROP_ID_MENU_KEYS))
+        return true;
+    EACH (binding, plan->bindings)
+        if (native_tables_binding_uses_menu_placement(plan, *binding, TEXT("dock"))
+            || native_tables_binding_uses_menu_placement(plan, *binding, TEXT("status"))
+            || native_tables_binding_uses_menu_placement(plan, *binding, TEXT("search")))
+            return true;
+    return false;
+}
+
 static struct json range_for(struct slice_slice_map files, struct slice file, struct syntax_span span) {
     const struct slice *text = slice_slice_map_get(files, file);
     if (!span.line || !text)
@@ -285,7 +298,8 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
                 if (parsed
                     && (config.window.keep_running || config.accessory || config.workspace.some
                         || config.document.kind == JSON_OBJECT || macos_launches_documents(&manifest.json)
-                        || plan_reads_viewport(checked_plan) || manifest_has_rust_drawing(&manifest.json)))
+                        || plan_reads_viewport(checked_plan) || manifest_has_rust_drawing(&manifest.json)
+                        || plan_requires_account_menus(checked_plan)))
                     prohibited = TEXT("The macOS account collection supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
                 else if (path_is_file(path_join(root, TEXT("app.ibc"))))
                     prohibited = TEXT("Remove bundled `app.ibc` from this macOS account collection.");
