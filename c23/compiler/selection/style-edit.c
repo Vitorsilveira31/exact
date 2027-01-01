@@ -149,14 +149,20 @@ static uint32_t parsed_header_end(struct slice source, const struct ast_file *fi
                                       paren_content_end);
     if (*parenthesized)
         return end;
-    for (uint32_t i = 0; i < node->element.attrs.count; i++) {
-        const struct ast_attr *attr = &node->element.attrs.at[i];
-        if (attr->written) {
+    bool extended;
+    do {
+        extended = false;
+        for (uint32_t i = 0; i < node->element.attrs.count; i++) {
+            const struct ast_attr *attr = &node->element.attrs.at[i];
+            if (!attr->written || byte_at(source, attr->span) > end)
+                continue;
             uint32_t attr_end = attribute_end(source, file, attr);
-            if (attr_end > end)
+            if (attr_end > end) {
                 end = attr_end;
+                extended = true;
+            }
         }
-    }
+    } while (extended);
     return end;
 }
 
