@@ -592,6 +592,30 @@ static bool cv_eval_expr(struct cv_arena *arena, struct cv_ctx *ctx, const struc
         return true;
     }
     case EXPR_TEMPLATE: {
+        bool all_literal = true;
+        for (uint32_t i = 0; i < expr->template.parts.count; i++) {
+            const struct template_part *part = &expr->template.parts.at[i];
+            if (part->kind == TEMPLATE_PART_TEXT || part->expr.kind == EXPR_STR)
+                continue;
+            if (part->expr.kind == EXPR_NUMBER && isfinite(part->expr.number.value))
+                continue;
+            all_literal = false;
+            break;
+        }
+        if (all_literal) {
+            struct builder text = {};
+            for (uint32_t i = 0; i < expr->template.parts.count; i++) {
+                const struct template_part *part = &expr->template.parts.at[i];
+                if (part->kind == TEMPLATE_PART_TEXT)
+                    put(&text, part->text);
+                else if (part->expr.kind == EXPR_STR)
+                    put(&text, part->expr.str.text);
+                else
+                    js_push_js(part->expr.number.value, &text);
+            }
+            *out = cv_mk_str(arena, built(&text));
+            return true;
+        }
         bool any = false;
         uint32_t acc = 0;
         for (uint32_t i = 0; i < expr->template.parts.count; i++) {
