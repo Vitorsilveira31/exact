@@ -100,6 +100,24 @@ static bool source_token_starts(struct raw_token_list tokens, struct slice sourc
     return token && token->kind == RAW_KIND_IDENT && slice_equal(raw_token_text(*token, source), word);
 }
 
+static uint32_t source_line_comment(struct raw_token_list tokens, struct slice source,
+                                    struct slice line) {
+    uint32_t start = (uint32_t)(line.at - source.at);
+    uint32_t end = start + line.length;
+    uint32_t low = 0, high = tokens.count;
+    while (low < high) {
+        uint32_t middle = low + (high - low) / 2;
+        if (tokens.at[middle].start < start)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    for (uint32_t i = low; i < tokens.count && tokens.at[i].start < end; i++)
+        if (tokens.at[i].kind == RAW_KIND_COMMENT)
+            return tokens.at[i].start - start;
+    return NONE;
+}
+
 static bool shape_name(struct slice name) {
     if (!name.length)
         return false;
@@ -229,7 +247,7 @@ static struct slice rewrite_slate_blocks(struct slice source) {
     uint32_t depth = 0;
     for (uint32_t i = 0; i < lines.count; i++) {
         struct slice line = lines.at[i], trimmed = trim_ascii(line);
-        uint32_t comment_at = slice_find(trimmed, TEXT("//"), 0);
+        uint32_t comment_at = source_line_comment(tokens, source, trimmed);
         struct slice code = trim_ascii(comment_at == NONE ? trimmed : slice_range(trimmed, 0, comment_at));
         struct slice comment = comment_at == NONE ? (struct slice){} : slice_from(trimmed, comment_at);
         bool source_line = source_token_at(tokens, source, code) != nullptr;
@@ -306,7 +324,7 @@ static struct slice rewrite_legacy_enums(struct slice source) {
     struct builder out = {};
     for (uint32_t i = 0; i < lines.count;) {
         struct slice line = lines.at[i], trimmed = trim_ascii(line);
-        uint32_t comment_at = slice_find(trimmed, TEXT("//"), 0);
+        uint32_t comment_at = source_line_comment(tokens, source, trimmed);
         struct slice code = trim_ascii(comment_at == NONE ? trimmed : slice_range(trimmed, 0, comment_at));
         struct slice comment = comment_at == NONE ? (struct slice){} : slice_from(trimmed, comment_at);
         if (line.length != trimmed.length || !slice_starts(code, TEXT("enum "))
@@ -336,7 +354,7 @@ static struct slice rewrite_legacy_enums(struct slice source) {
                 break;
             if (!braced && row_trimmed.length && row.length == row_trimmed.length)
                 break;
-            uint32_t row_comment = slice_find(row_trimmed, TEXT("//"), 0);
+            uint32_t row_comment = source_line_comment(tokens, source, row_trimmed);
             struct slice row_code = trim_ascii(row_comment == NONE
                                                    ? row_trimmed
                                                    : slice_range(row_trimmed, 0, row_comment));
@@ -393,7 +411,7 @@ static struct slice rewrite_shape_blocks(struct slice source, bool *changed) {
     for (uint32_t i = 0; i < lines.count;) {
         struct slice line = lines.at[i];
         struct slice trimmed = trim_ascii(line);
-        uint32_t comment_at = slice_find(trimmed, TEXT("//"), 0);
+        uint32_t comment_at = source_line_comment(tokens, source, trimmed);
         struct slice code = comment_at == NONE ? trimmed : slice_range(trimmed, 0, comment_at);
         struct slice comment = comment_at == NONE ? (struct slice){} : slice_from(trimmed, comment_at);
         struct slice header = trim_ascii(code);
@@ -488,7 +506,7 @@ static struct slice rewrite_shape_blocks(struct slice source, bool *changed) {
                 put_byte(&out, '\n');
                 continue;
             }
-            uint32_t field_comment = slice_find(field_trimmed, TEXT("//"), 0);
+            uint32_t field_comment = source_line_comment(tokens, source, field_trimmed);
             struct slice field_code = field_comment == NONE
                                           ? field_trimmed
                                           : trim_ascii(slice_range(field_trimmed, 0, field_comment));
@@ -521,6 +539,297 @@ static struct slice rewrite_shape_blocks(struct slice source, bool *changed) {
 static bool is_slate_legacy(struct slice id) {
     return slice_in(id, "syntax-legacy-shape", "syntax-legacy-enum", "syntax-legacy-fn-return",
                     "syntax-legacy-boolean-op", "syntax-legacy-else-if", "syntax-legacy-brace-block");
+}
+
+struct press_edit {
+    uint32_t start, end;
+    struct slice text;
+};
+
+struct press_edit_list {
+    struct press_edit *at;
+    uint32_t count, room;
+};
+
+struct press_row {
+    const struct ast_attr *attr;
+    struct slice name, text;
+    uint32_t start, end;
+};
+
+struct press_migration {
+    struct slice source;
+    const struct ast_file *file;
+    struct press_edit_list edits;
+    struct slice *error;
+};
+
+static struct slice press_property(struct slice name) {
+    if (slice_is(name, "-exact-press-background-color"))
+        return TEXT("background-color");
+    if (slice_is(name, "-exact-press-color"))
+        return TEXT("color");
+    if (slice_is(name, "-exact-press-scale"))
+        return TEXT("scale");
+    return (struct slice){};
+}
+
+static void press_add_edit(struct press_edit_list *edits, uint32_t start, uint32_t end,
+                           struct slice text) {
+    PUSH(edits, ((struct press_edit){start, end, text}));
+}
+
+static struct slice press_apply_edits(struct slice source, struct press_edit_list edits) {
+    for (uint32_t i = 1; i < edits.count; i++) {
+        struct press_edit item = edits.at[i];
+        uint32_t j = i;
+        while (j && (edits.at[j - 1].start > item.start
+                     || (edits.at[j - 1].start == item.start && edits.at[j - 1].end > item.end))) {
+            edits.at[j] = edits.at[j - 1];
+            j--;
+        }
+        edits.at[j] = item;
+    }
+    struct builder out = {};
+    uint32_t cursor = 0;
+    for (uint32_t i = 0; i < edits.count; i++) {
+        struct press_edit edit = edits.at[i];
+        if (edit.start < cursor || edit.end < edit.start || edit.end > source.length)
+            return source;
+        put(&out, slice_range(source, cursor, edit.start));
+        put(&out, edit.text);
+        cursor = edit.end;
+    }
+    put(&out, slice_from(source, cursor));
+    return built(&out);
+}
+
+static bool press_rest_scale(struct press_migration *migration, struct ast_attr_list attrs,
+                             double *rest) {
+    const struct ast_attr *scale = nullptr, *class_attr = nullptr;
+    EACH (attr, attrs) {
+        if (slice_is(attr->name, "scale"))
+            scale = attr;
+        if (slice_is(attr->name, "class"))
+            class_attr = attr;
+    }
+    if (scale) {
+        if (scale->value.kind == EXPR_NUMBER) {
+            *rest = scale->value.number.value;
+            return isfinite(*rest);
+        }
+        if (scale->value.kind == EXPR_STR) {
+            struct parse_float_error error = {};
+            if (num_parse_f64(slice_trim(scale->value.str.text), rest, &error) && isfinite(*rest))
+                return true;
+        }
+        if (scale->value.kind == EXPR_NONE) {
+            *rest = 1;
+            return true;
+        }
+        *migration->error = TEXT("cannot migrate `-exact-press-scale`: the resting `scale` is computed");
+        return false;
+    }
+    if (class_attr) {
+        if (class_attr->value.kind != EXPR_IDENT) {
+            *migration->error = TEXT("cannot migrate `-exact-press-scale`: its `class` is computed");
+            return false;
+        }
+        bool found = false;
+        EACH (style, migration->file->styles)
+            if (slice_equal(style->name, class_attr->value.ident.name)) {
+                found = true;
+                EACH (attr, style->attrs)
+                    if (slice_is(attr->name, "scale")) {
+                        *migration->error = format("cannot migrate `-exact-press-scale`: its class `{}` writes `scale`",
+                                                   style->name);
+                        return false;
+                    }
+            }
+        if (!found) {
+            *migration->error = format("cannot migrate `-exact-press-scale`: class `{}` is not declared in this file",
+                                       class_attr->value.ident.name);
+            return false;
+        }
+    }
+    *rest = 1;
+    return true;
+}
+
+static bool press_owner(struct press_migration *migration, struct ast_attr_list attrs,
+                        struct syntax_span owner_span, bool unsupported, bool style_owner) {
+    EACH (attr, attrs) {
+        struct slice old = slice_starts(attr->name, TEXT(":active "))
+                               ? slice_from(attr->name, 8)
+                               : (struct slice){};
+        struct slice replacement = press_property(old);
+        if (!replacement.length)
+            continue;
+        bool duplicate = false;
+        EACH (other, attrs)
+            duplicate |= other != attr && slice_equal(other->name, format(":active {}", replacement));
+        EACH (other, attrs) {
+            struct slice other_name =
+                slice_starts(other->name, TEXT(":active "))
+                    ? slice_from(other->name, 8)
+                    : other->name;
+            duplicate |= other != attr && slice_equal(other_name, replacement);
+        }
+        if (duplicate) {
+            *migration->error = format("cannot rename `{}` in `:active`: the same paint is already there as `{}`",
+                                       old, replacement);
+            return false;
+        }
+        uint32_t start = byte_at_line_column(migration->source, attr->span.line, attr->span.col);
+        uint32_t end = byte_at_line_column(migration->source, attr->span.line, attr->span.end_col);
+        press_add_edit(&migration->edits, start, end, replacement);
+    }
+    struct press_row_list {
+        struct press_row *at;
+        uint32_t count, room;
+    } rows = {};
+    EACH (attr, attrs) {
+        struct slice name = press_property(attr->name);
+        if (!name.length)
+            continue;
+        struct syntax_span value_span = expr_span(&attr->value);
+        uint32_t start = byte_at_line_column(migration->source, attr->span.line, attr->span.col);
+        uint32_t name_end = byte_at_line_column(migration->source, attr->span.line, attr->span.end_col);
+        uint32_t value_start = byte_at_line_column(migration->source, value_span.line, value_span.col);
+        uint32_t finish = byte_at_line_column(migration->source, value_span.line, value_span.end_col);
+        struct slice row = {};
+        if (slice_is(name, "scale")) {
+            if (style_owner) {
+                *migration->error = TEXT("cannot migrate `-exact-press-scale`: a node may apply this style over its own `scale`");
+                return false;
+            }
+            double rest = 1;
+            if (!press_rest_scale(migration, attrs, &rest))
+                return false;
+            if (rest != 1) {
+                if (rest == 0 || attr->value.kind != EXPR_NUMBER) {
+                    *migration->error = TEXT("cannot migrate `-exact-press-scale`: its factor cannot be composed with the resting `scale`");
+                    return false;
+                }
+                double held = rest * attr->value.number.value;
+                if (!isfinite(held) || held <= 0) {
+                    *migration->error = TEXT("cannot migrate `-exact-press-scale`: the held scale is not positive and finite");
+                    return false;
+                }
+                row = format("{}{}{}", name, slice_range(migration->source, name_end, value_start), held);
+            }
+        }
+        if (!row.length)
+            row = format("{}{}", name, slice_range(migration->source, name_end, finish));
+        PUSH(&rows, ((struct press_row){attr, name, row, start, finish}));
+    }
+    if (!rows.count)
+        return true;
+    if (unsupported) {
+        *migration->error = TEXT("cannot move a retired press attribute on this target; choose a supported box or native parameter");
+        return false;
+    }
+    const struct ast_attr *active = nullptr;
+    EACH (attr, attrs) {
+        if (!slice_starts(attr->name, TEXT(":active ")))
+            continue;
+        active = attr;
+        for (uint32_t i = 0; i < rows.count; i++)
+            if (slice_equal(press_property(slice_from(attr->name, 8)), rows.at[i].name)
+                || slice_equal(slice_from(attr->name, 8), rows.at[i].name)) {
+                *migration->error = format("cannot migrate `{}`: the same property already exists in `:active`",
+                                           rows.at[i].attr->name);
+                return false;
+            }
+    }
+    bool crlf = slice_contains(migration->source, TEXT("\r\n"));
+    struct slice ending = crlf ? TEXT("\r\n") : TEXT("\n");
+    struct builder block = {};
+    uint32_t indent = active ? active->span.col - 1 : owner_span.col + 1;
+    if (active) {
+        uint32_t at = byte_at_line_column(migration->source, active->span.line, 1);
+        for (uint32_t i = 0; i < rows.count; i++) {
+            for (uint32_t j = 0; j < indent; j++)
+                put_byte(&block, ' ');
+            put(&block, rows.at[i].text);
+            put(&block, ending);
+            press_add_edit(&migration->edits, rows.at[i].start, rows.at[i].end, (struct slice){});
+        }
+        press_add_edit(&migration->edits, at, at, built(&block));
+        return true;
+    }
+    uint32_t last_line = owner_span.line;
+    for (uint32_t i = 0; i < rows.count; i++) {
+        struct syntax_span span = expr_span(&rows.at[i].attr->value);
+        if (span.line > last_line)
+            last_line = span.line;
+    }
+    struct slice_list lines = slice_lines(migration->source);
+    uint32_t insert = migration->source.length;
+    if (last_line < lines.count) {
+        struct slice line = lines.at[last_line - 1];
+        insert = (uint32_t)(line.at - migration->source.at) + line.length;
+        if (insert < migration->source.length && migration->source.at[insert] == '\r')
+            insert++;
+        if (insert < migration->source.length && migration->source.at[insert] == '\n')
+            insert++;
+    }
+    if (insert == migration->source.length
+        && (!insert || (migration->source.at[insert - 1] != '\n'
+                        && migration->source.at[insert - 1] != '\r')))
+        put(&block, ending);
+    for (uint32_t j = 0; j < indent; j++)
+        put_byte(&block, ' ');
+    put(&block, TEXT(":active"));
+    put(&block, ending);
+    for (uint32_t i = 0; i < rows.count; i++) {
+        for (uint32_t j = 0; j < indent + 2; j++)
+            put_byte(&block, ' ');
+        put(&block, rows.at[i].text);
+        put(&block, ending);
+        press_add_edit(&migration->edits, rows.at[i].start, rows.at[i].end, (struct slice){});
+    }
+    press_add_edit(&migration->edits, insert, insert, built(&block));
+    return true;
+}
+
+static bool press_nodes(struct press_migration *migration, struct ast_node_list nodes, bool in_text) {
+    EACH (node, nodes) {
+        if (node->kind == AST_NODE_ELEMENT) {
+            bool native = false;
+            EACH (attr, node->element.attrs)
+                native |= slice_is(attr->name, "appearance") && attr->value.kind == EXPR_STR
+                          && slice_is(attr->value.str.text, "auto");
+            if (!press_owner(migration, node->element.attrs, node->element.span,
+                             in_text || (native && !slice_is(node->element.tag, "button")), false))
+                return false;
+            bool child_text = in_text
+                              || slice_in(node->element.tag, "text", "p", "strong", "em", "time", "option");
+            if (!press_nodes(migration, node->element.children, child_text))
+                return false;
+        } else {
+            struct ast_node_list_list children = ast_node_child_lists(node);
+            EACH (list, children)
+                if (!press_nodes(migration, *list, in_text))
+                    return false;
+        }
+    }
+    return true;
+}
+
+static bool rewrite_press_attributes(struct slice source, const struct ast_file *file,
+                                     struct slice *after, struct slice *error) {
+    struct press_migration migration = {source, file, {}, error};
+    EACH (style, file->styles)
+        if (!press_owner(&migration, style->attrs, style->span, false, true))
+            return false;
+    EACH (component, file->components)
+        if (!press_nodes(&migration, component->view, false))
+            return false;
+    if (file->members.some && !press_nodes(&migration, file->members.value.view, false))
+        return false;
+    *after = press_apply_edits(source, migration.edits);
+    return true;
 }
 
 static bool migrated_source(struct slice before, struct slice *after, struct slice *error) {
@@ -567,6 +876,23 @@ static bool migrated_source(struct slice before, struct slice *after, struct sli
             *error = TEXT("converted source did not pass parser validation");
         }
         return false;
+    }
+    struct slice pressed = {};
+    if (!rewrite_press_attributes(*after, &checked.first.value, &pressed, error))
+        return false;
+    if (!slice_equal(pressed, *after)) {
+        struct ast_file_partial_result_migrate_edit_list_pair press_checked =
+            migration_parsed_with_edits(pressed, 0);
+        if (!press_checked.first.ok) {
+            if (press_checked.first.error.errors.count) {
+                struct syntax_error *diagnostic = &press_checked.first.error.errors.at[0];
+                *error = format("{}: {}", diagnostic->id, diagnostic->message);
+            } else {
+                *error = TEXT("press attributes did not pass parser validation");
+            }
+            return false;
+        }
+        *after = pressed;
     }
     (void)shape_changed;
     return true;
