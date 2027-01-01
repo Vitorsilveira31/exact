@@ -734,7 +734,7 @@ static bool cv_eval_stmts(struct cv_arena *arena, struct cv_ctx *ctx, struct stm
             if (!cv_eval_stmts(arena, ctx, stmt->if_.then, tc, effects, error))
                 return false;
             struct cv_slot_map then_w = cv_slot_copy(&ctx->slot_vals);
-            ctx->slot_vals = before;
+            ctx->slot_vals = cv_slot_copy(&before);
             uint32_t ec = cv_mk_and(arena, pc, nc);
             if (!cv_eval_stmts(arena, ctx, stmt->if_.otherwise, ec, effects, error))
                 return false;
