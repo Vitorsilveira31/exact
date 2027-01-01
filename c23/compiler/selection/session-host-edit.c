@@ -5,6 +5,10 @@
 #include "../base/file.h"
 #include "../diag/diag.h"
 
+static void shift_selection(struct session_hosts *hosts, struct session_host *held,
+                            struct slice file, struct slice before, struct slice after,
+                            uint32_t start, uint32_t end);
+
 static struct json host_error_answer(struct session_host *host, const struct json *diagnostic) {
     struct json at = OBJECT({TEXT("applied"), json_u64(host ? host->at_applied : 0)},
                             {TEXT("presented"), json_u64(host ? host->at_presented : 0)});
@@ -306,6 +310,8 @@ bool hosts_undo(struct session_hosts *hosts, struct slice host, struct slice exp
                                {TEXT("end"), json_u64(end)},
                                {TEXT("was"), json_text(accepted->written)});
     struct slice undid = accepted->id;
+    shift_selection(hosts, held, accepted->file, accepted->after_text, reverted,
+                    accepted->start, end);
     /* Append after copying fields out of the accepted entry. */
     PUSH(&held->edits, undo_edit);
     *answer = edited_payload(&result, edit_id, place, true, undid, true);
@@ -368,93 +374,15 @@ static struct slice quote_style_value(struct slice value) {
     return built(&out);
 }
 
-static struct style_edit_location locate_style_edit(struct slice source, struct slice test_id,
-                                                    struct slice property, struct slice value,
-                                                    bool remove) {
+static struct style_edit_location locate_style_on_line(struct slice source, uint32_t line_start,
+                                                     uint32_t line_end, struct slice test_id,
+                                                     struct slice property, struct slice value,
+                                                     bool remove) {
     struct style_edit_location out = {};
-    uint32_t at = 0, line_start = 0;
+    uint32_t at = 0;
     bool in_string = false, in_backtick = false;
-    uint32_t found_test_start = NONE, found_test_end = NONE, test_line_start = 0;
-    int test_count = 0;
-    while (at < source.length) {
-        char c = source.at[at];
-        if (c == '\n') {
-            line_start = at + 1;
-            in_string = false;
-            in_backtick = false;
-            at++;
-            continue;
-        }
-        if (in_string) {
-            if (c == '\\' && at + 1 < source.length) {
-                at += 2;
-                continue;
-            }
-            if (c == '"')
-                in_string = false;
-            at++;
-            continue;
-        }
-        if (in_backtick) {
-            if (c == '`')
-                in_backtick = false;
-            at++;
-            continue;
-        }
-        if (c == '"') {
-            in_string = true;
-            at++;
-            continue;
-        }
-        if (c == '`') {
-            in_backtick = true;
-            at++;
-            continue;
-        }
-        if ((c == '/' && at + 1 < source.length && source.at[at + 1] == '/')) {
-            while (at < source.length && source.at[at] != '\n')
-                at++;
-            continue;
-        }
-        if ((at == line_start || source.at[at - 1] == ' ' || source.at[at - 1] == '\t')
-            && at + 6 <= source.length && memcmp(source.at + at, "testId", 6) == 0
-            && (at + 6 == source.length || !style_ident_char(source.at[at + 6]))) {
-            uint32_t p = at + 6;
-            while (p < source.length && (source.at[p] == ' ' || source.at[p] == '\t'))
-                p++;
-            if (p < source.length && source.at[p] == '=') {
-                p++;
-                while (p < source.length && (source.at[p] == ' ' || source.at[p] == '\t'))
-                    p++;
-                if (p < source.length && source.at[p] == '"') {
-                    uint32_t value_start = p + 1, value_end = value_start;
-                    while (value_end < source.length && source.at[value_end] != '"')
-                        value_end++;
-                    if (value_end < source.length
-                        && slice_equal(slice_range(source, value_start, value_end), test_id)) {
-                        found_test_start = at;
-                        found_test_end = value_end + 1;
-                        test_line_start = line_start;
-                        test_count++;
-                    }
-                    at = value_end < source.length ? value_end + 1 : value_end;
-                    continue;
-                }
-            }
-        }
-        at++;
-    }
-    if (test_count != 1) {
-        out.message = test_count ? TEXT("more than one element writes this test id")
-                                 : TEXT("no element writes this test id");
-        return out;
-    }
-    line_start = test_line_start;
-    uint32_t line_end = found_test_start;
-    while (line_end < source.length && source.at[line_end] != '\n')
-        line_end++;
-    // Find an authored property attribute on this element line outside strings.
     uint32_t prop_start = NONE, prop_quote_start = NONE, prop_quote_end = NONE;
+    // Find an authored property attribute on this element line outside strings.
     at = line_start;
     in_string = false;
     in_backtick = false;
@@ -522,7 +450,8 @@ static struct style_edit_location locate_style_edit(struct slice source, struct 
     }
     if (remove) {
         if (prop_start == NONE) {
-            out.message = format("no authored `{}` on the element", property);
+            out.message = format("`{}` does not author `{}`. Inspect its style origin or remove a property it writes.",
+                                 test_id, property);
             return out;
         }
         uint32_t start = prop_start;
@@ -576,6 +505,190 @@ static struct style_edit_location locate_style_edit(struct slice source, struct 
     return out;
 }
 
+static struct style_edit_location locate_style_edit(struct slice source, struct slice test_id,
+                                                    struct slice property, struct slice value,
+                                                    bool remove) {
+    struct style_edit_location out = {};
+    uint32_t at = 0, line_start = 0;
+    bool in_string = false, in_backtick = false;
+    uint32_t test_line_start = 0;
+    int test_count = 0;
+    while (at < source.length) {
+        char c = source.at[at];
+        if (c == '\n') {
+            line_start = at + 1;
+            in_string = false;
+            in_backtick = false;
+            at++;
+            continue;
+        }
+        if (in_string) {
+            if (c == '\\' && at + 1 < source.length) {
+                at += 2;
+                continue;
+            }
+            if (c == '"')
+                in_string = false;
+            at++;
+            continue;
+        }
+        if (in_backtick) {
+            if (c == '`')
+                in_backtick = false;
+            at++;
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+            at++;
+            continue;
+        }
+        if (c == '`') {
+            in_backtick = true;
+            at++;
+            continue;
+        }
+        if (c == '/' && at + 1 < source.length && source.at[at + 1] == '/') {
+            while (at < source.length && source.at[at] != '\n')
+                at++;
+            continue;
+        }
+        if ((at == line_start || source.at[at - 1] == ' ' || source.at[at - 1] == '\t')
+            && at + 6 <= source.length && memcmp(source.at + at, "testId", 6) == 0
+            && (at + 6 == source.length || !style_ident_char(source.at[at + 6]))) {
+            uint32_t p = at + 6;
+            while (p < source.length && (source.at[p] == ' ' || source.at[p] == '\t'))
+                p++;
+            if (p < source.length && source.at[p] == '=') {
+                p++;
+                while (p < source.length && (source.at[p] == ' ' || source.at[p] == '\t'))
+                    p++;
+                if (p < source.length && source.at[p] == '"') {
+                    uint32_t value_start = p + 1, value_end = value_start;
+                    while (value_end < source.length && source.at[value_end] != '"')
+                        value_end++;
+                    if (value_end < source.length
+                        && slice_equal(slice_range(source, value_start, value_end), test_id)) {
+                        test_line_start = line_start;
+                        test_count++;
+                    }
+                    at = value_end < source.length ? value_end + 1 : value_end;
+                    continue;
+                }
+            }
+        }
+        at++;
+    }
+    if (test_count != 1) {
+        if (test_count)
+            out.message = format("testId \"{}\" is ambiguous; use a literal written by one element, or select the node and omit the target.",
+                                 test_id);
+        else
+            out.message = format("no element of the app's source writes testId \"{}\"; give a literal test id, or select the node and omit the target",
+                                 test_id);
+        return out;
+    }
+    uint32_t line_end = test_line_start;
+    while (line_end < source.length && source.at[line_end] != '\n')
+        line_end++;
+    return locate_style_on_line(source, test_line_start, line_end, test_id, property, value,
+                                remove);
+}
+
+static bool selected_style_location(struct session_hosts *hosts, struct session_host *held,
+                                    struct json *identity_out, struct slice *file_out,
+                                    uint32_t *place_start, uint32_t *place_end,
+                                    struct slice *label_out, struct slice *source_out,
+                                    struct session_refused *refused, struct json *answer) {
+    if (!held->selections.count || !held->selections.at[held->selections.count - 1].has_identity)
+        return false;
+    struct json identity = held->selections.at[held->selections.count - 1].identity;
+    const struct json *place = json_get(&identity, TEXT("place"));
+    const struct json *file = place ? json_get(place, TEXT("file")) : nullptr;
+    uint64_t start = 0, end = 0;
+    if (!place || !file || file->kind != JSON_STRING
+        || !json_is_u64(json_get(place, TEXT("start")), &start)
+        || !json_is_u64(json_get(place, TEXT("end")), &end))
+        return false;
+    struct slice source = {};
+    struct file_error io = {};
+    if (!file_read_text(path_join(hosts->app, file->string), &source, &io)) {
+        struct json diagnostic = cli_diagnostic_new(
+            &SESSION_NO_SELECTION,
+            format("The selected declaration has no source. Run exact select <host> <test id | node n | --point x,y> and retry."));
+        json_set(&diagnostic, TEXT("lost"), json_text(TEXT("Nothing ran.")));
+        *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
+        return false;
+    }
+    struct slice revision = session_host_revision_of((struct slice){}, source);
+    const struct json *identity_revision = json_get(&identity, TEXT("revision"));
+    if (identity_revision && identity_revision->kind == JSON_STRING
+        && !slice_equal(identity_revision->string, revision)) {
+        struct json diagnostic = cli_diagnostic_new(
+            &SESSION_REFUSED,
+            format("{} changed since the selection was read; reopen the page before editing.",
+                   file->string));
+        json_set(&diagnostic, TEXT("lost"), json_text(TEXT("Nothing ran.")));
+        *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
+        return false;
+    }
+    const struct json *test = json_get(&identity, TEXT("test_id"));
+    const struct json *node = json_get(&identity, TEXT("node"));
+    if (test && test->kind == JSON_STRING)
+        *label_out = test->string;
+    else if (node && json_is_u64(node, &(uint64_t){0}))
+        *label_out = format("node {}", node->whole);
+    else
+        *label_out = TEXT("node");
+    *identity_out = identity;
+    *file_out = file->string;
+    *place_start = (uint32_t)start;
+    *place_end = (uint32_t)end;
+    *source_out = source;
+    (void)refused;
+    return true;
+}
+
+static void shift_selection(struct session_hosts *hosts, struct session_host *held,
+                            struct slice file, struct slice before, struct slice after,
+                            uint32_t start, uint32_t end) {
+    if (!held->selections.count)
+        return;
+    struct session_selection_record *last = &held->selections.at[held->selections.count - 1];
+    if (!last->has_identity || last->identity.kind != JSON_OBJECT)
+        return;
+    struct json identity = last->identity;
+    struct json *place = json_get(&identity, TEXT("place"));
+    const struct json *place_file = place ? json_get(place, TEXT("file")) : nullptr;
+    const struct json *revision = json_get(&identity, TEXT("revision"));
+    struct slice before_revision = session_host_revision_of((struct slice){}, before);
+    if (!place_file || place_file->kind != JSON_STRING || !slice_equal(place_file->string, file)
+        || !revision || revision->kind != JSON_STRING
+        || !slice_equal(revision->string, before_revision))
+        return;
+    uint64_t place_start = 0, place_end = 0;
+    if (!json_is_u64(json_get(place, TEXT("start")), &place_start)
+        || !json_is_u64(json_get(place, TEXT("end")), &place_end))
+        return;
+    int64_t delta = (int64_t)after.length - (int64_t)before.length;
+    bool stale = start < end && start <= place_start && place_end <= end;
+    struct session_selection_record record = {.after = held->journal.count};
+    if (!stale) {
+        if (place_start >= end)
+            place_start = (uint64_t)((int64_t)place_start + delta);
+        if (place_end >= end)
+            place_end = (uint64_t)((int64_t)place_end + delta);
+        json_set(place, TEXT("start"), json_u64(place_start));
+        json_set(place, TEXT("end"), json_u64(place_end));
+        json_set(&identity, TEXT("revision"),
+                 json_text(session_host_revision_of((struct slice){}, after)));
+        record.has_identity = true;
+        record.identity = identity;
+    }
+    (void)hosts;
+    PUSH(&held->selections, record);
+}
+
 bool hosts_edit_style(struct session_hosts *hosts, struct slice host, struct slice test_id,
                       struct slice property, struct slice value, bool remove,
                       struct json *answer, struct session_refused *refused) {
@@ -591,26 +704,70 @@ bool hosts_edit_style(struct session_hosts *hosts, struct slice host, struct sli
         *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
         return true;
     }
+    struct slice edit_file = TEXT("app.contract");
+    bool by_selection = false;
+    struct json selected_place = json_null();
+    uint32_t selected_start = 0, selected_end = 0;
+    struct slice source = {};
     if (!test_id.length) {
-        struct json diagnostic = cli_diagnostic_new(
-            &SESSION_NO_SELECTION,
-            TEXT("No node is selected. Run exact select <host> <test id | node n | --point x,y> and retry."));
-        json_set(&diagnostic, TEXT("lost"), json_text(TEXT("Nothing ran.")));
-        struct slice_list argv = {
-            .at = (struct slice[]){TEXT("exact"), TEXT("select"), TEXT("<host>"),
-                                   TEXT("<test id | node n | --point x,y>")},
-            .count = 4, .room = 4};
-        cli_diagnostic_add_fix(&diagnostic,
-                               cli_fix_command(TEXT("Select a mounted node"), APPLICABILITY_NONE,
-                                               argv));
-        *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
-        return true;
+        struct json identity = {};
+        struct slice selected_label = {}, selected_file = {};
+        if (!selected_style_location(hosts, held, &identity, &selected_file, &selected_start,
+                                     &selected_end, &selected_label, &source, refused, answer)) {
+            if (answer->kind == JSON_OBJECT && json_get(answer, TEXT("host")))
+                return true;
+            struct json diagnostic = cli_diagnostic_new(
+                &SESSION_NO_SELECTION,
+                TEXT("No node is selected. Run exact select <host> <test id | node n | --point x,y> and retry."));
+            json_set(&diagnostic, TEXT("lost"), json_text(TEXT("Nothing ran.")));
+            struct slice_list argv = {
+                .at = (struct slice[]){TEXT("exact"), TEXT("select"), TEXT("<host>"),
+                                       TEXT("<test id | node n | --point x,y>")},
+                .count = 4, .room = 4};
+            cli_diagnostic_add_fix(&diagnostic,
+                                   cli_fix_command(TEXT("Select a mounted node"), APPLICABILITY_NONE,
+                                                   argv));
+            *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
+            return true;
+        }
+        test_id = selected_label;
+        edit_file = selected_file;
+        by_selection = true;
+        selected_place = OBJECT({TEXT("file"), json_text(edit_file)},
+                                {TEXT("start"), json_u64(selected_start)},
+                                {TEXT("end"), json_u64(selected_end)});
+    } else {
+        source = session_web_source_text(held);
     }
-    struct slice source = session_web_source_text(held);
-    struct style_edit_location location =
-        locate_style_edit(source, test_id, property, value, remove);
+    struct style_edit_location location = {};
+    if (by_selection) {
+        uint32_t header_start = selected_start;
+        while (header_start > 0 && source.at[header_start - 1] != '\n')
+            header_start--;
+        bool indented = true;
+        for (uint32_t i = header_start; i < selected_start && i < source.length; i++)
+            if (source.at[i] != ' ' && source.at[i] != '\t')
+                indented = false;
+        if (selected_start >= source.length || !indented) {
+            location.message = format("The selected range {}:{}..{} has no authored element. Select the mounted node again.",
+                                      edit_file, selected_start, selected_end);
+        } else {
+            uint32_t line_end = selected_start;
+            while (line_end < source.length && source.at[line_end] != '\n')
+                line_end++;
+            location = locate_style_on_line(source, header_start, line_end, test_id, property,
+                                            value, remove);
+        }
+    } else {
+        location = locate_style_edit(source, test_id, property, value, remove);
+    }
     if (!location.found) {
-        bool bound = location.bound_value.length != 0;
+        bool bound = location.bound_value.length != 0
+                     || (location.message.length
+                         && (slice_contains(location.message, TEXT(" does not author "))
+                             || slice_contains(location.message, TEXT("no element of the app's source writes testId"))
+                             || slice_contains(location.message, TEXT("is ambiguous"))
+                             || slice_contains(location.message, TEXT("has no authored element"))));
         struct json diagnostic = cli_diagnostic_new(bound ? &SESSION_NO_TARGET : &SESSION_REFUSED,
                                                     location.message);
         if (bound) {
@@ -632,7 +789,7 @@ bool hosts_edit_style(struct session_hosts *hosts, struct slice host, struct sli
     struct json record = OBJECT({TEXT("set_style"), record_body});
     struct web_edit_result result = {};
     struct slice transport_error = {};
-    if (!session_web_style_edit(held, record, TEXT("app.contract"), location.after_text, &result,
+    if (!session_web_style_edit(held, record, edit_file, location.after_text, &result,
                                 &transport_error)) {
         struct json diagnostic = cli_diagnostic_new(&CLI_INTERNAL, transport_error);
         *answer = OBJECT({TEXT("host"), host_error_answer(held, &diagnostic)});
@@ -642,7 +799,10 @@ bool hosts_edit_style(struct session_hosts *hosts, struct slice host, struct sli
         *answer = OBJECT({TEXT("host"), result.answer});
         return true;
     }
-    struct slice after_text = session_web_source_text(held);
+    struct slice after_text = {};
+    struct file_error after_io = {};
+    if (!file_read_text(path_join(hosts->app, edit_file), &after_text, &after_io))
+        after_text = source;
     uint64_t serial = ++hosts->edit_serial;
     struct slice edit_id = format("host-{}", serial);
     struct slice record_text = record_debug(&record);
@@ -651,9 +811,21 @@ bool hosts_edit_style(struct session_hosts *hosts, struct slice host, struct sli
     struct builder styled_debug = {};
     put(&styled_debug, TEXT("Styled("));
     put(&styled_debug, inner);
-    put(&styled_debug, TEXT(", \"app.contract\", None)"));
+    put(&styled_debug, TEXT(", "));
+    debug_json_string(&styled_debug, &(struct json){.kind = JSON_STRING, .string = edit_file});
+    put(&styled_debug, TEXT(", "));
+    if (by_selection) {
+        put(&styled_debug, TEXT("Some(Place { file: "));
+        debug_json_string(&styled_debug, json_get(&selected_place, TEXT("file")));
+        put_format(&styled_debug, ", start: {}, end: {} }})",
+                    json_get(&selected_place, TEXT("start"))->whole,
+                    json_get(&selected_place, TEXT("end"))->whole);
+    } else {
+        put(&styled_debug, TEXT("None"));
+    }
+    put(&styled_debug, TEXT(")"));
     struct session_sent sent = {.kind = SENT_STYLED, .record = json_clone(record),
-                                .file = TEXT("app.contract"),
+                                .file = edit_file,
                                 .debug = built(&styled_debug)};
     struct slice journal_error = {};
     if (!publish_edit_journal(hosts, held, sent, &journal_error)) {
@@ -661,12 +833,13 @@ bool hosts_edit_style(struct session_hosts *hosts, struct slice host, struct sli
                                             .message = journal_error};
         return false;
     }
+    shift_selection(hosts, held, edit_file, source, after_text, location.start, location.end);
     int last_index = held->edits.count ? (int)held->edits.count - 1 : -1;
     int previous = last_index >= 0 ? held->edits.at[last_index].head : -1;
     PUSH(&held->edits, ((struct session_edit){
                            .point = held->journal.count,
                            .id = edit_id,
-                           .file = TEXT("app.contract"),
+                           .file = edit_file,
                            .before_text = source,
                            .after_text = after_text,
                            .was = location.was,
@@ -678,7 +851,7 @@ bool hosts_edit_style(struct session_hosts *hosts, struct slice host, struct sli
                            .undid = -1,
                            .record = json_clone(record),
                        }));
-    struct json place = OBJECT({TEXT("file"), json_text(TEXT("app.contract"))},
+    struct json place = OBJECT({TEXT("file"), json_text(edit_file)},
                                {TEXT("start"), json_u64(location.start)},
                                {TEXT("end"), json_u64(location.end)},
                                {TEXT("was"), json_text(location.was)});

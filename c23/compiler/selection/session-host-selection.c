@@ -91,6 +91,12 @@ static struct json selection_identity(struct session_hosts *hosts, const struct 
                                   {TEXT("revision"), json_text(revision)},
                                   {TEXT("keys"), json_clone(*keys)},
                                   {TEXT("anchor"), anchor});
+    const struct json *node_number = json_get(node, TEXT("node"));
+    const struct json *node_test = json_get(node, TEXT("test_id"));
+    if (node_number)
+        json_set(&identity, TEXT("node"), json_clone(*node_number));
+    if (node_test && node_test->kind == JSON_STRING)
+        json_set(&identity, TEXT("test_id"), json_clone(*node_test));
     return identity;
 }
 
