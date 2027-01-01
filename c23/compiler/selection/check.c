@@ -289,15 +289,21 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
                 struct json updates = json_member(&linux, TEXT("activityUpdates"));
                 if (linux_activity_provider_selected(checked_plan, &manifest.json)
                     && manifest_live_activities(&manifest, &activities, &activity_error)) {
-                    EACH (activity, activities)
-                        if (activity->push && json_member(&updates, activity->kind).kind != JSON_STRING) {
-                            struct slice message = format("Activity {} requires push. Set its public HTTPS URL in host.linux.activityUpdates for a signed drawing release.",
-                                                          activity->kind);
-                            if (queries_any_command(checked_plan, linux_delivery_command, nullptr))
-                                message = format("{} Linux live Rust queries also need support for delivery commands", message);
-                            PUSH(&errors, ((struct compile_error){.message = message}));
-                            break;
-                        }
+                    if (json_get(&linux, TEXT("activityUpdates"))) {
+                        PUSH(&errors, ((struct compile_error){
+                            .message = TEXT("Linux activity push requires a signed drawing release."),
+                        }));
+                    } else {
+                        EACH (activity, activities)
+                            if (activity->push && json_member(&updates, activity->kind).kind != JSON_STRING) {
+                                struct slice message = format("Activity {} requires push. Set its public HTTPS URL in host.linux.activityUpdates for a signed drawing release.",
+                                                              activity->kind);
+                                if (queries_any_command(checked_plan, linux_delivery_command, nullptr))
+                                    message = format("{} Linux live Rust queries also need support for delivery commands", message);
+                                PUSH(&errors, ((struct compile_error){.message = message}));
+                                break;
+                            }
+                    }
                 }
             }
         }
