@@ -80,6 +80,22 @@ static bool plan_requires_account_menus(const struct plan *plan) {
     return false;
 }
 
+static bool macos_account_url_command(void *context, struct slice name, uint64_t argc) {
+    (void)context;
+    return slice_is(name, "openURL") && argc == 1;
+}
+
+static bool macos_account_share_command(void *context, struct slice name, uint64_t argc) {
+    (void)context;
+    (void)argc;
+    return slice_is(name, "share");
+}
+
+static bool plan_uses_account_host_commands(const struct plan *plan) {
+    return queries_any_command(plan, macos_account_url_command, nullptr)
+           || queries_any_command(plan, macos_account_share_command, nullptr);
+}
+
 static struct json range_for(struct slice_slice_map files, struct slice file, struct syntax_span span) {
     const struct slice *text = slice_slice_map_get(files, file);
     if (!span.line || !text)
@@ -299,7 +315,8 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
                     && (config.window.keep_running || config.accessory || config.workspace.some
                         || config.document.kind == JSON_OBJECT || macos_launches_documents(&manifest.json)
                         || plan_reads_viewport(checked_plan) || manifest_has_rust_drawing(&manifest.json)
-                        || plan_requires_account_menus(checked_plan)))
+                        || plan_requires_account_menus(checked_plan)
+                        || plan_uses_account_host_commands(checked_plan)))
                     prohibited = TEXT("The macOS account collection supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
                 else if (path_is_file(path_join(root, TEXT("app.ibc"))))
                     prohibited = TEXT("Remove bundled `app.ibc` from this macOS account collection.");
