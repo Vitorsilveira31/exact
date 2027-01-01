@@ -227,60 +227,74 @@ static bool verify_canonical_session(struct core_engine_core_engine *engine,
     return verify_canonical_tree(session, &engine->view.sites.roots, out, error);
 }
 
-bool verify_engine_state(const struct core_engine_core_engine *engine, struct builder *out,
-                         struct slice *error) {
-    if (!engine || !out) {
-        if (error)
-            *error = TEXT("missing engine or output");
-        return false;
-    }
+static struct verify_projection_result verify_projection_error(const char *message) {
+    return (struct verify_projection_result){
+        .status = VERIFY_PROJECTION_ERROR,
+        .error = {message, (uint32_t)strlen(message)},
+    };
+}
+
+struct verify_projection_result
+verify_engine_state(const struct core_engine_core_engine *engine, struct builder *out) {
+    if (!engine || !out)
+        return verify_projection_error("missing engine or output");
     if (engine->queue.count) {
-        if (error)
-            *error = TEXT("exact-state snapshot has pending engine inputs");
-        return false;
+        return verify_projection_error("exact-state snapshot has pending engine inputs");
     }
 #if EXACT_NATIVE
-    if (error)
-        *error = TEXT("exact-state snapshot cannot represent native producer state");
-    return false;
+    if (engine->view.scene.out.some && engine->view.scene.out.value.third.some)
+        return verify_projection_error("exact-state snapshot has a publication in flight");
+    struct verify_projection_result result = {
+        .status = VERIFY_PROJECTION_DEGRADED,
+    };
+    PUSH(&result.opaque, VERIFY_PROJECTION_OPAQUE_CORE_ENGINE_NATIVE);
 #else
     struct bool_bool_bool_triple stamp = publisher_canonical_stamp(&engine->view.scene);
-    if (stamp.second) {
-        if (error)
-            *error = TEXT("exact-state snapshot has a publication in flight");
-        return false;
-    }
+    if (stamp.second)
+        return verify_projection_error("exact-state snapshot has a publication in flight");
+    struct verify_projection_result result = {
+        .status = VERIFY_PROJECTION_COMPLETE,
+    };
 #endif
-    put(out, TEXT("EXC1"));
+    struct builder projection = {};
+    put(&projection, TEXT("EXC1"));
     struct api_viewport viewport = dev_current_viewport(engine);
-    verify_canonical_f32(out, viewport.width);
-    verify_canonical_f32(out, viewport.height);
-    verify_canonical_f32(out, viewport.font);
-    verify_canonical_blob(out, engine->url);
+    verify_canonical_f32(&projection, viewport.width);
+    verify_canonical_f32(&projection, viewport.height);
+    verify_canonical_f32(&projection, viewport.font);
+    verify_canonical_blob(&projection, engine->url);
     struct env_layout_env env = window_state_layout_env(&engine->window);
-    verify_canonical_u8(out, env.fold.cols >= 2);
-    verify_canonical_u8(out, env.fold.posture);
-    verify_canonical_u8(out, env.fold.cols);
-    verify_canonical_u8(out, env.fold.rows);
-    verify_canonical_u8(out, env.fold.separating);
-    verify_canonical_u8(out, env.regions.present);
-    verify_canonical_f32(out, env.keyboard_height);
-    verify_canonical_u8(out, engine->window.rooted | (engine->window.back_to_first_tab << 1));
-    verify_canonical_u8(out, engine->session.some);
+    verify_canonical_u8(&projection, env.fold.cols >= 2);
+    verify_canonical_u8(&projection, env.fold.posture);
+    verify_canonical_u8(&projection, env.fold.cols);
+    verify_canonical_u8(&projection, env.fold.rows);
+    verify_canonical_u8(&projection, env.fold.separating);
+    verify_canonical_u8(&projection, env.regions.present);
+    verify_canonical_f32(&projection, env.keyboard_height);
+    verify_canonical_u8(&projection,
+                        engine->window.rooted | (engine->window.back_to_first_tab << 1));
+    verify_canonical_u8(&projection, engine->session.some);
     if (engine->session.some && !verify_canonical_session((struct core_engine_core_engine *)engine,
-                                                          out, error))
-        return false;
-    if (!verify_plan_state(engine, out, error))
-        return false;
+                                                          &projection, &result.error))
+        return result.error.length
+                   ? (struct verify_projection_result){.status = VERIFY_PROJECTION_ERROR,
+                                                       .error = result.error}
+                   : verify_projection_error("exact-state session projection failed");
+    if (!verify_plan_state(engine, &projection, &result.error))
+        return result.error.length
+                   ? (struct verify_projection_result){.status = VERIFY_PROJECTION_ERROR,
+                                                       .error = result.error}
+                   : verify_projection_error("exact-state plan projection failed");
 #if !EXACT_NATIVE
-    verify_canonical_u8(out, stamp.first);
-    verify_canonical_u8(out, stamp.second);
-    verify_canonical_u8(out, stamp.third);
+    verify_canonical_u8(&projection, stamp.first);
+    verify_canonical_u8(&projection, stamp.second);
+    verify_canonical_u8(&projection, stamp.third);
 #else
-    verify_canonical_u8(out, 0);
-    verify_canonical_u8(out, 0);
-    verify_canonical_u8(out, 0);
+    verify_canonical_u8(&projection, 0);
+    verify_canonical_u8(&projection, 0);
+    verify_canonical_u8(&projection, 0);
 #endif
-    verify_canonical_session_limits(engine, out);
-    return true;
+    verify_canonical_session_limits(engine, &projection);
+    put(out, built(&projection));
+    return result;
 }
