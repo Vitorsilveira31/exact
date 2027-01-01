@@ -53,11 +53,53 @@ static bool macos_launches_documents(const struct json *manifest) {
     return false;
 }
 
-static bool plan_reads_viewport(const struct plan *plan) {
+static bool macos_account_page_zoom_command(void *context, struct slice name, uint64_t argc) {
+    (void)context;
+    (void)argc;
+    return slice_is(name, "setPageZoom");
+}
+
+static bool macos_account_open_window_command(void *context, struct slice name, uint64_t argc) {
+    (void)context;
+    (void)argc;
+    return slice_is(name, "openWindow");
+}
+
+static bool macos_account_style_reads_viewport(void *context, uint16_t id, struct plan_code code,
+                                                struct slice text) {
+    (void)context;
+    (void)id;
+    (void)code;
+    return env_reads_local_region(text) || inset_readers_reads_local_safe_area(text)
+           || inset_readers_reads_window_safe_area(text) || env_reads_window_insets(text);
+}
+
+static bool macos_account_geometry_wants(const struct plan *plan, struct slice group, struct slice name) {
     EACH (resource, plan->resources)
-        if (slice_is(plan_str(plan, resource->source), "exactViewport"))
+        if (geometry_wants(plan, resource, group, name))
             return true;
     return false;
+}
+
+// Mirrors appkit_viewport, appkit_window_insets and SelectedPlan::viewport in host/macos.
+static bool plan_reads_viewport(const struct plan *plan) {
+    return core_plan_binds_property(plan, GENERATED_PROP_ID_VIEWPORT_FIT)
+           || geometry_reads_resource(plan, TEXT("exactGeometry"), TEXTS(TEXT("observations")))
+           || geometry_reads_resource(plan, TEXT("exactViewport"),
+                                      TEXTS(TEXT("safeAreaTop"), TEXT("safeAreaRight"),
+                                            TEXT("safeAreaBottom"), TEXT("safeAreaLeft"),
+                                            TEXT("screenReader"), TEXT("displayMode"),
+                                            TEXT("fullscreen"), TEXT("prefersColorScheme"),
+                                            TEXT("prefersReducedMotion"),
+                                            TEXT("prefersReducedTransparency"),
+                                            TEXT("prefersContrast"),
+                                            TEXT("differentiateWithoutColor"),
+                                            TEXT("showBorders")))
+           || geometry_hierarchy(plan)
+           || macos_account_geometry_wants(plan, TEXT("chrome"), TEXT("auxiliaryTopLeftArea"))
+           || macos_account_geometry_wants(plan, TEXT("chrome"), TEXT("auxiliaryTopRightArea"))
+           || inset_readers_style_reads(plan, macos_account_style_reads_viewport, nullptr)
+           || queries_any_command(plan, macos_account_page_zoom_command, nullptr);
 }
 
 static bool manifest_has_rust_drawing(const struct json *manifest) {
@@ -78,10 +120,94 @@ static bool plan_uses_account_native_events(const struct plan *plan) {
     return false;
 }
 
+static bool plan_uses_account_menu_commands(const struct plan *plan) {
+    EACH (binding, plan->bindings) {
+        if (!bindings_row_is_prop(*binding, GENERATED_PROP_ID_MENU_PLACEMENT))
+            continue;
+        struct slice_option literal = native_tables_literal_string(plan, binding->expr);
+        if (!literal.some)
+            return true;
+        EACH (word, slice_split_whitespace(literal.value))
+            if (!slice_in(*word, "none", "dock", "status", "selection", "only", "search", "separator"))
+                return true;
+    }
+    return false;
+}
+
+// Mirrors navigation_chrome in apple/tool/src/selection/bars.rs.
+static bool plan_uses_account_navigation_chrome(const struct plan *plan) {
+    if (!plan->router.some)
+        return false;
+    if (core_plan_binds_property(plan, GENERATED_PROP_ID_NAVIGATION_BAR)
+        || core_plan_binds_property(plan, GENERATED_PROP_ID_NAVIGATION_SCROLL)
+        || core_plan_binds_property(plan, GENERATED_PROP_ID_VIEWPORT_FIT))
+        return true;
+    EACH (entry, native_tables_listeners(plan, EVENT_KIND_NAVIGATE))
+        if (entry->second.node_type != GENERATED_NODE_TYPE_WEB_VIEW)
+            return true;
+    return false;
+}
+
+// Mirrors window_links, plan_uses_window_links and plan_uses_named_windows in
+// engine/core-plan/src/native_tables.rs.
+static bool macos_account_window_target(struct slice target) {
+    return native_tables_new_window_target(target) || native_tables_appkit_window_name(target);
+}
+
+static bool plan_uses_account_window_links(const struct plan *plan) {
+    EACH (node, plan->nodes) {
+        bool internal = false;
+        struct bool_option target = {};
+        bool settings = false;
+        EACH (binding, sites_node_bindings(plan, node)) {
+            if (bindings_row_is_prop(*binding, GENERATED_PROP_ID_HREF)) {
+                struct slice_option href = native_tables_literal_string(plan, binding->expr);
+                internal = !href.some
+                           || (slice_starts(href.value, TEXT("/"))
+                               && !slice_starts(href.value, TEXT("//")));
+            } else if (bindings_row_is_prop(*binding, GENERATED_PROP_ID_TARGET)) {
+                struct slice_option name = native_tables_literal_string(plan, binding->expr);
+                target = (struct bool_option){true, !name.some || macos_account_window_target(name.value)};
+            } else if (bindings_row_is_prop(*binding, GENERATED_PROP_ID_ACCESSIBILITY_KEY_SHORTCUTS)) {
+                struct slice_option keys = native_tables_literal_string(plan, binding->expr);
+                settings = !keys.some || native_tables_appkit_settings_shortcut(keys.value);
+            }
+        }
+        if (internal && (target.some ? target.value : settings))
+            return true;
+    }
+    return false;
+}
+
+static bool plan_uses_account_multiple_windows(const struct plan *plan) {
+    return plan->route_windows.count
+           || queries_any_command(plan, macos_account_open_window_command, nullptr)
+           || plan_uses_account_window_links(plan);
+}
+
+static bool plan_reads_account_window_name(const struct plan *plan) {
+    EACH (resource, plan->resources) {
+        if (!slice_is(plan_str(plan, resource->source), "exactPage"))
+            continue;
+        const struct types_row *type = plan_type(plan, resource->ty);
+        for (uint32_t i = 0; i < type->fields.len; i++)
+            if (slice_is(plan_str(plan, plan_field(plan, type->fields.start + i)->name), "name"))
+                return true;
+    }
+    return false;
+}
+
+static bool plan_uses_account_named_multiple_windows(const struct plan *plan) {
+    return plan_uses_account_multiple_windows(plan) && plan_reads_account_window_name(plan);
+}
+
+// Mirrors SelectedPlan::menus and selection::menu_commands in host/macos/src/select.rs
+// and apple/tool/src/selection.rs.
 static bool plan_requires_account_menus(const struct plan *plan) {
     if (core_plan_binds_property(plan, GENERATED_PROP_ID_ACCESSIBILITY_KEY_SHORTCUTS)
         || core_plan_binds_property(plan, GENERATED_PROP_ID_MENU_REMOVE)
-        || core_plan_binds_property(plan, GENERATED_PROP_ID_MENU_KEYS))
+        || core_plan_binds_property(plan, GENERATED_PROP_ID_MENU_KEYS)
+        || plan_uses_account_menu_commands(plan))
         return true;
     EACH (binding, plan->bindings)
         if (native_tables_binding_uses_menu_placement(plan, *binding, TEXT("dock"))
@@ -91,20 +217,28 @@ static bool plan_requires_account_menus(const struct plan *plan) {
     return false;
 }
 
-static bool macos_account_url_command(void *context, struct slice name, uint64_t argc) {
+static bool macos_account_host_command(void *context, struct slice name, uint64_t argc) {
     (void)context;
-    return slice_is(name, "openURL") && argc == 1;
-}
-
-static bool macos_account_share_command(void *context, struct slice name, uint64_t argc) {
-    (void)context;
-    (void)argc;
-    return slice_is(name, "share");
+    return slice_is(name, "openURL") || slice_is(name, "share") || slice_is(name, "close") && argc == 0
+           || slice_is(name, "saveFile.text") || slice_is(name, "setScheme")
+           || core_plan_appkit_command(name)
+           || slice_in(name, "focus", "blur", "selectText", "setRangeText", "format")
+           || slice_is(name, "setSelectionRange") && argc == 3
+           || slice_is(name, "requestFullscreen") && argc == 0
+           || slice_is(name, "scrollIntoView") && (argc == 4 || argc == 7)
+           || slice_is(name, "scrollBy") && argc == 3;
 }
 
 static bool plan_uses_account_host_commands(const struct plan *plan) {
-    return queries_any_command(plan, macos_account_url_command, nullptr)
-           || queries_any_command(plan, macos_account_share_command, nullptr);
+    if (queries_any_command(plan, macos_account_host_command, nullptr))
+        return true;
+    for (uint32_t i = 0; i < plan->types.count; i++)
+        if (plan_is_text_range(plan, i))
+            return true;
+    EACH (node, plan->nodes)
+        if (lists_selection(plan, node).some)
+            return true;
+    return false;
 }
 
 static struct json range_for(struct slice_slice_map files, struct slice file, struct syntax_span span) {
@@ -326,8 +460,12 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
                     && (config.window.keep_running || config.accessory || config.workspace.some
                         || config.document.kind == JSON_OBJECT || macos_launches_documents(&manifest.json)
                         || plan_reads_viewport(checked_plan) || manifest_has_rust_drawing(&manifest.json)
+                        || plan_uses_account_named_multiple_windows(checked_plan)
                         || plan_requires_account_menus(checked_plan)
+                        || plan_uses_account_navigation_chrome(checked_plan)
                         || plan_uses_account_host_commands(checked_plan)
+                        || select_frames(checked_plan) || select_video(checked_plan)
+                        || select_vectors(checked_plan)
                         || plan_uses_custom_fonts(checked_plan)
                         || plan_uses_account_native_events(checked_plan)))
                     prohibited = TEXT("The macOS account collection supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
