@@ -517,6 +517,44 @@ static bool publication(void *raw, struct compile_cx *cx, struct port_compiled *
     return true;
 }
 
+static struct json diagnostic_range(const struct compile_error *diagnostic, struct slice contract) {
+    struct slice file = diagnostic->file.some ? diagnostic->file.value : contract;
+    struct slice_option parent = path_parent(contract);
+    struct slice name = file;
+    if (parent.some) {
+        struct slice_option stripped = path_strip_prefix(file, parent.value);
+        if (stripped.some)
+            name = stripped.value;
+        else {
+            struct slice canonical = {};
+            if (path_canonical(file, &canonical, nullptr)) {
+                struct slice_option again = path_strip_prefix(canonical, parent.value);
+                if (again.some)
+                    name = again.value;
+            }
+        }
+    }
+    struct slice text = {};
+    if (!file_read_text(file, &text, nullptr) || diagnostic->span.line == 0)
+        return json_null();
+    struct size_size_pair_option range = edits_span_byte_range(text, diagnostic->span);
+    if (!range.some)
+        return json_null();
+    uint32_t line_start = range.value.first;
+    while (line_start > 0 && text.at[line_start - 1] != '\n')
+        line_start--;
+    uint32_t column = 1;
+    for (uint32_t at = line_start; at < range.value.first && at < text.length;) {
+        next_code_point(text, &at);
+        column++;
+    }
+    return OBJECT({TEXT("file"), json_text(name)},
+                  {TEXT("start"), json_u64(range.value.first)},
+                  {TEXT("end"), json_u64(range.value.second)},
+                  {TEXT("line"), json_u64(diagnostic->span.line)},
+                  {TEXT("column"), json_u64(column)});
+}
+
 static void app_refusal(struct json_list *findings, const struct compile_error *diagnostic, struct slice contract) {
     struct slice file = diagnostic->file.some ? diagnostic->file.value : contract;
     struct slice_option parent = path_parent(contract);
@@ -553,6 +591,11 @@ static bool compile_publication(struct slice contract, struct port_compiled *com
                                   "manifest-grant-missing", "manifest-grant-scope-owed"))
                 web_refusal(&build->findings, diagnostic->id, TEXT("finding"), diagnostic->message,
                             diagnostic->message, json_null(), false);
+            else if (build)
+                web_refusal(&build->findings, TEXT("web.input-invalid"), TEXT("finding"),
+                            diagnostic->message,
+                            TEXT("Repair the Contract source at the compiler's range"),
+                            diagnostic_range(diagnostic, contract), false);
             if (messages.length)
                 put_byte(&messages, '\n');
             put_format(&messages, "{}: {}", diagnostic->id, diagnostic->message);

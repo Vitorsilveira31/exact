@@ -7,7 +7,7 @@ static struct slice bind_dial_name(void *context, size_t i) {
 }
 
 // bind.rs:184-358
-struct theme_entry_list_theme_scope_pair bind(struct bind_sink *sink, const struct folding *folding,
+struct theme_entry_list_theme_scope_pair lower_theme_bind(struct bind_sink *sink, const struct folding *folding,
                                               struct slice_list exprs, struct profiled_list profiled,
                                               const struct theme_origin *origin) {
     struct theme_entry_list entries = {};

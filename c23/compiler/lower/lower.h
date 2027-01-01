@@ -9687,7 +9687,7 @@ struct syntax_span lower_lowerer_span(struct lower_lowerer *self, const struct t
 // carried as written) for the styles that follow: the theme table, each entry's refusals, the
 // motion, measure, scale and axis tables. The entries, and the scope the table holds for. The
 // compiler's (`declare_theme`) and the design server's write check's (`rows::check`) one binding.
-struct theme_entry_list_theme_scope_pair bind(struct bind_sink *sink, const struct folding *folding, struct slice_list exprs, struct profiled_list profiled, const struct theme_origin *origin);
+struct theme_entry_list_theme_scope_pair lower_theme_bind(struct bind_sink *sink, const struct folding *folding, struct slice_list exprs, struct profiled_list profiled, const struct theme_origin *origin);
 // The refusals a design's token earns beyond the crate's: a name that shadows a value's words,
 // and the tint rule (LLP 1095 D1).
 bool bind_admitted(struct bind_sink *sink, struct slice name, struct u8_slice_pair_option role, const struct fold_folded *value, struct u32_u32_pair arg4, const struct theme_origin *origin);

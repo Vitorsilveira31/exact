@@ -542,7 +542,7 @@ struct theme_scope lower_lowerer_declare_theme(struct lower_lowerer *self, const
         .stacks = declare_theme_bind_stacks,
         .cx = declare_theme_bind_cx,
     };
-    struct theme_entry_list_theme_scope_pair bound = bind(&bind_sink, &folding, synthetic, profiled, &origin);
+    struct theme_entry_list_theme_scope_pair bound = lower_theme_bind(&bind_sink, &folding, synthetic, profiled, &origin);
     self->inherited_dials = inherit_dials(bound.first);
     self->theme = bound.first;
     return bound.second;
