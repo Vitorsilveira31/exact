@@ -205,13 +205,20 @@ static bool migrated_source(struct slice before, struct slice *after, struct sli
     struct ast_file_partial_result_migrate_edit_list_pair parsed =
         migration_parsed_with_edits(converted, 0);
     if (!parsed.first.ok) {
-        if (parsed.first.error.errors.count) {
-            struct syntax_error *diagnostic = &parsed.first.error.errors.at[0];
+        struct syntax_error *diagnostic = nullptr;
+        EACH (item, parsed.first.error.errors)
+            if (!migrate_is_retired(item->id)) {
+                diagnostic = item;
+                break;
+            }
+        if (diagnostic) {
             *error = format("{}: {}", diagnostic->id, diagnostic->message);
-        } else {
-            *error = TEXT("source parser rejected the file");
+            return false;
         }
-        return false;
+        if (!parsed.first.error.errors.count) {
+            *error = TEXT("source parser rejected the file");
+            return false;
+        }
     }
     *after = apply_migration(converted, parsed.second);
     struct ast_file_partial_result_migrate_edit_list_pair checked =

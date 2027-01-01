@@ -143,10 +143,13 @@ struct cli_outcome cli_symbolicate(const struct cli_session_params *params) {
         uint64_t module = number_field(&fault, "module_id", &(bool){true});
         for (uint32_t i = 0; i < offsets.array.count; i++) {
             struct json *offset = &offsets.array.at[i];
-            struct json loc = map_location(&map, format("{}:{}", module, (uint32_t)offset->whole));
+            if (offset->kind != JSON_UNSIGNED || offset->whole > UINT32_MAX)
+                return symbolicate_internal(TEXT("symbolication refused: invalid ibex offsets"));
+            uint32_t value = (uint32_t)offset->whole;
+            struct json loc = map_location(&map, format("{}:{}", module, value));
             if (loc.kind == JSON_NULL)
                 return symbolicate_internal(format("symbolication refused: unknown ibex offset {}:{}",
-                                                  module, (uint32_t)offset->whole));
+                                                  module, value));
             PUSH(&frames.array, loc);
         }
         summary = format("ibex3 exception {}", text_field(&fault, "error_code"));
