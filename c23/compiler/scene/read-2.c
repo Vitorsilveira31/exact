@@ -464,6 +464,16 @@ struct u32_option snapshot_snapshot_hit_in(const struct snapshot_snapshot *self,
     return (struct u32_option){};
 }
 
+// read.rs:687-696
+bool snapshot_snapshot_takes_input(const struct snapshot_snapshot *self, uint32_t node) {
+#if EXACT_NATIVE
+    if (!snapshot_snapshot_native_pointer(self, node))
+        return false;
+#endif
+    const struct scene_item *item = snapshot_snapshot_item(self, node);
+    return item && read_takes(item->node.flags) && !snapshot_snapshot_inert(self, node);
+}
+
 // read.rs:840-842
 bool snapshot_snapshot_accepts_target(const struct snapshot_snapshot *self, struct scene_target target) {
     return !snapshot_snapshot_target_refusal(self, target, nullptr, (struct scene_observed_option){}).some;

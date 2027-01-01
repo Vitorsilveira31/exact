@@ -7271,6 +7271,7 @@ struct tier_option snapshot_snapshot_tier(const struct snapshot_snapshot *self, 
 struct slice_option snapshot_snapshot_name(const struct snapshot_snapshot *self, uint32_t node);
 struct slice_option snapshot_snapshot_name_in(const struct snapshot_snapshot *self, uint32_t node, bool live);
 // Whether authored inertness or a covered entry prevents input and accessibility.
+bool snapshot_snapshot_takes_input(const struct snapshot_snapshot *self, uint32_t node);
 bool snapshot_snapshot_inert(const struct snapshot_snapshot *self, uint32_t node);
 bool snapshot_snapshot_inert_reading(const struct snapshot_snapshot *self, uint32_t node, const struct walk_facts *facts, bool inherits);
 bool snapshot_snapshot_inert_reading_skipping(const struct snapshot_snapshot *self, uint32_t node, const struct walk_facts *facts, bool inherits, bool coverage, struct u32_option skip_table_cover, bool (*boundary)(void *context, const struct snapshot_snapshot *, uint32_t), void *context);

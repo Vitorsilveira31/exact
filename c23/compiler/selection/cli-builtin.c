@@ -14,6 +14,7 @@
 #include "cli-verify.h"
 #include "cli-migrate.h"
 #include "cli-symbolicate.h"
+#include "cli-module-actions.h"
 #include "../base/file.h"
 
 // ---- The command line ---------------------------------------------------------
@@ -992,7 +993,16 @@ bool cli_builtin_wants(int argc, char **argv) {
     if (!at)
         return true;
     struct slice first = slice_of(argv[at]);
-    if (slice_in(first, "plan", "build", "mobile", "module", "test", "check", "site",
+    if (slice_is(first, "module")) {
+        for (uint32_t i = at + 1; i < (uint32_t)argc; i++) {
+            struct slice word = slice_of(argv[i]);
+            if (word.length > 1 && word.at[0] == '-')
+                continue;
+            return !slice_is(word, "install");
+        }
+        return true;
+    }
+    if (slice_in(first, "plan", "build", "mobile", "test", "check", "site",
                  "site-game", "macos-stage"))
         return false;
     const struct cli_table *table = cli_table();
@@ -1116,9 +1126,21 @@ int cli_builtin_run(int argc, char **argv) {
                 .argv = parsed.request.argv,
             };
             outcome = cli_symbolicate(&params);
+        } else if (slice_is(op_verb, "module")) {
+            struct cli_session_params params = {
+                .cwd = cli_cwd(),
+                .op = parsed.request.op,
+                .has_host = parsed.request.has_host,
+                .host = parsed.request.host,
+                .has_target = parsed.request.has_target,
+                .target = parsed.request.target,
+                .args = parsed.request.args,
+                .argv = parsed.request.argv,
+            };
+            outcome = cli_module_actions(&params);
         } else if (slice_in(op_verb, "open", "checkpoint", "handles", "close", "requests", "answer",
-                         "wait", "press", "type", "back", "show", "scroll", "clock", "select",
-                         "deselect", "reopen", "set-token", "set-style", "undo")) {
+                            "wait", "press", "type", "back", "show", "scroll", "clock", "select",
+                            "deselect", "reopen", "set-token", "set-style", "undo")) {
             struct cli_session_params params = {
                 .cwd = cli_cwd(),
                 .op = parsed.request.op,

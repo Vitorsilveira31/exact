@@ -139,4 +139,19 @@ bool dev_read_scene(struct core_engine_core_engine *self, struct snapshot_snapsh
         u32_set_add(&out->covered, *node);
     return true;
 }
+
+bool dev_read_scene_raw(struct core_engine_core_engine *self, struct snapshot_snapshot *out, struct slice *error) {
+    struct scene_tables_option tables = {};
+    TRY(dev_walk(self, &tables, error));
+    if (!tables.some) {
+        *error = TEXT("open the app before reading the screen");
+        return false;
+    }
+    struct producer reader = {};
+    struct scene_revision_option revision = {};
+    TRY(producer_new(1, 1, &reader, error));
+    TRY(producer_walked(&reader, tables.value, &revision, error));
+    *out = *producer_snapshot(&reader);
+    return true;
+}
 #endif
