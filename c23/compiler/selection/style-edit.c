@@ -101,6 +101,9 @@ static uint32_t element_header_end(struct slice source, struct syntax_span eleme
             braces++;
         } else if (c == '}' && braces) {
             braces--;
+        } else if (!parens && !brackets && !braces && c == '/' && at + 1 < source.length
+                   && source.at[at + 1] == '/') {
+            return at;
         } else if (!parens && !brackets && !braces && c == ':') {
             return at + 1;
         } else if (!parens && !brackets && !braces && c == '\n') {
@@ -353,7 +356,7 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
                 while (left > line_start
                        && (source.at[left - 1] == ' ' || source.at[left - 1] == '\t'))
                     left--;
-                right = line_end < source.length ? line_end + 1 : line_end;
+                right = attribute_end(source, &file, style_attr);
             }
             return splice(source, left, right, (struct slice){}, true);
         }
