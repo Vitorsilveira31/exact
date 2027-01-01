@@ -15,12 +15,11 @@ static uint32_t byte_at_line_column(struct slice source, uint32_t line, uint32_t
     while (offset < source.length && current < line)
         if (source.at[offset++] == '\n')
             current++;
-    uint32_t at = offset, wanted = column ? column - 1 : 0;
-    while (at < source.length && wanted) {
-        uint8_t c = (uint8_t)source.at[at++];
-        if ((c & 0xC0) != 0x80)
-            wanted--;
-    }
+    uint32_t at = offset + (column ? column - 1 : 0);
+    if (at > source.length)
+        at = source.length;
+    while (at > 0 && at < source.length && ((uint8_t)source.at[at] & 0xC0) == 0x80)
+        at--;
     return at;
 }
 
@@ -32,16 +31,38 @@ static bool has_flag(const struct cli_session_params *params, struct slice flag)
 }
 
 static struct slice apply_migration(struct slice source, struct migrate_edit_list edits) {
+    struct migration_edit_offset {
+        uint32_t start;
+        uint32_t end;
+        struct slice text;
+    } *ordered = edits.count ? allocate(sizeof(*ordered) * edits.count) : nullptr;
+    for (uint32_t i = 0; i < edits.count; i++) {
+        struct migrate_edit edit = edits.at[i];
+        ordered[i] = (struct migration_edit_offset){
+            byte_at_line_column(source, edit.start.line, edit.start.col),
+            byte_at_line_column(source, edit.end.line, edit.end.end_col),
+            edit.text,
+        };
+    }
+    for (uint32_t i = 1; i < edits.count; i++) {
+        struct migration_edit_offset item = ordered[i];
+        uint32_t j = i;
+        while (j && (ordered[j - 1].start > item.start
+                     || (ordered[j - 1].start == item.start && ordered[j - 1].end > item.end))) {
+            ordered[j] = ordered[j - 1];
+            j--;
+        }
+        ordered[j] = item;
+    }
     struct builder out = {};
     uint32_t cursor = 0;
     for (uint32_t i = 0; i < edits.count; i++) {
-        struct migrate_edit edit = edits.at[i];
-        uint32_t start = byte_at_line_column(source, edit.start.line, edit.start.col);
-        uint32_t end = byte_at_line_column(source, edit.end.line, edit.end.col);
+        uint32_t start = ordered[i].start;
+        uint32_t end = ordered[i].end;
         if (start < cursor || end < start || end > source.length)
             return source;
         put(&out, slice_range(source, cursor, start));
-        put(&out, edit.text);
+        put(&out, ordered[i].text);
         cursor = end;
     }
     put(&out, slice_range(source, cursor, source.length));

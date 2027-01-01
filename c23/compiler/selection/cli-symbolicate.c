@@ -27,6 +27,15 @@ static uint64_t number_field(struct json *value, const char *name, bool *ok) {
     return (uint32_t)item.whole;
 }
 
+static uint64_t number_field_u64(struct json *value, const char *name, bool *ok) {
+    struct json item = field(value, name);
+    if (item.kind != JSON_UNSIGNED) {
+        *ok = false;
+        return 0;
+    }
+    return item.whole;
+}
+
 static struct cli_outcome symbolicate_refusal(const struct id *id, struct slice message) {
     struct json_list findings = {};
     PUSH(&findings, cli_diagnostic_new(id, message));
@@ -123,8 +132,11 @@ struct cli_outcome cli_symbolicate(const struct cli_session_params *params) {
         if (loc.kind == JSON_NULL)
             return symbolicate_internal(format("symbolication refused: unknown game site {}", id));
         PUSH(&frames.array, loc);
-        summary = format("game fatal {} at frame {}", text_field(&fault, "code"),
-                         number_field(&fault, "frame", &(bool){true}));
+        bool frame_valid = true;
+        uint64_t frame = number_field_u64(&fault, "frame", &frame_valid);
+        if (!frame_valid)
+            return symbolicate_internal(TEXT("symbolication refused: invalid game frame"));
+        summary = format("game fatal {} at frame {}", text_field(&fault, "code"), frame);
     } else if (slice_is(kind, "rust-panic")) {
         uint64_t id = number_field(&fault, "file_id", &(bool){true});
         struct json files = field(&archive, "rust_files");
@@ -156,8 +168,12 @@ struct cli_outcome cli_symbolicate(const struct cli_session_params *params) {
     } else if (slice_is(kind, "ota-rollback")) {
         struct json event = fault;
         struct json demoted = field(&event, "demoted_release");
+        bool sequence_valid = true;
+        uint64_t sequence = number_field_u64(&demoted, "sequence", &sequence_valid);
+        if (!sequence_valid)
+            return symbolicate_internal(TEXT("symbolication refused: invalid demoted release sequence"));
         summary = format("ota rollback of seq {} ({}, {} exits)",
-                         number_field(&demoted, "sequence", &(bool){true}),
+                         sequence,
                          text_field(&event, "reason"),
                          number_field(&event, "abnormal_exit_count", &(bool){true}));
     } else {
