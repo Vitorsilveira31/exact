@@ -116,9 +116,13 @@ static uint32_t element_header_end(struct slice source, struct syntax_span eleme
             braces++;
         } else if (c == '}' && braces) {
             braces--;
-        } else if (!parens && !brackets && !braces && c == '/' && at + 1 < source.length
-                   && source.at[at + 1] == '/') {
-            return at;
+        } else if (c == '/' && at + 1 < source.length && source.at[at + 1] == '/') {
+            if (!parens && !brackets && !braces)
+                return at;
+            while (at < source.length && source.at[at] != '\n'
+                   && !(source.at[at] == '\r' && at + 1 < source.length
+                        && source.at[at + 1] == '\n'))
+                at++;
         } else if (!parens && !brackets && !braces && c == ':') {
             return at + 1;
         } else if (!parens && !brackets && !braces
@@ -176,8 +180,30 @@ static const struct ast_attr *find_id_attr(struct ast_node_ref_list nodes, struc
     return result;
 }
 
-static struct slice json_quoted(struct slice value) {
-    return json_print(json_text(value));
+static struct slice contract_quoted(struct slice value) {
+    struct builder out = {};
+    static const char hex[] = "0123456789abcdef";
+    put(&out, TEXT("\""));
+    for (uint32_t i = 0; i < value.length; i++) {
+        uint8_t c = value.at[i];
+        if (c == '"' || c == '\\' || c == '$') {
+            put(&out, TEXT("\\"));
+            put(&out, slice_range(value, i, i + 1));
+        } else if (c == '\n') {
+            put(&out, TEXT("\\n"));
+        } else if (c == '\t') {
+            put(&out, TEXT("\\t"));
+        } else if (c < 0x20) {
+            char escaped[2] = {hex[c >> 4], hex[c & 0x0f]};
+            put(&out, TEXT("\\u{"));
+            put(&out, (struct slice){.at = escaped, .length = sizeof(escaped)});
+            put(&out, TEXT("}"));
+        } else {
+            put(&out, slice_range(value, i, i + 1));
+        }
+    }
+    put(&out, TEXT("\""));
+    return built(&out);
 }
 
 static bool numeric_spelling(struct slice value) {
@@ -235,7 +261,7 @@ static bool numeric_candidate(struct slice value) {
 static struct slice value_spelling(struct slice value) {
     if (numeric_spelling(value) || slice_is(value, "true") || slice_is(value, "false"))
         return value;
-    return json_quoted(value);
+    return contract_quoted(value);
 }
 
 static bool horizontal_space(struct slice value) {
