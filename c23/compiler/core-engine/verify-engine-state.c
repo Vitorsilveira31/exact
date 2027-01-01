@@ -8,7 +8,18 @@
 #include <string.h>
 
 LIST(verify_canonical_ids, struct u64_u64_pair);
-LIST(verify_canonical_tree_row, struct text_node_slot_id_list_pair);
+
+struct verify_canonical_depth_frame {
+    struct slot_id slot;
+    uint32_t depth;
+};
+LIST(verify_canonical_depth_frame_list, struct verify_canonical_depth_frame);
+
+struct verify_canonical_tree_row {
+    struct text_node_slot_id_list_pair node;
+    uint32_t depth;
+};
+LIST(verify_canonical_tree_rows, struct verify_canonical_tree_row);
 
 static void verify_canonical_u8(struct builder *out, uint8_t value) {
     put_byte(out, (char)value);
@@ -93,46 +104,43 @@ static bool verify_canonical_tree(struct state_session *session,
     struct reader_projection reader = state_session_reader(session);
     struct text_node_slot_id_list_pair_core_fault_result_list preorder =
         reader_projection_preorder(&reader, *roots);
-    struct verify_canonical_tree_row rows = {};
+    struct verify_canonical_depth_frame_list pending = {};
+    struct verify_canonical_tree_rows rows = {};
+    for (uint32_t i = roots->count; i-- > 0;)
+        PUSH(&pending, ((struct verify_canonical_depth_frame){roots->at[i], 0}));
     EACH (result, preorder) {
         if (!result->ok) {
             if (error)
                 *error = TEXT("canonical scene preorder contains a stale slot");
             return false;
         }
-        PUSH(&rows, result->value);
+        if (!pending.count) {
+            if (error)
+                *error = TEXT("canonical scene preorder does not match its roots");
+            return false;
+        }
+        struct verify_canonical_depth_frame frame = pending.at[--pending.count];
+        if (!slot_id_equal(frame.slot, result->value.first.id)) {
+            if (error)
+                *error = TEXT("canonical scene preorder does not match its children");
+            return false;
+        }
+        for (uint32_t i = result->value.second.count; i-- > 0;)
+            PUSH(&pending, ((struct verify_canonical_depth_frame){result->value.second.at[i],
+                                                                 frame.depth + 1}));
+        PUSH(&rows, ((struct verify_canonical_tree_row){result->value, frame.depth}));
+    }
+    if (pending.count) {
+        if (error)
+            *error = TEXT("canonical scene preorder omitted reachable children");
+        return false;
     }
     verify_canonical_u64(out, rows.count);
     for (uint32_t i = 0; i < rows.count; i++) {
-        struct text_node_slot_id_list_pair *row = &rows.at[i];
-        uint32_t depth = 0;
-        for (uint32_t parent = 0; parent < i; parent++) {
-            bool child = false;
-            EACH (id, rows.at[parent].second)
-                if (slot_id_equal(*id, rows.at[i].first.id)) {
-                    depth = 1;
-                    uint32_t ancestor = parent;
-                    for (;;) {
-                        bool found = false;
-                        for (uint32_t prior = 0; prior < ancestor; prior++)
-                            EACH (candidate, rows.at[prior].second)
-                                if (slot_id_equal(*candidate, rows.at[ancestor].first.id)) {
-                                    depth++;
-                                    ancestor = prior;
-                                    found = true;
-                                    break;
-                                }
-                        if (!found)
-                            break;
-                    }
-                    child = true;
-                    break;
-                }
-            if (child)
-                break;
-        }
+        struct verify_canonical_tree_row *entry = &rows.at[i];
+        struct text_node_slot_id_list_pair *row = &entry->node;
         struct u32_option site = state_session_node_site(session, row->first.id);
-        verify_canonical_u32(out, depth);
+        verify_canonical_u32(out, entry->depth);
         verify_canonical_u32(out, site.some ? site.value : UINT32_MAX);
         struct slice text = row->first.text.value;
         if (!text.length)
