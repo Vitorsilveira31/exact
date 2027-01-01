@@ -239,6 +239,18 @@ bool verify_engine_state(const struct core_engine_core_engine *engine, struct bu
             *error = TEXT("exact-state snapshot has pending engine inputs");
         return false;
     }
+#if EXACT_NATIVE
+    if (error)
+        *error = TEXT("exact-state snapshot cannot represent native producer state");
+    return false;
+#else
+    struct bool_bool_bool_triple stamp = publisher_canonical_stamp(&engine->view.scene);
+    if (stamp.second) {
+        if (error)
+            *error = TEXT("exact-state snapshot has a publication in flight");
+        return false;
+    }
+#endif
     put(out, TEXT("EXC1"));
     struct api_viewport viewport = dev_current_viewport(engine);
     verify_canonical_f32(out, viewport.width);
@@ -261,7 +273,6 @@ bool verify_engine_state(const struct core_engine_core_engine *engine, struct bu
     if (!verify_plan_state(engine, out, error))
         return false;
 #if !EXACT_NATIVE
-    struct bool_bool_bool_triple stamp = publisher_canonical_stamp(&engine->view.scene);
     verify_canonical_u8(out, stamp.first);
     verify_canonical_u8(out, stamp.second);
     verify_canonical_u8(out, stamp.third);
