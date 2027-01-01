@@ -210,10 +210,13 @@ static bool numeric_spelling(struct slice value) {
     if (!value.length)
         return false;
     uint32_t i = value.at[0] == '-' ? 1 : 0;
+    uint32_t whole_start = i;
     bool whole = false;
     for (; i < value.length && value.at[i] >= '0' && value.at[i] <= '9'; i++)
         whole = true;
     if (!whole)
+        return false;
+    if (i - whole_start > 1 && value.at[whole_start] == '0')
         return false;
     if (i < value.length && value.at[i] == '.') {
         i++;
@@ -240,6 +243,11 @@ static bool numeric_spelling(struct slice value) {
     return i == value.length;
 }
 
+static bool finite_numeric_spelling(struct slice value) {
+    double number = 0;
+    return numeric_spelling(value) && slice_f64(value, &number) && isfinite(number);
+}
+
 static bool numeric_candidate(struct slice value) {
     if (!value.length)
         return false;
@@ -259,7 +267,7 @@ static bool numeric_candidate(struct slice value) {
 }
 
 static struct slice value_spelling(struct slice value) {
-    if (numeric_spelling(value) || slice_is(value, "true") || slice_is(value, "false"))
+    if (finite_numeric_spelling(value) || slice_is(value, "true") || slice_is(value, "false"))
         return value;
     return contract_quoted(value);
 }
@@ -377,9 +385,8 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
                                  test_id, property);
             return out;
         }
-        if (numeric_candidate(value) && !numeric_spelling(value)) {
-            out.message = format("`{}` is not a Contract number; use digits before and after a decimal point, or remove the leading `+`.",
-                                 value);
+        if (numeric_candidate(value) && !finite_numeric_spelling(value)) {
+            out.message = format("`{}` is not a finite Contract number with a supported spelling.", value);
             return out;
         }
         struct syntax_span value_span = literal_span(&style_attr->value);
@@ -477,9 +484,8 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
         insert--;
     if (!parenthesized && insert > head_start && source.at[insert - 1] == ':')
         insert--;
-    if (numeric_candidate(value) && !numeric_spelling(value)) {
-        out.message = format("`{}` is not a Contract number; use digits before and after a decimal point, or remove the leading `+`.",
-                             value);
+    if (numeric_candidate(value) && !finite_numeric_spelling(value)) {
+        out.message = format("`{}` is not a finite Contract number with a supported spelling.", value);
         return out;
     }
     struct slice rendered = value_spelling(value);
