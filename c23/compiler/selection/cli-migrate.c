@@ -112,6 +112,38 @@ static bool shape_name(struct slice name) {
     return true;
 }
 
+static struct slice rewrite_slate_tokens(struct slice source);
+
+static struct slice rewrite_slate_template(struct slice source) {
+    struct builder out = {};
+    uint32_t cursor = 0;
+    bool changed = false;
+    for (uint32_t i = 0; i < source.length;) {
+        if (source.at[i] == '\\' && i + 1 < source.length) {
+            i += 2;
+            continue;
+        }
+        if (source.at[i] != '$' || i + 1 >= source.length || source.at[i + 1] != '{') {
+            i++;
+            continue;
+        }
+        struct size_option close = lexer_template_expr_end(slice_from(source, i + 2));
+        if (!close.some)
+            break;
+        uint32_t expr_start = i + 2;
+        uint32_t expr_end = expr_start + (uint32_t)close.value;
+        put(&out, slice_range(source, cursor, expr_start));
+        put(&out, rewrite_slate_tokens(slice_range(source, expr_start, expr_end)));
+        changed = true;
+        cursor = expr_end;
+        i = expr_end + 1;
+    }
+    if (!changed)
+        return source;
+    put(&out, slice_from(source, cursor));
+    return built(&out);
+}
+
 static struct slice rewrite_slate_tokens(struct slice source) {
     struct raw_token_list tokens = lex_raw_scan_raw(source);
     struct builder out = {};
@@ -120,6 +152,7 @@ static struct slice rewrite_slate_tokens(struct slice source) {
         struct raw_token token = tokens.at[i];
         struct slice replacement = {};
         uint32_t end = token.end;
+        bool revisit_next = false;
         uint32_t previous = i, next = i + 1;
         while (previous && raw_token_is_trivia(tokens.at[previous - 1]))
             previous--;
@@ -128,7 +161,12 @@ static struct slice rewrite_slate_tokens(struct slice source) {
         struct slice word = token.kind == RAW_KIND_IDENT ? raw_token_text(token, source) : (struct slice){};
         struct slice punct = token.kind == RAW_KIND_PUNCT ? raw_token_text(token, source) : (struct slice){};
         uint32_t prior = previous;
-        if (slice_is(punct, ":") && prior > 0
+        if (token.kind == RAW_KIND_TEMPLATE) {
+            struct slice templ = raw_token_text(token, source);
+            struct slice converted = rewrite_slate_template(templ);
+            if (!slice_equal(templ, converted))
+                replacement = converted;
+        } else if (slice_is(punct, ":") && prior > 0
             && slice_is(raw_token_text(tokens.at[prior - 1], source), ")")) {
             for (uint32_t j = prior - 1; j > 0; j--) {
                 struct raw_token before = tokens.at[j - 1];
@@ -149,8 +187,10 @@ static struct slice rewrite_slate_tokens(struct slice source) {
                               : slice_is(word, "or") ? TEXT("||")
                                                      : TEXT("!");
             if (slice_is(word, "not") && replacement.length && next < tokens.count
-                && tokens.at[next].line == token.line)
+                && tokens.at[next].line == token.line) {
                 end = tokens.at[next].start;
+                revisit_next = true;
+            }
         } else if (token.kind == RAW_KIND_IDENT && slice_is(word, "else") && next < tokens.count
                    && tokens.at[next].kind == RAW_KIND_IDENT
                    && slice_is(raw_token_text(tokens.at[next], source), "if")) {
@@ -168,7 +208,7 @@ static struct slice rewrite_slate_tokens(struct slice source) {
         put(&out, replacement);
         cursor = end;
         if (end > token.end && next < tokens.count)
-            i = next;
+            i = revisit_next ? next - 1 : next;
     }
     put(&out, slice_range(source, cursor, source.length));
     return built(&out);
@@ -178,7 +218,8 @@ static bool slate_block_header(struct slice code) {
     return slice_starts(code, TEXT("component ")) || slice_is(code, "view")
            || slice_starts(code, TEXT("if ")) || slice_starts(code, TEXT("else"))
            || slice_starts(code, TEXT("elif ")) || slice_starts(code, TEXT("for "))
-           || slice_starts(code, TEXT("while ")) || slice_starts(code, TEXT("fn "));
+           || slice_starts(code, TEXT("while ")) || slice_starts(code, TEXT("fn "))
+           || slice_starts(code, TEXT("column ")) || slice_starts(code, TEXT("action "));
 }
 
 static struct slice rewrite_slate_blocks(struct slice source) {
