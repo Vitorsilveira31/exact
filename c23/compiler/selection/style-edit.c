@@ -1,0 +1,261 @@
+// session/src/edit.rs checked source edits
+#include "style-edit.h"
+
+static uint32_t byte_at(struct slice text, struct syntax_span span) {
+    uint32_t at = 0;
+    for (uint32_t line = 1; line < span.line && at < text.length; line++)
+        while (at < text.length && text.at[at++] != '\n') {}
+    uint32_t col = span.col ? span.col - 1 : 0;
+    return at + (col < text.length - at ? col : text.length - at);
+}
+
+static uint32_t span_end(struct slice text, struct syntax_span span) {
+    uint32_t start = byte_at(text, span);
+    uint32_t width = span.end_col > span.col ? span.end_col - span.col : 0;
+    return start + (width < text.length - start ? width : text.length - start);
+}
+
+static bool same_name(struct slice a, struct slice b) {
+    return slice_equal(a, b);
+}
+
+static bool literal_id(const struct ast_attr *attr, struct slice id) {
+    return attr->written && slice_is(attr->name, "testId")
+           && attr->value.kind == EXPR_STR && slice_equal(attr->value.str.text, id);
+}
+
+static bool literal_value(const struct expr *value) {
+    return value->kind == EXPR_STR || value->kind == EXPR_NUMBER || value->kind == EXPR_BOOL;
+}
+
+static struct syntax_span literal_span(const struct expr *value) {
+    switch (value->kind) {
+    case EXPR_STR: return value->str.span;
+    case EXPR_NUMBER: return value->number.span;
+    case EXPR_BOOL: return value->bool_.span;
+    default: return (struct syntax_span){};
+    }
+}
+
+static const struct ast_attr *find_id_attr(struct ast_node_ref_list nodes, struct slice id,
+                                           struct slice property, uint32_t *head_start,
+                                           uint32_t *head_end, const struct ast_file *file,
+                                           struct slice source, uint32_t *matches,
+                                           bool *computed_id) {
+    const struct ast_attr *result = nullptr;
+    for (uint32_t i = 0; i < nodes.count; i++) {
+        const struct ast_node *node = nodes.at[i];
+        if (node->kind != AST_NODE_ELEMENT)
+            continue;
+        const struct ast_attr *id_attr = nullptr;
+        const struct ast_attr *style_attr = nullptr;
+        for (uint32_t j = 0; j < node->element.attrs.count; j++) {
+            const struct ast_attr *attr = &node->element.attrs.at[j];
+            if (literal_id(attr, id))
+                id_attr = attr;
+            else if (attr->written && slice_is(attr->name, "testId")
+                     && attr->value.kind != EXPR_STR)
+                *computed_id = true;
+            if (attr->written && same_name(attr->name, property))
+                style_attr = attr;
+        }
+        if (!id_attr)
+            continue;
+        (*matches)++;
+        if (*matches != 1)
+            continue;
+        result = style_attr;
+        *head_start = byte_at(source, node->element.span);
+        const struct syntax_span *extent =
+            syntax_span_syntax_span_map_get(file->names.extents, node->element.span);
+        *head_end = extent ? span_end(source, *extent) : *head_start;
+    }
+    return result;
+}
+
+static struct slice json_quoted(struct slice value) {
+    return json_print(json_text(value));
+}
+
+static bool numeric_spelling(struct slice value) {
+    if (!value.length)
+        return false;
+    uint32_t i = (value.at[0] == '+' || value.at[0] == '-') ? 1 : 0;
+    bool digit = false;
+    for (; i < value.length && value.at[i] >= '0' && value.at[i] <= '9'; i++)
+        digit = true;
+    if (i < value.length && value.at[i] == '.') {
+        i++;
+        while (i < value.length && value.at[i] >= '0' && value.at[i] <= '9') {
+            digit = true;
+            i++;
+        }
+    }
+    if (i < value.length && (value.at[i] == 'e' || value.at[i] == 'E')) {
+        i++;
+        if (i < value.length && (value.at[i] == '+' || value.at[i] == '-'))
+            i++;
+        bool exponent = false;
+        while (i < value.length && value.at[i] >= '0' && value.at[i] <= '9') {
+            exponent = true;
+            i++;
+        }
+        if (!exponent)
+            return false;
+    }
+    return digit && i == value.length;
+}
+
+static struct slice value_spelling(struct slice value) {
+    if (numeric_spelling(value) || slice_is(value, "true") || slice_is(value, "false"))
+        return value;
+    return json_quoted(value);
+}
+
+static bool horizontal_space(struct slice value) {
+    for (uint32_t i = 0; i < value.length; i++)
+        if (value.at[i] != ' ' && value.at[i] != '\t')
+            return false;
+    return true;
+}
+
+static struct advanced_style_edit_location splice(struct slice source, uint32_t start, uint32_t end,
+                                                  struct slice replacement, bool remove) {
+    struct advanced_style_edit_location out = {.start = start, .end = end, .remove = remove,
+                                      .was = slice_range(source, start, end)};
+    out.after_text = format("{}{}{}", slice_range(source, 0, start), replacement,
+                            slice_from(source, end));
+    out.written = replacement;
+    out.found = true;
+    return out;
+}
+
+static struct advanced_style_edit_location edit_parsed(struct slice source, struct slice test_id,
+                                              struct slice property, struct slice value,
+                                              bool remove, bool selected, uint32_t selected_start,
+                                              uint32_t selected_end) {
+    struct advanced_style_edit_location out = {};
+    struct attr_target_option target = style_names_lookup(property);
+    if (!target.some || target.value.kind != ATTR_TARGET_STYLES) {
+        out.message = format("`{}` is not a style property an element authors.", property);
+        return out;
+    }
+    struct ast_file file = {};
+    struct syntax_error error = {};
+    if (!parser_parse(source, &file, &error)) {
+        out.message = format("The source does not parse at {}:{}; reopen after fixing it.",
+                             error.span.line, error.span.col);
+        return out;
+    }
+    uint32_t matches = 0, head_start = 0, head_end = 0;
+    bool computed_id = false;
+    const struct ast_attr *style_attr = nullptr;
+    const struct ast_node *selected_node = nullptr;
+    if (selected) {
+        for (uint32_t c = 0; c < file.components.count && !selected_node; c++) {
+            struct ast_node_ref_list nodes = ast_node_walk(file.components.at[c].view);
+            for (uint32_t n = 0; n < nodes.count; n++) {
+                const struct ast_node *node = nodes.at[n];
+                if (node->kind != AST_NODE_ELEMENT)
+                    continue;
+                uint32_t start = byte_at(source, node->element.span);
+                const struct syntax_span *extent =
+                    syntax_span_syntax_span_map_get(file.names.extents, node->element.span);
+                uint32_t end = extent ? span_end(source, *extent) : start;
+                if (start == selected_start && (selected_end <= end || selected_end == start)) {
+                    selected_node = node;
+                    head_start = start;
+                    head_end = end;
+                    break;
+                }
+            }
+        }
+        if (!selected_node) {
+            out.message = format("The selected range {}..{} has no authored element. Select the mounted node again.",
+                                 selected_start, selected_end);
+            return out;
+        }
+        for (uint32_t i = 0; i < selected_node->element.attrs.count; i++) {
+            const struct ast_attr *attr = &selected_node->element.attrs.at[i];
+            if (attr->written && same_name(attr->name, property))
+                style_attr = attr;
+        }
+        matches = 1;
+    } else {
+        for (uint32_t c = 0; c < file.components.count; c++) {
+            struct ast_node_ref_list nodes = ast_node_walk(file.components.at[c].view);
+            const struct ast_attr *found =
+                find_id_attr(nodes, test_id, property, &head_start, &head_end, &file, source,
+                             &matches, &computed_id);
+            if (found)
+                style_attr = found;
+        }
+    }
+    if (matches != 1) {
+        out.message = matches
+                          ? format("testId \"{}\" is ambiguous; use a literal written by one element, or select the node and omit the target.", test_id)
+                          : computed_id
+                                ? format("No literal testId \"{}\" is proved. The source computes testId expressions, so select the mounted node and omit the target.", test_id)
+                                : format("no element of the app's source writes testId \"{}\"; give a literal test id, or select the node and omit the target.", test_id);
+        return out;
+    }
+    if (style_attr) {
+        if (!literal_value(&style_attr->value)) {
+            out.message = format("`{}` binds `{}` to an expression. Edit its source expression or use set-token on its declaration.",
+                                 test_id, property);
+            return out;
+        }
+        struct syntax_span value_span = literal_span(&style_attr->value);
+        const struct syntax_span *extent =
+            syntax_span_syntax_span_map_get(file.names.extents, value_span);
+        struct syntax_span span = extent ? *extent : value_span;
+        uint32_t start = byte_at(source, span), end = span_end(source, span);
+        if (remove) {
+            const struct syntax_span *attribute_extent =
+                syntax_span_syntax_span_map_get(file.names.extents, style_attr->span);
+            uint32_t left = byte_at(source, style_attr->span);
+            uint32_t right = attribute_extent ? span_end(source, *attribute_extent) : end;
+            uint32_t line_start = left;
+            while (line_start > 0 && source.at[line_start - 1] != '\n')
+                line_start--;
+            uint32_t line_end = right;
+            while (line_end < source.length && source.at[line_end] != '\n')
+                line_end++;
+            if (horizontal_space(slice_range(source, line_start, left))) {
+                left = line_start;
+                right = line_end < source.length ? line_end + 1 : line_end;
+            } else {
+                while (left > line_start
+                       && (source.at[left - 1] == ' ' || source.at[left - 1] == '\t'))
+                    left--;
+            }
+            return splice(source, left, right, (struct slice){}, true);
+        }
+        return splice(source, start, end, value_spelling(value), false);
+    }
+    if (remove) {
+        out.message = format("`{}` does not author `{}`. Inspect its style origin or remove a property it writes.",
+                             test_id, property);
+        return out;
+    }
+    uint32_t insert = head_end;
+    while (insert > head_start && (source.at[insert - 1] == ' ' || source.at[insert - 1] == '\t'))
+        insert--;
+    if (insert > head_start && source.at[insert - 1] == ':')
+        insert--;
+    struct slice rendered = value_spelling(value);
+    struct slice addition = format(" {}={}", property, rendered);
+    return splice(source, insert, insert, addition, false);
+}
+
+struct advanced_style_edit_location style_edit_locate(struct slice source, struct slice test_id,
+                                                      struct slice property, struct slice value,
+                                                      bool remove) {
+    return edit_parsed(source, test_id, property, value, remove, false, 0, 0);
+}
+
+struct advanced_style_edit_location style_edit_selected(struct slice source, struct slice test_id,
+                                                        struct slice property, struct slice value,
+                                                        bool remove, uint32_t start, uint32_t end) {
+    return edit_parsed(source, test_id, property, value, remove, true, start, end);
+}
