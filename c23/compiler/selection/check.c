@@ -60,6 +60,13 @@ static bool plan_reads_viewport(const struct plan *plan) {
     return false;
 }
 
+static bool manifest_has_rust_drawing(const struct json *manifest) {
+    struct json worlds = json_member(manifest, TEXT("worlds"));
+    struct json surfaces = json_member(manifest, TEXT("surfaces"));
+    return (worlds.kind == JSON_OBJECT && worlds.object.count)
+           || (surfaces.kind == JSON_OBJECT && surfaces.object.count);
+}
+
 static struct json range_for(struct slice_slice_map files, struct slice file, struct syntax_span span) {
     const struct slice *text = slice_slice_map_get(files, file);
     if (!span.line || !text)
@@ -278,7 +285,7 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
                 if (parsed
                     && (config.window.keep_running || config.accessory || config.workspace.some
                         || config.document.kind == JSON_OBJECT || macos_launches_documents(&manifest.json)
-                        || plan_reads_viewport(checked_plan)))
+                        || plan_reads_viewport(checked_plan) || manifest_has_rust_drawing(&manifest.json)))
                     prohibited = TEXT("The macOS account collection supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
                 else if (path_is_file(path_join(root, TEXT("app.ibc"))))
                     prohibited = TEXT("Remove bundled `app.ibc` from this macOS account collection.");
