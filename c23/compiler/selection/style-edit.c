@@ -65,6 +65,11 @@ static uint32_t element_header_end(struct slice source, struct syntax_span eleme
                     quote = 0;
             } else if (c == '"' || c == '\'' || c == '`') {
                 quote = c;
+            } else if (c == '/' && at + 1 < source.length && source.at[at + 1] == '/') {
+                while (at < source.length && source.at[at] != '\n'
+                       && !(source.at[at] == '\r' && at + 1 < source.length
+                            && source.at[at + 1] == '\n'))
+                    at++;
             } else if (c == '(') {
                 depth++;
             } else if (c == ')' && --depth == 0) {
@@ -345,7 +350,6 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
             bool leading_only = horizontal_space(slice_range(source, line_start, left));
             if (next_start < source.length) {
                 if (leading_only) {
-                    left = line_start;
                     right = next_start;
                 } else {
                     while (left > line_start
