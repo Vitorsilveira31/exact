@@ -170,7 +170,6 @@ static bool verify_canonical_tree(struct state_session *session,
             *error = TEXT("canonical scene preorder omitted reachable children");
         return false;
     }
-    verify_canonical_u64(out, rows.count);
     for (uint32_t i = 0; i < rows.count; i++) {
         struct verify_canonical_tree_row *entry = &rows.at[i];
         struct text_node_slot_id_list_pair *row = &entry->node;
@@ -199,14 +198,11 @@ static bool verify_canonical_session(struct core_engine_core_engine *engine,
                                      struct builder *out, struct slice *error) {
     struct state_session *session = &engine->session.value;
     struct state_state *state = mounted_state_as_ref(&session->state);
-    verify_canonical_f64(out, session->now_ms);
-    if (!state) {
-        verify_canonical_u8(out, 0);
+    if (!state)
         return true;
-    }
-    verify_canonical_u8(out, 1);
-    verify_canonical_f64(out, state->settled_ms);
     if (!verify_canonical_router(session, out))
+        return false;
+    if (!verify_plan_state_data(engine, out, error))
         return false;
     struct slice_list modals = modals_open(&state->modals);
     verify_canonical_u64(out, modals.count);
@@ -273,18 +269,18 @@ verify_engine_state(const struct core_engine_core_engine *engine, struct builder
     verify_canonical_f32(&projection, env.keyboard_height);
     verify_canonical_u8(&projection,
                         engine->window.rooted | (engine->window.back_to_first_tab << 1));
-    verify_canonical_u8(&projection, engine->session.some);
-    if (engine->session.some && !verify_canonical_session((struct core_engine_core_engine *)engine,
-                                                          &projection, &result.error))
-        return result.error.length
-                   ? (struct verify_projection_result){.status = VERIFY_PROJECTION_ERROR,
-                                                       .error = result.error}
-                   : verify_projection_error("exact-state session projection failed");
-    if (!verify_plan_state(engine, &projection, &result.error))
+    if (!verify_plan_state_prefix(engine, &projection, &result.error))
         return result.error.length
                    ? (struct verify_projection_result){.status = VERIFY_PROJECTION_ERROR,
                                                        .error = result.error}
                    : verify_projection_error("exact-state plan projection failed");
+    if (engine->session.some &&
+        !verify_canonical_session((struct core_engine_core_engine *)engine, &projection,
+                                  &result.error))
+        return result.error.length
+                   ? (struct verify_projection_result){.status = VERIFY_PROJECTION_ERROR,
+                                                       .error = result.error}
+                   : verify_projection_error("exact-state session projection failed");
 #if !EXACT_NATIVE
     verify_canonical_u8(&projection, stamp.first);
     verify_canonical_u8(&projection, stamp.second);

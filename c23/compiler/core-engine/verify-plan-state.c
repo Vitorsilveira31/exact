@@ -23,14 +23,13 @@ static bool verify_plan_state_fail(struct slice *error, const char *message) {
     return false;
 }
 
-bool verify_plan_state(const struct core_engine_core_engine *engine, struct builder *out,
-                       struct slice *error) {
+bool verify_plan_state_prefix(const struct core_engine_core_engine *engine, struct builder *out,
+                              struct slice *error) {
     if (!engine || !out)
         return verify_plan_state_fail(error, "missing engine or output");
     if (!engine->plan)
         return verify_plan_state_fail(error, "engine has no plan");
     if (!engine->session.some) {
-        put(out, TEXT("EXC1"));
         union {
             double number;
             uint64_t bits;
@@ -67,11 +66,24 @@ bool verify_plan_state(const struct core_engine_core_engine *engine, struct buil
         verify_plan_state_blob(out, bytes);
     }
 
+    return true;
+}
+
+bool verify_plan_state_data(const struct core_engine_core_engine *engine, struct builder *out,
+                            struct slice *error) {
+    if (!engine || !out)
+        return verify_plan_state_fail(error, "missing engine or output");
+    if (!engine->session.some)
+        return true;
+    const struct state_session *session = &engine->session.value;
+    struct state_state *state = mounted_state_as_ref(&session->state);
+    if (!state)
+        return verify_plan_state_fail(error, "engine session has no mounted state");
     struct book *data = state_session_data((struct state_session *)session);
     put_byte(out, data != nullptr);
     if (!data)
         return true;
-
+    const struct plan *plan = engine->plan;
     verify_plan_state_u64(out, plan->resources.count);
     for (uint32_t i = 0; i < plan->resources.count; i++) {
         const struct plan_value *cell = state_state_resource_cell(state, i);
