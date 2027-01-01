@@ -11,6 +11,7 @@
 #include "cli-leases.h"
 #include "cli-session.h"
 #include "cli-dev.h"
+#include "cli-verify.h"
 #include "../base/file.h"
 
 // ---- The command line ---------------------------------------------------------
@@ -1040,7 +1041,7 @@ bool cli_builtin_wants(int argc, char **argv) {
                     "feedback", "cache", "why", "lsp", "leases", "checkpoint", "handles", "close",
                     "requests", "answer", "wait", "press", "type", "back", "show", "scroll",
                     "clock", "select", "deselect", "reopen", "open", "set-token", "set-style",
-                    "undo", "dev");
+                    "undo", "dev", "verify");
 }
 
 int cli_builtin_run(int argc, char **argv) {
@@ -1103,6 +1104,18 @@ int cli_builtin_run(int argc, char **argv) {
                 .argv = parsed.request.argv,
             };
             outcome = cli_session_run(&params);
+        } else if (slice_is(op_verb, "verify")) {
+            struct cli_session_params params = {
+                .cwd = cli_cwd(),
+                .op = parsed.request.op,
+                .has_host = parsed.request.has_host,
+                .host = parsed.request.host,
+                .has_target = parsed.request.has_target,
+                .target = parsed.request.target,
+                .args = parsed.request.args,
+                .argv = parsed.request.argv,
+            };
+            outcome = cli_verify_run(&params);
         } else if (slice_is(op_verb, "dev")) {
             struct cli_session_params params = {
                 .cwd = cli_cwd(),
