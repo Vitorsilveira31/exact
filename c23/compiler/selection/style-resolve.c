@@ -362,6 +362,12 @@ struct style_resolved_target style_resolve_test_id_in(struct slice entry, struct
                                       test_id);
         return result;
     }
+    if (result.kind == STYLE_RESOLVE_COMPUTED_ID) {
+        result.message =
+            format("testId \"{}\" may also match a computed testId; select the mounted node to target it.",
+                   test_id);
+        return result;
+    }
     result.kind = STYLE_RESOLVE_UNIQUE;
     struct mapped_compile_input input = {.entry = loader.units.at[root].path,
                                          .text = loader.units.at[root].text};

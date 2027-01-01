@@ -363,11 +363,11 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
                 style_attr = found;
         }
     }
-    if (matches != 1) {
-        out.message = matches
+    if (matches != 1 || computed_id) {
+        out.message = matches > 1
                           ? format("testId \"{}\" is ambiguous; use a literal written by one element, or select the node and omit the target.", test_id)
                           : computed_id
-                                ? format("No literal testId \"{}\" is proved. The source computes testId expressions, so select the mounted node and omit the target.", test_id)
+                                ? format("testId \"{}\" may also match a computed testId; select the mounted node to target it.", test_id)
                                 : format("no element of the app's source writes testId \"{}\"; give a literal test id, or select the node and omit the target.", test_id);
         return out;
     }
