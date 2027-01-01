@@ -142,6 +142,24 @@ static uint32_t attribute_end(struct slice source, const struct ast_file *file,
     return span_end(source, extent ? *extent : value_span);
 }
 
+static uint32_t parsed_header_end(struct slice source, const struct ast_file *file,
+                                  const struct ast_node *node, bool *parenthesized,
+                                  uint32_t *open_paren, uint32_t *paren_content_end) {
+    uint32_t end = element_header_end(source, node->element.span, parenthesized, open_paren,
+                                      paren_content_end);
+    if (*parenthesized)
+        return end;
+    for (uint32_t i = 0; i < node->element.attrs.count; i++) {
+        const struct ast_attr *attr = &node->element.attrs.at[i];
+        if (attr->written) {
+            uint32_t attr_end = attribute_end(source, file, attr);
+            if (attr_end > end)
+                end = attr_end;
+        }
+    }
+    return end;
+}
+
 static const struct ast_attr *find_id_attr(struct ast_node_ref_list nodes, struct slice id,
                                            struct slice property, uint32_t *head_start,
                                            uint32_t *head_end, bool *parenthesized,
@@ -173,8 +191,8 @@ static const struct ast_attr *find_id_attr(struct ast_node_ref_list nodes, struc
             continue;
         result = style_attr;
         *head_start = byte_at(source, node->element.span);
-        *head_end = element_header_end(source, node->element.span, parenthesized, open_paren,
-                                       paren_content_end);
+        *head_end = parsed_header_end(source, file, node, parenthesized, open_paren,
+                                      paren_content_end);
         *matched_node = node;
     }
     return result;
@@ -356,9 +374,8 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
             if (attr->written && same_name(attr->name, property))
                 style_attr = attr;
         }
-        head_end =
-            element_header_end(source, selected_node->element.span, &parenthesized, &open_paren,
-                               &paren_content_end);
+        head_end = parsed_header_end(source, &file, selected_node, &parenthesized, &open_paren,
+                                     &paren_content_end);
         matches = 1;
     } else {
         for (uint32_t c = 0; c < file.components.count; c++) {
