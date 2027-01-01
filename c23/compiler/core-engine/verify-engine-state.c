@@ -7,7 +7,17 @@
 #include "../route/route.h"
 #include <string.h>
 
-LIST(verify_canonical_ids, struct u64_u64_pair);
+struct verify_canonical_visit_id {
+    uint64_t raw;
+    uint64_t normalized;
+    bool occupied;
+};
+
+struct verify_canonical_visit_ids {
+    struct verify_canonical_visit_id *at;
+    size_t room;
+    uint64_t count;
+};
 
 struct verify_canonical_depth_frame {
     struct slot_id slot;
@@ -62,12 +72,34 @@ static void verify_canonical_timer(struct builder *out, const struct timer_slot 
         verify_canonical_f64(out, timer->next_ms);
 }
 
-static uint64_t verify_canonical_visit_id(struct verify_canonical_ids *ids, uint64_t raw) {
-    EACH (item, *ids)
-        if (item->first == raw)
-            return item->second;
-    uint64_t normalized = ids->count;
-    PUSH(ids, ((struct u64_u64_pair){raw, normalized}));
+static uint64_t verify_canonical_visit_id_hash(uint64_t raw) {
+    raw = (raw ^ (raw >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    raw = (raw ^ (raw >> 27)) * UINT64_C(0x94d049bb133111eb);
+    return raw ^ (raw >> 31);
+}
+
+static struct verify_canonical_visit_ids
+verify_canonical_visit_ids_new(uint64_t entries) {
+    size_t room = 8;
+    while ((uint64_t)room < entries * 2)
+        room *= 2;
+    struct verify_canonical_visit_ids ids = {
+        .at = allocate(room * sizeof *ids.at),
+        .room = room,
+    };
+    memset(ids.at, 0, room * sizeof *ids.at);
+    return ids;
+}
+
+static uint64_t verify_canonical_visit_id(struct verify_canonical_visit_ids *ids, uint64_t raw) {
+    size_t index = verify_canonical_visit_id_hash(raw) & (ids->room - 1);
+    while (ids->at[index].occupied) {
+        if (ids->at[index].raw == raw)
+            return ids->at[index].normalized;
+        index = (index + 1) & (ids->room - 1);
+    }
+    uint64_t normalized = ids->count++;
+    ids->at[index] = (struct verify_canonical_visit_id){raw, normalized, true};
     return normalized;
 }
 
@@ -85,7 +117,10 @@ static bool verify_canonical_router(struct state_session *session, struct builde
     verify_canonical_u8(out, 1);
     verify_canonical_blob(out, router.value.tab);
     verify_canonical_u64(out, router.value.tabs.count);
-    struct verify_canonical_ids ids = {};
+    uint64_t visit_count = 0;
+    EACH (tab, router.value.tabs)
+        visit_count += tab->stack.count;
+    struct verify_canonical_visit_ids ids = verify_canonical_visit_ids_new(visit_count);
     EACH (tab, router.value.tabs) {
         verify_canonical_blob(out, tab->name);
         verify_canonical_u64(out, tab->stack.count);
