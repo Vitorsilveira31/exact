@@ -84,6 +84,25 @@ static bool windows_valid_id(struct slice id) {
 
 MAP(desktop_vector_record, uint32_t, struct u8_list, u32_order);
 
+static bool windows_png_has_animation_chunks(struct slice bytes) {
+    size_t at = 8;
+    while (at <= bytes.length && bytes.length - at >= 12) {
+        const uint8_t *chunk = (const uint8_t *)bytes.at + at;
+        uint32_t length = (uint32_t)chunk[0] << 24 | (uint32_t)chunk[1] << 16
+                          | (uint32_t)chunk[2] << 8 | chunk[3];
+        if ((size_t)length > bytes.length - at - 12)
+            return false;
+        const uint8_t *type = chunk + 4;
+        if (memcmp(type, "acTL", 4) == 0 || memcmp(type, "fcTL", 4) == 0
+            || memcmp(type, "fdAT", 4) == 0)
+            return true;
+        at += (size_t)length + 12;
+        if (memcmp(type, "IEND", 4) == 0)
+            return false;
+    }
+    return false;
+}
+
 static bool windows_manifest(struct slice root, struct slice *id, struct slice *name,
                              struct slice *version, struct slice *start,
                              struct json *grants, struct json *window, struct slice *error) {
@@ -272,9 +291,13 @@ static bool windows_assets(const struct plan *plan, struct slice root,
         struct png_picture decoded = {};
         struct slice decode_error = {};
         if (!png_read((struct slice){(const char *)bytes.at, bytes.count}, PNG_TO_COLOR8,
-                      64u * 1024u * 1024u, &decoded, &decode_error))
+                      32u * 1024u * 1024u, &decoded, &decode_error))
             return windows_build_error(error, format("cannot decode app image `{}`: {}",
                                                      source.str, decode_error));
+        if (windows_png_has_animation_chunks((struct slice){(const char *)bytes.at, bytes.count}))
+            return windows_build_error(
+                error, format("Windows app.exact requires a static PNG; convert `{}` to a static PNG",
+                              source.str));
         uint64_t pixels = (uint64_t)decoded.width * decoded.height;
         if (!decoded.width || decoded.width > 8192 || !decoded.height || decoded.height > 8192
             || pixels > 4u * 1024u * 1024u)
