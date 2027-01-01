@@ -592,6 +592,45 @@ static void press_add_edit(struct press_edit_list *edits, uint32_t start, uint32
     PUSH(edits, ((struct press_edit){start, end, text}));
 }
 
+static void press_list_projection(struct press_migration *migration, struct ast_attr_list attrs) {
+    const struct ast_attr *appearance = nullptr, *style = nullptr;
+    bool duplicate_appearance = false, duplicate_style = false, has_class = false;
+    EACH (attr, attrs) {
+        if (slice_is(attr->name, "appearance")) {
+            duplicate_appearance |= appearance != nullptr;
+            appearance = attr;
+        } else if (slice_is(attr->name, "listStyle")) {
+            duplicate_style |= style != nullptr;
+            style = attr;
+        } else if (slice_is(attr->name, "class")) {
+            has_class = true;
+        }
+    }
+    if (!appearance || duplicate_appearance || duplicate_style || has_class
+        || appearance->value.kind != EXPR_STR)
+        return;
+
+    bool is_none = slice_is(appearance->value.str.text, "none");
+    bool is_auto = slice_is(appearance->value.str.text, "auto");
+    uint32_t name_start = byte_at_line_column(migration->source, appearance->span.line,
+                                               appearance->span.col);
+    uint32_t name_end = byte_at_line_column(migration->source, appearance->span.line,
+                                             appearance->span.end_col);
+    uint32_t value_start = 0, value_end = 0;
+    if (!press_value_range(migration, appearance, &value_start, &value_end))
+        return;
+
+    if (!style && (is_none || is_auto)) {
+        press_add_edit(&migration->edits, name_start, name_end, TEXT("listStyle"));
+        if (is_auto)
+            press_add_edit(&migration->edits, value_start, value_end, TEXT("\"inset-grouped\""));
+        return;
+    }
+    if (is_auto && style && style->value.kind == EXPR_STR
+        && slice_in(style->value.str.text, "plain", "grouped", "inset-grouped"))
+        press_add_edit(&migration->edits, name_start, value_end, (struct slice){});
+}
+
 static struct slice press_apply_edits(struct slice source, struct press_edit_list edits) {
     for (uint32_t i = 1; i < edits.count; i++) {
         struct press_edit item = edits.at[i];
@@ -809,10 +848,10 @@ static bool press_owner(struct press_migration *migration, struct ast_attr_list 
         return true;
     }
     uint32_t last_line = owner_span.line;
-    for (uint32_t i = 0; i < rows.count; i++) {
+    EACH (attr, attrs) {
         struct syntax_span_syntax_span_pair_option range =
-            name_spans_expression(&migration->file->names, &rows.at[i].attr->value);
-        struct syntax_span span = range.some ? range.value.second : expr_span(&rows.at[i].attr->value);
+            name_spans_expression(&migration->file->names, &attr->value);
+        struct syntax_span span = range.some ? range.value.second : expr_span(&attr->value);
         if (span.line > last_line)
             last_line = span.line;
     }
@@ -848,6 +887,8 @@ static bool press_owner(struct press_migration *migration, struct ast_attr_list 
 static bool press_nodes(struct press_migration *migration, struct ast_node_list nodes, bool in_text) {
     EACH (node, nodes) {
         if (node->kind == AST_NODE_ELEMENT) {
+            if (slice_is(node->element.tag, "list"))
+                press_list_projection(migration, node->element.attrs);
             bool native = false;
             EACH (attr, node->element.attrs)
                 native |= slice_is(attr->name, "appearance") && attr->value.kind == EXPR_STR
