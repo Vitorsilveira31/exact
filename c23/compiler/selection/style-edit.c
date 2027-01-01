@@ -161,7 +161,8 @@ static uint32_t parsed_header_end(struct slice source, const struct ast_file *fi
 }
 
 static const struct ast_attr *find_id_attr(struct ast_node_ref_list nodes, struct slice id,
-                                           struct slice property, uint32_t *head_start,
+                                           struct slice property, const struct ast_file *file,
+                                           uint32_t *head_start,
                                            uint32_t *head_end, bool *parenthesized,
                                            uint32_t *open_paren, uint32_t *paren_content_end,
                                            struct slice source,
@@ -381,7 +382,7 @@ static struct advanced_style_edit_location edit_parsed(struct slice source, stru
         for (uint32_t c = 0; c < file.components.count; c++) {
             struct ast_node_ref_list nodes = ast_node_walk(file.components.at[c].view);
             const struct ast_attr *found =
-                find_id_attr(nodes, test_id, property, &head_start, &head_end, &parenthesized,
+            find_id_attr(nodes, test_id, property, &file, &head_start, &head_end, &parenthesized,
                              &open_paren, &paren_content_end, source, &matches, &computed_id,
                              &selected_node);
             if (found)
