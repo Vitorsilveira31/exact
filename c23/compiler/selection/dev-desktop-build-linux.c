@@ -6,6 +6,8 @@
 #include "../driver/driver.h"
 #include "../plan/plan.h"
 #include "queries.h"
+#include "assets.h"
+#include "vector.h"
 
 enum : uint64_t {
     DEV_LINUX_FORMAT_DIGEST = 22033026387234131ull,
@@ -82,22 +84,140 @@ static bool simple_manifest(struct slice root, struct slice *id, struct slice *n
     const struct json *nested = json_get(&manifest, TEXT("app"));
     const struct json *app = nested ? nested : &manifest;
     if (app->kind != JSON_OBJECT)
-        return linux_build_error(error, TEXT("the C23 Linux packager currently accepts only app.id and app.name in app.json"));
-    if (nested) {
-        if (manifest.object.count != 1 || !slice_equal(manifest.object.at[0].key, TEXT("app")))
-            return linux_build_error(error, TEXT("the C23 Linux packager currently accepts only an `app` object in app.json"));
-    }
-    EACH (field, app->object)
-        if (!slice_in(field->key, "id", "name"))
-            return linux_build_error(error, TEXT("the C23 Linux packager currently accepts only app.id and app.name in app.json"));
+        return linux_build_error(error, TEXT("app.json app must be an object"));
     const struct json *id_value = json_get(app, TEXT("id"));
     const struct json *name_value = json_get(app, TEXT("name"));
     if (!id_value || id_value->kind != JSON_STRING)
         return linux_build_error(error, TEXT("set app.id to a unique dotted id"));
     if (name_value && name_value->kind != JSON_STRING)
         return linux_build_error(error, TEXT("app.name must be a string"));
-    *id = id_value ? id_value->string : TEXT("local.exact.app");
+    *id = id_value->string;
     *name = name_value ? name_value->string : TEXT("Exact");
+    return true;
+}
+
+static bool linux_symbol(struct slice source, struct u8_list *out, struct slice *error) {
+    struct slice name = {};
+    if (!slice_strip_prefix(source, TEXT("symbol:"), &name) || !name.length)
+        return linux_build_error(error, format("unsupported app symbol `{}`", source));
+    struct symbol_path_option found = symbols_symbol_path_in(name, SYMBOL_SET_FLUENT);
+    if (!found.some)
+        return linux_build_error(error, format("no portable drawing has symbol `{}`", name));
+    struct record_record record = {};
+    struct slice why = {};
+    if (!vector_template(found.value.view_box, found.value.d, found.value.even_odd, &record, &why))
+        return linux_build_error(error, format("symbol `{}`: {}", name, why));
+    if (!found.value.filled) {
+        EACH (node, record.nodes) if (node->shape) {
+            node->shape->fill = (struct record_paint){.kind = RECORD_PAINT_NONE};
+            node->shape->stroke = (struct record_paint){.kind = RECORD_PAINT_CURRENT};
+            node->shape->width = 2.0f;
+            node->shape->cap = RECORD_CAP_ROUND;
+            node->shape->join = RECORD_JOIN_ROUND;
+        }
+    }
+    if (!record_try_encode_into(&record, out, &why))
+        return linux_build_error(error, format("symbol `{}`: {}", name, why));
+    return true;
+}
+
+static bool linux_native_symbol(struct slice source) {
+    struct slice name = {};
+    return slice_strip_prefix(source, TEXT("symbol:"), &name)
+           && slice_in(name, "star-fill", "alert", "add", "remove", "search", "close", "back",
+                       "forward", "delete", "edit", "save", "settings", "refresh", "home",
+                       "sf/arrowtriangle.forward.fill", "sf/arrowtriangle.down.fill");
+}
+
+static bool linux_assets(const struct plan *plan, struct slice root,
+                         struct slice_slice_map *files, struct slice *error) {
+    uint64_t total = 0;
+    struct slice canonical_root = {};
+    struct file_error io = {};
+    if (!path_canonical(root, &canonical_root, &io))
+        return linux_build_error(error, format("{}: {}", root, io.text));
+    EACH (node, plan->nodes) {
+        EACH (index, bindings_range_iter(node->bindings)) {
+            struct bindings_row binding = plan_binding(plan, *index);
+            if (binding.kind != BINDING_KIND_PROP || binding.id != GENERATED_PROP_ID_IMAGE_SOURCE)
+                continue;
+            struct lower_value source = lower_value(plan, binding.expr);
+            if (source.kind != LOWER_VALUE_STR)
+                return linux_build_error(error, TEXT("Linux app.exact requires image sources to be literal strings"));
+            if (!source.str.length)
+                continue;
+            if (slice_starts(source.str, TEXT("symbol:"))) {
+                if (linux_native_symbol(source.str))
+                    continue;
+                if (slice_slice_map_get(*files, source.str)) continue;
+                struct u8_list glyph = {};
+                if (!linux_symbol(source.str, &glyph, error)) return false;
+                slice_slice_map_put(files, source.str, (struct slice){(const char *)glyph.at, glyph.count});
+                continue;
+            }
+            if (slice_starts(source.str, TEXT("https://")) || slice_starts(source.str, TEXT("http://")))
+                return linux_build_error(error, TEXT("C23 Linux dev does not yet package remote image origins"));
+            if (!slice_starts(source.str, TEXT("assets/")) || slice_in(source.str, "\\", "?", "#"))
+                return linux_build_error(error, format("Linux app.exact cannot package image source `{}`", source.str));
+            EACH (part, path_components(source.str))
+                if (part->kind == PATH_PARENT || part->kind == PATH_PREFIX || part->kind == PATH_ROOT)
+                    return linux_build_error(error, format("image path `{}` must stay under assets/", source.str));
+            if (!slice_ends(slice_ascii_lower(source.str), TEXT(".png")))
+                return linux_build_error(
+                    error, format("Linux app.exact currently packages PNG images only; convert `{}` to PNG",
+                                  source.str));
+            if (slice_slice_map_get(*files, source.str))
+                continue;
+            struct slice path = path_join(canonical_root, source.str), real = {};
+            if (!path_canonical(path, &real, &io) || !path_same(real, path) || !path_is_file(real))
+                return linux_build_error(error, format("cannot read app image `{}` below the project", source.str));
+            struct u8_list bytes = {};
+            if (!file_read(real, &bytes, &io))
+                return linux_build_error(error, format("{}: {}", path, io.text));
+            if (bytes.count > 8u * 1024u * 1024u || total > 16u * 1024u * 1024u - bytes.count)
+                return linux_build_error(error, TEXT("app images exceed the 16 MiB desktop package limit"));
+            total += bytes.count;
+            slice_slice_map_put(files, source.str, (struct slice){(const char *)bytes.at, bytes.count});
+        }
+    }
+    return true;
+}
+
+MAP(desktop_vector_record, uint32_t, struct u8_list, u32_order);
+
+static bool linux_vectors(const struct plan *plan, struct json *out, struct slice *error) {
+    struct u8_list encoded = {};
+    if (!selected_vectors(plan, false, &encoded, error))
+        return false;
+    struct bytes_reader reader = bytes_reader_new(encoded);
+    struct plan_error decode = {};
+    uint32_t count = 0;
+    if (!bytes_reader_u32(&reader, &count, &decode))
+        return linux_build_error(error, TEXT("invalid selected vector records"));
+    struct slice_json_map map = {};
+    struct desktop_vector_record records = {};
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t site = 0, length = 0, reference = 0;
+        if (!bytes_reader_u32(&reader, &site, &decode)
+            || !bytes_reader_u32(&reader, &length, &decode))
+            return linux_build_error(error, TEXT("truncated selected vector records"));
+        struct u8_list bytes = {};
+        if (!length) {
+            if (!bytes_reader_u32(&reader, &reference, &decode)
+                || !desktop_vector_record_get(records, reference))
+                return linux_build_error(error, TEXT("invalid shared vector record"));
+            bytes = *desktop_vector_record_get(records, reference);
+        } else if (!bytes_reader_bytes(&reader, length, &bytes, &decode)) {
+            return linux_build_error(error, TEXT("truncated selected vector body"));
+        }
+        struct json_list values = {};
+        EACH (byte, bytes) PUSH(&values, json_u64(*byte));
+        PUSH(&map, ((struct slice_json_map_entry){format("{}", site), json_array(values)}));
+        desktop_vector_record_put(&records, site, bytes);
+    }
+    if (!bytes_reader_is_empty(&reader))
+        return linux_build_error(error, TEXT("trailing selected vector bytes"));
+    *out = json_object_of(map.at, map.count);
     return true;
 }
 
@@ -106,16 +226,14 @@ static bool plain_plan(const struct plan *plan, struct slice *error) {
         || plan->sources.count > 1 || plan->keyframes.count || plan->sequences.count
         || plan->profiles.count || plan->icons.count || plan->hatches.count
         || plan->tools.count || queries_has_app_sources(plan) || select_context_menus(plan)
-        || select_frames(plan) || select_vectors(plan))
-        return linux_build_error(error, TEXT("C23 Linux app.exact currently supports only self-contained plain-v2 apps without app.ts, fetches, modules, routes, motion, vectors or hatches"));
+        || select_frames(plan))
+        return linux_build_error(error, TEXT("C23 Linux app.exact currently supports only self-contained plain-v2 apps without app.ts, fetches, modules, routes, motion or hatches"));
     EACH (source, plan->sources) {
         struct slice name = plan_str(plan, source->name);
         if (!slice_equal(name, TEXT("exactViewport")))
             return linux_build_error(error, format("C23 Linux app.exact cannot package source `{}` yet", name));
     }
     EACH (binding, plan->bindings) {
-        if (binding->kind == BINDING_KIND_PROP && binding->id == GENERATED_PROP_ID_IMAGE_SOURCE)
-            return linux_build_error(error, TEXT("C23 Linux app.exact does not yet embed app images"));
         if (binding->kind == BINDING_KIND_PROP
             && binding->id >= GENERATED_PROP_ID_TRANSFER_TEXT
             && binding->id <= GENERATED_PROP_ID_TRANSFER_NAMES)
@@ -139,16 +257,24 @@ static bool plain_plan(const struct plan *plan, struct slice *error) {
 
 extern bool select_focus_pairs(const struct plan *plan);
 
-static struct slice linux_app_header(const struct plan *plan, struct slice id, struct slice name) {
+static struct slice linux_app_header(const struct plan *plan, struct slice id, struct slice name,
+                                     struct slice_slice_map files, struct json vectors) {
     struct builder protocol = {};
-    put(&protocol,
-        format("linux-x86_64/gtk4-v18/0.1.0/{:016x}/{:016x}/plain-v2",
-               DEV_LINUX_FORMAT_DIGEST, DEV_LINUX_SCHEMA_DIGEST));
+    put(&protocol, format("linux-x86_64/gtk4-v18/0.1.0/{:016x}/{:016x}/plain-v2",
+                          DEV_LINUX_FORMAT_DIGEST, DEV_LINUX_SCHEMA_DIGEST));
     struct json app = OBJECT({TEXT("id"), json_text(id)}, {TEXT("name"), json_text(name)},
                              {TEXT("dev"), json_bool(true)}, {TEXT("binding"), json_null()});
+    if (files.count)
+        json_set(&app, TEXT("images"), OBJECT({TEXT("urls"), JSON_LIST()},
+                                               {TEXT("origins"), JSON_LIST()}));
+    if (vectors.object.count) json_set(&app, TEXT("vectors"), vectors);
+    struct json_list index = {};
+    EACH (file, files)
+        PUSH(&index, JSON_LIST(json_text(file->key), json_u64(file->value.length)));
     struct json header = OBJECT({TEXT("schema"), json_null()},
                                 {TEXT("protocol"), json_text(built(&protocol))},
                                 {TEXT("app"), app});
+    if (index.count) json_set(&header, TEXT("files"), json_array(index));
     EACH (handler, plan->handlers)
         if (handler->event == EVENT_KIND_FOCUSIN || handler->event == EVENT_KIND_FOCUSOUT) {
             json_set(&header, TEXT("field_groups"), json_bool(true));
@@ -172,9 +298,11 @@ bool dev_desktop_linux_build(const struct cli_session_params *params,
     if (error)
         *error = (struct slice){};
 #ifndef __linux__
-    return linux_build_error(error, TEXT("Linux dev requires a Linux host"));
+    return linux_build_error(
+        error, TEXT("Linux build: Linux alpha builds require a Linux x86-64 machine with GTK 4"));
 #elif !defined(__x86_64__)
-    return linux_build_error(error, TEXT("Linux dev currently requires an x86-64 host"));
+    return linux_build_error(
+        error, TEXT("Linux build: Linux alpha builds require a Linux x86-64 machine with GTK 4"));
 #else
     struct slice id = {}, name = {};
     if (!simple_manifest(params->cwd, &id, &name, error))
@@ -196,6 +324,12 @@ bool dev_desktop_linux_build(const struct cli_session_params *params,
     struct plan *plan = &compiled.ordinary.first;
     if (!plain_plan(plan, error))
         return false;
+    struct slice_slice_map files = {};
+    if (!linux_assets(plan, params->cwd, &files, error))
+        return false;
+    struct json vectors = {};
+    if (!linux_vectors(plan, &vectors, error))
+        return false;
     struct slice runner = linux_runner_path(error);
     if (!runner.length || !linux_runner_protocol(runner, error))
         return false;
@@ -209,11 +343,12 @@ bool dev_desktop_linux_build(const struct cli_session_params *params,
     if (!file_copy(runner, executable, &io))
         return linux_build_error(error, format("{}: {}", executable, io.text));
     struct slice package = path_join(directory, TEXT("app.exact"));
-    struct slice header = linux_app_header(plan, id, name);
+    struct slice header = linux_app_header(plan, id, name, files, vectors);
     struct u8_list encoded = plan_encode(plan);
-    struct slice_list chunks = {.at = (struct slice[]){{(const char *)encoded.at, encoded.count}},
-                                .count = 1,
-                                .room = 1};
+    struct slice_list chunks = {};
+    EACH (file, files)
+        PUSH(&chunks, file->value);
+    PUSH(&chunks, ((struct slice){(const char *)encoded.at, encoded.count}));
     struct u8_list bytes = {};
     struct slice package_error = {};
     if (!dev_desktop_package_encode(header, chunks, &bytes, &package_error))
