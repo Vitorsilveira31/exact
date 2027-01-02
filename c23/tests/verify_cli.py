@@ -171,7 +171,8 @@ def main():
     if os.path.samefile(rust, c_binary):
         fail("Rust and C binaries must be distinct paths")
 
-    with tempfile.TemporaryDirectory(prefix="exact-verify-cli-") as temporary:
+    # Leave room for the session socket name under macOS's 104-byte sun_path.
+    with tempfile.TemporaryDirectory(prefix="ev-") as temporary:
         checkout = Path(__file__).resolve().parents[2]
         harness = (
             absolute_executable(args.harness, "test harness")
