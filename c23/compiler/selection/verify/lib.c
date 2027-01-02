@@ -76,6 +76,8 @@ static void verify_lib_protocol_coverage(struct json *properties, const struct p
                                          const verify_protocol_model_list *modeled_protocols) {
     struct slice_list reached =
         verify_protocol_reached_packages(plan, file, world_lines);
+    if (reached.count > 1)
+        qsort(reached.at, reached.count, sizeof *reached.at, verify_slice_compare);
     struct verify_protocol_coverage coverage =
         verify_protocol_evaluate(&reached, modeled_protocols);
     EACH (line, verify_protocol_receipt_lines(&coverage))
@@ -288,7 +290,15 @@ static struct cli_outcome verify_lib_run_with_prepared(
     verify_facts_replay_ui_candidates(&prepared, &walk, &controls, &reachability);
     struct verify_failure_request_witness_list request_witnesses =
         verify_failure_candidate_request_witnesses(&walk.requests);
+    struct slice_list scene_limits = {};
+    EACH (state, walk.states)
+        if (state->observed.unread)
+            verify_slice_list_add_unique(
+                &scene_limits, format("unread scene part: {}", state->observed.unread_why));
+    if (scene_limits.count > 1)
+        qsort(scene_limits.at, scene_limits.count, sizeof *scene_limits.at, verify_slice_compare);
     struct verify_fact_inputs fact_inputs = {
+        .scene_limits = scene_limits,
         .urls = &url_claim,
         .controls = &controls,
         .reachability = &reachability,

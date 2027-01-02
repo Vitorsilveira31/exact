@@ -11,6 +11,8 @@ struct verify_url_adapter {
     struct verify_world *world;
     struct slice_list *unanswered;
     struct verify_collection_engine *cold_collection;
+    struct slice_list recorded;
+    struct slice test_contract;
 };
 
 
@@ -251,42 +253,6 @@ static bool verify_url_adapter_replay(void *context, struct slice inputs, uint64
                                            actual_inputs, checkpoint, error);
 }
 
-static bool verify_url_adapter_write_test_steps(struct builder *source,
-                                                const struct verify_input_list *path,
-                                                struct slice *error) {
-    bool before_data = false;
-    for (uint32_t i = 0; i < path->count; i++) {
-        const struct verify_input *input = &path->at[i];
-        if (i == 1)
-            put(source, TEXT("  before data\n"));
-        switch (input->kind) {
-        case VINPUT_OPEN:
-            put(source, TEXT("  at "));
-            json_put_string(source, input->url);
-            put_byte(source, '\n');
-            break;
-        case VINPUT_BACK:
-            put(source, TEXT("  back\n"));
-            break;
-        case VINPUT_TIMER:
-            if (!isfinite(input->by_ms)) {
-                *error = TEXT("Contract test cannot express a non-finite clock step");
-                return false;
-            }
-            put_format(source, "  clock +{}\n", input->by_ms);
-            break;
-        case VINPUT_PRESS:
-        case VINPUT_SCROLL:
-            *error = TEXT("Contract test needs a named testId for this walk input");
-            return false;
-        }
-        before_data = true;
-    }
-    if (before_data && path->count == 1)
-        put(source, TEXT("  before data\n"));
-    return before_data;
-}
-
 static struct slice verify_url_adapter_pack_slices(struct slice_list inputs) {
     struct builder out = {};
     put(&out, TEXT("urls-test-inputs-v1"));
@@ -308,10 +274,17 @@ static bool verify_url_adapter_contract_test(void *context, struct slice inputs,
         return false;
     struct builder source = {};
     put(&source, TEXT("test \"the URL restores its declared location\"\n"));
-    if (!verify_url_adapter_write_test_steps(&source, &path, error)) {
+    struct slice_list steps = {};
+    if (!path.count || path.count != adapter->recorded.count
+        || !verify_replay_test_steps(&adapter->recorded, &steps, error)) {
         if (!error->length)
             *error = TEXT("the replay path has no Contract test steps");
         return false;
+    }
+    for (uint32_t i = 0; i < steps.count; i++) {
+        put_format(&source, "  {}\n", steps.at[i]);
+        if (!i)
+            put(&source, TEXT("  before data\n"));
     }
     put_format(&source, "  expect state {} == ", assertion_path);
     json_put_string(&source, expected);
@@ -346,16 +319,22 @@ static bool verify_url_adapter_contract_test(void *context, struct slice inputs,
         *error = format("generated Contract test is unknown: {}", result.unknown);
         return false;
     }
-    if (result.assertions.count > 1
+    if (result.failures.count || result.assertions.count > 1
         || (result.assertions.count
             && !syntax_span_equal(result.assertions.at[0].first, last->expect_state.span))) {
         *error = TEXT("generated Contract test failed outside its final router assertion");
         return false;
     }
-    if (!result.inputs.count || !result.checkpoint.length) {
+    if (result.inputs.count != adapter->recorded.count || !result.checkpoint.length) {
         *error = TEXT("generated Contract test did not record replay inputs and a checkpoint");
         return false;
     }
+    for (uint32_t i = 0; i < result.inputs.count; i++)
+        if (!slice_equal(result.inputs.at[i], adapter->recorded.at[i])) {
+            *error = TEXT("generated Contract test recorded a different input");
+            return false;
+        }
+    adapter->test_contract = source_text;
     *assertion_held = result.assertions.count == 0;
     *test_inputs = verify_url_adapter_pack_slices(result.inputs);
     *checkpoint = result.checkpoint;
@@ -372,6 +351,11 @@ struct verify_url_claim verify_url_adapter_claim(struct verify_url_checks *check
         .world = world,
         .unanswered = unanswered,
     };
-    return verify_url_claim_replay(&claim, &adapter, verify_url_adapter_replay,
-                                   verify_url_adapter_contract_test);
+    if (!claim.replay_inputs.length)
+        return claim;
+    claim = verify_url_claim_replay(&claim, &adapter, verify_url_adapter_replay,
+                                    verify_url_adapter_contract_test);
+    if (claim.kind == VERIFY_URL_REFUTED)
+        claim.test_contract = adapter.test_contract;
+    return claim;
 }

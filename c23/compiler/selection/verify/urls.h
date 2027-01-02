@@ -42,6 +42,7 @@ struct verify_url_claim {
     struct slice detail;
     struct slice assertion_path, expected;
     struct slice replay_inputs, replay_checkpoint;
+    struct slice test_contract;
 };
 
 bool verify_url_location_make(const struct plan *plan, const struct router *router,

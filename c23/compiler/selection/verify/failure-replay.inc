@@ -7,19 +7,19 @@ static void verify_release_remove_pending(struct verify_release *rel, uint64_t t
 static bool verify_refused_after_delivery(const struct api_turn *turn, uint64_t ticket);
 static struct api_reply verify_failure_reply(int kind, struct slice url);
 static struct api_reply verify_call_failure_reply(int kind, struct slice source);
+static const char *verify_failure_name(int kind);
+static const char *verify_call_failure_name(int kind);
 
 #include "failure-session.inc"
 #include "failure-app-call.inc"
 
 static struct slice verify_failure_candidate_detail(const struct verify_candidate *candidate) {
-    static const char *fetch[] = {"Network", "Timeout", "Refused", "Status", "Decode"};
-    static const char *call[] = {"UnknownSource", "BadArguments", "Unavailable"};
     if (candidate->failure_kind < 0
         || (candidate->call && candidate->failure_kind >= 3)
         || (!candidate->call && candidate->failure_kind >= 5))
         return TEXT("request failed with an unknown failure kind");
-    struct slice kind = candidate->call ? slice_of(call[candidate->failure_kind])
-                                        : slice_of(fetch[candidate->failure_kind]);
+    struct slice kind = slice_of(candidate->call ? verify_call_failure_name(candidate->failure_kind)
+                                                 : verify_failure_name(candidate->failure_kind));
     return format("{} {} ({}) failed with {}", candidate->work.method, candidate->work.url,
                   candidate->work.target, kind);
 }

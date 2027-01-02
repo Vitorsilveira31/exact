@@ -82,7 +82,7 @@ static bool failure_session_input(struct session_client *client,
                               OBJECT({TEXT("input"), session_json_event(&event)}),
                               TEXT("verdict"), &posted, error))
         return false;
-    struct slice verdict_name = cli_session_member_text(&posted, TEXT("verdict"));
+    struct slice verdict_name = posted.kind == JSON_STRING ? posted.string : (struct slice){};
     enum verdict verdict = VERDICT_ENDED;
     if (!verdict_name.length || !session_verdict_read(verdict_name, &verdict)) {
         *error = format("Input returned no recognized verdict: {}", json_print(posted));

@@ -5,4 +5,5 @@
 #include "cli-session.h"
 
 struct cli_outcome cli_verify_run(const struct cli_session_params *params);
+void cli_verify_replay_next(struct cli_outcome *out);
 #endif

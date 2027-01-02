@@ -1,6 +1,7 @@
 // cli/src/ops/verify.rs, session/verify/src/{lib,walk,key,facts,served}.rs,
 // session/verify/api/src/lib.rs; report slices live in the session arena.
 #include "cli-verify.h"
+#include "cli-table.h"
 #include "verify-world.h"
 #include "cli-session-internal.h"
 #include "session-startup.h"
@@ -26,11 +27,124 @@
 #include "../diag/diag.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <stdatomic.h>
 #include <string.h>
 #include <unistd.h>
 
 struct scene_metrics contract_test_measure(void *, const struct text_measure_request *request);
+
+static bool verify_replay_positional(struct slice value) {
+    if (value.length > 1 && value.at[0] == '-')
+        return false;
+    const struct cli_table *table = cli_table();
+    EACH (host, table->hosts)
+        if (slice_equal(*host, value))
+            return false;
+    return true;
+}
+
+static bool verify_replay_argv(struct slice input, struct slice_list *argv) {
+    if (memchr(input.at, 0, input.length))
+        return false;
+    if (slice_is(input, "back")) {
+        PUSH(argv, TEXT("exact"));
+        PUSH(argv, TEXT("back"));
+        return true;
+    }
+    uint32_t split = slice_find(input, TEXT(" "), 0);
+    if (split == NONE)
+        return false;
+    struct slice op = slice_to(input, split);
+    struct slice arg = slice_range(input, split + 1, input.length);
+    if (slice_is(op, "open") || slice_is(op, "press")) {
+        if (!verify_replay_positional(arg)
+            || (slice_is(op, "press") && slice_starts(arg, TEXT("node "))))
+            return false;
+        PUSH(argv, TEXT("exact"));
+        PUSH(argv, op);
+        PUSH(argv, arg);
+        return true;
+    }
+    if (slice_is(op, "clock")) {
+        struct slice delta = {};
+        double ms;
+        if (!slice_strip_prefix(arg, TEXT("+"), &delta) || !slice_f64(delta, &ms)
+            || !isfinite(ms) || ms < 0)
+            return false;
+        PUSH(argv, TEXT("exact"));
+        PUSH(argv, op);
+        PUSH(argv, arg);
+        return true;
+    }
+    if (!slice_is(op, "type"))
+        return false;
+
+    for (uint32_t i = 0; i + 1 < arg.length; i++) {
+        if (arg.at[i] != ' ' || arg.at[i + 1] != '"')
+            continue;
+        struct slice target = slice_to(arg, i);
+        struct json text = {};
+        struct slice error = {};
+        if (!json_parse(slice_range(arg, i + 1, arg.length), &text, &error)
+            || text.kind != JSON_STRING)
+            continue;
+        if (!verify_replay_positional(target) || memchr(text.string.at, 0, text.string.length))
+            return false;
+        PUSH(argv, TEXT("exact"));
+        PUSH(argv, op);
+        PUSH(argv, target);
+        PUSH(argv, format("--text={}", text.string));
+        return true;
+    }
+    return false;
+}
+
+static bool verify_replay_is_uikit(const struct json *result) {
+    const struct json *world = json_get(result, TEXT("world"));
+    if (!world || world->kind != JSON_ARRAY)
+        return false;
+    EACH (model, world->array)
+        if (model->kind == JSON_STRING
+            && slice_is(model->string,
+                        "hostless UIKit model at 390 x 844 with monospace text. The walk omits text selection. The portable preview refused this plan"))
+            return true;
+    return false;
+}
+
+static void verify_replay_next_claims(struct cli_outcome *out, const struct json *claims) {
+    if (!claims || claims->kind != JSON_ARRAY)
+        return;
+    EACH (claim, claims->array) {
+        const struct json *verdict = json_get(claim, TEXT("verdict"));
+        if (!verdict || verdict->kind != JSON_STRING || !slice_is(verdict->string, "false"))
+            continue;
+        const struct json *counterexample = json_get(claim, TEXT("counterexample"));
+        const struct json *inputs = counterexample ? json_get(counterexample, TEXT("inputs")) : nullptr;
+        if (!inputs || inputs->kind != JSON_ARRAY)
+            continue;
+        uint32_t start = out->next.count;
+        struct slice fact = cli_session_member_text(claim, TEXT("fact"));
+        struct slice why =
+            format("replays the {} counterexample from launch, in a session with no other journal",
+                   fact);
+        EACH (input, inputs->array) {
+            struct slice_list argv = {};
+            if (input->kind != JSON_STRING || !verify_replay_argv(input->string, &argv)) {
+                out->next.count = start;
+                break;
+            }
+            PUSH(&out->next, ((struct cli_next){argv, why, APPLICABILITY_NONE}));
+        }
+    }
+}
+
+void cli_verify_replay_next(struct cli_outcome *out) {
+    if (out->result.kind != JSON_OBJECT || verify_replay_is_uikit(&out->result))
+        return;
+    verify_replay_next_claims(out, json_get(&out->result, TEXT("claims")));
+    verify_replay_next_claims(out, json_get(&out->result, TEXT("properties")));
+}
 
 enum : uint32_t {
     VERIFY_COVERAGE_SIZE = 16,
@@ -227,5 +341,9 @@ struct cli_outcome cli_verify_run(const struct cli_session_params *params) {
         fclose(client.in);
     if (client.fd > 0)
         close(client.fd);
+    cli_verify_replay_next(&out);
+    if (params->has_target)
+        EACH (next, out.next)
+            next->why = format("{}, from `{}`", next->why, params->target);
     return out;
 }

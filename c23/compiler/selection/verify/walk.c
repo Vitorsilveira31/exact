@@ -356,7 +356,7 @@ static void verify_visit(struct verify_app *app, struct verify_world *world,
         walk->deepest = depth;
     // Rust Found::visit calls URLs only for a newly stored state, after merge and budget checks.
     (void)verify_url_checks_check(&walk->urls, app->plan, observed.url, observed.key,
-                                  verify_path_text(&path), live_engine, walk->url_context,
+                                  verify_url_adapter_pack(&path), live_engine, walk->url_context,
                                   walk->url_ops);
     verify_requests_check(app, walk, &path, &observed, released);
     verify_results_check(app, walk, &path, &observed, released);

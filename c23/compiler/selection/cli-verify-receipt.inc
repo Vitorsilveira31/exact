@@ -269,6 +269,10 @@ static struct slice verify_termination_detail(const struct verify_report *report
         put_format(&coverage, "{} {}/{}", VERIFY_COVERAGE_NAMES[i], (uint64_t)report->visited[i],
                    (uint64_t)report->expected[i]);
     }
+    return built(&coverage);
+}
+
+static struct slice verify_termination_success_detail(const struct verify_report *report) {
     struct slice basis = report->declared_maxima == 0
                              ? TEXT("Constants and inferred cardinalities supply the bounds.")
                              : format("Bounds use constants and inferred cardinalities, including declared list maxima ({} across the plans).",
@@ -276,7 +280,7 @@ static struct slice verify_termination_detail(const struct verify_report *report
     return format("The compiler bounded {} render loops (up to {} instances of any loop per render) and {} list iteration instructions across {} list-step evaluation sites (up to {} steps per evaluation, within the runner's 65,536-step limit). {} {}",
                   (uint64_t)report->render_loops, report->max_render_rows,
                   (uint64_t)report->list_loops, (uint64_t)report->list_sites,
-                  report->max_list_steps, basis, built(&coverage));
+                  report->max_list_steps, basis, verify_termination_detail(report));
 }
 
 static struct verify_fact_result verify_termination_result(const struct verify_app *app,
@@ -332,7 +336,7 @@ static struct verify_fact_result verify_termination_result(const struct verify_a
     struct slice checked_kind = TEXT("checked");
     return verify_fact_observed(TEXT("termination"),
                                 verify_evidence(walk, fixed, varied, &checked_kind),
-                                verify_termination_detail(report), assumes);
+                                verify_termination_success_detail(report), assumes);
 }
 
 static struct slice verify_reachability_detail(const struct verify_walk *walk) {

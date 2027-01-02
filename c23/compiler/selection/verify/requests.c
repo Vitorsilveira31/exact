@@ -12,7 +12,7 @@ static void verify_failure_candidate_admit(struct verify_app *app,
                                            uint32_t target_index, struct slice target,
                                            const struct verify_input_list *path, uint64_t base,
                                            uint64_t key, bool call, int failure_kind,
-                                           const struct verify_work *work, struct slice *gap);
+                                           const struct verify_work *work);
 
 static struct slice verify_target_name(const struct plan *plan,
                                        struct verify_failure_target target) {
@@ -205,7 +205,7 @@ static void verify_requests_check(struct verify_app *app, struct verify_walk *wa
             verify_failure_candidate_admit(
                 app, checks, (int)release_target.kind, (uint32_t)release_target.index,
                 verify_target_name(app->plan, release_target),
-                path, observed->key, key, false, failure, &failed_work, &checks->fail_gap);
+                path, observed->key, key, false, failure, &failed_work);
         }
     }
 }

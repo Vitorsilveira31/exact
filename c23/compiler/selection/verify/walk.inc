@@ -848,4 +848,5 @@ struct verify_walk {
 // Rust does rather than guessing which component instance ran an action.
 #include "verify-walk-exact.inc"
 
+static struct slice verify_url_adapter_pack(const struct verify_input_list *path);
 #include "walk.c"

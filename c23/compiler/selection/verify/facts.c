@@ -57,7 +57,7 @@ static struct verify_fact_result verify_facts_urls(
                 url->detail);
         return verify_fact_replayed_violation(
             TEXT("urls"), evidence, url->detail, (struct slice_list){}, recorded,
-            url->replay_checkpoint, (struct slice){}, true);
+            url->replay_checkpoint, url->test_contract, true);
     }
     if (url->replay_inputs.length)
         return verify_fact_gap(
@@ -257,16 +257,30 @@ static const struct verify_fact_request_witness *verify_facts_request_witness(
     return nullptr;
 }
 
-static struct slice verify_facts_failure_name(const struct verify_candidate *candidate) {
-    static const char *fetch[] = {"Network", "Timeout", "Refused", "Status", "Decode"};
-    static const char *call[] = {"UnknownSource", "BadArguments", "Unavailable"};
-    if (candidate->call)
-        return slice_of(candidate->failure_kind >= 0 && candidate->failure_kind < 3
-                            ? call[candidate->failure_kind]
-                            : "Unavailable");
-    return slice_of(candidate->failure_kind >= 0 && candidate->failure_kind < 5
-                        ? fetch[candidate->failure_kind]
-                        : "Unknown");
+static int verify_replay_gap_order(const void *a, const void *b) {
+    const struct verify_replay_gap *x = a, *y = b;
+    int order = slice_order(&x->why, &y->why);
+    return order ? order : slice_order(&x->target, &y->target);
+}
+
+static struct slice verify_replay_gap_reasons(struct verify_replay_gap_list gaps) {
+    struct builder out = {};
+    if (gaps.count > 1)
+        qsort(gaps.at, gaps.count, sizeof *gaps.at, verify_replay_gap_order);
+    for (uint32_t i = 0; i < gaps.count;) {
+        struct slice why = gaps.at[i].why;
+        if (i)
+            put(&out, TEXT("; "));
+        put_format(&out, "{} (targets: ", why);
+        put(&out, gaps.at[i++].target);
+        while (i < gaps.count && slice_equal(gaps.at[i].why, why)) {
+            if (!slice_equal(gaps.at[i].target, gaps.at[i - 1].target))
+                put_format(&out, ", {}", gaps.at[i].target);
+            i++;
+        }
+        put_byte(&out, ')');
+    }
+    return built(&out);
 }
 
 static struct slice verify_facts_request_coverage(const struct verify_request_checks *checks,
@@ -315,6 +329,11 @@ static struct verify_fact_result verify_facts_requests(
                  : TEXT("every other native call left waiting"));
     }
     struct slice coverage = verify_facts_request_coverage(checks, calls_checked);
+    struct slice_list limits = {};
+    struct slice unread[] = {checks->fail_gap, checks->app_gap};
+    for (uint32_t i = 0; i < 2; i++)
+        if (unread[i].length)
+            PUSH(&limits, format("unread outcome in a failure probe: {}", unread[i]));
     struct slice kind = verify_walk_evidence_kind(walk);
     struct json evidence = verify_evidence(walk, &claim_fixed, &claim_varied, &kind);
 
@@ -330,48 +349,35 @@ static struct verify_fact_result verify_facts_requests(
                 struct verify_fact_result unknown = verify_fact_gap(
                     TEXT("requests"),
                     TEXT("a replay-confirmed failure-presentation test with its recorded inputs and checkpoint"),
-                    format("{}; {}", verify_facts_failure_name(candidate), coverage));
-                if (inputs)
-                    unknown.assumes = inputs->scene_limits;
+                    format("{}; {}", verify_failure_candidate_detail(candidate), coverage));
+                unknown.assumes = limits;
                 return unknown;
             }
             struct slice detail =
-                format("{} {} ({}) failed with {}; its settled scene had no active failure presentation; {}",
-                       candidate->work.method, candidate->work.url, candidate->work.target,
-                       verify_facts_failure_name(candidate), coverage);
+                format("{}; its settled scene had no active failure presentation; {}",
+                       verify_failure_candidate_detail(candidate), coverage);
             return verify_fact_replayed_violation(
-                TEXT("requests"), evidence, detail, inputs->scene_limits, witness->inputs,
+                TEXT("requests"), evidence, detail, limits, witness->inputs,
                 candidate->replay_checkpoint, witness->test_contract, true);
         }
 
-    struct builder obligations = {};
+    struct slice_list obligations = {};
     if (inputs && inputs->scene_limits.count)
-        put(&obligations, TEXT("a scene that can offer inputs from every reached state"));
-    bool unreplayed_candidate = false;
-    EACH (candidate, checks->candidates)
-        if (!candidate->replayed)
-            unreplayed_candidate = true;
-    if (unreplayed_candidate && checks->fail_gap.length) {
-        if (obligations.length)
-            put(&obligations, TEXT("; "));
-        put_format(&obligations, "a replayable failure-presentation test ({})", checks->fail_gap);
-    } else if (checks->fail_gap.length) {
-        if (obligations.length)
-            put(&obligations, TEXT("; "));
-        put_format(&obligations, "a settled failure presentation the session can inspect ({})",
-                   checks->fail_gap);
+        PUSH(&obligations, TEXT("a scene that can offer inputs from every reached state"));
+    if (checks->gaps.count) {
+        PUSH(&obligations, format("a replayable failure-presentation test ({})",
+                                  verify_replay_gap_reasons(checks->gaps)));
+        coverage = format("{}; no active failure presentation for at least one delivered outcome",
+                          coverage);
     }
-    if (checks->app_gap.length) {
-        if (obligations.length)
-            put(&obligations, TEXT("; "));
-        put_format(&obligations, "a settled failure presentation the session can inspect ({})",
-                   checks->app_gap);
-    }
-    if (obligations.length) {
+    for (uint32_t i = 0; i < 2; i++)
+        if (unread[i].length)
+            PUSH(&obligations,
+                 format("a settled failure presentation the session can inspect ({})", unread[i]));
+    if (obligations.count) {
         struct verify_fact_result unknown =
-            verify_fact_gap(TEXT("requests"), built(&obligations), coverage);
-        if (inputs)
-            unknown.assumes = inputs->scene_limits;
+            verify_fact_gap(TEXT("requests"), verify_join_slices(&obligations, TEXT("; ")), coverage);
+        unknown.assumes = limits;
         return unknown;
     }
     return verify_fact_observed(TEXT("requests"), evidence, coverage, (struct slice_list){});
@@ -416,7 +422,7 @@ static struct verify_fact_result verify_facts_single_results(
     if (checks->restart.some) {
         put(&detail, TEXT("; one restore replay refused the old release as StaleGeneration"));
         PUSH(&claim_fixed,
-             TEXT("the restore delivery uses the session's Answer operation; a Contract completion step for a held capability is still missing"));
+             TEXT("The restore delivery uses the session's Answer operation. A Contract completion step for a held capability is still missing."));
         evidence = verify_evidence(walk, &claim_fixed, &claim_varied, &kind);
     }
     if (checks->gap.length)
@@ -497,5 +503,15 @@ static struct json verify_v4_claims_from_facts(
     struct verify_fact_result results = verify_facts_single_results(
         walk, fixed, varied, inputs && inputs->app_calls_checked);
     PUSH(&claims.array, verify_fact_json(&results));
+    if (inputs && inputs->scene_limits.count) {
+        EACH (claim, claims.array) {
+            if (slice_is(json_member(claim, TEXT("fact")).string, "termination"))
+                continue;
+            struct json assumes = json_member(claim, TEXT("assumes"));
+            EACH (limit, inputs->scene_limits)
+                PUSH(&assumes.array, json_text(*limit));
+            json_set(claim, TEXT("assumes"), assumes);
+        }
+    }
     return claims;
 }
