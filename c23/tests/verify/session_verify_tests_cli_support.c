@@ -46,7 +46,8 @@ static bool session_verify_tests_cli_remove_path(struct slice path) {
 }
 
 bool session_verify_tests_cli_remove(struct slice app) {
-    return session_verify_tests_cli_remove_path(app);
+    bool closed = verify_fixture_close(app);
+    return session_verify_tests_cli_remove_path(app) && closed;
 }
 
 static bool session_verify_tests_cli_copy_path(struct slice from, struct slice to) {
@@ -67,7 +68,7 @@ static bool session_verify_tests_cli_copy_path(struct slice from, struct slice t
         bool ok = true;
         struct dirent *entry;
         while ((entry = readdir(dir))) {
-            if (slice_is(slice_of(entry->d_name), ".") || slice_is(slice_of(entry->d_name), ".."))
+            if (slice_in(slice_of(entry->d_name), ".", "..", ".exact", ".exact3"))
                 continue;
             ok = session_verify_tests_cli_copy_path(path_join(from, slice_of(entry->d_name)),
                                                     path_join(to, slice_of(entry->d_name)))
@@ -111,7 +112,7 @@ struct session_verify_tests_cli_app session_verify_tests_cli_app_copy(struct sli
     struct slice root = path_join(slice_of("."), source);
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-cli-copy-XXXXXX", slice_of(tmp));
     char *created = mkdtemp((char *)pattern.at);
     if (!created)
@@ -129,7 +130,7 @@ struct session_verify_tests_cli_app session_verify_tests_cli_app_new(
     struct slice contract, struct slice test_contract, struct slice manifest) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-cli-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)

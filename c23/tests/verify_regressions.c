@@ -6,6 +6,37 @@
 #include "verify/tests_support_app_calls.h"
 #include "verify/tests_support_enum_properties.h"
 
+static bool verify_regressions_children_exited(void);
+
+static bool verify_fixture_close(struct slice app) {
+    struct session_client client = {};
+    if (!cli_session_connect_at(app, TEXT("close"), &client))
+        return true;
+    struct slice error = {};
+    bool closed = verify_replay_close(&client, &error);
+    verify_replay_disconnect(&client);
+    if (!closed)
+        print_error(format("closing fixture session: {}\n", error));
+    return closed;
+}
+
+static struct cli_outcome verify_fixture_run(const struct cli_session_params *params) {
+    struct slice state = path_join(params->cwd, TEXT(".exact"));
+    if (path_exists(state)) {
+        print_error(format("fixture already has session state: {}\n", state));
+        return (struct cli_outcome){};
+    }
+    struct cli_outcome outcome = cli_verify_run(params);
+    if (!verify_fixture_close(params->cwd) || !verify_regressions_children_exited())
+        return (struct cli_outcome){};
+    struct file_error error = {};
+    if (path_exists(state) && !directory_remove_all(state, &error)) {
+        print_error(format("removing fixture state: {}\n", error.text));
+        return (struct cli_outcome){};
+    }
+    return outcome;
+}
+
 #include "verify/tests_apps_call_data_src_lib.c"
 #include "verify/tests_support_app_calls.c"
 #include "verify/tests_support_enum_properties.c"
@@ -203,14 +234,13 @@ static bool verify_regressions_restart_replay_closes_session(void) {
         .cwd = app_dir,
         .args = OBJECT({TEXT("depth"), json_u64(1)}),
     };
-    struct cli_outcome outcome = cli_verify_run(&params);
+    struct cli_outcome outcome = verify_fixture_run(&params);
     struct slice response = json_print(outcome.result);
     bool receipt_ok = slice_contains(response, TEXT("single-results"))
                       && slice_contains(response, TEXT(VERIFY_REGRESSIONS_RESTART_EXPECTED));
-    bool children_ok = verify_regressions_children_exited();
     unlink(slice_c(app_file));
     rmdir(slice_c(app_dir));
-    return receipt_ok && children_ok;
+    return receipt_ok;
 }
 
 #if !defined(_WIN32)
@@ -348,20 +378,16 @@ int main(int argc, char **argv) {
         ran = true;
         const char *verify_binary = getenv("EXACT_VERIFY_TEST_BINARY");
         const char *session_binary = getenv("EXACT_SESSION_BINARY");
-        if (verify_binary && verify_binary[0] && session_binary && session_binary[0]
-            && strcmp(verify_binary, session_binary) != 0) {
-            if (!verify_test_session_verify_tests_release(slice_of(argv[0]))) {
-                fputs("release close or binary-precedence regression failed\n", stderr);
-                ok = false;
-            }
-        } else {
+        if (!verify_binary || !*verify_binary || !session_binary || !*session_binary
+            || !strcmp(verify_binary, session_binary))
             fputs("SKIP release binary-precedence: requires distinct "
                   "EXACT_VERIFY_TEST_BINARY and EXACT_SESSION_BINARY\n",
                   stderr);
-            if (!verify_test_session_verify_tests_release(slice_of(argv[0]))) {
-                fputs("release-close regression failed\n", stderr);
-                ok = false;
-            }
+        struct slice binary = {};
+        if (!verify_session_verify_tests_support_program_exact(slice_of(argv[0]), &binary)
+            || !verify_test_session_verify_tests_release(binary)) {
+            fputs("release close or binary-precedence regression failed\n", stderr);
+            ok = false;
         }
     }
     if ((!group || !strcmp(group, "session")) && !verify_regressions_restart_replay_closes_session()) {

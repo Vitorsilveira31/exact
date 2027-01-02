@@ -72,7 +72,7 @@ bool verify_test_tests_script_secrets(void) {
             .cwd = dir,
             .args = OBJECT({TEXT("depth"), json_u64(2)}),
         };
-        struct cli_outcome outcome = cli_verify_run(&params);
+        struct cli_outcome outcome = verify_fixture_run(&params);
         passed = tests_script_secrets_property(&outcome.result);
     }
 

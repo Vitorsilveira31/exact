@@ -155,7 +155,7 @@ static bool session_verify_tests_s4_run(const char *source,
         return false;
     struct cli_session_params params = {.cwd = slice_of(fixture->directory),
                                         .args = OBJECT({TEXT("depth"), json_u64(1)})};
-    fixture->outcome = cli_verify_run(&params);
+    fixture->outcome = verify_fixture_run(&params);
     return true;
 }
 

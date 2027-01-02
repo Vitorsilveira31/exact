@@ -81,7 +81,7 @@ bool verify_test_tests_support_enum_properties(void) {
     struct cli_outcome outcome = {};
     if (ok) {
         struct cli_session_params params = {.cwd = app};
-        outcome = cli_verify_run(&params);
+        outcome = verify_fixture_run(&params);
         ok = outcome.result.kind == JSON_OBJECT;
     }
 

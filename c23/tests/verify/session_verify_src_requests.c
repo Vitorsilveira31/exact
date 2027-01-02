@@ -40,7 +40,7 @@ bool verify_test_session_verify_src_requests(void) {
     bool ok = session_verify_src_requests_write(file, source);
     if (ok) {
         struct cli_session_params params = {.cwd = app, .args = json_object()};
-        struct cli_outcome outcome = cli_verify_run(&params);
+        struct cli_outcome outcome = verify_fixture_run(&params);
         const struct json *claims = json_get(&outcome.result, TEXT("claims"));
         bool found = false;
         if (claims && claims->kind == JSON_ARRAY)

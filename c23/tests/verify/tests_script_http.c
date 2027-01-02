@@ -56,7 +56,7 @@ static bool tests_script_http_requests(const char *script, struct slice views,
             .cwd = slice_of(root),
             .args = OBJECT({TEXT("depth"), json_u64(2)}),
         };
-        struct cli_outcome outcome = cli_verify_run(&params);
+        struct cli_outcome outcome = verify_fixture_run(&params);
         const struct json *claims = json_get(&outcome.result, TEXT("claims"));
         if (claims && claims->kind == JSON_ARRAY) {
             for (uint32_t i = 0; i < claims->array.count; i++) {

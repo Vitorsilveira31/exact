@@ -158,7 +158,7 @@ static bool scene_checks_quiet_scroll_receipt(void) {
         .cwd = app_dir,
         .args = OBJECT({TEXT("depth"), json_u64(1)}),
     };
-    struct cli_outcome outcome = cli_verify_run(&params);
+    struct cli_outcome outcome = verify_fixture_run(&params);
     struct slice response = json_print(outcome.result);
     bool advisory = slice_contains(
         response,

@@ -351,7 +351,7 @@ static bool session_verify_tests_footprints_and_certify_e2e(void) {
     };
     struct cli_outcome outcome = {};
     if (ok)
-        outcome = cli_verify_run(&params);
+        outcome = verify_fixture_run(&params);
     struct json properties = json_member(&outcome.result, TEXT("properties"));
     bool checked_linear = false, checked_frame = false;
     if (properties.kind == JSON_ARRAY) {
@@ -405,7 +405,7 @@ static bool session_verify_tests_footprints_and_certify_e2e_false_replay(void) {
     };
     struct cli_outcome outcome = {};
     if (ok)
-        outcome = cli_verify_run(&params);
+        outcome = verify_fixture_run(&params);
     struct json properties = json_member(&outcome.result, TEXT("properties"));
     bool replayed_false = false;
     if (properties.kind == JSON_ARRAY) {
@@ -447,7 +447,7 @@ static bool session_verify_tests_footprints_and_certify_typecheck_refusal(void) 
     struct cli_outcome outcome = {};
     if (wrote) {
         struct cli_session_params params = {.cwd = app, .args = json_object()};
-        outcome = cli_verify_run(&params);
+        outcome = verify_fixture_run(&params);
     }
     bool refused = wrote && outcome.findings.count != 0;
     bool cleaned = unlink(slice_c(app_path)) == 0 && rmdir(slice_c(app)) == 0;

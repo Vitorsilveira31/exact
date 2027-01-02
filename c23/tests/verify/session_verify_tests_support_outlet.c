@@ -18,7 +18,7 @@ static struct cli_outcome session_verify_tests_support_outlet_run(struct slice a
         .cwd = app_dir,
         .args = OBJECT({TEXT("depth"), json_u64(1)}),
     };
-    return cli_verify_run(&params);
+    return verify_fixture_run(&params);
 }
 
 static const struct json *session_verify_tests_support_outlet_fact(const struct json *result) {

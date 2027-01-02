@@ -717,7 +717,7 @@ static bool src_requests_tests_authored_stream_delivery_depth(void) {
     };
     struct cli_outcome outcome = {};
     if (wrote)
-        outcome = cli_verify_run(&params);
+        outcome = verify_fixture_run(&params);
     const struct json *properties = json_get(&outcome.result, TEXT("properties"));
     bool held_both = false, false_too_soon = false;
     if (properties && properties->kind == JSON_ARRAY)

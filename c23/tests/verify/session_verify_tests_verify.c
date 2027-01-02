@@ -62,7 +62,7 @@ static bool session_verify_tests_verify_all_facts(void) {
     struct cli_session_params params = {.cwd = app, .args = OBJECT({TEXT("depth"), json_u64(0)})};
     struct cli_outcome outcome = {};
     if (ok)
-        outcome = cli_verify_run(&params);
+        outcome = verify_fixture_run(&params);
     if (!ok || outcome.findings.count || outcome.result.kind != JSON_OBJECT) {
         session_verify_tests_verify_remove_tree(app);
         return false;

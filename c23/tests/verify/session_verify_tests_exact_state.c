@@ -1,5 +1,6 @@
 // session/verify/tests/exact_state.rs (LLP 1196 D1a).
 #include "session_verify_tests_exact_state.h"
+#include "session_verify_tests_cli_support.h"
 #include "../../compiler/selection/cli-verify-exact-state.h"
 #include "../../compiler/selection/verify/canonical.h"
 #include "src_canonical.h"
@@ -89,7 +90,7 @@ static struct cli_outcome session_verify_tests_exact_state_run(
                        {TEXT("budget"), json_u64(budget)},
                        {TEXT("merge"), json_text(merge)}),
     };
-    return cli_verify_run(&params);
+    return verify_fixture_run(&params);
 }
 
 static const struct json *session_verify_tests_exact_state_claim(
@@ -567,7 +568,7 @@ static bool session_verify_tests_exact_state_refused_merge_name(void) {
         .cwd = app.directory,
         .args = OBJECT({TEXT("merge"), json_text(TEXT("bogus"))}),
     };
-    struct cli_outcome result = cli_verify_run(&params);
+    struct cli_outcome result = verify_fixture_run(&params);
     bool ok = result.findings.count > 0;
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }
@@ -592,9 +593,14 @@ static struct slice session_verify_tests_exact_state_repo_root(void) {
 }
 
 static bool session_verify_tests_exact_state_existing_app(struct slice app_path) {
-    struct session_verify_tests_exact_state_app app = {.directory = app_path};
+    struct session_verify_tests_cli_app copy = session_verify_tests_cli_app_copy(app_path);
+    if (!copy.live)
+        return false;
+    struct session_verify_tests_exact_state_app app = {.directory = copy.path};
     struct cli_outcome result =
         session_verify_tests_exact_state_run(&app, 8, 400, TEXT("exact-state"));
+    if (!session_verify_tests_cli_remove(copy.path))
+        return false;
     const struct json *walk =
         session_verify_tests_exact_state_walk(&result, TEXT("controls"));
     const struct json *merge = walk ? json_get(walk, TEXT("merge")) : nullptr;
