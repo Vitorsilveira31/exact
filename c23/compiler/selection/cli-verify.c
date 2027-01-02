@@ -293,11 +293,13 @@ struct cli_outcome cli_verify_run(const struct cli_session_params *params) {
     if (!dir.length)
         return cli_session_refused_one(cli_session_internal_diag(error));
     struct json diagnostic = {};
-    if (!cli_session_start_process(app, dir, TEXT("verify"), &diagnostic))
-        return cli_session_refused_one(diagnostic);
     struct session_client client = {};
-    if (!cli_session_connect_at(app, TEXT("verify"), &client))
-        return cli_session_refused_one(cli_session_not_running_diag());
+    if (!cli_session_connect_at(app, TEXT("verify"), &client)) {
+        if (!cli_session_start_process(app, dir, TEXT("verify"), &diagnostic))
+            return cli_session_refused_one(diagnostic);
+        if (!cli_session_connect_at(app, TEXT("verify"), &client))
+            return cli_session_refused_one(cli_session_not_running_diag());
+    }
 
     struct json request = verify_cli_request(params, app);
     struct json handle = {};

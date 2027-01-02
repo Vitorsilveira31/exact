@@ -53,7 +53,7 @@ bool cli_session_start_process(struct slice app, struct slice dir, struct slice 
             uint32_t hash = slice_find(host, TEXT("#"), 0);
             if (hash != NONE)
                 base.length = hash;
-            if (slice_in(base, "web", "ios"))
+            if (slice_in(base, "web", "ios", "verify"))
                 argv[at++] = slice_c(base);
         }
         argv[at] = nullptr;
