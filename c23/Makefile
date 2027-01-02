@@ -7,6 +7,7 @@ WASMCC ?= clang
 WASM_OPT ?= -Oz
 SDUI_BACKEND ?= local
 export SDUI_BACKEND
+export SCCACHE_DIRECT := false
 WASMFLAGS ?= --target=wasm32 -std=c23 $(WASM_OPT) -nostdlib -ffreestanding -Wl,--no-entry,--strip-all,-z,stack-size=1048576
 .PHONY: all generate headless web linux windows
 .PHONY: generate-web

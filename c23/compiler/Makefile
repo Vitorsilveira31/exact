@@ -1,5 +1,7 @@
 # Build from c23/compiler. HOST_CC always runs on the build machine.
 HOST_CC ?= cc
+# Clang omits #embed inputs from line markers. Hash the preprocessed bytes.
+export SCCACHE_DIRECT := false
 ANDROID_GOALS := android-app android-hello android-delivery android-caltrain-lib
 IOS_GOALS := ios-app ios-hello ios-caltrain-lib
 PLATFORM ?= $(if $(filter $(ANDROID_GOALS),$(MAKECMDGOALS)),android,$(if $(filter $(IOS_GOALS),$(MAKECMDGOALS)),ios,compiler))
