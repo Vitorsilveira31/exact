@@ -323,6 +323,31 @@ static bool load_carrier(struct contract_test *t, struct slice *error) {
     return script_module_compile(t->script, app, t->plan, error);
 }
 
+struct script_requests {
+    struct contract_test *test;
+    const struct api_call_data_capability *call;
+    struct slice_list failures;
+    bool last_refused;
+};
+
+static bool script_fetch(void *context, struct slice method, struct slice url,
+                         struct slice_slice_pair_list headers, struct u8_list body,
+                         struct api_reply *reply, struct slice *error) {
+    struct script_requests *requests = context;
+    struct api_work_data_capability work = {.capability = requests->call->capability,
+                                            .target = requests->call->target,
+                                            .method = method, .url = url, .headers = headers, .body = body};
+    bool matched;
+    TRY(contract_test_script_fetch(requests->test, work, reply, &matched, error));
+    if (matched) {
+        requests->last_refused = reply->kind == API_REPLY_FAILED
+            || reply->response.status < 200 || reply->response.status >= 300;
+        if (reply->kind == API_REPLY_FAILED)
+            PUSH(&requests->failures, reply->failed.message);
+    }
+    return true;
+}
+
 static bool answer_call(struct contract_test *t, const struct api_call_data_capability *call, struct slice *error) {
     if (!core_engine_core_engine_accepts_reply(t->engine, &call->capability))
         return true;
@@ -354,13 +379,25 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
             } else {
                 bool one_shot = call->capability.info.kind.kind == PROTOCOL_KIND_ONE_SHOT;
                 bool answered;
-                TRY(script_module_call(t->script, call->source, one_shot, call->args,
+                struct script_requests requests = {.test = t, .call = call};
+                const struct script_fetch fetch = {.context = &requests, .request = script_fetch};
+                TRY(script_module_call(t->script, call->source, one_shot,
+                                       t->result->withhold_http ? nullptr : &fetch, call->args,
                                        &answer.reply, &answered, error));
                 if (!answered) {
                     if (t->result->withhold_http)
                         return true;
                     *error = format("The call to `{}` is waiting for an HTTP reply", call->source);
                     return false;
+                }
+                if (!answer.reply.called.ok) {
+                    t->failed_script_target = call->target;
+                    t->failed_script_message = answer.reply.called.error.message;
+                    answer.arranged = requests.last_refused;
+                    EACH (message, requests.failures)
+                        answer.arranged |= slice_contains(answer.reply.called.error.message, *message);
+                } else if (slice_equal(t->failed_script_target, call->target)) {
+                    t->failed_script_message = (struct slice){};
                 }
             }
         } else {
@@ -395,6 +432,7 @@ bool contract_test_call_pump(struct contract_test *t, bool *changed, struct slic
 }
 
 void contract_test_call_reload(struct contract_test *t) {
+    t->failed_script_message = (struct slice){};
     if (t->calls) {
         verify_process_close(t->calls->process);
         t->calls->process = nullptr;

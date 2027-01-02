@@ -425,6 +425,99 @@ static bool session_verify_src_authored_tests_touch_reads_character(void) {
     return ok;
 }
 
+static bool authored_rust_fixture(struct slice source, struct slice anchor, struct slice *value) {
+    struct slice ignored, tail;
+    return slice_split_once(source, anchor, &ignored, &tail)
+           && slice_split_once(tail, TEXT("r#\""), &ignored, &tail)
+           && slice_split_once(tail, TEXT("\"#"), value, &ignored);
+}
+
+static bool authored_script_load(struct session_verify_src_authored_tests_fixture *fixture,
+                                 struct slice app, struct slice script, struct slice tests) {
+    fixture->root = session_verify_src_authored_tests_temp();
+    struct slice module = format("export const grants = \"net.fetch https://api.example.test\";\n{}", script);
+    return fixture->root.length
+           && session_verify_src_authored_tests_write(path_join(fixture->root, TEXT("app.contract")), app)
+           && session_verify_src_authored_tests_write(path_join(fixture->root, TEXT("app.ts")), module)
+           && session_verify_src_authored_tests_write(path_join(fixture->root, TEXT("app.test.contract")), tests)
+           && session_verify_src_authored_tests_load(fixture);
+}
+
+static bool authored_script_url(struct slice app) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    struct contract_test_result row = {};
+    bool ok = authored_script_load(&fixture, app,
+            TEXT("import { fetch } from 'exact:http';\n"
+                 "export function load(kind: string): string { return fetch('https://API.example.test:443'); }\n"),
+            TEXT("test \"canonical URL\":\n"
+                 "  answer fetch \"https://api.example.test/\" with 200 \"root\"\n"
+                 "  tap \"text\"\n"
+                 "  expect request GET \"https://api.example.test/\"\n"
+                 "  expect state reply == \"root\"\n"))
+        && session_verify_src_authored_tests_run(&fixture, 0, &row)
+        && !row.unknown.length && !row.failures.count && !row.assertions.count && row.injected.count == 1;
+    return fixture.root.length && session_verify_src_authored_tests_remove(fixture.root) && ok;
+}
+
+static bool session_verify_src_authored_tests_script_http(void) {
+    struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/script_http_tests.rs"));
+    struct slice source, app, script, requests, errors, missing, refused;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("const APP:"), &app)
+        || !authored_rust_fixture(source, TEXT("const SCRIPT:"), &script)
+        || !authored_rust_fixture(source, TEXT("fn a_fixture_answers_a_request_from_a_script("), &requests)
+        || !authored_rust_fixture(source, TEXT("fn a_caught_request_does_not_excuse_a_later_failure("), &errors)
+        || !authored_rust_fixture(source, TEXT("fn a_missing_request_names_only_a_failure_that_still_stands("), &missing)
+        || !authored_rust_fixture(source, TEXT("fn a_request_without_a_reply_or_a_grant_fails_the_test("), &refused))
+        return false;
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    static const struct {
+        uint32_t calls, replies;
+        const char *failure, *detail;
+    } expected[] = {
+        {1, 1, nullptr, nullptr}, {1, 1, nullptr, nullptr},
+        {1, 1, nullptr, nullptr}, {1, 2, nullptr, nullptr},
+        {1, 2, "send reply failed", "a later bug"}, {1, 2, "send reply failed", "a later bug"},
+        {1, 2, nullptr, nullptr}, {1, 1, nullptr, nullptr},
+        {1, 0, "got 0", "The last failed app call"}, {1, 0, "expected 1, got 0", nullptr},
+        {2, 1, "expected 2, got 1", nullptr}, {2, 1, "got 1", "The last failed app call"},
+        {1, 0, "No reply for GET https://api.example.test/item. Add `answer fetch` or `fail fetch`.", nullptr},
+        {1, 0, "got 0", "capability denied"}, {1, 1, "`as decode`", nullptr},
+    };
+    struct slice tests = format("{}\n{}\n{}\n{}", requests, errors, missing, refused);
+    bool ok = authored_script_load(&fixture, app, script, tests)
+              && fixture.file.tests.count == sizeof expected / sizeof expected[0];
+    for (uint32_t i = 0; ok && i < fixture.file.tests.count; i++) {
+        struct contract_test_result row = {};
+        ok = session_verify_src_authored_tests_run(&fixture, i, &row)
+             && !row.unknown.length && row.carrier_asks == expected[i].calls
+             && row.injected.count == expected[i].replies
+             && row.failures.count + row.assertions.count == (expected[i].failure != nullptr);
+        if (ok && expected[i].failure) {
+            struct slice failure = row.failures.count ? row.failures.at[0].second : row.assertions.at[0].second;
+            ok = slice_contains(failure, slice_of(expected[i].failure));
+            if (expected[i].detail)
+                ok &= row.assertions.count == 1 && slice_contains(failure, slice_of(expected[i].detail));
+            else
+                ok &= !slice_contains(failure, TEXT("The last failed app call"));
+            if (!ok)
+                print_error(format("unexpected failure: {}\n", failure));
+        }
+        if (ok && row.injected.count > 1) {
+            struct json ticket = json_member(&row.injected.at[0], TEXT("ticket"));
+            ok = ticket.kind == JSON_UNSIGNED
+                 && json_equal(ticket, json_member(&row.injected.at[1], TEXT("ticket")));
+        }
+        if (!ok)
+            print_error(format("script HTTP {:?}: {} replies, {} failures, {} assertions, {}\n",
+                               fixture.file.tests.at[i].name, row.injected.count, row.failures.count,
+                               row.assertions.count, row.unknown));
+    }
+    return fixture.root.length && session_verify_src_authored_tests_remove(fixture.root)
+           && ok && authored_script_url(app);
+}
+
 static bool session_verify_src_authored_tests_request_from_notes_tap(void) {
     static const char test_source[] =
         "test \"exact request\":\n"
@@ -864,6 +957,7 @@ bool verify_test_session_verify_src_authored_tests(void) {
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_from_notes_tap);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_body_from_engine);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_count_from_engine);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_script_http);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_launch_get_body_forms);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_voice_fixture_records_mapped_tap);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_deferred_reply_fixtures);

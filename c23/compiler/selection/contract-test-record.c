@@ -1,5 +1,6 @@
 // session/src/{state,record}.rs. Replay identity excludes the arrival timestamp.
 #include "contract-test-record.h"
+#include "session-wire.h"
 #include "../core-engine/development-state.h"
 #include "../core-plan/state/failure-read.h"
 
@@ -42,46 +43,38 @@ struct slice contract_test_failure_debug(const struct api_reply *reply, struct s
                   kind, failure.message, code);
 }
 
+void contract_test_record_hit(struct contract_test *t, uint64_t ticket, const struct api_reply *reply) {
+    if (t->report)
+        PUSH(&record(t)->injected,
+             OBJECT({TEXT("ticket"), json_u64(ticket)}, {TEXT("reply"), session_json_reply(reply)}));
+}
+
 void contract_test_injected(struct contract_test *t, uint32_t first, uint64_t ticket,
                             const struct api_reply *reply, struct slice failure) {
     if (!t->report)
         return;
-    struct json value;
     struct slice label, debug;
     if (reply->kind == API_REPLY_RESPONSE) {
         const auto response = reply->response;
-        struct json_list headers = {}, body = {};
         struct builder pairs = {}, bytes = {};
         EACH (pair, response.headers) {
-            if (headers.count)
+            if (pair != response.headers.at)
                 put(&pairs, TEXT(", "));
             put_format(&pairs, "({:?}, {:?})", pair->first, pair->second);
-            struct json_list fields = {};
-            PUSH(&fields, json_text(pair->first));
-            PUSH(&fields, json_text(pair->second));
-            PUSH(&headers, json_array(fields));
         }
         EACH (byte, response.body) {
-            if (body.count)
+            if (byte != response.body.at)
                 put(&bytes, TEXT(", "));
             put_format(&bytes, "{}", (unsigned)*byte);
-            PUSH(&body, json_u64(*byte));
         }
-        struct json details = OBJECT({TEXT("status"), json_u64(response.status)},
-                                     {TEXT("headers"), json_array(headers)},
-                                     {TEXT("body"), json_array(body)});
-        value = OBJECT({TEXT("Response"), details});
         label = format("response {}", response.status);
         debug = format("Response {{ status: {}, headers: [{}], body: [{}] }}", response.status,
                        built(&pairs), built(&bytes));
     } else {
-        struct json details = OBJECT({TEXT("kind"), json_text(failure)},
-                                     {TEXT("message"), json_text(reply->failed.message)});
-        value = OBJECT({TEXT("Failed"), details});
         label = format("failed {} {:?}", failure, reply->failed.message);
         debug = contract_test_failure_debug(reply, failure);
     }
-    PUSH(&record(t)->injected, OBJECT({TEXT("ticket"), json_u64(ticket)}, {TEXT("reply"), value}));
+    contract_test_record_hit(t, ticket, reply);
     contract_test_delivery(t, first, label, format("Deliver({}, Some({}))", ticket, debug));
 }
 
@@ -89,33 +82,23 @@ void contract_test_called(struct contract_test *t, uint32_t first, uint64_t tick
                           struct slice kind, bool injected) {
     if (!t->report)
         return;
-    struct json result;
     struct slice label, debug;
     if (reply->called.ok) {
-        struct json_list bytes = {};
         struct builder values = {};
         EACH (byte, reply->called.value) {
-            if (bytes.count)
+            if (byte != reply->called.value.at)
                 put(&values, TEXT(", "));
             put_format(&values, "{}", (unsigned)*byte);
-            PUSH(&bytes, json_u64(*byte));
         }
-        result = OBJECT({TEXT("Ok"), json_array(bytes)});
         label = TEXT("called");
         debug = format("Called(Ok([{}]))", built(&values));
     } else {
         struct api_call_failure failure = reply->called.error;
-        struct json details = OBJECT({TEXT("kind"), json_text(kind)}, {TEXT("message"), json_text(failure.message)});
-        if (failure.source_code.some)
-            json_set(&details, TEXT("source_code"), json_text(failure.source_code.value));
-        result = OBJECT({TEXT("Err"), details});
         label = format("failed {} {:?}", kind, failure.message);
         debug = contract_test_failure_debug(reply, kind);
     }
-    if (injected) {
-        struct json value = OBJECT({TEXT("Called"), result});
-        PUSH(&record(t)->injected, OBJECT({TEXT("ticket"), json_u64(ticket)}, {TEXT("reply"), value}));
-    }
+    if (injected)
+        contract_test_record_hit(t, ticket, reply);
     contract_test_delivery(t, first, label, format("Deliver({}, Some({}))", ticket, debug));
 }
 

@@ -13,6 +13,7 @@ struct script_module {
 bool script_module_compile(struct script_module *module, struct slice app, const struct plan *plan,
                            struct slice *error);
 bool script_module_call(struct script_module *module, struct slice source, bool one_shot,
-                        struct u8_list args, struct api_reply *reply, bool *answered,
+                        const struct script_fetch *fetch, struct u8_list args,
+                        struct api_reply *reply, bool *answered,
                         struct slice *error);
 #endif

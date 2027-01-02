@@ -9,6 +9,8 @@
 #endif
 
 #include "script-js.h"
+#include "session-wire.h"
+#include "../base/file.h"
 #include "../base/outside.h"
 
 #if defined(__APPLE__) && TARGET_OS_OSX
@@ -25,6 +27,8 @@ struct script_js {
     JSGlobalContextRef context;
     JSObjectRef invoke;
     const struct script_grants *grants;
+    const struct script_fetch *fetch;
+    struct slice fetch_error;
     struct kept_text_list kept;
     bool active, one_shot, withheld;
 };
@@ -100,6 +104,13 @@ void script_js_close(struct script_js *self) {
     JSContextGroupRelease(self->group);
 }
 
+static JSValueRef js_json(JSContextRef context, struct json value) {
+    JSStringRef text = js_string(json_print(value));
+    JSValueRef result = JSValueMakeFromJSONString(context, text);
+    JSStringRelease(text);
+    return result;
+}
+
 static JSValueRef refusal(JSContextRef context, struct slice message, struct slice code,
                           struct slice cap, struct slice reason) {
     struct json fields = OBJECT({TEXT("message"), json_text(message)});
@@ -109,14 +120,77 @@ static JSValueRef refusal(JSContextRef context, struct slice message, struct sli
         json_set(&fields, TEXT("cap"), json_text(cap));
         json_set(&fields, TEXT("reason"), json_text(reason));
     }
-    JSStringRef text = js_string(json_print(fields));
-    JSValueRef result = JSValueMakeFromJSONString(context, text);
-    JSStringRelease(text);
-    return result;
+    return js_json(context, fields);
 }
 
 static JSValueRef capability_denied(JSContextRef context, struct slice cap, struct slice reason) {
     return refusal(context, TEXT("capability denied"), TEXT("CAP_DENIED"), cap, reason);
+}
+
+static bool js_bytes(JSContextRef context, JSValueRef value, struct u8_list *out) {
+    if (JSValueGetTypedArrayType(context, value, nullptr) != kJSTypedArrayTypeUint8Array)
+        return false;
+    JSObjectRef view = JSValueToObject(context, value, nullptr);
+    size_t length = JSObjectGetTypedArrayByteLength(context, view, nullptr);
+    size_t offset = JSObjectGetTypedArrayByteOffset(context, view, nullptr);
+    JSObjectRef buffer = JSObjectGetTypedArrayBuffer(context, view, nullptr);
+    if (!buffer || length > UINT32_MAX)
+        return false;
+    size_t size = JSObjectGetArrayBufferByteLength(context, buffer, nullptr);
+    if (offset > size || length > size - offset)
+        return false;
+    uint8_t *bytes = JSObjectGetArrayBufferBytesPtr(context, buffer, nullptr);
+    if (length && !bytes)
+        return false;
+    *out = length ? u8_list_clone((struct u8_list){bytes + offset, length, length}) : (struct u8_list){};
+    return true;
+}
+
+static JSValueRef script_request(struct script_js *self, struct slice method, struct slice url,
+                                 JSValueRef pairs, JSValueRef data) {
+    JSContextRef context = self->context;
+    struct json fields = {};
+    struct slice why = {};
+    struct slice_slice_pair_list headers = {};
+    if (!json_parse(value_text(context, pairs), &fields, &why) || fields.kind != JSON_ARRAY)
+        return refusal(context, TEXT("invalid HTTP headers"), TEXT(""), TEXT(""), TEXT(""));
+    EACH (pair, fields.array) {
+        if (pair->kind != JSON_ARRAY || pair->array.count != 2
+            || pair->array.at[0].kind != JSON_STRING || pair->array.at[1].kind != JSON_STRING)
+            return refusal(context, TEXT("invalid HTTP header"), TEXT(""), TEXT(""), TEXT(""));
+        PUSH(&headers, {pair->array.at[0].string, pair->array.at[1].string});
+    }
+    struct u8_list body = {};
+    if (JSValueIsString(context, data))
+        body = bytes_of_text(value_text(context, data));
+    else if (!js_bytes(context, data, &body))
+        return refusal(context, TEXT("invalid HTTP body"), TEXT(""), TEXT(""), TEXT(""));
+    struct api_reply reply = {};
+    if (!self->fetch->request(self->fetch->context, method, url, headers, body, &reply, &why)) {
+        if (!self->fetch_error.length)
+            self->fetch_error = why.length ? why : TEXT("HTTP fixture failed");
+        return refusal(context, self->fetch_error, TEXT(""), TEXT(""), TEXT(""));
+    }
+    if (reply.kind == API_REPLY_FAILED)
+        return refusal(context, reply.failed.message, TEXT(""), TEXT(""), TEXT(""));
+    if (reply.kind != API_REPLY_RESPONSE) {
+        self->fetch_error = TEXT("Expected an HTTP response from the fixture");
+        return refusal(context, self->fetch_error, TEXT(""), TEXT(""), TEXT(""));
+    }
+    struct json received = json_object();
+    struct slice_list cookies = {};
+    EACH (header, reply.response.headers) {
+        struct slice name = slice_ascii_lower(header->first);
+        if (slice_is(name, "set-cookie"))
+            PUSH(&cookies, header->second);
+        struct json *prior = json_get(&received, name);
+        struct slice value = prior ? format("{}, {}", prior->string, header->second) : header->second;
+        json_set(&received, name, json_text(value));
+    }
+    return js_json(context, OBJECT({TEXT("status"), json_u64(reply.response.status)},
+                                   {TEXT("headers"), received},
+                                   {TEXT("setCookies"), json_texts(cookies)},
+                                   {TEXT("body"), session_json_bytes(reply.response.body)}));
 }
 
 static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRef,
@@ -126,6 +200,12 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
     if (!self || count < 2)
         return JSValueMakeBoolean(context, false);
     struct slice operation = value_text(context, args[0]);
+    if (slice_is(operation, "decode")) {
+        struct u8_list bytes = {};
+        if (!js_bytes(context, args[1], &bytes))
+            return JSValueMakeUndefined(context);
+        return js_json(context, json_text(lossy_utf8((const char *)bytes.at, bytes.count)));
+    }
     struct slice target = value_text(context, args[1]);
     if (slice_is(operation, "fetch")) {
         if (!self->active || !self->one_shot)
@@ -145,6 +225,10 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
                 return refusal(context, invalid.value, TEXT(""), TEXT(""), TEXT(""));
             if (!grant_set_permits(&self->grants->allowed, &read))
                 return capability_denied(context, TEXT("fs.read"), outside);
+            if (self->fetch)
+                return refusal(context, TEXT("`exact open` and `exact test` have no app files to send. "
+                                             "Try the rest of the function here, and the upload in the app"),
+                               TEXT(""), TEXT(""), TEXT(""));
         }
         struct web_url url = {};
         if (!web_url_parse(target, &url, &error))
@@ -166,6 +250,8 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
             }
             return capability_denied(context, TEXT("net.fetch"), outside);
         }
+        if (count == 5 && self->fetch)
+            return script_request(self, http_method_as_str(method.value), url.text, args[3], args[4]);
         self->withheld = true;
         return JSValueMakeBoolean(context, true);
     }
@@ -213,9 +299,17 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "const secrets = new Map();\n"
         "const stringify = JSON.stringify;\n"
         "const {entries, freeze} = Object;\n"
+        "const TextDecoder = class {\n"
+        "  decode(input = new Uint8Array()) {\n"
+        "    const bytes = ArrayBuffer.isView(input)\n"
+        "      ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : new Uint8Array(input);\n"
+        "    return check('decode', bytes);\n"
+        "  }\n"
+        "};\n"
         "function admit(...args) {\n"
         "  const failure = check(...args);\n"
         "  if (failure === true) return;\n"
+        "  if (Object.hasOwn(failure, 'status')) return failure;\n"
         "  const error = new TypeError(failure.message);\n"
         "  if (failure.code) error.code = failure.code;\n"
         "  if (failure.cap) {\n"
@@ -265,9 +359,18 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "    const lower = name.toLowerCase();\n"
         "    if (transport.has(lower)) throw new TypeError('the transport sets the `' + lower + '` header');\n"
         "  }\n"
-        "  if (file === undefined) admit('fetch', url, method);\n"
-        "  else admit('fetch', url, method, path);\n"
-        "  return new Promise(() => {});\n"
+        "  const raw = body === undefined ? '' : typeof body === 'string' ? body\n"
+        "    : ArrayBuffer.isView(body) ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength)\n"
+        "    : new Uint8Array(body);\n"
+        "  const reply = file === undefined ? admit('fetch', url, method, stringify(pairs), raw)\n"
+        "                                   : admit('fetch', url, method, path);\n"
+        "  if (!reply) return new Promise(() => {});\n"
+        "  const bytes = new Uint8Array(reply.body);\n"
+        "  if (request === null || typeof request !== 'object') return new TextDecoder().decode(bytes);\n"
+        "  reply.body = bytes.buffer;\n"
+        "  freeze(Object.setPrototypeOf(reply.headers, null));\n"
+        "  freeze(reply.setCookies);\n"
+        "  return freeze(reply);\n"
         "}});\n"
         "const __exact_secrets = Object.freeze({\n"
         "  async read(name) {\n"
@@ -287,7 +390,7 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "    secrets.delete(name);\n"
         "  }\n"
         "});\n"
-        "const ExactApp = load(__exact_http, __exact_secrets);\n"
+        "const ExactApp = load(__exact_http, __exact_secrets, TextDecoder);\n"
         "return (name, args) => {\n"
         "  if (!Object.hasOwn(ExactApp, name) || typeof ExactApp[name] !== 'function')\n"
         "    throw new Error('Missing app.ts export: ' + name);\n"
@@ -303,7 +406,7 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "    }\n"
         "  })();\n"
         "  return () => result;\n"
-        "};\n})((__exact_http, __exact_secrets) => {\n"));
+        "};\n})((__exact_http, __exact_secrets, TextDecoder) => {\n"));
     put(&script, program);
     put(&script, TEXT("\nreturn ExactApp;\n})"));
     JSStringRef source = js_string(built(&script));
@@ -331,7 +434,8 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
 }
 
 bool script_js_call(struct script_js *self, struct slice source, bool one_shot,
-                    const struct json *arguments, struct json *result, struct slice *error) {
+                    const struct script_fetch *fetch, const struct json *arguments,
+                    struct json *result, struct slice *error) {
     JSContextRef context = self->context;
     JSStringRef name = js_string(source);
     JSStringRef encoded = js_string(json_print(*arguments));
@@ -344,9 +448,15 @@ bool script_js_call(struct script_js *self, struct slice source, bool one_shot,
     }
     JSValueRef exception = nullptr;
     self->one_shot = one_shot;
+    self->fetch = fetch;
     self->active = true;
     JSValueRef read = JSObjectCallAsFunction(context, self->invoke, nullptr, 2, args, &exception);
     self->active = false;
+    self->fetch = nullptr;
+    if (self->fetch_error.length) {
+        *error = self->fetch_error;
+        return false;
+    }
     if (self->withheld) {
         *result = OBJECT({TEXT("withheld"), json_bool(true)});
         return true;
@@ -383,8 +493,8 @@ bool script_js_open(struct slice, const struct script_grants *, struct script_js
     return false;
 }
 
-bool script_js_call(struct script_js *, struct slice, bool, const struct json *, struct json *,
-                    struct slice *error) {
+bool script_js_call(struct script_js *, struct slice, bool, const struct script_fetch *,
+                    const struct json *, struct json *, struct slice *error) {
     *error = TEXT("Hostless app.ts execution requires JavaScriptCore on macOS");
     return false;
 }

@@ -175,7 +175,7 @@ static bool verify_world_answer(struct verify_world *world,
     if (world->script) {
         bool one_shot = call->capability.info.kind.kind == PROTOCOL_KIND_ONE_SHOT;
         if (world->script_error.length
-            || !script_module_call(world->script, call->source, one_shot, call->args, out,
+            || !script_module_call(world->script, call->source, one_shot, nullptr, call->args, out,
                                    &answered, &world->script_error)) {
             *error = world->script_error;
             return false;
