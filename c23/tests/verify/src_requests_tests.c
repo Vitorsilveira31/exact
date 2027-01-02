@@ -738,21 +738,51 @@ static bool src_requests_tests_authored_stream_delivery_depth(void) {
     return wrote && outcome.findings.count == 0 && held_both && false_too_soon && removed;
 }
 
+static bool src_requests_tests_report(const char *name, bool passed) {
+    if (!passed)
+        fprintf(stderr, "request failure subtest failed: %s\n", name);
+    return passed;
+}
+
 bool verify_test_src_requests_tests(void) {
-    return src_requests_tests_target_mapping_and_guard_kind()
-           && src_requests_tests_candidate_target_validation()
-           && src_requests_tests_tail_witness()
-           && src_requests_tests_shared_view_witness()
-           && src_requests_tests_shared_view_argument_guard()
-           && src_requests_tests_verification_expansion()
-           && src_requests_tests_candidate_is_a_snapshot()
-           && src_requests_tests_app_call_failure_laws()
-           && src_requests_tests_http_probe_law_and_seeded_duplicate(1)
-           && src_requests_tests_http_probe_law_and_seeded_duplicate(8)
-           && src_requests_tests_app_call_seeded_duplicate_and_cancelled_boundary()
-           && src_requests_tests_spent_delivery_refusals_do_not_abort_probes()
-           && src_requests_tests_missing_clipboard_grant_is_refused()
-           && src_requests_tests_provider_refusals_are_distinct()
-           && src_requests_tests_collection_engine_stays_ephemeral()
-           && src_requests_tests_authored_stream_delivery_depth();
+    return src_requests_tests_report(
+               "target mapping and guard kind",
+               src_requests_tests_target_mapping_and_guard_kind())
+           && src_requests_tests_report(
+               "candidate target validation",
+               src_requests_tests_candidate_target_validation())
+           && src_requests_tests_report("tail witness", src_requests_tests_tail_witness())
+           && src_requests_tests_report("shared view witness",
+                                        src_requests_tests_shared_view_witness())
+           && src_requests_tests_report("shared view argument guard",
+                                        src_requests_tests_shared_view_argument_guard())
+           && src_requests_tests_report("verification expansion",
+                                        src_requests_tests_verification_expansion())
+           && src_requests_tests_report("candidate snapshot",
+                                        src_requests_tests_candidate_is_a_snapshot())
+           && src_requests_tests_report("app-call failure laws",
+                                        src_requests_tests_app_call_failure_laws())
+           && src_requests_tests_report(
+               "HTTP probe and seeded duplicate (1)",
+               src_requests_tests_http_probe_law_and_seeded_duplicate(1))
+           && src_requests_tests_report(
+               "HTTP probe and seeded duplicate (8)",
+               src_requests_tests_http_probe_law_and_seeded_duplicate(8))
+           && src_requests_tests_report(
+               "app-call seeded duplicate and cancelled boundary",
+               src_requests_tests_app_call_seeded_duplicate_and_cancelled_boundary())
+           && src_requests_tests_report(
+               "spent-delivery refusals",
+               src_requests_tests_spent_delivery_refusals_do_not_abort_probes())
+           && src_requests_tests_report(
+               "missing clipboard grant",
+               src_requests_tests_missing_clipboard_grant_is_refused())
+           && src_requests_tests_report("provider refusals",
+                                        src_requests_tests_provider_refusals_are_distinct())
+           && src_requests_tests_report(
+               "ephemeral collection engine",
+               src_requests_tests_collection_engine_stays_ephemeral())
+           && src_requests_tests_report(
+               "authored stream delivery depth",
+               src_requests_tests_authored_stream_delivery_depth());
 }

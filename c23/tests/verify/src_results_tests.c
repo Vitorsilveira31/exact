@@ -211,12 +211,16 @@ static bool src_results_dependent_press(uint32_t depth, struct slice controls,
     struct src_results_answers answers = {};
     struct json claim = {};
     if (!src_results_run(built(&source), depth, true, &answers, &claim)
-        || !src_results_contains(&claim, "unknown", reason))
+        || !src_results_contains(&claim, "unknown", "2 app-call schedules, 2 late, 2 duplicate, 0 newer-first"))
         return src_results_diagnose("dependent native app-call press", &claim);
     const struct json *detail = json_get(&claim, TEXT("detail"));
+    const struct json *why = json_get(&claim, TEXT("obligation"));
     if (!detail || detail->kind != JSON_STRING
         || !slice_contains(detail->string,
-                           TEXT("unresolved newer-first pairs by target: item (1)")))
+                           TEXT("unresolved newer-first pairs by target: item (1)"))
+        || !why || why->kind != JSON_STRING
+        || !slice_contains(why->string, TEXT("while holding ticket 1: "))
+        || !slice_contains(why->string, slice_of(reason)))
         return src_results_diagnose("dependent native app-call ordering gap", &claim);
     return true;
 }

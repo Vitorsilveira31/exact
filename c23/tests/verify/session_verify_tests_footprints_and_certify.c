@@ -999,21 +999,39 @@ static bool session_verify_tests_footprints_and_certify_q7_measurement(void) {
 
 bool verify_test_session_verify_tests_footprints_and_certify(void) {
     struct arena *arena = arena_begin();
-    bool ok = session_verify_tests_footprints_and_certify_frames()
-              && session_verify_tests_footprints_and_certify_linear()
-              && session_verify_tests_footprints_and_certify_requires()
-              && session_verify_tests_footprints_and_certify_locality()
-              && session_verify_tests_footprints_and_certify_legacy_forms()
-              && session_verify_tests_footprints_and_certify_negative_controls()
-              && session_verify_tests_footprints_and_certify_boolean_negation()
-              && session_verify_tests_footprints_and_certify_boolean_constant_comparisons()
-              && session_verify_tests_footprints_and_certify_prestate_parameter_collision()
-              && session_verify_tests_footprints_and_certify_prestate_integrality()
-              && session_verify_tests_footprints_and_certify_symbolic_comparisons()
-              && session_verify_tests_footprints_and_certify_w10()
-              && session_verify_tests_footprints_and_certify_e2e()
-              && session_verify_tests_footprints_and_certify_e2e_false_replay()
-              && session_verify_tests_footprints_and_certify_typecheck_refusal();
+    static const struct {
+        const char *name;
+        bool (*run)(void);
+    } checks[] = {
+        {"frames", session_verify_tests_footprints_and_certify_frames},
+        {"linear", session_verify_tests_footprints_and_certify_linear},
+        {"requires", session_verify_tests_footprints_and_certify_requires},
+        {"locality", session_verify_tests_footprints_and_certify_locality},
+        {"legacy forms", session_verify_tests_footprints_and_certify_legacy_forms},
+        {"negative controls", session_verify_tests_footprints_and_certify_negative_controls},
+        {"boolean negation", session_verify_tests_footprints_and_certify_boolean_negation},
+        {"boolean constant comparisons",
+         session_verify_tests_footprints_and_certify_boolean_constant_comparisons},
+        {"prestate parameter collision",
+         session_verify_tests_footprints_and_certify_prestate_parameter_collision},
+        {"prestate integrality",
+         session_verify_tests_footprints_and_certify_prestate_integrality},
+        {"symbolic comparisons",
+         session_verify_tests_footprints_and_certify_symbolic_comparisons},
+        {"W10", session_verify_tests_footprints_and_certify_w10},
+        {"end-to-end certification", session_verify_tests_footprints_and_certify_e2e},
+        {"false replay", session_verify_tests_footprints_and_certify_e2e_false_replay},
+        {"typecheck refusal",
+         session_verify_tests_footprints_and_certify_typecheck_refusal},
+    };
+    bool ok = true;
+    for (size_t i = 0; i < sizeof checks / sizeof checks[0]; i++) {
+        if (!checks[i].run()) {
+            fprintf(stderr, "footprints-and-certify failed: %s\n", checks[i].name);
+            ok = false;
+            break;
+        }
+    }
     arena_end(arena);
     return ok;
 }

@@ -191,20 +191,29 @@ static bool scene_checks_pointer_reachability(void) {
         "      button press=tap position=\"absolute\" left=0 top=0 width=200 height=120 testId=\"cover\":\n"
         "        text \"Cover\"\n";
     struct scene_checks_fixture clean = {};
-    if (!scene_checks_fixture_new(slice_of(clean_source), &clean))
+    if (!scene_checks_fixture_new(slice_of(clean_source), &clean)) {
+        fprintf(stderr, "scene-check: could not create clean pointer fixture\n");
         return false;
+    }
     struct verify_reachability_report visible =
         verify_check_pointer_reachability(&clean.scene, nullptr, nullptr);
     bool clean_ok = visible.checked_controls > 0 && visible.occluded.count == 0;
     scene_checks_fixture_drop(&clean);
-    if (!clean_ok)
+    if (!clean_ok) {
+        fprintf(stderr,
+                "scene-check: clean pointer fixture checked %u controls and reported %u occluded\n",
+                visible.checked_controls, visible.occluded.count);
         return false;
+    }
 
     struct scene_checks_fixture covered = {};
-    if (!scene_checks_fixture_new(slice_of(covered_source), &covered))
+    if (!scene_checks_fixture_new(slice_of(covered_source), &covered)) {
+        fprintf(stderr, "scene-check: could not create covered pointer fixture\n");
         return false;
+    }
     uint32_t target = 0;
     if (!scene_checks_find_node(covered.engine, TEXT("target"), &target)) {
+        fprintf(stderr, "scene-check: covered pointer fixture has no target node\n");
         scene_checks_fixture_drop(&covered);
         return false;
     }
@@ -218,8 +227,14 @@ static bool scene_checks_pointer_reachability(void) {
             saw_hit |= hits->at[j].some;
         found_occluded |= occluded.occluded.at[i].node == target && hits->count == 5 && saw_hit;
     }
+    bool covered_ok = occluded.checked_controls > 1 && found_occluded;
+    if (!covered_ok)
+        fprintf(stderr,
+                "scene-check: covered pointer fixture checked %u controls; target %u "
+                "occlusion=%s (expected an observed hit among 5 initial samples)\n",
+                occluded.checked_controls, target, found_occluded ? "found" : "missing");
     scene_checks_fixture_drop(&covered);
-    return occluded.checked_controls > 1 && found_occluded;
+    return covered_ok;
 }
 
 static bool scene_checks_modal_focus(void) {
@@ -306,6 +321,17 @@ static bool scene_checks_covered_routes(void) {
 }
 
 bool verify_test_scene_checks(void) {
-    return scene_checks_quiet_scroll_receipt() && scene_checks_pointer_reachability()
-           && scene_checks_modal_focus() && scene_checks_covered_routes();
+    bool quiet_scroll = scene_checks_quiet_scroll_receipt();
+    bool pointer_reachability = scene_checks_pointer_reachability();
+    bool modal_focus = scene_checks_modal_focus();
+    bool covered_routes = scene_checks_covered_routes();
+    if (!quiet_scroll)
+        fprintf(stderr, "scene-check: quiet-scroll advisory receipt failed\n");
+    if (!pointer_reachability)
+        fprintf(stderr, "scene-check: pointer reachability clean/occluded fixture failed\n");
+    if (!modal_focus)
+        fprintf(stderr, "scene-check: modal focus containment/escape/restoration failed\n");
+    if (!covered_routes)
+        fprintf(stderr, "scene-check: covered-route policy fixture failed\n");
+    return quiet_scroll && pointer_reachability && modal_focus && covered_routes;
 }
