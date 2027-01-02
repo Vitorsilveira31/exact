@@ -19,8 +19,9 @@ static struct json authored_unknown(const struct test_decl *test, struct slice o
 
 static bool authored_same_run(const struct contract_test_result *first,
                               const struct contract_test_result *again) {
-    if (!slice_equal(first->checkpoint, again->checkpoint)
-        || first->inputs.count != again->inputs.count
+    if (!again->checkpoint.length || first->inputs.count != again->inputs.count
+        || first->handler_actions.count != first->inputs.count
+        || first->skipped_actions.count != first->inputs.count
         || first->handler_actions.count != again->handler_actions.count
         || first->skipped_actions.count != again->skipped_actions.count
         || first->failures.count != again->failures.count
@@ -84,8 +85,9 @@ static struct json authored_evidence(const struct contract_test_result *result,
     PUSH(&roots, root);
     json_set(&walk, TEXT("roots"), json_texts(roots));
     json_set(&walk, TEXT("states"), json_u64(result->inputs.count));
+    json_set(&walk, TEXT("varied"), json_texts((struct slice_list){}));
     struct json evidence = json_object();
-    json_set(&evidence, TEXT("kind"), json_text(TEXT("checked")));
+    json_set(&evidence, TEXT("kind"), json_text(TEXT("tested")));
     json_set(&evidence, TEXT("walk"), walk);
     return evidence;
 }
@@ -149,10 +151,12 @@ struct json verify_authored_check(const struct test_decl *test, bool supplied_an
 
     struct json witness = json_object();
     json_set(&witness, TEXT("inputs"), json_texts(first.inputs));
-    json_set(&witness, TEXT("checkpoint"), json_text(first.checkpoint));
+    json_set(&witness, TEXT("checkpoint"), json_text(again.checkpoint));
     struct slice_list details = {};
     EACH (assertion, first.assertions)
         PUSH(&details, assertion->second);
+    if (incomplete.length)
+        PUSH(&details, format("test incomplete: {}", incomplete));
     struct json claim = json_object();
     json_set(&claim, TEXT("assumes"), json_texts((struct slice_list){}));
     json_set(&claim, TEXT("counterexample"), witness);

@@ -826,6 +826,7 @@ struct verify_walk {
     int merge_kind;
     struct slice merge_word;
     struct slice_list fixed, varied;
+    struct slice orbit_scope;
     struct slice_list unanswered;
     int64_t started_ns;
     int64_t elapsed_ms;

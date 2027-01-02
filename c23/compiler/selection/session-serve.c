@@ -466,7 +466,8 @@ int session_serve_main(struct slice app, struct slice dir, bool deferred) {
                         }
                         struct session_reply_message reply =
                             {started && !refused.refused
-                                 ? ok_line(message.seq, current_checkpoint(state), handle)
+                                 ? ok_line(message.seq, current_checkpoint(state),
+                                           OBJECT({TEXT("handle"), handle}))
                                  : err_line(message.seq, current_checkpoint(state),
                                             refused.code.length ? refused.code : TEXT("internal"),
                                             refused.message.length

@@ -287,19 +287,23 @@ static struct slice verify_facts_request_coverage(const struct verify_request_ch
     return built(&out);
 }
 
+static struct slice_list verify_without_http_answers(const struct slice_list *fixed) {
+    struct slice_list retained = {};
+    EACH (item, *fixed)
+        if (!slice_starts(*item, TEXT("HTTP answers")))
+            PUSH(&retained, *item);
+    return retained;
+}
+
 static struct verify_fact_result verify_facts_requests(
     const struct verify_walk *walk, const struct slice_list *fixed,
     const struct slice_list *varied, const struct verify_fact_inputs *inputs) {
     const struct verify_request_checks *checks = &walk->requests;
     bool calls_checked = inputs && inputs->app_calls_checked;
-    struct slice_list claim_fixed = *fixed, claim_varied = *varied;
+    struct slice_list claim_fixed = verify_without_http_answers(fixed);
+    struct slice_list claim_varied = slice_list_clone(*varied);
     PUSH(&claim_varied,
          TEXT("each live HTTP capability receives one Network, Timeout, Refused, Status or Decode failure in a separate fork"));
-    struct slice_list retained_fixed = {};
-    EACH (item, claim_fixed)
-        if (!slice_starts(*item, TEXT("HTTP answers")))
-            PUSH(&retained_fixed, *item);
-    claim_fixed = retained_fixed;
     PUSH(&claim_fixed,
          TEXT("one failure per path; every other HTTP reply is withheld; inspect the settled scene before more input; a release already cancelled at the turn boundary gets no failure"));
     if (calls_checked || checks->app_releases) {
@@ -377,7 +381,8 @@ static struct verify_fact_result verify_facts_single_results(
     const struct verify_walk *walk, const struct slice_list *fixed,
     const struct slice_list *varied, bool app_calls_checked) {
     const struct verify_result_checks *checks = &walk->results;
-    struct slice_list claim_fixed = *fixed, claim_varied = *varied;
+    struct slice_list claim_fixed = verify_without_http_answers(fixed);
+    struct slice_list claim_varied = slice_list_clone(*varied);
     PUSH(&claim_fixed,
          TEXT("one preceding same-target request (otherwise the preceding release), one zero-time later turn if depth permits, and one pair of distinct root requests across a restore; synthetic shape samples, or a refusal for other source forms; all other replies withheld"));
     PUSH(&claim_varied, TEXT("late, duplicate, and newer-first delivery through the one-shot door"));
@@ -385,15 +390,17 @@ static struct verify_fact_result verify_facts_single_results(
     put_format(&detail,
                "{} late schedules, {} duplicate deliveries, {} newer-first pairs and {} retired-capability deliveries",
                checks->late, checks->duplicates, checks->pairs, checks->retired);
-    if (app_calls_checked) {
+    if (app_calls_checked || checks->app_schedules) {
+        struct slice reply = app_calls_checked ? TEXT("the kept carrier reply")
+                                               : TEXT("a refusal, because the walk runs no native code");
         PUSH(&claim_varied,
              TEXT("app-call replies late, twice, and newer-first through the one-shot door; one retired capability across an engine restore"));
         PUSH(&claim_fixed,
-             TEXT("app calls use kept carrier replies; pair each release with its preceding same-target call or a preceding call in its release batch; withhold other calls from the selected batch onward; restore pairs share a session identity and use different root arguments"));
+             format("app calls use {}; pair each release with its preceding same-target call or a preceding call in its release batch; withhold other calls from the selected batch onward; the restore pair shares a session identity and uses two different root arguments", reply));
         put_format(&detail,
-                   "; {} app-call schedules, {} late, {} duplicate, {} newer-first pairs, {} superseded",
+                   "; {} app-call schedules, {} late, {} duplicate, {} newer-first ({} superseded), {} restore pairs",
                    checks->app_schedules, checks->app_late, checks->app_duplicates,
-                   checks->app_pairs, checks->app_superseded);
+                   checks->app_pairs, checks->app_superseded, (uint64_t)checks->app_tried_restore);
     }
     struct slice kind = verify_walk_evidence_kind(walk);
     struct json evidence = verify_evidence(walk, &claim_fixed, &claim_varied, &kind);
@@ -457,8 +464,12 @@ static struct json verify_v4_claims_from_facts(
         verify_termination_result(app, walk, report, fixed, varied);
     PUSH(&claims.array, verify_fact_json(&termination));
 
-    struct verify_fact_result urls =
-        verify_facts_urls(inputs ? inputs->urls : nullptr, evidence);
+    struct slice_list url_fixed = slice_list_clone(*fixed);
+    struct slice_list url_varied = slice_list_clone(*varied);
+    PUSH(&url_fixed, TEXT("URL projection: selected tab, destination, declared parent path parameters and declared query values; visit history, local state, requests, scene and node identities are omitted"));
+    PUSH(&url_varied, TEXT("a cold open at every reached state's URL"));
+    struct verify_fact_result urls = verify_facts_urls(
+        inputs ? inputs->urls : nullptr, verify_evidence(walk, &url_fixed, &url_varied, &kind));
     PUSH(&claims.array, verify_fact_json(&urls));
 
     struct slice_list reachability_assumptions = {};
@@ -473,7 +484,7 @@ static struct json verify_v4_claims_from_facts(
 
     struct slice_list controls_assumptions = {};
     PUSH(&controls_assumptions,
-         TEXT("each admitted host exposes equivalent names and roles in its accessibility tree (hostless evidence only); for date and time inputs without a scene role, the input kind is the role"));
+         TEXT("each admitted host exposes equivalent names and roles in its accessibility tree (V8, hostless evidence only). For date and time inputs without a scene role, the walk uses the input kind as the role"));
     PUSH(&controls_assumptions,
          TEXT("the hostless engine's runner is the one a host runs (LLP 1172.024 §1.2 item 3)"));
     struct verify_fact_result controls = verify_facts_controls(

@@ -777,10 +777,8 @@ static struct slice verify_api_claim_text(const struct verify_api_claim *claim) 
 
 struct slice verify_api_receipt_text(const struct verify_api_receipt *receipt) {
     struct builder out = {};
-    put_format(&out, "verify {}: {}\nworld: {}", receipt->app, receipt->verdict);
-    EACH (line, receipt->world)
-        put_format(&out, "{}{}", line == receipt->world.at ? TEXT(" ") : TEXT("; "), *line);
-    put_byte(&out, '\n');
+    put_format(&out, "verify {}: {}\nworld: {}\n", receipt->app, receipt->verdict,
+               verify_api_join_slices(&receipt->world, TEXT("; ")));
     for (uint32_t i = 0; i < receipt->claim_count; i++) {
         put_format(&out, "{}\n", verify_api_claim_text(&receipt->claims[i]));
     }

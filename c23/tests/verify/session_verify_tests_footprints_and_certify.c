@@ -713,6 +713,68 @@ static bool session_verify_tests_footprints_and_certify_prestate_integrality(voi
     return parsed && verdict.kind == PROPERTY_CERT_LINEAR_UNKNOWN;
 }
 
+static bool session_verify_tests_footprints_and_certify_symbolic_comparisons(void) {
+    static const struct {
+        const char *initializer;
+        const char *write;
+        const char *goal;
+        enum property_cert_linear_verdict_kind expected;
+        const char *reason;
+    } cases[] = {
+        {"value: number = 0", "0 / 0", "value == value",
+         PROPERTY_CERT_LINEAR_UNKNOWN, "could not certify"},
+        {"value = 0", "0 / 0", "value == value",
+         PROPERTY_CERT_LINEAR_UNKNOWN, "could not certify"},
+        {"value: string = \"same\"", "\"different\"", "value < value",
+         PROPERTY_CERT_LINEAR_UNKNOWN, "ordered symbolic comparison"},
+        {"value: string = \"same\"", "\"different\"", "value == value",
+         PROPERTY_CERT_LINEAR_CHECKED, ""},
+    };
+    struct arena *arena = arena_begin();
+    bool ok = true;
+    for (size_t i = 0; ok && i < sizeof cases / sizeof cases[0]; i++) {
+        struct slice source = format(
+            "component SymbolicComparison:\n"
+            "  state {}\n"
+            "  after \"check\" \"symbolic comparison\":\n"
+            "    expect {}\n"
+            "  action write:\n"
+            "    value = {}\n"
+            "  action check:\n"
+            "    value = value\n"
+            "  view:\n"
+            "    text \"comparison\"\n",
+            slice_of(cases[i].initializer), slice_of(cases[i].goal), slice_of(cases[i].write));
+        struct ast_file file = {};
+        struct syntax_error syntax = {};
+        if (!parser_parse_source(source, 0, &file, &syntax)
+            || !file.components.count || !file.components.at[0].properties.count) {
+            ok = false;
+            break;
+        }
+        struct ast_component *component = &file.components.at[0];
+        struct property_decl *property = &component->properties.at[0];
+        if (component->actions.count != 2 || property->lines.count != 1) {
+            ok = false;
+            break;
+        }
+        struct property_cert_linear_verdict verdict =
+            properties_cert_linear_certify_property(component, property, (struct slice_list){});
+        ok = verdict.kind == cases[i].expected;
+        if (ok && cases[i].reason[0])
+            ok = slice_contains(verdict.reason, slice_of(cases[i].reason));
+        if (ok && verdict.kind == PROPERTY_CERT_LINEAR_CHECKED)
+            ok = verdict.certificates.count != 0;
+        for (uint32_t j = 0; ok && j < verdict.certificates.count; j++) {
+            struct property_cert_validated validated = {};
+            struct slice error = {};
+            ok = properties_cert_validate(&verdict.certificates.at[j], &validated, &error);
+        }
+    }
+    arena_end(arena);
+    return ok;
+}
+
 static struct slice session_verify_tests_footprints_and_certify_repeated_expectations(
     struct slice name, uint32_t count) {
     struct builder expectations = {};
@@ -897,6 +959,7 @@ bool verify_test_session_verify_tests_footprints_and_certify(void) {
               && session_verify_tests_footprints_and_certify_boolean_constant_comparisons()
               && session_verify_tests_footprints_and_certify_prestate_parameter_collision()
               && session_verify_tests_footprints_and_certify_prestate_integrality()
+              && session_verify_tests_footprints_and_certify_symbolic_comparisons()
               && session_verify_tests_footprints_and_certify_w10()
               && session_verify_tests_footprints_and_certify_e2e()
               && session_verify_tests_footprints_and_certify_e2e_false_replay()
