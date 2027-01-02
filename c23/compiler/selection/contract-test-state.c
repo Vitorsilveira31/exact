@@ -151,8 +151,8 @@ static bool resolve(struct contract_test *t, struct slice path, bool sent,
             *out = (struct plan_value){.kind = PLAN_VALUE_NUMBER, .number = value->list.count};
             return true;
         }
-        uint64_t index;
-        if (!slice_u64(part, &index) || index > SIZE_MAX || (part.length > 1 && slice_starts(part, TEXT("0")))
+        uint32_t index;
+        if (!slice_u32(part, &index) || (part.length > 1 && slice_starts(part, TEXT("0")))
             || slice_starts(part, TEXT("+")))
             return refuse(error, format("invalid list index {:?}: use a position or `length`", part));
         if (!type->elem.some)

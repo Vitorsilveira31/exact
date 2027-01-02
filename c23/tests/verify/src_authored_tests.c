@@ -1102,7 +1102,7 @@ static bool authored_clock_until(void) {
     struct slice checks = format("{}\n{}\n"
                                 "test \"missing row\":\n  clock until state rows.0.title == null within 1\n"
                                 "test \"bad field\":\n  clock until state rows.0.bad == null within 1\n"
-                                "test \"bad index\":\n  clock until state rows.00 == null within 1\n"
+                                "test \"bad index\":\n  clock until state rows.bad == null within 1\n"
                                 "test \"empty list\":\n  clock until state rows == null within 1\n",
                                 current, settled);
     app = format("type Row = {{ title: string }}\n{}",
@@ -1115,7 +1115,7 @@ static bool authored_clock_until(void) {
         TEXT("clock until state ticks == 1 within 1: not within the bound; last seen: 2"),
         TEXT("clock until state rows.0.title == null within 1: not within the bound; last seen: index 0 outside list of length 0"),
         TEXT("clock until state rows.0.bad == null within 1: unknown field \"bad\""),
-        TEXT("clock until state rows.00 == null within 1: invalid list index \"00\": use a position or `length`"),
+        TEXT("clock until state rows.bad == null within 1: invalid list index \"bad\": use a position or `length`"),
         TEXT("clock until state rows == null within 1: not within the bound; last seen: []"),
     };
     bool ok = fixture.file.tests.count == sizeof expected / sizeof expected[0];
