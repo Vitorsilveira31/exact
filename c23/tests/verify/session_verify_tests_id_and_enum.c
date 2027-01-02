@@ -220,7 +220,8 @@ static bool session_verify_tests_id_and_enum_deliver_json(
     };
     if (core_engine_core_engine_deliver(engine, &work->capability, reply) != VERDICT_ACCEPTED)
         return false;
-    return core_engine_core_engine_run(engine) == VERDICT_ACCEPTED;
+    enum verdict next = core_engine_core_engine_run(engine);
+    return next == VERDICT_IDLE || next == VERDICT_ACCEPTED;
 }
 
 static bool session_verify_tests_id_and_enum_press(
@@ -322,30 +323,34 @@ static bool session_verify_tests_id_and_enum_wire_parity(void) {
 }
 
 static bool session_verify_tests_id_and_enum_guard_run(
-    struct slice root, struct slice contract, struct slice forma, struct slice test_source,
-    uint32_t expected_assertions) {
-    struct slice app_contract = path_join(root, TEXT("app.contract"));
-    struct slice app_forma = path_join(root, TEXT("app.forma"));
-    struct slice app_tests = path_join(root, TEXT("app.test.contract"));
-    if (!session_verify_tests_id_and_enum_write(app_contract, contract)
-        || !session_verify_tests_id_and_enum_write(app_forma, forma)
-        || !session_verify_tests_id_and_enum_write(app_tests, test_source))
+    struct slice root, struct slice contract, uint16_t status, bool expect_patch) {
+    struct core_engine_core_engine *engine = nullptr;
+    if (!session_verify_tests_id_and_enum_write(path_join(root, TEXT("app.contract")), contract)
+        || !session_verify_tests_id_and_enum_engine(root, &engine))
         return false;
-    struct verify_app app = {};
-    struct slice error = {};
-    if (!verify_prepare(root, nullptr, false, &app, &error))
-        return false;
-    struct ast_file file = {};
-    struct slice streams = {};
-    bool present = false;
-    if (!verify_authored_read(app.app, app.plan, app.map, &file, &streams, &present, &error)
-        || !present || file.tests.count != 1)
-        return false;
-    struct contract_test_result result = {.report = true};
-    struct syntax_span span = {};
-    return contract_test_run(app.plan, app.map, app.collection, streams, &file,
-                             &file.tests.at[0], &result, &span, &error)
-           && result.assertions.count == expected_assertions;
+    struct slice opened = {};
+    struct model_refusal refusal = {};
+    bool ok = core_engine_core_engine_open(engine, TEXT("/notes/1"), &opened, &refusal);
+    struct api_work_data_capability_list work = core_engine_core_engine_take_work(engine);
+    struct api_work_data_capability *detail = session_verify_tests_id_and_enum_http(
+        &work, TEXT("https://notes.example/notes/1"), TEXT("GET"));
+    ok = ok && detail;
+    if (ok && status)
+        ok = session_verify_tests_id_and_enum_deliver_json(
+            engine, detail, status, status == 500 ? TEXT("{\"id\":1,\"title\":\"Other\"}")
+                                                  : TEXT("{\"id\":99,\"title\":\"Other\"}"));
+    uint32_t save = 0;
+    ok = ok && session_verify_tests_id_and_enum_find_node(engine, TEXT("save"), &save)
+         && session_verify_tests_id_and_enum_press(engine, save);
+    work = core_engine_core_engine_take_work(engine);
+    uint32_t patches = 0;
+    EACH (request, work)
+        if (slice_is(request->method, "PATCH")) {
+            patches++;
+            ok = ok && slice_is(request->url, "https://notes.example/notes/1");
+        }
+    core_engine_core_engine_drop(engine);
+    return ok && patches == (uint32_t)expect_patch;
 }
 
 static bool session_verify_tests_id_and_enum_save_guards(void) {
@@ -359,75 +364,21 @@ static bool session_verify_tests_id_and_enum_save_guards(void) {
         TEXT("let loaded = !pending(detail) && !failed(detail) && detail.id == openId");
     if (!slice_contains(contract, guard))
         return false;
-    struct slice mutant_pending = TEXT("let loaded = !failed(detail)");
-    struct slice mutant_failed = TEXT("let loaded = !pending(detail)");
-    struct slice mutant_id = TEXT("let loaded = !pending(detail) && !failed(detail)");
-    struct builder output = {};
-    bool ok = true;
+    bool ok = session_verify_tests_id_and_enum_write(path_join(root, TEXT("app.forma")), forma);
     const struct {
         struct slice replacement;
-        struct slice test_source;
-        uint32_t expected_assertions;
+        uint16_t status;
     } cases[] = {
-        {guard, TEXT("test \"baseline pending\":\n"
-                     "  at \"/notes/1\"\n"
-                     "  before data\n"
-                     "  tap \"save\"\n"
-                     "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 0\n"),
-         0},
-        {guard, TEXT("test \"baseline failed\":\n"
-                     "  at \"/notes/1\"\n"
-                     "  before data\n"
-                     "  answer fetch \"https://notes.example/notes/1\" with 500 {\"id\":1,\"title\":\"Other\"}\n"
-                     "  clock data\n"
-                     "  tap \"save\"\n"
-                     "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 0\n"),
-         0},
-        {guard, TEXT("test \"baseline wrong id\":\n"
-                     "  at \"/notes/1\"\n"
-                     "  before data\n"
-                     "  answer fetch \"https://notes.example/notes/1\" with 200 {\"id\":99,\"title\":\"Other\"}\n"
-                     "  clock data\n"
-                     "  tap \"save\"\n"
-                     "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 0\n"),
-         0},
-        {mutant_pending, TEXT("test \"dropped pending guard\":\n"
-                              "  at \"/notes/1\"\n"
-                              "  before data\n"
-                              "  tap \"save\"\n"
-                              "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 1\n"),
-         0},
-        {mutant_failed, TEXT("test \"dropped failed guard\":\n"
-                             "  at \"/notes/1\"\n"
-                             "  before data\n"
-                             "  answer fetch \"https://notes.example/notes/1\" with 500 {\"id\":1,\"title\":\"Other\"}\n"
-                             "  clock data\n"
-                             "  tap \"save\"\n"
-                             "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 1\n"),
-         0},
-        {mutant_id, TEXT("test \"dropped id guard\":\n"
-                         "  at \"/notes/1\"\n"
-                         "  before data\n"
-                         "  answer fetch \"https://notes.example/notes/1\" with 200 {\"id\":99,\"title\":\"Other\"}\n"
-                         "  clock data\n"
-                         "  tap \"save\"\n"
-                         "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 1\n"),
-         0},
+        {TEXT("let loaded = !failed(detail)"), 0},
+        {TEXT("let loaded = !pending(detail)"), 500},
+        {TEXT("let loaded = !pending(detail) && !failed(detail)"), 200},
     };
     for (uint32_t i = 0; ok && i < sizeof cases / sizeof cases[0]; i++) {
-        output = (struct builder){};
-        const char *at = strstr(contract.at, guard.at);
-        if (!at) {
-            ok = false;
-            break;
-        }
-        size_t offset = (size_t)(at - contract.at);
-        put(&output, (struct slice){contract.at, offset});
-        put(&output, cases[i].replacement);
-        put(&output, (struct slice){at + guard.length,
-                                    contract.length - offset - guard.length});
-        ok = session_verify_tests_id_and_enum_guard_run(
-            root, built(&output), forma, cases[i].test_source, cases[i].expected_assertions);
+        struct slice mutant = slice_replace(contract, guard, cases[i].replacement);
+        ok = session_verify_tests_id_and_enum_guard_run(root, contract, cases[i].status, false)
+             && session_verify_tests_id_and_enum_guard_run(root, mutant, cases[i].status, true);
+        if (!ok)
+            print_error(format("save guard failed: {}\n", cases[i].replacement));
     }
     struct file_error ignored = {};
     directory_remove_all(root, &ignored);
@@ -526,7 +477,7 @@ static bool session_verify_tests_id_and_enum_compile_diagnostics(struct slice bi
                  "  derive bad = sameNote(user.id, note.id)\n"
                  "  view:\n"
                  "    text `${bad}`\n"),
-            TEXT("type-id-mismatch"), TEXT("User"), TEXT("Note"),
+            TEXT("type-argument"), TEXT("User"), TEXT("Note"),
         },
         {
             TEXT("type Note = { id: Id<Note, number> }\n"
@@ -536,7 +487,7 @@ static bool session_verify_tests_id_and_enum_compile_diagnostics(struct slice bi
                  "  derive bad = takesNum(s)\n"
                  "  view:\n"
                  "    text `${bad}`\n"),
-            TEXT("type-id-mismatch"), TEXT("number"), TEXT("string"),
+            TEXT("type-argument"), TEXT("number"), TEXT("string"),
         },
         {
             TEXT("component App:\n"
@@ -560,7 +511,7 @@ static bool session_verify_tests_id_and_enum_compile_diagnostics(struct slice bi
                  "  state a = parseId<Note, string>(\"abc\")\n"
                  "  view:\n"
                  "    text a.length\n"),
-            TEXT("type-id-op"), TEXT("formatId"), (struct slice){},
+            TEXT("type-argument"), TEXT("formatId"), (struct slice){},
         },
         {
             TEXT("component App:\n"

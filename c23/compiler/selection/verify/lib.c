@@ -100,6 +100,41 @@ static void verify_lib_scene_advisories(const struct expanded *expanded,
                     (uint64_t)quiet, (uint64_t)advisories.count));
 }
 
+static const struct slice verify_scene_scope = TEXT(
+    "hostless input eligibility and focus structure only (monospace measurer; visual pixel occlusion requires rendered-pixel or painted ID-pass oracle)");
+
+static void verify_lib_pointer_reachability(struct verify_app *app, struct verify_walk *walk,
+                                            struct json *properties) {
+    EACH (state, walk->states) {
+        if (!state->observed.occluded.count)
+            continue;
+        const struct verify_occluded_control *control = &state->observed.occluded.at[0];
+        struct builder hits = {};
+        EACH (hit, control->hits_observed) {
+            if (hits.length)
+                put(&hits, TEXT(", "));
+            if (hit->some)
+                put_format(&hits, "Some({})", hit->value);
+            else
+                put(&hits, TEXT("None"));
+        }
+        struct f32_f32_f32_f32_tuple b = control->bounds;
+        struct slice detail = format(
+            "control node {} at {} is occluded in hostless hit-test (bounds ({:?}, {:?}, {:?}, {:?}), hits [{}])",
+            control->node, state->observed.url, b.first, b.second, b.third, b.fourth, built(&hits));
+        struct slice reason = {};
+        struct verify_fact_replay replay = verify_facts_replay_state(app, walk, state, &reason);
+        struct slice kind = verify_walk_evidence_kind(walk);
+        struct json evidence = verify_evidence(walk, &walk->fixed, &walk->varied, &kind);
+        struct slice_list scope = {};
+        PUSH(&scope, verify_scene_scope);
+        struct verify_fact_result claim = verify_facts_replayed_or_unknown(
+            TEXT("pointer-reachability"), evidence, detail, scope, &replay, state->observed.key, false);
+        PUSH(&properties->array, verify_fact_json(&claim));
+        return;
+    }
+}
+
 static bool verify_lib_prefix_key(const struct verify_walk *walk,
                                   const struct verify_input_list *path, uint64_t *key) {
     if (!path->count)
@@ -331,8 +366,7 @@ static struct cli_outcome verify_lib_run_with_prepared(
     PUSH(&world_lines, prepared.plan->timers.count
                            ? TEXT("the walk may take the next engine deadline when the plan declares timers")
                            : TEXT("time does not move"));
-    PUSH(&world_lines,
-         TEXT("hostless input eligibility and focus structure only (monospace measurer; visual pixel occlusion requires rendered-pixel or painted ID-pass oracle)"));
+    PUSH(&world_lines, verify_scene_scope);
     if (has_streams)
         PUSH(&world_lines,
              TEXT("the generated walk omits stream events. Authored tests deliver the schedules in `answer events`"));
@@ -367,6 +401,7 @@ static struct cli_outcome verify_lib_run_with_prepared(
     const verify_protocol_model_list no_models = {};
     verify_lib_protocol_coverage(&properties, prepared.plan, prepared.file, &world_lines,
                                  options ? &options->modeled_protocols : &no_models);
+    verify_lib_pointer_reachability(&prepared, &walk, &properties);
     if (world->script_error.length) {
         struct slice why = world->script_error;
         verify_world_drop(world);

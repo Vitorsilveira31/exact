@@ -229,7 +229,7 @@ verify_engine_state(const struct core_engine_core_engine *engine, struct builder
         return verify_projection_error("exact-state snapshot has pending engine inputs");
     }
 #if EXACT_NATIVE
-    if (engine->view.scene.out.some && engine->view.scene.out.value.third.some)
+    if (host_publication_in_flight(&engine->view.status))
         return verify_projection_error("exact-state snapshot has a publication in flight");
     struct verify_projection_result result = {
         .status = VERIFY_PROJECTION_DEGRADED,

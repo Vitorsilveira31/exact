@@ -311,6 +311,39 @@ static bool session_verify_tests_exact_state_replay(void) {
                                       TEXT("observation"), TEXT("canonical"));
 }
 
+static bool session_verify_tests_exact_state_epoch(struct slice directory) {
+    struct verify_app prepared = {};
+    struct slice error = {};
+    struct core_engine_core_engine *engine = nullptr;
+    if (!verify_prepare(directory, nullptr, false, &prepared, &error)
+        || !session_verify_tests_exact_state_engine(&prepared, &engine))
+        return false;
+    struct verify_canonical_index normal = {}, seeded = {};
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < 3; i++) {
+        struct builder bytes = {};
+        struct verify_projection_result projection = verify_engine_state(engine, &bytes);
+        struct verify_canonical_state state = verify_canonical_state_from_core(
+            engine, projection, built(&bytes), false, (struct slice){}, false);
+        uint32_t existing = UINT32_MAX;
+        bool merged = verify_canonical_index_visit(&normal, state, i, &existing);
+        uint32_t generation = engine->view.generation;
+        uint64_t turn = core_engine_core_engine_next_turn_index(engine);
+        for (unsigned j = 0; j < sizeof generation; j++)
+            put_byte(&bytes, (char)(generation >> (8 * j)));
+        for (unsigned j = 0; j < sizeof turn; j++)
+            put_byte(&bytes, (char)(turn >> (8 * j)));
+        struct verify_canonical_state raw = verify_canonical_state_from_core(
+            engine, projection, built(&bytes), false, (struct slice){}, false);
+        ok = state.status != VERIFY_PROJECTION_ERROR
+             && (i == 2 ? merged && existing == 0 : !merged)
+             && !verify_canonical_index_visit(&seeded, raw, i, &existing)
+             && (i == 2 || session_verify_tests_exact_state_press(engine, TEXT("flip")));
+    }
+    core_engine_core_engine_drop(engine);
+    return ok;
+}
+
 static bool session_verify_tests_exact_state_toggle_cycle_and_cut(void) {
     static const char source[] =
         "component Toggle:\n"
@@ -320,7 +353,7 @@ static bool session_verify_tests_exact_state_toggle_cycle_and_cut(void) {
         "  view:\n"
         "    column:\n"
         "      text (on ? \"on\" : \"off\")\n"
-        "      button \"Flip\" press=flip\n";
+        "      button \"Flip\" press=flip testId=\"flip\"\n";
     struct session_verify_tests_exact_state_app app = {};
     if (!session_verify_tests_exact_state_open(source, &app))
         return false;
@@ -335,7 +368,76 @@ static bool session_verify_tests_exact_state_toggle_cycle_and_cut(void) {
         session_verify_tests_exact_state_walk(&cut, TEXT("controls"));
     const struct json *cut_count = cut_walk ? json_get(cut_walk, TEXT("cut")) : nullptr;
     ok = ok && !cut.findings.count && cut_count && cut_count->kind == JSON_UNSIGNED
-         && cut_count->whole == 1;
+         && cut_count->whole == 1 && session_verify_tests_exact_state_epoch(app.directory);
+    return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
+}
+
+static bool session_verify_tests_exact_state_lossy_slot(void) {
+    static const char source[] =
+        "component Lossy:\n"
+        "  state shown = 0\n"
+        "  state secret = 0\n"
+        "  action bump:\n"
+        "    secret = secret + 1\n"
+        "  action reveal:\n"
+        "    shown = secret\n"
+        "  view:\n"
+        "    column:\n"
+        "      text `${shown}`\n"
+        "      button \"Reveal\" press=reveal\n"
+        "      button \"Bump\" press=bump\n";
+    struct session_verify_tests_exact_state_app app = {};
+    if (!session_verify_tests_exact_state_open(source, &app))
+        return false;
+    struct verify_app prepared = {};
+    struct slice error = {};
+    struct verify_world *world = verify_world_new(nullptr);
+    bool ok = world && verify_prepare(app.directory, nullptr, false, &prepared, &error)
+              && prepared.plan->slots.count == 2
+              && slice_is(plan_str(prepared.plan, prepared.plan->slots.at[1].name), "secret");
+    prepared.exact_state = true;
+    struct verify_walk walk = {.world = world, .budget = 2, .merge_kind = 1};
+    struct verify_url_adapter adapter = {.app = &prepared, .world = world, .unanswered = &walk.unanswered};
+    walk.url_context = &adapter;
+    walk.url_ops = verify_url_adapter_engine_ops();
+    verify_url_checks_init(&walk.urls);
+    struct verify_found found = {.walk = &walk, .states = &walk.states, .keys = &walk.keys};
+    struct verify_walk_orbit_summary orbit = {};
+    struct verify_input_list path = {};
+    PUSH(&path, ((struct verify_input){.kind = VINPUT_OPEN, .url = TEXT("/")}));
+    struct slice before = {};
+    for (unsigned i = 0; ok && i < 2; i++) {
+        struct verify_drive_result fork = {};
+        ok = verify_drive(&prepared, world, &walk.unanswered, &path, &fork, &error)
+             && fork.ok && fork.observed.presses.count == 2;
+        if (ok) {
+            // Omit the hidden slot only at the projection boundary. Replay still sees the full plan.
+            struct plan truncated = *fork.engine->plan;
+            truncated.slots.count--;
+            struct core_engine_core_engine projected = *fork.engine;
+            projected.plan = &truncated;
+            struct builder bytes = {};
+            struct verify_projection_result projection = verify_engine_state(&projected, &bytes);
+            struct verify_canonical_state lossy = verify_canonical_state_from_core(
+                &projected, projection, built(&bytes), false, (struct slice){}, false);
+            ok = projection.status != VERIFY_PROJECTION_ERROR
+                 && (!i || !slice_equal(before, fork.exact.bytes));
+            if (ok)
+                verify_visit(&prepared, world, &found, path, fork.observed, lossy, &projection,
+                             true, &fork.released, fork.engine, &orbit);
+            before = fork.exact.bytes;
+            if (!i)
+                PUSH(&path, ((struct verify_input){.kind = VINPUT_PRESS,
+                                                   .node = fork.observed.presses.at[1]}));
+        }
+        if (fork.engine)
+            core_engine_core_engine_drop(fork.engine);
+    }
+    ok = ok && verify_canonical_index_merges(&found.exact) == 1
+         && walk.exact_falsified && walk.states.count == 2 && walk.declined_paths.count == 1
+         && slice_starts(walk.declined_paths.at[0], TEXT("merge falsified:"));
+    if (world)
+        verify_world_drop(world);
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }
 
@@ -915,15 +1017,24 @@ static bool session_verify_tests_exact_state_queued_boundary(void) {
     struct scene_revision_option revision = {};
     if (ok)
         ok = core_engine_core_engine_take_revision(flight, &revision, &error)
-             && revision.some && flight->view.scene.out.some
-             && flight->view.scene.out.value.third.some
+             && revision.some
              && verify_canonical_engine_boundary_violations(flight) > 0;
     if (ok) {
         struct builder bytes = {};
         struct verify_projection_result projection = verify_engine_state(flight, &bytes);
         ok = projection.status == VERIFY_PROJECTION_ERROR
              && slice_contains(projection.error, TEXT("publication in flight"));
+        const struct scene_header *header = &revision.value.header;
+        struct acknowledgement ack =
+            acknowledgement_new(header->session, header->revision, header->generation);
+        ok = ok && core_engine_core_engine_acknowledge(flight, ack) == VERDICT_ACCEPTED
+             && !verify_canonical_engine_boundary_violations(flight)
+             && verify_engine_state(flight, &bytes).status != VERIFY_PROJECTION_ERROR;
     }
+    if (flight)
+        core_engine_core_engine_drop(flight);
+    if (engine)
+        core_engine_core_engine_drop(engine);
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }
 
@@ -939,6 +1050,7 @@ bool verify_test_session_verify_tests_exact_state(void) {
     EXACT_STATE_CASE(signed_zero)
     EXACT_STATE_CASE(replay)
     EXACT_STATE_CASE(toggle_cycle_and_cut)
+    EXACT_STATE_CASE(lossy_slot)
     EXACT_STATE_CASE(after_properties)
     EXACT_STATE_CASE(radio_actions)
     EXACT_STATE_CASE(timer_reaches_after)

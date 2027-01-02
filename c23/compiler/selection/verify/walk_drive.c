@@ -98,6 +98,10 @@ static bool verify_drive_engine_opts(struct verify_app *app, struct verify_world
                     result->declined_last = declined;
                 continue;
             }
+            if (i + 1 < path->count) {
+                *error = format("the replay diverged: {}", declined);
+                return false;
+            }
             result->ok = false;
             result->error = declined;
             return true;

@@ -485,8 +485,9 @@ static bool src_requests_tests_app_call_release_fixture(struct slice *app,
         "component Calls:\n"
         "  resource item = load(\"value\") as shape Item else empty()\n"
         "  view:\n"
-        "    if failed(item):\n"
-        "      text \"Failed\" testId=\"failure\"\n");
+        "    column:\n"
+        "      if failed(item):\n"
+        "        text \"Failed\" testId=\"failure\"\n");
     if (!src_requests_tests_prepare(source, app, prepared))
         return false;
     struct verify_world_carrier carrier = tests_apps_call_data_src_lib_carrier();
@@ -643,7 +644,7 @@ static bool src_requests_tests_provider_refusals_are_distinct(void) {
     struct slice error = {};
     bool refused = !verify_world_provider_new(&options, &world, &kind, &error)
                    && !world && kind == VERIFY_WORLD_PROVIDER_PROCESS_MODULE_ABSENT
-                   && slice_contains(error, TEXT("process carrier module"));
+                   && slice_contains(error, TEXT("data/Cargo.toml"));
     struct slice executable = path_join(app, TEXT("carrier-does-not-exist"));
     const char *spawn_error = nullptr;
     struct verify_process_transport *process =

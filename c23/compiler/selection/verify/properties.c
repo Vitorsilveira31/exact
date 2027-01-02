@@ -181,9 +181,8 @@ static struct json properties_false_claim(
     const struct ast_component *component,
     const struct properties_instance_scope *scope, struct slice_list assumptions) {
     struct verify_state replay_state = {};
-    struct slice checkpoint = {};
     struct slice error = {};
-    if (!verify_property_replay_state(app, walk, state, &replay_state, &checkpoint, &error))
+    if (!verify_property_replay_state(app, walk, state, &replay_state, &error))
         return verify_property_unknown_claim(
             property, format("a counterexample that replays ({})",
                              error.length ? error : TEXT("state key changed")),
@@ -200,8 +199,7 @@ static struct json properties_false_claim(
     if (old_state) {
         struct verify_state old_replay_state = {};
         struct slice old_error = {};
-        if (!verify_property_replay_state(app, walk, old_state, &old_replay_state,
-                                          nullptr, &old_error))
+        if (!verify_property_replay_state(app, walk, old_state, &old_replay_state, &old_error))
             return verify_property_unknown_claim(
                 property, format("a prior state that replays ({})",
                                  old_error.length ? old_error : TEXT("state key changed")),
@@ -221,23 +219,14 @@ static struct json properties_false_claim(
             property, TEXT("a counterexample that replays the property violation"),
             TEXT("replay did not confirm the same false property result"));
 
-    struct json witness = json_object();
-    struct slice_list inputs = {};
-    EACH (input, state->path)
-        PUSH(&inputs, verify_input_text(input));
-    json_set(&witness, TEXT("inputs"), json_texts(inputs));
-    json_set(&witness, TEXT("checkpoint"), json_text(checkpoint));
-    struct json claim = json_object();
-    json_set(&claim, TEXT("assumes"), json_texts(assumptions));
-    json_set(&claim, TEXT("counterexample"), witness);
-    json_set(&claim, TEXT("detail"),
-             json_text(format("property violated at `{}` (state values: {})",
-                             verify_path_text(&state->path),
-                             properties_state_values(&scoped_current, scope))));
-    json_set(&claim, TEXT("evidence"), properties_walk_evidence(walk));
-    json_set(&claim, TEXT("fact"), json_text(property->name));
-    json_set(&claim, TEXT("verdict"), json_text(TEXT("false")));
-    return claim;
+    struct slice detail = format("property violated at `{}` (state values: {})",
+                                 verify_path_text(&state->path),
+                                 properties_state_values(&scoped_current, scope));
+    struct verify_fact_replay replay = verify_facts_replay_state(app, walk, state, &error);
+    struct verify_fact_result claim = verify_facts_replayed_or_unknown(
+        property->name, properties_walk_evidence(walk), detail, assumptions, &replay,
+        state->observed.key, false);
+    return verify_fact_json(&claim);
 }
 
 static void properties_eval_over_walk(

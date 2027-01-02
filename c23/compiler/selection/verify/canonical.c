@@ -16,7 +16,7 @@ uint64_t verify_canonical_engine_boundary_violations(
     if (!engine) return 0;
     uint64_t violations = engine->queue.count ? 1 : 0;
 #if EXACT_NATIVE
-    if (engine->view.scene.out.some && engine->view.scene.out.value.third.some)
+    if (host_publication_in_flight(&engine->view.status))
         violations++;
 #else
     if (publisher_canonical_stamp(&engine->view.scene).second) violations++;

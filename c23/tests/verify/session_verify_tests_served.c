@@ -2,7 +2,6 @@
 #include "session_verify_tests_served.h"
 
 #include "../../compiler/selection/verify/child_session.h"
-#include "../../compiler/selection/verify/verify_worker.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -156,11 +155,21 @@ static bool served_test_finish_session(struct served_fixture *fixture) {
     return closed && exited && removed;
 }
 
-static bool served_test_receipt(struct verify_child_client *client) {
+static bool served_test_receipt(struct served_fixture *fixture, bool move_resident) {
+    struct verify_child_client *client = &fixture->client;
     struct json request = OBJECT({TEXT("depth"), json_u64(1)});
     struct slice handle = {}, error = {};
     if (!verify_child_client_start(client, &request, &handle, &error))
         return false;
+    if (move_resident) {
+        struct verify_child_client other = {.fd = -1};
+        if (!verify_child_client_connect(fixture->dir, &other, &error))
+            return false;
+        bool moved = served_test_open(&other, TEXT("/about"));
+        verify_child_client_disconnect(&other);
+        if (!moved)
+            return false;
+    }
     struct verify_child_wait_result waited = verify_child_client_wait(client, handle, 60000);
     struct cli_outcome outcome = {};
     if (waited.kind != VERIFY_CHILD_WAIT_DONE
@@ -171,52 +180,31 @@ static bool served_test_receipt(struct verify_child_client *client) {
     const struct json *properties = json_get(&outcome.result, TEXT("properties"));
     bool ok = coverage && coverage->kind == JSON_STRING
            && slice_equal(coverage->string, TEXT("incomplete"))
-           && claims && claims->kind == JSON_ARRAY
-           && properties && properties->kind == JSON_ARRAY
+           && claims && claims->kind == JSON_ARRAY && claims->array.count == 7
+           && (!properties || (properties->kind == JSON_ARRAY && !properties->array.count))
            && slice_starts(
                outcome.text,
                TEXT("verify routes: incomplete (hostless): 6 held, 0 false, 1 unknown"));
     if (!ok)
-        print_error(format("served receipt: {} / {}\n", outcome.text, json_print(json_array(outcome.findings))));
+        print_error(format("served receipt: {}\n", json_print(outcome.result)));
     return ok;
 }
 
-struct served_test_callback {
-    struct slice app, dir;
-    bool moved;
-};
-
-// Test-only injected verifier: it changes the resident through its real session socket, then
-// runs the production hostless worker. No production fault switch or mutation branch is used.
-static bool served_test_mutating_callback(struct served_test_callback *callback,
-                                          struct cli_outcome *outcome) {
-    struct verify_child_client resident = {.fd = -1};
-    struct slice error = {};
-    if (!verify_child_client_connect(callback->dir, &resident, &error))
-        return false;
-    bool opened = served_test_open(&resident, TEXT("/about"));
-    verify_child_client_disconnect(&resident);
-    if (!opened)
-        return false;
-    callback->moved = true;
-    struct json request = OBJECT({TEXT("depth"), json_u64(1)});
-    return verify_worker_run(callback->app, &request, nullptr, nullptr, outcome, &error);
-}
-
 static bool served_test_walk_leaves_session(struct served_fixture *fixture,
-                                            struct served_test_callback *callback,
+                                            bool move_resident,
                                             struct slice *error) {
     struct slice before = {};
     uint32_t turns_before = 0;
-    if (!served_test_checkpoint(&fixture->client, &before)
+    if (!served_test_open(&fixture->client, TEXT("/items/1"))
+        || !served_test_press_increment(&fixture->client)
+        || !served_test_checkpoint(&fixture->client, &before)
         || !served_test_turn_count(&fixture->client, &turns_before)) {
         *error = TEXT("could not read the resident session before the walk");
         return false;
     }
 
-    struct cli_outcome receipt = {};
-    if (!served_test_mutating_callback(callback, &receipt) || !callback->moved) {
-        *error = TEXT("the injected verifier did not complete");
+    if (!served_test_receipt(fixture, move_resident)) {
+        *error = TEXT("the resident did not return the expected receipt");
         return false;
     }
 
@@ -234,33 +222,16 @@ static bool served_test_walk_leaves_session(struct served_fixture *fixture,
     return false;
 }
 
-static bool served_test_mutation_is_refused(struct served_fixture *fixture) {
-    if (!served_test_open(&fixture->client, TEXT("/items/1"))
-        || !served_test_press_increment(&fixture->client))
-        return false;
-    struct served_test_callback callback = {.app = fixture->app, .dir = fixture->dir};
-    struct slice error = {};
-    bool accepted = served_test_walk_leaves_session(fixture, &callback, &error);
-    return !accepted && callback.moved
-           && slice_contains(error, TEXT("the walk moved the session"));
-}
-
 bool verify_test_session_verify_tests_served(void) {
     struct served_fixture real = {.process.pid = -1, .client.fd = -1};
     if (!served_test_prepare_session(&real, "real")) {
         served_test_finish_session(&real);
         return false;
     }
-    bool started = served_test_open(&real.client, TEXT("/items/1"))
-                   && served_test_press_increment(&real.client);
-    struct slice before = {}, after = {};
-    uint32_t turns_before = 0, turns_after = 0;
-    bool unchanged = started && served_test_checkpoint(&real.client, &before)
-                     && served_test_turn_count(&real.client, &turns_before)
-                     && served_test_receipt(&real.client)
-                     && served_test_checkpoint(&real.client, &after)
-                     && served_test_turn_count(&real.client, &turns_after)
-                     && slice_equal(before, after) && turns_before == turns_after;
+    struct slice error = {};
+    bool unchanged = served_test_walk_leaves_session(&real, false, &error);
+    if (!unchanged)
+        print_error(format("resident: {}\n", error));
     if (!served_test_finish_session(&real) || !unchanged)
         return false;
 
@@ -269,6 +240,9 @@ bool verify_test_session_verify_tests_served(void) {
         served_test_finish_session(&seeded);
         return false;
     }
-    bool refused = served_test_mutation_is_refused(&seeded);
+    bool refused = !served_test_walk_leaves_session(&seeded, true, &error)
+                   && slice_contains(error, TEXT("the walk moved the session"));
+    if (!refused)
+        print_error(format("resident mutation: {}\n", error));
     return served_test_finish_session(&seeded) && refused;
 }

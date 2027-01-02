@@ -500,7 +500,7 @@ static bool session_verify_tests_footprints_and_certify_negative_controls(void) 
             "  action run(capture_x: number):\n"
             "    out = 1\n"
             "  view:\n"
-            "    text `${out}`\n",
+            "    text `${{out}}`\n",
             slice_of(capture_predicates[i]));
         struct ast_file capture_file = {};
         struct syntax_error syntax = {};
@@ -665,7 +665,7 @@ static bool session_verify_tests_footprints_and_certify_prestate_parameter_colli
         "  action set{}:\n"
         "    x = {}\n"
         "  view:\n"
-        "    text `${x}`\n",
+        "    text `${{x}}`\n",
         slice_of(action), slice_of(action[0] == '(' ? "pre_x" : "x"));
     struct ast_file file = {};
     struct syntax_error syntax = {};

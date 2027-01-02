@@ -2,7 +2,7 @@
 // Include after replay.c in the verifier translation unit.
 
 static struct verify_fact_replay verify_facts_replay_state(
-    struct verify_app *app, struct verify_walk *walk, const struct verify_state *state,
+    struct verify_app *app, const struct verify_walk *walk, const struct verify_state *state,
     struct slice *reason) {
     struct verify_fact_replay fact = {
         .status = VERIFY_FACT_REPLAY_UNCONFIRMED,
@@ -15,7 +15,8 @@ static struct verify_fact_replay verify_facts_replay_state(
 
     struct verify_input_list path = state->path;
     struct verify_replay_result replay = {};
-    if (!verify_replay_observe(app, walk->world, &walk->unanswered, &path, &replay, reason)) {
+    struct slice_list unanswered = walk->unanswered;
+    if (!verify_replay_observe(app, walk->world, &unanswered, &path, &replay, reason)) {
         fact.reason = reason->length ? *reason : TEXT("the fresh engine refused the UI replay");
         return fact;
     }
