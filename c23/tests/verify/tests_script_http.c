@@ -116,7 +116,7 @@ static bool tests_script_http_a_waiting_send_needs_failure_view(void) {
         "import { fetch } from \"exact:http\";\n"
         "function load() {\n"
         "  try { return fetch(\"https://api.example.test/item\", "
-        "{ method: \"PUT\", exactBodyFrom: \"app:/tmp/a\" }).status + \"\"; }\n"
+        "{ method: \"PUT\", [\"exactBody\" + String.fromCharCode(70) + \"rom\"]: \"app:/tmp/a\" }).status + \"\"; }\n"
         "  catch { return \"caught\"; }\n"
         "}\n"
         "export { load };\n";

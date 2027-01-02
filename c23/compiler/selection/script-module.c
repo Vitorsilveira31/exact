@@ -150,8 +150,7 @@ bool script_module_compile(struct script_module *module, struct slice app, const
                     continue;
                 fetch = true;
                 PUSH(&lines, line);
-            } else if (uses_http && slice_is(family, "fs.read")
-                       && slice_contains(output.output, TEXT("exactBodyFrom"))) {
+            } else if (uses_http && slice_is(family, "fs.read")) {
                 PUSH(&lines, line);
             } else if (uses_secrets && slice_is(family, "secret.keep")) {
                 PUSH(&lines, line);
