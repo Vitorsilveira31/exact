@@ -360,27 +360,34 @@ static bool read_result(struct script_js *self, JSValueRef answer, struct json *
 
 static bool actor_poll(struct script_js *self, struct script_actor_turn *turn, struct slice *error) {
     JSContextRef context = self->context;
-    for (uint32_t i = 0; i < self->waiting_calls.count;) {
-        struct actor_waiting_call call = self->waiting_calls.at[i];
-        JSValueRef exception = nullptr;
-        JSValueRef answer = JSObjectCallAsFunction(context, call.read, nullptr, 0, nullptr, &exception);
-        if (exception) {
-            *error = value_text(context, exception);
-            return false;
+    struct actor_waiting_call_list *pending = &self->waiting_calls;
+    while (pending->count) {
+        struct script_actor_result result = {};
+        uint32_t i = 0;
+        for (; i < pending->count; i++) {
+            JSValueRef exception = nullptr;
+            JSValueRef answer = JSObjectCallAsFunction(context, pending->at[i].read, nullptr, 0, nullptr,
+                                                      &exception);
+            if (exception || !answer) {
+                *error = exception ? value_text(context, exception) : TEXT("app.ts did not return a result");
+                return false;
+            }
+            if (JSValueIsUndefined(context, answer))
+                continue;
+            TRY(read_result(self, answer, &result.result, error));
+            break;
         }
-        if (!answer || JSValueIsUndefined(context, answer)) {
-            i++;
-            continue;
+        if (i == pending->count) {
+            if (self->waiting_requests.count)
+                break;
+            i = 0;
+            result.unsettled = true;
         }
-        if (!JSValueIsString(context, answer)) {
-            *error = TEXT("app.ts did not return a result");
-            return false;
-        }
-        struct json result = {};
-        TRY(read_result(self, answer, &result, error));
-        PUSH(&turn->results, {call.id, result});
-        JSValueUnprotect(context, call.read);
-        REMOVE(&self->waiting_calls, i, 1);
+        result.id = pending->at[i].id;
+        PUSH(&turn->results, result);
+        JSValueUnprotect(context, pending->at[i].read);
+        // The actor fills each vacated promise slot from the tail before scanning again.
+        pending->at[i] = pending->at[--pending->count];
     }
     // The first turn also reports rejections raised while loading the module.
     turn->faults = TAKE(&self->faults);
@@ -515,6 +522,10 @@ static bool script_js_open_internal(struct slice program, const struct script_gr
         JSStringRef source = js_string(TEXT(
             "(report => {"
             " const getOwn = Object.getOwnPropertyDescriptor;"
+            " const prototype = Object.getPrototypeOf;"
+            " const names = new Map([Error, TypeError, RangeError, ReferenceError, SyntaxError,"
+            "   EvalError, URIError, AggregateError].map(type => [type.prototype, type.name]));"
+            " const errorName = names.get.bind(names);"
             " const take = Function.prototype.call.bind(String.prototype.slice);"
             " return function (promise, reason) {"
             "  let message = 'JavaScript promise rejected';"
@@ -523,7 +534,11 @@ static bool script_js_open_internal(struct slice program, const struct script_gr
             "   try {"
             "    const descriptor = getOwn(reason, 'message');"
             "    const data = descriptor && getOwn(descriptor, 'value');"
-            "    if (data && typeof data.value === 'string') message = data.value;"
+            "    if (data && typeof data.value === 'string') {"
+            "     const name = errorName(prototype(reason));"
+            "     const text = take(data.value, 0, 512);"
+            "     message = name ? (text ? name + ': ' + text : name) : text;"
+            "    }"
             "   } catch {}"
             "  }"
             "  report(take(message, 0, 512));"

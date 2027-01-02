@@ -476,12 +476,10 @@ static bool actor_refused(const struct api_reply *reply) {
 }
 
 static struct slice actor_result_error(const struct json *result) {
-    bool ok = true;
-    struct slice message = {};
-    return json_is_bool(json_get(result, TEXT("ok")), &ok) && !ok
-                   && json_is_text(json_get(result, TEXT("message")), &message)
-               ? message
-               : (struct slice){};
+    struct json ok = json_member(result, TEXT("ok"));
+    struct json message = json_member(result, TEXT("message"));
+    return ok.kind == JSON_BOOL && !ok.boolean && message.kind == JSON_STRING
+               ? message.string : (struct slice){};
 }
 
 static void actor_end(struct contract_test_actor *actor) {
@@ -502,7 +500,18 @@ static bool actor_result(struct contract_test *t, const struct script_actor_resu
     uint32_t index = (uint32_t)(saved - actor->calls.at);
     REMOVE(&actor->calls, index, 1);
     struct test_send_reply answer = call_answer(&call);
-    TRY(script_reply(t->plan, call.source, &result->result, &answer.reply, error));
+    if (result->unsettled) {
+        answer.reply = (struct api_reply){
+            .kind = API_REPLY_CALLED,
+            .called.error = {
+                .kind = API_CALL_FAILURE_KIND_UNAVAILABLE,
+                .message = format("[js:unsettled-microtask] {}: unsettled microtask or pending promise: "
+                                  "export `{}` returned an unsettled Promise", call.source, call.source),
+            },
+        };
+    } else {
+        TRY(script_reply(t->plan, call.source, &result->result, &answer.reply, error));
+    }
     answer.actor = true;
     answer.actor_epoch = epoch;
     answer.arranged = arranged;

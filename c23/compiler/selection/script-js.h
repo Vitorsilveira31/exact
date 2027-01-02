@@ -18,6 +18,7 @@ LIST(script_actor_request_list, struct script_actor_request);
 struct script_actor_result {
     uint64_t id;
     struct json result;
+    bool unsettled;
 };
 LIST(script_actor_result_list, struct script_actor_result);
 

@@ -73,13 +73,22 @@ static bool authored_script_actor(void) {
         struct slice name = fixture.file.tests.at[i].name;
         struct slice expected = {};
         if (slice_is(name, "a rejection"))
-            expected = TEXT("nobody waits");
+            expected = TEXT("Error: nobody waits");
         else if (slice_in(name, "a fault beside it", "a fault after the second reply (pair)",
                           "a fault after the second reply (trio)"))
             expected = TEXT("a fault of the app");
         expected_failures += expected.length != 0;
         struct contract_test_result row = {};
         bool ran = session_verify_src_authored_tests_run(&fixture, i, &row);
+        if (slice_is(name, "a cancelled caller")) {
+            struct slice_list inputs = TEXTS(TEXT("open /"), TEXT("deliver 1 called"), TEXT("press login"),
+                                            TEXT("press login"), TEXT("press join"), TEXT("deliver 4 called"),
+                                            TEXT("deliver 3 called"));
+            if (!slice_list_equal(row.inputs, inputs)) {
+                print_error(format("cancelled caller: {}\n", slice_join(row.inputs, TEXT(", "))));
+                ok = false;
+            }
+        }
         uint32_t count = row.failures.count + row.assertions.count;
         struct slice message = row.failures.count ? row.failures.at[0].second
                                : row.assertions.count ? row.assertions.at[0].second : row.unknown;
@@ -93,17 +102,25 @@ static bool authored_script_actor(void) {
     bool removed = session_verify_src_authored_tests_remove(fixture.root);
     struct session_verify_src_authored_tests_fixture initial = {};
     struct slice module = format("Promise.reject(new Error('initialization failed'));\n{}", script);
+    module = slice_replace(module, TEXT("Promise.reject(new Error(\"nobody waits\"))"),
+                           TEXT("return new Promise(() => {})"));
     struct slice probe = TEXT("test \"module rejection\":\n"
                               "  tap \"add\"\n"
                               "  expect state list == \"Milk\"\n"
-                              "  expect fetch \"https://api.example.test/\" times == 1\n");
-    struct contract_test_result row = {};
+                              "  expect fetch \"https://api.example.test/\" times == 1\n"
+                              "test \"no provider can settle the promise\":\n"
+                              "  tap \"spill\"\n"
+                              "  expect no failures\n");
+    struct contract_test_result row = {}, pending = {};
     bool captured = authored_script_manifest(&initial, app, module, TEXT("net.fetch https://api.example.test"),
                                               probe, manifest)
                     && session_verify_src_authored_tests_run(&initial, 0, &row)
                     && !row.unknown.length && row.failures.count + row.assertions.count == 1
                     && slice_contains(row.failures.count ? row.failures.at[0].second : row.assertions.at[0].second,
-                                      TEXT("initialization failed"));
+                                      TEXT("Error: initialization failed"))
+                    && session_verify_src_authored_tests_run(&initial, 1, &pending)
+                    && !pending.unknown.length && !pending.failures.count && pending.assertions.count == 1
+                    && slice_contains(pending.assertions.at[0].second, TEXT("[js:unsettled-microtask] addNote:"));
     if (initial.root.length)
         removed &= session_verify_src_authored_tests_remove(initial.root);
     return removed && ok && expected_failures == 4 && captured;
