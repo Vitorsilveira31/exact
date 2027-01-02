@@ -191,6 +191,10 @@ static bool verify_make_engine(struct verify_app *self,
                                struct core_engine_core_engine **out,
                                struct verify_collection_engine **collection_out,
                                struct slice *error) {
+    if (verify_cancelled(self)) {
+        *error = TEXT("the walk was cancelled");
+        return false;
+    }
     if (self->engine_factory)
         return self->engine_factory(self->engine_factory_context, self, out, collection_out,
                                     error);

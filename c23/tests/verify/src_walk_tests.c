@@ -410,8 +410,11 @@ static bool src_walk_properties(struct src_walk_fixture *fixture, struct json *p
     };
     walk.url_context = &adapter;
     walk.url_ops = verify_url_adapter_engine_ops();
+    *properties = json_array((struct json_list){});
     bool ok = verify_walk_run(&app, app.expanded, &walk, &error)
               && verify_properties_receipt(&app, &walk, properties, &error);
+    if (!ok)
+        print_error(format("component properties: {}\n", error));
     verify_world_drop(world);
     return ok;
 }
@@ -422,8 +425,12 @@ static bool src_walk_property_verdicts(struct json *properties, const char *firs
         return false;
     const struct json *a = json_get(&properties->array.at[0], TEXT("verdict"));
     const struct json *b = json_get(&properties->array.at[1], TEXT("verdict"));
-    return a && a->kind == JSON_STRING && slice_is(a->string, first)
-           && b && b->kind == JSON_STRING && slice_is(b->string, second);
+    bool ok = a && a->kind == JSON_STRING && slice_is(a->string, first)
+              && b && b->kind == JSON_STRING && slice_is(b->string, second);
+    if (!ok)
+        print_error(format("expected {} and {}, got {}\n", slice_of(first), slice_of(second),
+                           json_print(*properties)));
+    return ok;
 }
 
 bool verify_test_src_walk_after_components(void) {
