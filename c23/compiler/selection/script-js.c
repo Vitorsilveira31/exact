@@ -9,6 +9,7 @@
 #endif
 
 #include "script-js.h"
+#include "../base/outside.h"
 
 #if defined(__APPLE__) && TARGET_OS_OSX
 
@@ -145,8 +146,15 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
             if (!grant_set_permits(&self->grants->allowed, &read))
                 return capability_denied(context, TEXT("fs.read"), outside);
         }
+        struct web_url url = {};
+        if (!web_url_parse(target, &url, &error))
+            return refusal(context, format("bad URL: {}", error), TEXT(""), TEXT(""), TEXT(""));
+        if (url.username.length || url.password.some)
+            return refusal(context, TEXT("URL must not contain userinfo"), TEXT(""), TEXT(""), TEXT(""));
         if (!grants_origin_of(target, &origin, &error))
-            return refusal(context, error, TEXT(""), TEXT(""), TEXT(""));
+            return refusal(context, format("bad URL: {}", error), TEXT(""), TEXT(""), TEXT(""));
+        if (!slice_in(origin.scheme, "http", "https"))
+            return refusal(context, TEXT("HTTP fetch requires http or https URL"), TEXT(""), TEXT(""), TEXT(""));
         struct grants_operation request = {
             .kind = GRANTS_OPERATION_FETCH_METHOD, .fetch_method = {origin, method.value},
         };
