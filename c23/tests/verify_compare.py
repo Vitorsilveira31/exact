@@ -25,6 +25,9 @@ NAVIGATION_DEPTHS = (1, 2, 6)
 TIMEOUT_SECONDS = 240
 CHECKPOINT_ID = re.compile(r"\d+\.[0-9a-fA-F]{16}\Z")
 TEXT_CHECKPOINT = re.compile(r"(?m)(\bat\s+|^)(\d+\.[0-9a-fA-F]{16})(?=:|$)")
+REPLAY_CHECKPOINT = re.compile(
+    r"(?m)(?<= -> checkpoint )\d+\.[0-9a-fA-F]{16}(?=, replayed by a fresh session|$)"
+)
 WALK_TIME = re.compile(
     r"(\b\d+ states of at most \d+, depth \d+ of \d+, \d+ inputs, \d+ cut, [^;\n]+?, )"
     r"\d+(?= ms; from )"
@@ -173,6 +176,10 @@ def checkpoint_id(value: str, ids: dict[str, str]) -> str:
     return value
 
 
+def normalize_replay(value: str, ids: dict[str, str]) -> str:
+    return REPLAY_CHECKPOINT.sub(lambda match: checkpoint_id(match[0], ids), value)
+
+
 def normalize_json(value: object, ids: dict[str, str], parent: str = "") -> object:
     if isinstance(value, dict):
         result = {}
@@ -180,6 +187,8 @@ def normalize_json(value: object, ids: dict[str, str], parent: str = "") -> obje
             child = value[name]
             if name in {"checkpoint", "checkpoint_id", "checkpointId"} and isinstance(child, str):
                 child = checkpoint_id(child, ids)
+            elif name == "actual" and value.get("id") == "verify.false" and isinstance(child, str):
+                child = normalize_replay(child, ids)
             elif name == "elapsed_ms" and parent in {"walk", "receipt"} and type(child) in (int, float):
                 child = 0
             else:
@@ -193,6 +202,7 @@ def normalize_json(value: object, ids: dict[str, str], parent: str = "") -> obje
 
 def normalized_output(value: str, ids: dict[str, str], json_mode: bool) -> dict:
     if not json_mode:
+        value = normalize_replay(value, ids)
         value = WALK_TIME.sub(r"\g<1>0", value)
         value = RECEIPT_TIME.sub(r"\g<1>0", value)
         return {"kind": "text", "value": TEXT_CHECKPOINT.sub(
