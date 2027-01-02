@@ -96,9 +96,7 @@ bool ts_constant_grants(struct ts_tokens tokens, uint32_t start, uint32_t end,
     return constant(&reader, &start, 0, literal) && start == end;
 }
 
-// Admission only reads a grant export that is constant. A computed declaration is diagnosed
-// by the TypeScript build, where the rest of the program is checked.
-void ts_read_grants(const struct ts_module *file, struct fetch_grants *grants, struct slice_list *secrets) {
+bool ts_grant_export(const struct ts_module *file, struct syntax_span *span, struct slice *value) {
     struct ts_tokens t = file->tokens;
     bool exported = false;
     for (uint32_t i = 0; i + 2 < t.count; i = ts_next(t, i)) {
@@ -108,7 +106,7 @@ void ts_read_grants(const struct ts_module *file, struct fetch_grants *grants, s
         }
     }
     if (!exported)
-        return;
+        return false;
     struct grant_reader reader = {.tokens = t};
     for (uint32_t i = 0; i + 3 < t.count; i = ts_next(t, i)) {
         if (!ts_is(t, i, "const") || t.at[i + 1].kind != TS_WORD)
@@ -135,24 +133,34 @@ void ts_read_grants(const struct ts_module *file, struct fetch_grants *grants, s
             slice_slice_map_put(&reader.constants, name, literal);
             continue;
         }
-        struct slice_list fetch = {};
-        EACH (raw, slice_lines(literal)) {
-            struct slice line = slice_trim(*raw);
-            struct slice_list words = slice_split_whitespace(line);
-            if (!words.count)
-                continue;
-            if (slice_is(line, "timers") || slice_is(words.at[0], "sqlite.open")) {
-                *secrets = (struct slice_list){};
-                return;
-            }
-            if (slice_is(words.at[0], "net.fetch"))
-                PUSH(&fetch, line);
-            if (slice_in(words.at[0], "secret.keep", "secret.hold"))
-                PUSH(secrets, line);
-        }
         uint32_t end = t.at[ts_is(t, at, ";") ? at : at - 1].end;
-        *grants = (struct fetch_grants){ts_span(file->text, t.at[i - 1].start, end), fetch};
-        return;
+        *span = ts_span(file->text, t.at[i - 1].start, end);
+        *value = literal;
+        return true;
     }
+    return false;
+}
+
+void ts_read_grants(const struct ts_module *file, struct fetch_grants *grants, struct slice_list *secrets) {
+    struct syntax_span span;
+    struct slice literal;
+    if (!ts_grant_export(file, &span, &literal))
+        return;
+    struct slice_list fetch = {};
+    EACH (raw, slice_lines(literal)) {
+        struct slice line = slice_trim(*raw);
+        struct slice_list words = slice_split_whitespace(line);
+        if (!words.count)
+            continue;
+        if (slice_is(line, "timers") || slice_is(words.at[0], "sqlite.open")) {
+            *secrets = (struct slice_list){};
+            return;
+        }
+        if (slice_is(words.at[0], "net.fetch"))
+            PUSH(&fetch, line);
+        if (slice_in(words.at[0], "secret.keep", "secret.hold"))
+            PUSH(secrets, line);
+    }
+    *grants = (struct fetch_grants){span, fetch};
 }
 #endif

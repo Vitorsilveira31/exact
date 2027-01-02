@@ -168,12 +168,13 @@ static bool verify_world_answer(struct verify_world *world,
 
     bool answered;
     if (world->script) {
+        bool one_shot = call->capability.info.kind.kind == PROTOCOL_KIND_ONE_SHOT;
         if (world->script_error.length
-            || !script_module_call(world->script, call->source, call->args, out, &world->script_error)) {
+            || !script_module_call(world->script, call->source, one_shot, call->args, out,
+                                   &answered, &world->script_error)) {
             *error = world->script_error;
             return false;
         }
-        answered = true;
     } else if (carrier->issued) {
         answered = carrier->issued(carrier->context, &call->capability, call->target,
                                    call->source, call->args, out);

@@ -7,10 +7,12 @@ struct script_module {
     const struct plan *plan;
     struct slice program;
     struct slice_list sources;
+    struct grant_set grants;
 };
 
 bool script_module_compile(struct script_module *module, struct slice app, const struct plan *plan,
                            struct slice *error);
-bool script_module_call(struct script_module *module, struct slice source, struct u8_list args,
-                        struct api_reply *reply, struct slice *error);
+bool script_module_call(struct script_module *module, struct slice source, bool one_shot,
+                        struct u8_list args, struct api_reply *reply, bool *answered,
+                        struct slice *error);
 #endif
