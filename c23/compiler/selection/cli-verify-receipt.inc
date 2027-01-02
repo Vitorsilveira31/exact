@@ -5,41 +5,102 @@
 struct verify_report {
     size_t render_loops, list_sites, list_loops, declared_maxima;
     uint64_t max_render_rows, max_list_steps;
-    size_t expected[16], visited[16];
-    struct warnings_finding_compile_error_list warnings;
-    bool outlet_visits;
+    struct slice_size_map kinds;
+    struct slice_list coverage, refused, warnings, limits;
 };
 
-static struct verify_report verify_termination_report(const struct verify_app *app) {
-    const struct plan *plan = app->plan;
+static const struct source_map *verify_termination_map(const struct verify_app *app, struct slice *error) {
+    struct u8_list encoded = plan_encode(app->plan);
+    for (unsigned mode = 0; mode < 2; mode++) {
+        struct compile_session session = compile_session_for_target((struct slice_option){});
+        session.hostless = mode == 0;
+        struct verify_app context = {.app = app->app, .token = app->token};
+        struct port_compiled compiled = {};
+        struct compile_error_list errors = {};
+        if (!compile_session_with_cx_port_compiled_compile_error_list_result(
+                &session, compile_verify_app, &context, &compiled, &errors)) {
+            *error = format("The mapped compile failed. Resolve the diagnostic and run exact verify again. {}",
+                            compile_errors_text(errors));
+            return nullptr;
+        }
+        bool collection = compiled.kind == PORT_COMPILED_COLLECTION;
+        const struct plan *mapped = collection ? &compiled.collection.plan.plan : &compiled.ordinary.first;
+        if (u8_list_equal(plan_encode(mapped), encoded))
+            return BOX(collection ? compiled.collection.map : compiled.ordinary.second);
+    }
+    *error = TEXT("the app changed while locating termination warnings. Run exact verify again.");
+    return nullptr;
+}
+
+static void verify_termination_entry(struct verify_report *report, const struct verify_app *app,
+                                     struct slice kind, struct slice name, struct slice source,
+                                     const struct plan *plan, const struct source_map *map) {
+    bool main = slice_is(kind, "main");
+    struct slice owner = main ? TEXT("main entry `app`") : format("{} `{}`", kind, name);
+    const size_t *count = slice_size_map_get(report->kinds, kind);
+    slice_size_map_put(&report->kinds, kind, count ? *count + 1 : 1);
     struct termination_check check = termination_check_new(plan);
-    struct verify_report report = {};
-    report.list_loops = check.iteration_sites;
-    for (uint32_t i = 0; i < check.bounds.count; i++) {
-        const struct site_bound *bound = &check.bounds.at[i];
+    report->list_loops += check.iteration_sites;
+    bool warnings = false;
+    EACH (bound, check.bounds) {
+        warnings |= !site_bound_holds_for_all_admitted_values(bound) || warnings_unbounded_rows(plan, bound);
         if (!(bound->steps.kind == TERMINATION_BOUND_AT_MOST && bound->steps.at_most == 0))
-            report.list_sites++;
+            report->list_sites++;
         if (bound->steps.kind == TERMINATION_BOUND_AT_MOST
             && bound->steps.at_most <= LIST_STEP_LIMIT
-            && bound->steps.at_most > report.max_list_steps)
-            report.max_list_steps = bound->steps.at_most;
+            && bound->steps.at_most > report->max_list_steps)
+            report->max_list_steps = bound->steps.at_most;
         if (bound->site.kind == TERMINATION_SITE_RENDER_REGION
             && plan->regions.at[bound->site.render_region].kind == REGION_KIND_EACH) {
-            report.render_loops++;
+            report->render_loops++;
             if (bound->instances.kind == TERMINATION_BOUND_AT_MOST
-                && bound->instances.at_most > report.max_render_rows)
-                report.max_render_rows = bound->instances.at_most;
+                && bound->instances.at_most > report->max_render_rows)
+                report->max_render_rows = bound->instances.at_most;
         }
     }
     EACH (row, plan->list_maxima)
         if (row->maximum > 0)
-            report.declared_maxima++;
+            report->declared_maxima++;
+    struct slice_list counts = {};
     for (uint32_t i = 0; i < VERIFY_COVERAGE_SIZE; i++) {
-        report.expected[i] = check.coverage.expected.value.at[i];
-        report.visited[i] = check.coverage.visited.value.at[i];
+        uint64_t expected = check.coverage.expected.value.at[i];
+        uint64_t visited = check.coverage.visited.value.at[i];
+        PUSH(&counts, format("{} {}/{}", VERIFY_COVERAGE_NAMES[i], visited, expected));
+        if (visited != expected)
+            PUSH(&report->warnings,
+                 format("{}: {}: Incomplete analysis of {} ({} of {} visited). This is a fault in the analysis, not in the app. Report this coverage mismatch with the entry and counts.",
+                        source, owner, VERIFY_COVERAGE_NAMES[i], visited, expected));
     }
-    report.warnings = termination_warnings(check, source_map_parts(app->map));
-    report.outlet_visits = !app->map->walks_visits;
+    PUSH(&report->coverage, format("{}: {}", owner, slice_join(counts, TEXT(", "))));
+    if (!warnings)
+        return;
+    struct slice error = {};
+    if (main)
+        map = verify_termination_map(app, &error);
+    if (!map || !map->sites || !map->sources) {
+        PUSH(&report->refused, main ? format("Cannot place termination warnings for {} ({}): {}", owner, source, error)
+                                   : format("Cannot place termination warnings for {}: the compiler returned no source map. Run exact verify again.", owner));
+        return;
+    }
+    struct termination term = {.warnings = termination_warnings(check, source_map_parts(map)),
+                               .outlet_visits = main && !map->walks_visits};
+    struct compile_error_list_bool_compile_error_pair_list_pair grouped =
+        termination_grouped(&term, source, app->canonical);
+    EACH (finding, grouped.first) {
+        struct slice file = termination_file(finding, source, app->canonical);
+        struct slice place = termination_place(file, finding->span.line, finding->span.col);
+        PUSH(&report->warnings, format("{}: {}: {}", owner, place, finding->message));
+    }
+    EACH (pair, grouped.second)
+        PUSH(pair->first ? &report->limits : &report->warnings, format("{}: {}", owner, pair->second.message));
+}
+
+#include "verify/snapshot-entries.inc"
+
+static struct verify_report verify_termination_report(const struct verify_app *app) {
+    struct verify_report report = {};
+    verify_termination_entry(&report, app, TEXT("main"), TEXT("app"), TEXT("app.contract"), app->plan, app->map);
+    verify_snapshot_entries(app, &report);
     return report;
 }
 static struct json verify_walk_json(const struct verify_walk *walk, const struct slice_list *fixed,
@@ -261,15 +322,11 @@ static struct slice_list verify_varied_base(void) {
 }
 
 static struct slice verify_termination_detail(const struct verify_report *report) {
-    struct builder coverage = {};
-    put_format(&coverage, "Entries checked by kind (1 main). Bodies visited / in plan:\nmain entry `app`: ");
-    for (uint32_t i = 0; i < VERIFY_COVERAGE_SIZE; i++) {
-        if (i)
-            put(&coverage, TEXT(", "));
-        put_format(&coverage, "{} {}/{}", VERIFY_COVERAGE_NAMES[i], (uint64_t)report->visited[i],
-                   (uint64_t)report->expected[i]);
-    }
-    return built(&coverage);
+    struct slice_list kinds = {};
+    EACH (entry, report->kinds)
+        PUSH(&kinds, format("{} {}", (uint64_t)entry->value, entry->key));
+    return format("Entries checked by kind ({}). Bodies visited / in plan:\n{}",
+                  slice_join(kinds, TEXT(", ")), slice_join(report->coverage, TEXT("\n")));
 }
 
 static struct slice verify_termination_success_detail(const struct verify_report *report) {
@@ -283,53 +340,23 @@ static struct slice verify_termination_success_detail(const struct verify_report
                   report->max_list_steps, basis, verify_termination_detail(report));
 }
 
-static struct verify_fact_result verify_termination_result(const struct verify_app *app,
+static struct verify_fact_result verify_termination_result(const struct verify_app *,
                                                             const struct verify_walk *walk,
                                                             struct verify_report *report,
                                                             const struct slice_list *fixed,
                                                             const struct slice_list *varied) {
-    struct slice_list warnings = {}, limits = {};
-    for (uint32_t i = 0; i < VERIFY_COVERAGE_SIZE; i++)
-        if (report->visited[i] != report->expected[i])
-            PUSH(&warnings,
-                 format("app.contract: main entry `app`: Incomplete analysis of {} ({} of {} visited). This is a fault in the analysis, not in the app. Report this coverage mismatch with the entry and counts.",
-                       VERIFY_COVERAGE_NAMES[i], (uint64_t)report->visited[i],
-                       (uint64_t)report->expected[i]));
-    struct termination report_term = {
-        .warnings = report->warnings,
-        .outlet_visits = report->outlet_visits,
-    };
-    struct compile_error_list_bool_compile_error_pair_list_pair grouped =
-        termination_grouped(&report_term, TEXT("app.contract"), app->canonical);
-    EACH (error, grouped.first) {
-        struct slice file = termination_file(error, TEXT("app.contract"), app->canonical);
-        struct slice place = termination_place(file, error->span.line, error->span.col);
-        PUSH(&warnings, format("main entry `app`: {}: {}", place, error->message));
-    }
-    EACH (pair, grouped.second) {
-        if (pair->first)
-            PUSH(&limits, format("main entry `app`: {}", pair->second.message));
-        else
-            PUSH(&warnings, format("main entry `app`: {}", pair->second.message));
-    }
-    if (warnings.count || limits.count) {
-        struct builder obligation = {};
-        EACH (item, warnings) {
-            if (obligation.length)
-                put_byte(&obligation, '\n');
-            put(&obligation, *item);
-        }
-        EACH (item, limits) {
-            if (obligation.length)
-                put_byte(&obligation, '\n');
-            put(&obligation, *item);
-        }
+    if (report->refused.count || report->warnings.count || report->limits.count) {
+        struct slice_list issues = {};
+        EXTEND(&issues, report->refused);
+        EXTEND(&issues, report->warnings);
+        EXTEND(&issues, report->limits);
+        struct slice obligation = slice_join(issues, TEXT("\n"));
         struct slice detail =
             format("The runner refuses an evaluation that exceeds 65,536 list steps. {}",
                    verify_termination_detail(report));
-        if (warnings.count)
-            return verify_fact_gap(TEXT("termination"), built(&obligation), detail);
-        return verify_fact_not_proven(TEXT("termination"), built(&obligation), detail);
+        if (report->refused.count || report->warnings.count)
+            return verify_fact_gap(TEXT("termination"), obligation, detail);
+        return verify_fact_not_proven(TEXT("termination"), obligation, detail);
     }
     struct slice_list assumes = {};
     PUSH(&assumes, TEXT("all values admitted by these plans (LLP 1172.024 V4)"));
