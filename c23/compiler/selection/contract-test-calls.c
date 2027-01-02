@@ -368,7 +368,16 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
             if (!t->script)
                 TRY(load_script(t, error));
             t->result->carrier_asks++;
-            TRY(script_module_call(t->script, call->source, call->args, &answer.reply, error));
+            bool one_shot = call->capability.info.kind.kind == PROTOCOL_KIND_ONE_SHOT;
+            bool answered;
+            TRY(script_module_call(t->script, call->source, one_shot, call->args,
+                                   &answer.reply, &answered, error));
+            if (!answered) {
+                if (t->result->withhold_http)
+                    return true;
+                *error = format("The call to `{}` is waiting for an HTTP reply", call->source);
+                return false;
+            }
         } else {
             struct slice name = exported(t->plan, call->source);
             struct slice why = format("No double for {:?}. Add an answer call or fail call step.", name);

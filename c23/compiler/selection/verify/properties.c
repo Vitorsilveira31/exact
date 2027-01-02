@@ -2,7 +2,6 @@
 // Include after walk.inc and properties.inc in the walk translation unit.
 
 struct properties_instance_scope {
-    struct slice instance_id;
     bool slot_scope_complete;
     struct verify_property_slot_binding_list slot_bindings;
 };
@@ -27,7 +26,6 @@ static bool properties_scope_build(const struct ast_component *component,
                                    struct properties_instance_scope *scope) {
     if (expanded->root.states.count != expanded->state_instances.count)
         return false;
-    scope->instance_id = properties_sites_instance_id(instance);
     for (uint32_t i = 0; i < expanded->root.states.count; i++) {
         if (expanded->state_instances.at[i] != instance)
             continue;
@@ -246,7 +244,6 @@ static void properties_eval_over_walk(
     struct verify_app *app, const struct verify_walk *walk,
     const struct verify_property_site *site,
     const struct expanded *expanded,
-    const struct property_arrival_provenance_list *provenance,
     struct slice cert_reason, const struct property_program_footprints *footprints,
     struct json *properties) {
     const struct property_decl *property = site->property;
@@ -282,48 +279,26 @@ static void properties_eval_over_walk(
     if (property->kind.kind == PROPERTY_KIND_ALWAYS) {
         EACH (state, walk->states)
             PUSH(&targets, ((struct verify_property_target){.state = state}));
-    } else if (property->kind.kind == PROPERTY_KIND_CLOCK) {
+    } else if (property->kind.kind == PROPERTY_KIND_CLOCK || property->kind.kind == PROPERTY_KIND_AFTER) {
         EACH (arrival, walk->arrivals) {
-            if (arrival->input.kind != VINPUT_TIMER)
+            struct verify_action_provenance actions = arrival->actions;
+            bool triggered = property->kind.kind == PROPERTY_KIND_CLOCK
+                ? arrival->input.kind == VINPUT_TIMER
+                : (actions.handler.some && slice_list_has(site->eligible_action_keys, actions.handler.value))
+                  || (actions.change_handler.some
+                      && slice_list_has(site->eligible_action_keys, actions.change_handler.value));
+            if (!triggered)
                 continue;
             if (arrival->target >= walk->states.count
                 || arrival->parent >= walk->states.count) {
                 PUSH(&properties->array, verify_property_unknown_claim(
-                    property, TEXT("valid clock-arrival state indices"),
-                    TEXT("a clock arrival references a missing walk state")));
+                    property, TEXT("valid arrival state indices"),
+                    TEXT("an arrival references a missing walk state")));
                 return;
             }
             const struct verify_state *state = &walk->states.at[arrival->target];
             const struct verify_state *old_state = &walk->states.at[arrival->parent];
-            struct verify_state counterexample = *state;
-            counterexample.path = old_state->path;
-            PUSH(&counterexample.path, arrival->input);
-            PUSH(&targets, ((struct verify_property_target){state, old_state, counterexample}));
-        }
-    } else if (property->kind.kind == PROPERTY_KIND_AFTER) {
-        struct property_arrival_selection selected = properties_arrival_select_after(
-            provenance, site->eligible_action_keys, component->name, site->instance_id,
-            site->matching_instances);
-        if (!selected.known) {
-            PUSH(&properties->array, verify_property_unknown_claim(
-                property, selected.obligation, selected.detail));
-            return;
-        }
-        EACH (match, selected.matches) {
-            const struct property_arrival_provenance *arrival = match->arrival;
-            if (!arrival->input || arrival->target_state >= walk->states.count
-                || arrival->parent_state >= walk->states.count) {
-                PUSH(&properties->array, verify_property_unknown_claim(
-                    property, TEXT("valid after-arrival state indices and input"),
-                    TEXT("an after arrival references incomplete walk provenance")));
-                return;
-            }
-            const struct verify_state *state = &walk->states.at[arrival->target_state];
-            const struct verify_state *old_state = &walk->states.at[arrival->parent_state];
-            struct verify_state counterexample = *state;
-            counterexample.path = old_state->path;
-            PUSH(&counterexample.path, *arrival->input);
-            PUSH(&targets, ((struct verify_property_target){state, old_state, counterexample}));
+            PUSH(&targets, ((struct verify_property_target){state, old_state, arrival}));
         }
     } else {
         PUSH(&properties->array, verify_property_unknown_claim(
@@ -385,8 +360,17 @@ static void properties_eval_over_walk(
                     return;
                 }
                 if (!evaluated.value.boolean) {
+                    struct verify_state witness = *target->state;
+                    if (target->arrival) {
+                        // A merged state can be reached through paths with different replay keys.
+                        witness.path = (struct verify_input_list){};
+                        EACH (step, target->old_state->path)
+                            PUSH(&witness.path, *step);
+                        PUSH(&witness.path, target->arrival->input);
+                        witness.observed.key = target->arrival->key;
+                    }
                     PUSH(&properties->array, properties_false_claim(
-                        app, walk, property, &target->counterexample, target->old_state,
+                        app, walk, property, &witness, target->old_state,
                         &line->form.expr, component, scope, assumptions));
                     return;
                 }
@@ -416,7 +400,6 @@ static void properties_eval_over_walk(
 static void properties_check_one(
     struct verify_app *app, const struct verify_walk *walk,
     const struct verify_property_site *site,
-    const struct property_arrival_provenance_list *provenance,
     const struct ast_file *file, const struct expanded *expanded,
     struct property_cert_linear_session *linear_session,
     const struct property_program_footprints *footprints, struct json *properties) {
@@ -482,14 +465,13 @@ static void properties_check_one(
             TEXT("property requires static certification or unsupported form")));
         return;
     }
-    properties_eval_over_walk(app, walk, site, expanded, provenance, cert_reason,
+    properties_eval_over_walk(app, walk, site, expanded, cert_reason,
                               footprints, properties);
 }
 
 void verify_named_properties(
     struct verify_app *app, const struct verify_walk *walk,
     const struct verify_property_site_list *sites,
-    const struct property_arrival_provenance_list *provenance,
     const struct ast_file *file, const struct expanded *expanded,
     struct property_cert_linear_session *linear_session, struct json *properties) {
     struct property_program_footprints footprints = {};
@@ -502,6 +484,6 @@ void verify_named_properties(
         return;
     }
     EACH (site, *sites)
-        properties_check_one(app, walk, site, provenance, file, expanded,
+        properties_check_one(app, walk, site, file, expanded,
                              linear_session, &footprints, properties);
 }

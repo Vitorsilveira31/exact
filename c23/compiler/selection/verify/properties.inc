@@ -3,7 +3,6 @@
 #include <math.h>
 
 #include "properties-eval.h"
-#include "properties-arrival.h"
 #include "../cli-verify-collection.h"
 
 struct json verify_property_unknown_claim(const struct property_decl *property,
@@ -93,7 +92,7 @@ static struct json verify_authored_false_claim(const struct test_decl *test,
 struct verify_property_target {
     const struct verify_state *state;
     const struct verify_state *old_state;
-    struct verify_state counterexample;
+    const struct verify_arrival *arrival;
 };
 LIST(verify_property_target_list, struct verify_property_target);
 

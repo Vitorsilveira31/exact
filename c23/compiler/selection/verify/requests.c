@@ -8,7 +8,7 @@ static void verify_calls_failures_check(struct verify_app *app, struct verify_wa
                                         const struct verify_release *released);
 
 static void verify_failure_candidate_admit(struct verify_app *app,
-                                           struct verify_request_checks *checks, int target_kind,
+                                           struct verify_walk *walk, int target_kind,
                                            uint32_t target_index, struct slice target,
                                            const struct verify_input_list *path, uint64_t base,
                                            uint64_t key, bool call, int failure_kind,
@@ -203,7 +203,7 @@ static void verify_requests_check(struct verify_app *app, struct verify_walk *wa
             if (!unobserved)
                 continue;
             verify_failure_candidate_admit(
-                app, checks, (int)release_target.kind, (uint32_t)release_target.index,
+                app, walk, (int)release_target.kind, (uint32_t)release_target.index,
                 verify_target_name(app->plan, release_target),
                 path, observed->key, key, false, failure, &failed_work);
         }

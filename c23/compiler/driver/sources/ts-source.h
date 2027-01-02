@@ -56,6 +56,7 @@ struct compile_error_option ts_secret_refusal(struct ts_modules modules, struct 
                                                const struct manifest *manifest);
 struct compile_error_list ts_module_scripts(struct slice root);
 void ts_read_grants(const struct ts_module *file, struct fetch_grants *grants, struct slice_list *secrets);
+bool ts_grant_export(const struct ts_module *file, struct syntax_span *span, struct slice *value);
 bool ts_constant_grants(struct ts_tokens tokens, uint32_t start, uint32_t end,
                         struct slice_slice_map constants, bool in_place, struct slice *literal);
 #endif
