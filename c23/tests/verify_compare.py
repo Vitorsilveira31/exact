@@ -25,6 +25,11 @@ NAVIGATION_DEPTHS = (1, 2, 6)
 TIMEOUT_SECONDS = 240
 CHECKPOINT_ID = re.compile(r"\d+\.[0-9a-fA-F]{16}\Z")
 TEXT_CHECKPOINT = re.compile(r"(?m)(\bat\s+|^)(\d+\.[0-9a-fA-F]{16})(?=:|$)")
+WALK_TIME = re.compile(
+    r"(\b\d+ states of at most \d+, depth \d+ of \d+, \d+ inputs, \d+ cut, [^;\n]+?, )"
+    r"\d+(?= ms; from )"
+)
+RECEIPT_TIME = re.compile(r"(?m)^(\S+ \(exit \d+\) · exact \S+ · )\d+(?= ms\nreceipt: )")
 STARTUP_FAILURE = re.compile(
     r"(?:failed|unable|could not|cannot|error)\s+(?:to\s+)?"
     r"(?:start(?:ing|up)?|launch(?:ing)?|initializ(?:e|ing)|"
@@ -188,6 +193,8 @@ def normalize_json(value: object, ids: dict[str, str], parent: str = "") -> obje
 
 def normalized_output(value: str, ids: dict[str, str], json_mode: bool) -> dict:
     if not json_mode:
+        value = WALK_TIME.sub(r"\g<1>0", value)
+        value = RECEIPT_TIME.sub(r"\g<1>0", value)
         return {"kind": "text", "value": TEXT_CHECKPOINT.sub(
             lambda match: match.group(1) + checkpoint_id(match.group(2), ids), value,
         )}
@@ -397,7 +404,7 @@ def main() -> int:
         "selection": [case["label"] for case in selected_cases],
         "totals": {**totals, "total": len(results)},
         "normalization": (
-            "walk and receipt elapsed_ms fields, plus opaque checkpoint "
+            "walk and receipt elapsed milliseconds in JSON and text, plus opaque checkpoint "
             "IDs consistently renamed by first occurrence; arrays and text order retained"
         ),
         "results": results,
