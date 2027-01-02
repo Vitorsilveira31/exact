@@ -1,4 +1,5 @@
 #include "../../compiler/selection/verify/served.h"
+#include "../../compiler/selection/script-module.h"
 #include "../../compiler/base/file.h"
 
 #include <stdio.h>
@@ -65,6 +66,85 @@ static bool tests_script_secrets_case(const char *script, struct slice name, str
     return directory_remove_all(dir, &error) && passed;
 }
 
+static bool tests_script_thrown_codes(void) {
+    static const struct {
+        const char *name, *code;
+    } cases[] = {
+        {"syncCoded", "XX000"}, {"asyncCoded", "23505"}, {"rejectedCoded", "game.invalid-input"},
+        {"max64", "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"},
+        {"plain", nullptr}, {"emptyCode", nullptr}, {"spaceCode", nullptr}, {"ctrlCode", nullptr},
+        {"numCode", nullptr}, {"overlong65", nullptr}, {"overlong500", nullptr},
+        {"getterCode", nullptr}, {"ownReturnGetterCode", nullptr}, {"protoGetterCode", nullptr},
+        {"protoDataCode", "PDATA1"}, {"hostDenial", nullptr}, {"appDenial", "CAP_DENIED"},
+        {"shadowed", nullptr}, {"controls", nullptr},
+    };
+    struct slice path = path_join(root_checkout(), TEXT("js/ibex/src/tests.rs"));
+    struct slice source, exports;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("fn application_thrown_error_code_is_preserved_and_bounded("),
+                                  &exports))
+        return false;
+    struct builder script = {};
+    put(&script, TEXT("import { fetch } from 'exact:http';\n"
+                      "export const grants = 'net.fetch https://api.example.test';\n"));
+    put(&script, exports);
+    put(&script, TEXT("\nfunction hostDenial() { return fetch('https://other.example.test'); }\n"
+                      "function appDenial() { throw Object.freeze(Object.assign(tagged('my error', 'CAP_DENIED'),\n"
+                      "  {cap: 'net.fetch', reason: 'outside_grant'})); }\n"
+                      "function shadowed() {\n"
+                      "  const e = new ProtoDataError('shadowed');\n"
+                      "  Object.defineProperty(e, 'code', {get() { return 'OWN'; }});\n"
+                      "  throw e;\n"
+                      "}\n"
+                      "function controls() { throw new Error('a\\t\\r\\nb\\u2028\\u2029\\x7f'); }\n"
+                      "const functions = {"));
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++)
+        put_format(&script, "{},", slice_of(cases[i].name));
+    put(&script, TEXT("};\nexport function check(kind: string): string | Promise<string> { return functions[kind](); }\n"));
+    struct slice app = session_verify_src_authored_tests_temp();
+    if (!app.length)
+        return false;
+    struct verify_app prepared = {};
+    struct script_module module = {};
+    struct slice error = {};
+    bool ok = tests_script_secrets_write(path_join(app, TEXT("app.ts")), built(&script))
+        && tests_script_secrets_write(path_join(app, TEXT("app.contract")),
+            TEXT("component App:\n"
+                 "  mutation result as shape string\n"
+                 "  action start:\n"
+                 "    send result = check(\"plain\")\n"
+                 "  view:\n"
+                 "    button \"Start\" press=start testId=\"start\"\n"))
+        && verify_prepare(app, nullptr, false, &prepared, &error)
+        && script_module_compile(&module, app, prepared.plan, &error);
+    for (size_t i = 0; ok && i < sizeof cases / sizeof cases[0]; i++) {
+        struct slice name = slice_of(cases[i].name);
+        struct plan_value args = plan_value_list(LIST_OF(struct plan_value_list, plan_value_str(name)));
+        struct api_reply reply = {};
+        bool answered = false;
+        ok = script_module_call(&module, TEXT("check"), true, nullptr, plan_value_to_bytes(&args),
+                                &reply, &answered, &error)
+             && answered && reply.kind == API_REPLY_CALLED && !reply.called.ok
+             && reply.called.error.kind == API_CALL_FAILURE_KIND_UNAVAILABLE;
+        if (ok) {
+            const struct api_call_failure *failure = &reply.called.error;
+            ok = failure->source_code.some == (cases[i].code != nullptr)
+                 && slice_is(api_call_failure_failure_code(failure), cases[i].code ? cases[i].code : "error");
+            if (slice_is(name, "controls"))
+                ok &= slice_contains(failure->message, TEXT("a\\t\\r\\nb\\u{2028}\\u{2029}\\u{7f}"));
+            if (slice_is(name, "hostDenial"))
+                ok &= slice_contains(failure->message, TEXT("capability denied"));
+        }
+        if (!ok) {
+            if (answered && reply.kind == API_REPLY_CALLED && !reply.called.ok)
+                error = reply.called.error.message;
+            print_error(format("script failure code for {}: {}\n", name, error));
+        }
+    }
+    return directory_remove_all(app, &io) && ok;
+}
+
 bool verify_test_tests_script_secrets(void) {
     static const char script[] =
         "import { read, write } from \"exact:secrets\";\n"
@@ -112,5 +192,6 @@ bool verify_test_tests_script_secrets(void) {
     return tests_script_secrets_case(script, TEXT("nothing is read as empty"), TEXT("empty"))
            && tests_script_secrets_case(protected_calls, TEXT("no operation needs presence"),
                                         TEXT("protected"))
-           && tests_script_secrets_case(denials, TEXT("no typed refusal"), TEXT("refused"));
+           && tests_script_secrets_case(denials, TEXT("no typed refusal"), TEXT("refused"))
+           && tests_script_thrown_codes();
 }

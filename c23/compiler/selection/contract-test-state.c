@@ -54,7 +54,7 @@ static const struct plan_value *root_value(struct contract_test *t, struct slice
 }
 
 static bool resolve(struct contract_test *t, struct slice path, bool sent,
-                    struct plan_value *out, struct slice *error) {
+                    struct plan_value *out, struct slice *error, bool *missing) {
     struct slice_list parts = slice_split(path, TEXT("."));
     if (!parts.count)
         return refuse(error, TEXT("expected a state path"));
@@ -96,8 +96,11 @@ static bool resolve(struct contract_test *t, struct slice path, bool sent,
     struct slice absent = TEXT("no committed value");
     for (uint32_t depth = 0; depth <= BYTECODE_MAX_VALUE_DEPTH; depth++) {
         if (next == parts.count) {
-            if (!value)
+            if (!value) {
+                if (missing)
+                    *missing = true;
                 return refuse(error, absent);
+            }
             *out = *value;
             return true;
         }
@@ -140,13 +143,16 @@ static bool resolve(struct contract_test *t, struct slice path, bool sent,
         if (slice_is(part, "length")) {
             if (next < parts.count)
                 return refuse(error, format("cannot read {:?} through a list's length", parts.at[next]));
-            if (!value)
+            if (!value) {
+                if (missing)
+                    *missing = true;
                 return refuse(error, absent);
+            }
             *out = (struct plan_value){.kind = PLAN_VALUE_NUMBER, .number = value->list.count};
             return true;
         }
-        uint32_t index;
-        if (!slice_u32(part, &index) || (part.length > 1 && slice_starts(part, TEXT("0")))
+        uint64_t index;
+        if (!slice_u64(part, &index) || index > SIZE_MAX || (part.length > 1 && slice_starts(part, TEXT("0")))
             || slice_starts(part, TEXT("+")))
             return refuse(error, format("invalid list index {:?}: use a position or `length`", part));
         if (!type->elem.some)
@@ -232,11 +238,11 @@ static bool matches(const struct plan_value *actual, const struct plan_value *wa
 static bool compare(struct contract_test *t, struct slice path, bool sent, enum state_comparison comparison,
                     const struct expr *expr, struct slice *error) {
     struct plan_value observed, expected;
-    TRY(resolve(t, path, sent, &observed, error));
+    TRY(resolve(t, path, sent, &observed, error, nullptr));
     const struct plan_value *value = unwrapped(&observed);
     if (!sent && comparison == STATE_COMPARISON_EQUAL && expr->kind == EXPR_IDENT) {
         struct slice other = expr->ident.name;
-        if (!resolve(t, other, false, &expected, error))
+        if (!resolve(t, other, false, &expected, error, nullptr))
             return refuse(error, format("{}: {}", other, *error));
         const struct plan_value *right = unwrapped(&expected);
         if (value->kind == PLAN_VALUE_LIST || right->kind == PLAN_VALUE_LIST
@@ -304,6 +310,20 @@ bool contract_test_state(struct contract_test *t, const struct test_steps_step *
     return false;
 }
 
+static struct slice last_seen(const struct plan_value *value) {
+    value = unwrapped(value);
+    switch (value->kind) {
+    case PLAN_VALUE_LIST:
+        return value->list.count ? TEXT("a nonempty list") : TEXT("[]");
+    case PLAN_VALUE_RECORD:
+        return TEXT("the current value is a record");
+    case PLAN_VALUE_UNIT:
+        return TEXT("expected a scalar or list");
+    default:
+        return describe(value, true);
+    }
+}
+
 bool contract_test_until(struct contract_test *t, struct slice arg, struct slice *error) {
     struct slice rest, path, condition, encoded, bound;
     if (!slice_strip_prefix(arg, TEXT("until state "), &rest))
@@ -342,26 +362,26 @@ bool contract_test_until(struct contract_test *t, struct slice arg, struct slice
         return refuse(error, TEXT("`clock until state` needs a scalar literal"));
     }
 
-    struct plan_value observed;
-    struct slice why;
-    if (resolve(t, path, false, &observed, &why) && matches(&observed, &expected))
-        return true;
-
     int64_t started = clock_monotonic();
     int64_t duration = (int64_t)within_ms * 1000000;
     int64_t deadline = started > INT64_MAX - duration ? INT64_MAX : started + duration;
-    if (t->before_data) {
-        TRY(contract_test_data_turn(t, error));
-        if (resolve(t, path, false, &observed, &why) && matches(&observed, &expected))
+    for (;;) {
+        struct plan_value observed;
+        struct slice why = {};
+        bool missing = false;
+        bool read = resolve(t, path, false, &observed, &why, &missing);
+        if (!read && !missing)
+            return refuse(error, format("clock {}: {}", arg, why));
+        if (read && matches(&observed, &expected))
             return true;
-    }
-    for (int64_t remaining = deadline - clock_monotonic(); remaining > 0;
-         remaining = deadline - clock_monotonic())
+        if (t->before_data) {
+            TRY(contract_test_data_turn(t, error));
+            continue;
+        }
+        int64_t remaining = deadline - clock_monotonic();
+        if (remaining <= 0)
+            return refuse(error, format("clock {}: not within the bound; last seen: {}",
+                                        arg, read ? last_seen(&observed) : why));
         pause_for(remaining);
-
-    bool read = resolve(t, path, false, &observed, &why);
-    if (read && matches(&observed, &expected))
-        return true;
-    struct slice last = read ? describe(&observed, true) : why;
-    return refuse(error, format("clock {}: not within the bound; last seen: {}", arg, last));
+    }
 }

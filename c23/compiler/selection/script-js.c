@@ -75,6 +75,24 @@ static struct slice disclosed(const struct script_js *self, const struct json *v
     return (struct slice){};
 }
 
+static struct slice one_line(struct slice message) {
+    struct builder out = {};
+    for (uint32_t i = 0; i < message.length;) {
+        uint32_t c = next_code_point(message, &i);
+        if (c == '\t')
+            put(&out, TEXT("\\t"));
+        else if (c == '\r')
+            put(&out, TEXT("\\r"));
+        else if (c == '\n')
+            put(&out, TEXT("\\n"));
+        else if (c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029)
+            put_format(&out, "\\u{{{:x}}}", c);
+        else
+            put_code_point(&out, c);
+    }
+    return built(&out);
+}
+
 static bool stop_execution(JSContextRef, void *) {
     return true;
 }
@@ -226,8 +244,9 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
             if (!grant_set_permits(&self->grants->allowed, &read))
                 return capability_denied(context, TEXT("fs.read"), outside);
             if (self->fetch)
-                return refusal(context, TEXT("`exact open` and `exact test` have no app files to send. "
-                                             "Try the rest of the function here, and the upload in the app"),
+                return refusal(context, format("exactBodyFrom: {}: `exact open` and `exact test` have no app files "
+                                               "to send. Try the rest of the function here, and the upload in the app",
+                                               path),
                                TEXT(""), TEXT(""), TEXT(""));
         }
         struct web_url url = {};
@@ -294,11 +313,27 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
     self->context = JSGlobalContextCreateInGroup(self->group, nullptr);
     limit(self->group, 1.0, stop_execution, nullptr);
     struct builder script = {};
+    put_format(&script, "((load) => (check) => {{\nconst codeLimit = {};\n", MAX_CALL_FAILURE_CODE_BYTES);
     put(&script, TEXT(
-        "((load) => (check) => {\n"
         "const secrets = new Map();\n"
         "const stringify = JSON.stringify;\n"
-        "const {entries, freeze} = Object;\n"
+        "const referenceError = ReferenceError.prototype;\n"
+        "const {entries, freeze, getOwnPropertyDescriptor, getPrototypeOf, hasOwn} = Object;\n"
+        "const denials = new WeakSet();\n"
+        "const brand = denials.add.bind(denials), isDenial = denials.has.bind(denials);\n"
+        "function sourceCode(error) {\n"
+        "  if (error === null || (typeof error !== 'object' && typeof error !== 'function') || isDenial(error)) return;\n"
+        "  let at = error;\n"
+        "  for (let depth = 0; at != null && depth < 32; depth++) {\n"
+        "    const field = getOwnPropertyDescriptor(at, 'code');\n"
+        "    if (field) {\n"
+        "      if (hasOwn(field, 'value') && typeof field.value === 'string' && field.value.length <= codeLimit)\n"
+        "        return field.value;\n"
+        "      return;\n"
+        "    }\n"
+        "    at = getPrototypeOf(at);\n"
+        "  }\n"
+        "}\n"
         "const TextDecoder = class {\n"
         "  decode(input = new Uint8Array()) {\n"
         "    const bytes = ArrayBuffer.isView(input)\n"
@@ -309,10 +344,11 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "function admit(...args) {\n"
         "  const failure = check(...args);\n"
         "  if (failure === true) return;\n"
-        "  if (Object.hasOwn(failure, 'status')) return failure;\n"
+        "  if (hasOwn(failure, 'status')) return failure;\n"
         "  const error = new TypeError(failure.message);\n"
         "  if (failure.code) error.code = failure.code;\n"
-        "  if (failure.cap) {\n"
+        "  if (hasOwn(failure, 'cap')) {\n"
+        "    brand(error);\n"
         "    error.reason = failure.reason;\n"
         "    error.cap = failure.cap;\n"
         "    freeze(error);\n"
@@ -392,7 +428,7 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "});\n"
         "const ExactApp = load(__exact_http, __exact_secrets, TextDecoder);\n"
         "return (name, args) => {\n"
-        "  if (!Object.hasOwn(ExactApp, name) || typeof ExactApp[name] !== 'function')\n"
+        "  if (!hasOwn(ExactApp, name) || typeof ExactApp[name] !== 'function')\n"
         "    throw new Error('Missing app.ts export: ' + name);\n"
         "  let result;\n"
         "  (async () => {\n"
@@ -401,8 +437,15 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "      result = stringify({ok:true, value});\n"
         "    } catch (e) {\n"
         "      let code;\n"
-        "      try { if (typeof e?.code === 'string') code = e.code; } catch {}\n"
-        "      result = stringify({ok:false, message:String(e), code});\n"
+        "      try { code = sourceCode(e); } catch {}\n"
+        "      let message;\n"
+        "      try { message = String(e); } catch { message = 'JavaScript exception'; }\n"
+        "      try {\n"
+        "        const prefix = \"ReferenceError: Can't find variable: \";\n"
+        "        if (message.startsWith(prefix) && getPrototypeOf(e) === referenceError)\n"
+        "          message = 'ReferenceError: ' + message.slice(prefix.length) + ' is not defined';\n"
+        "      } catch {}\n"
+        "      result = stringify({ok:false, message, code});\n"
         "    }\n"
         "  })();\n"
         "  return () => result;\n"
@@ -484,6 +527,9 @@ bool script_js_call(struct script_js *self, struct slice source, bool one_shot,
             *result = OBJECT({TEXT("ok"), json_bool(false)}, {TEXT("message"), json_text(detail)});
         }
     }
+    struct json *message = json_get(result, TEXT("message"));
+    if (message && message->kind == JSON_STRING)
+        message->string = one_line(message->string);
     return true;
 }
 #else

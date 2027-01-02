@@ -3,6 +3,7 @@
 #include "../../compiler/selection/verify/authored.h"
 #include "../../compiler/selection/contract-test-request.h"
 #include "../../compiler/base/file.h"
+#include "../../compiler/base/socket.h"
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -432,15 +433,22 @@ static bool authored_rust_fixture(struct slice source, struct slice anchor, stru
            && slice_split_once(tail, TEXT("\"#"), value, &ignored);
 }
 
-static bool authored_script_load(struct session_verify_src_authored_tests_fixture *fixture,
-                                 struct slice app, struct slice script, struct slice tests) {
+static bool authored_script_fixture(struct session_verify_src_authored_tests_fixture *fixture,
+                                    struct slice app, struct slice script, struct slice grants, struct slice tests) {
     fixture->root = session_verify_src_authored_tests_temp();
-    struct slice module = format("export const grants = \"net.fetch https://api.example.test\";\n{}", script);
+    struct slice module = grants.length
+        ? format("export const grants = {};\n{}", json_print(json_text(grants)), script)
+        : script;
     return fixture->root.length
            && session_verify_src_authored_tests_write(path_join(fixture->root, TEXT("app.contract")), app)
            && session_verify_src_authored_tests_write(path_join(fixture->root, TEXT("app.ts")), module)
            && session_verify_src_authored_tests_write(path_join(fixture->root, TEXT("app.test.contract")), tests)
            && session_verify_src_authored_tests_load(fixture);
+}
+
+static bool authored_script_load(struct session_verify_src_authored_tests_fixture *fixture,
+                                 struct slice app, struct slice script, struct slice tests) {
+    return authored_script_fixture(fixture, app, script, TEXT("net.fetch https://api.example.test"), tests);
 }
 
 static bool authored_script_url(struct slice app) {
@@ -516,6 +524,27 @@ static bool session_verify_src_authored_tests_script_http(void) {
     }
     return fixture.root.length && session_verify_src_authored_tests_remove(fixture.root)
            && ok && authored_script_url(app);
+}
+
+static bool authored_global_fetch(void) {
+    struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/script_http_tests.rs"));
+    struct slice source, app, script, test;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("const APP:"), &app)
+        || !authored_rust_fixture(source, TEXT("fn the_absent_global_names_the_import("), &script)
+        || !authored_rust_fixture(source, script, &test))
+        return false;
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    struct contract_test_result row = {};
+    bool ok = authored_script_fixture(&fixture, app, script, (struct slice){}, test)
+              && session_verify_src_authored_tests_run(&fixture, 0, &row)
+              && !row.unknown.length && row.carrier_asks == 1 && !row.injected.count
+              && !row.failures.count && row.assertions.count == 3;
+    EACH (failure, row.assertions)
+        ok &= slice_contains(failure->second, TEXT("fetch is not defined"))
+              && slice_contains(failure->second, TEXT("import { fetch } from \"exact:http\""));
+    return fixture.root.length && session_verify_src_authored_tests_remove(fixture.root) && ok;
 }
 
 static bool authored_send_order(void) {
@@ -1060,6 +1089,186 @@ static bool session_verify_src_authored_tests_supplied_answers_are_unknown(void)
                        "the walk's supplied app answers cannot start a fresh test session");
 }
 
+static bool authored_clock_until(void) {
+    struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/clock_until_tests.rs"));
+    struct slice source, app, current, settled;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("const TICKS:"), &app)
+        || !authored_rust_fixture(source, TEXT("fn clock_until_checks_the_current_value_without_moving_time("), &current)
+        || !authored_rust_fixture(source, TEXT("fn a_state_wait_reads_the_settled_value_after_a_batch_of_ticks("),
+                                  &settled))
+        return false;
+    struct slice checks = format("{}\n{}\n"
+                                "test \"missing row\":\n  clock until state rows.0.title == null within 1\n"
+                                "test \"bad field\":\n  clock until state rows.0.bad == null within 1\n"
+                                "test \"bad index\":\n  clock until state rows.00 == null within 1\n"
+                                "test \"empty list\":\n  clock until state rows == null within 1\n",
+                                current, settled);
+    app = format("type Row = {{ title: string }}\n{}",
+                 slice_replace(app, TEXT("  state ready"), TEXT("  state rows: Row[] = []\n  state ready")));
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(app, checks, &fixture))
+        return false;
+    static const struct slice expected[] = {
+        TEXT(""),
+        TEXT("clock until state ticks == 1 within 1: not within the bound; last seen: 2"),
+        TEXT("clock until state rows.0.title == null within 1: not within the bound; last seen: index 0 outside list of length 0"),
+        TEXT("clock until state rows.0.bad == null within 1: unknown field \"bad\""),
+        TEXT("clock until state rows.00 == null within 1: invalid list index \"00\": use a position or `length`"),
+        TEXT("clock until state rows == null within 1: not within the bound; last seen: []"),
+    };
+    bool ok = fixture.file.tests.count == sizeof expected / sizeof expected[0];
+    for (uint32_t i = 0; ok && i < fixture.file.tests.count; i++) {
+        struct slice error = {};
+        struct syntax_span span = {};
+        struct contract_test_result row = {.report = true};
+        bool ran = contract_test_run(fixture.prepared.plan, fixture.prepared.map, fixture.prepared.collection,
+                                     fixture.streams, &fixture.file, &fixture.file.tests.at[i], &row, &span, &error);
+        ok = ran == !expected[i].length && slice_equal(error, expected[i]) && !row.unknown.length
+             && !row.failures.count && !row.assertions.count && row.inputs.count;
+        if (!ok)
+            print_error(format("clock test {:?}: {}\n", fixture.file.tests.at[i].name, error));
+    }
+    return session_verify_src_authored_tests_remove(fixture.root) && ok;
+}
+
+static bool authored_stream_callback_refusals(void) {
+    struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/stream_tests.rs"));
+    struct slice source, app, manifest, callbacks, checks;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("const REFUSING:"), &app)
+        || !authored_rust_fixture(source, TEXT("fn refusing_app("), &manifest)
+        || !authored_rust_fixture(source, TEXT("fn a_refusing_callback_fails_the_stream_and_the_test_goes_on("),
+                                  &callbacks)
+        || !authored_rust_fixture(source, callbacks, &checks))
+        return false;
+    struct session_verify_src_authored_tests_fixture fixture = {
+        .root = session_verify_src_authored_tests_temp(),
+    };
+    if (!fixture.root.length)
+        return false;
+    static const uint32_t failures[] = {1, 1, 2, 1, 0};
+    bool ok = session_verify_src_authored_tests_write(path_join(fixture.root, TEXT("app.contract")), app)
+              && session_verify_src_authored_tests_write(path_join(fixture.root, TEXT("app.json")), manifest)
+              && session_verify_src_authored_tests_write(path_join(fixture.root, TEXT("app.test.contract")), checks)
+              && session_verify_src_authored_tests_load(&fixture)
+              && fixture.file.tests.count == sizeof failures / sizeof failures[0];
+    for (uint32_t i = 0; ok && i < fixture.file.tests.count; i++) {
+        struct contract_test_result row = {};
+        ok = session_verify_src_authored_tests_run(&fixture, i, &row)
+             && !row.unknown.length && !row.failures.count && row.assertions.count == failures[i]
+             && slice_list_has(row.inputs, i ? TEXT("deliver 1 stream error") : TEXT("deliver 1 stream close"));
+        EACH (failure, row.assertions)
+            ok &= i == 3
+                ? slice_is(failure->second, "expected no failures, but resource message failed: Invalid stream event")
+                : slice_contains(failure->second, TEXT("turn "))
+                  && slice_contains(failure->second, TEXT("NonFiniteValue"));
+        if (!ok)
+            print_error(format("stream test {:?}: {} assertions, {} failures\n",
+                               fixture.file.tests.at[i].name, row.assertions.count, row.failures.count));
+    }
+    return session_verify_src_authored_tests_remove(fixture.root) && ok;
+}
+
+static bool authored_script_listener(void) {
+    struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/script_http_tests.rs"));
+    struct slice source, app, script;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("const APP:"), &app)
+        || !authored_rust_fixture(source, TEXT("const SCRIPT:"), &script))
+        return false;
+
+    struct ip_address loopback;
+    struct file_error error = {};
+    socket_descriptor listener = SOCKET_NONE;
+    if (!ip_address_parse(TEXT("127.0.0.1"), &loopback)
+        || !tcp_listen(socket_address_new(loopback, 0), &listener, &error))
+        return false;
+    struct socket_address bound = {};
+    if (!socket_local_address(listener, &bound, &error)
+        || !socket_nonblocking(listener, true, &error)) {
+        socket_close(listener);
+        return false;
+    }
+    struct slice port = format("{}", bound.port);
+    const char *hosts[] = {"127.0.0.1", "localhost", "speaker.local"};
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < sizeof hosts / sizeof hosts[0]; i++) {
+        struct slice url = format("http://{}:{}/", slice_of(hosts[i]), port);
+        struct slice changed_script = slice_replace(script, TEXT("https://api.example.test/"), url);
+        struct slice grants = format(
+            "net.fetch http://{}:{}\nnet.fetch local-network development\n"
+            "net.fetch http://127.0.0.1:{}\nnet.fetch http://[::1]:{}",
+            slice_of(hosts[i]), port, port, port);
+        struct slice tests = format(
+            "test \"answered\":\n"
+            "  answer fetch \"{}\" with 200 \"ok\"\n"
+            "  tap \"text\"\n"
+            "  expect state reply == \"ok\"\n"
+            "test \"unmatched\":\n"
+            "  tap \"text\"\n",
+            url);
+        struct session_verify_src_authored_tests_fixture fixture = {};
+        if (!authored_script_fixture(&fixture, app, changed_script, grants, tests)) {
+            ok = false;
+            if (fixture.root.length)
+                session_verify_src_authored_tests_fixture_drop(&fixture);
+            continue;
+        }
+        struct contract_test_result answered = {}, unmatched = {};
+        bool ran = fixture.file.tests.count == 2
+                   && session_verify_src_authored_tests_run(&fixture, 0, &answered)
+                   && session_verify_src_authored_tests_run(&fixture, 1, &unmatched);
+        struct slice missing = unmatched.failures.count
+                                   ? unmatched.failures.at[0].second
+                                   : (struct slice){};
+        ok = ran && !answered.unknown.length && !answered.failures.count
+             && !answered.assertions.count && answered.carrier_asks == 1
+             && answered.injected.count == 1 && !unmatched.unknown.length
+             && unmatched.failures.count == 1 && !unmatched.assertions.count
+             && unmatched.carrier_asks == 1 && unmatched.injected.count == 0
+             && slice_equal(missing, format(
+                    "No reply for GET {}item. Add `answer fetch` or `fail fetch`.", url));
+        session_verify_src_authored_tests_fixture_drop(&fixture);
+    }
+    socket_descriptor accepted = SOCKET_NONE;
+    struct socket_address peer;
+    error = (struct file_error){};
+    bool reached = tcp_accept(listener, &accepted, &peer, &error);
+    if (reached)
+        socket_close(accepted);
+    ok = ok && !reached && error.kind == FILE_WOULD_BLOCK;
+    socket_close(listener);
+    return ok;
+}
+
+static bool authored_script_upload(void) {
+    struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/script_http_tests.rs"));
+    struct slice source, app, script, upload, tests;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("const APP:"), &app)
+        || !authored_rust_fixture(source, TEXT("const SCRIPT:"), &script)
+        || !authored_rust_fixture(source, TEXT("fn a_file_upload_says_where_it_can_be_tested()"), &upload)
+        || !authored_rust_fixture(source, upload, &tests))
+        return false;
+    struct slice changed_script = slice_replace(script, TEXT("return await fetch(url);"), upload);
+    struct slice grants = TEXT("net.fetch https://api.example.test\nfs.read app:/tmp");
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    bool loaded = authored_script_fixture(&fixture, app, changed_script, grants, tests);
+    struct contract_test_result row = {};
+    bool ran = loaded && fixture.file.tests.count == 1
+               && session_verify_src_authored_tests_run(&fixture, 0, &row);
+    bool ok = ran && !row.unknown.length && row.carrier_asks == 1 && !row.injected.count
+              && !row.failures.count && row.assertions.count == 1
+              && slice_contains(row.assertions.at[0].second, TEXT("exactBodyFrom: app:/tmp/a:"))
+              && slice_contains(row.assertions.at[0].second, TEXT("no app files to send"));
+    return fixture.root.length && session_verify_src_authored_tests_remove(fixture.root) && ok;
+}
+
 bool verify_test_session_verify_src_authored_tests(void) {
     bool ok = true;
 #define RUN_AUTHORED_CASE(test) \
@@ -1087,14 +1296,19 @@ bool verify_test_session_verify_src_authored_tests(void) {
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_body_from_engine);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_count_from_engine);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_script_http);
+    RUN_AUTHORED_CASE(authored_script_listener);
+    RUN_AUTHORED_CASE(authored_script_upload);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_script_http_deferrals);
     RUN_AUTHORED_CASE(authored_burst_replies);
     RUN_AUTHORED_CASE(authored_send_order);
+    RUN_AUTHORED_CASE(authored_global_fetch);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_launch_get_body_forms);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_voice_fixture_records_mapped_tap);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_deferred_reply_fixtures);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_later_unmodeled_input_keeps_failure);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_supplied_answers_are_unknown);
+    RUN_AUTHORED_CASE(authored_stream_callback_refusals);
+    RUN_AUTHORED_CASE(authored_clock_until);
 #undef RUN_AUTHORED_CASE
     return ok;
 }

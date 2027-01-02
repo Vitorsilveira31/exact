@@ -199,10 +199,22 @@ static struct slice turn_input(const struct contract_test *t, uint32_t i, const 
     }
 }
 
+struct slice contract_test_import_fetch(struct slice message) {
+    if (slice_contains(message, TEXT("ReferenceError: fetch is not defined")))
+        return TEXT(". app.ts has no global `fetch`. Use `import { fetch } from \"exact:http\"` in a function "
+                    "that an action calls with `send`, and grant its origin");
+    return (struct slice){};
+}
+
 // A later delivery can clear the same target before the next assertion.
 void contract_test_observe_delivery(struct contract_test *t, struct slice target,
                                     enum verdict verdict, bool arranged) {
-    if (!t->engine->session.some || (verdict != VERDICT_ACCEPTED && verdict != VERDICT_REPLY_REFUSED))
+    if (verdict == VERDICT_ACCEPTED || verdict == VERDICT_REPLY_REFUSED)
+        contract_test_observe_failure(t, target, arranged);
+}
+
+void contract_test_observe_failure(struct contract_test *t, struct slice target, bool arranged) {
+    if (!t->engine->session.some)
         return;
     struct failure_target_slice_pair_option failure =
         state_session_target_failure(&t->engine->session.value, target);
@@ -216,8 +228,8 @@ void contract_test_observe_delivery(struct contract_test *t, struct slice target
     struct slice message = failure.value.second;
     if (slice_contains(message, TEXT("the answer does not fit its type")))
         PUSH(&t->result->unusable, message);
-    PUSH(&t->pending_failures, format("{} {} failed: {}", send ? TEXT("send") : TEXT("resource"),
-                                      target, message));
+    PUSH(&t->pending_failures, format("{} {} failed: {}{}", send ? TEXT("send") : TEXT("resource"),
+                                      target, message, contract_test_import_fetch(message)));
 }
 
 void contract_test_observe_refusals(struct contract_test *t) {
