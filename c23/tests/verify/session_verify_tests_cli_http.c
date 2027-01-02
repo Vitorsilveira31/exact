@@ -29,10 +29,11 @@ static bool session_verify_tests_cli_http_failure_view(void) {
     struct json test = json_member(&witness, TEXT("test_contract"));
     bool ok = session_verify_tests_cli_is(&bad_verdict, TEXT("false"))
               && session_verify_tests_cli_is(&good_verdict, TEXT("held"))
-              && session_verify_tests_cli_contains(&test, TEXT("fail fetch"))
-              && session_verify_tests_cli_contains(&test, TEXT("expect tree has"));
-    return session_verify_tests_cli_http_drop(hidden, ok)
-           && session_verify_tests_cli_http_drop(shown, true);
+              && session_verify_tests_cli_contains(
+                  &test, TEXT("fail fetch \"https://fixture.example/item\" times 1"))
+              && session_verify_tests_cli_contains(&test, TEXT("expect tree has \"failure\""));
+    ok = session_verify_tests_cli_http_drop(hidden, ok);
+    return session_verify_tests_cli_http_drop(shown, ok);
 }
 
 static bool session_verify_tests_cli_http_outcome_fixture(void) {
@@ -46,7 +47,10 @@ static bool session_verify_tests_cli_http_outcome_fixture(void) {
     struct json witness = claim ? json_member(claim, TEXT("counterexample")) : json_null();
     struct json script = json_member(&witness, TEXT("test_contract"));
     bool ok = session_verify_tests_cli_is(&verdict, TEXT("false"))
-              && session_verify_tests_cli_contains(&script, TEXT("second-failure"));
+              && session_verify_tests_cli_contains(
+                  &script,
+                  TEXT("fail fetch \"https://fixture.example/second\" times 1\n  tap \"start\""))
+              && session_verify_tests_cli_contains(&script, TEXT("expect tree has \"second-failure\""));
     return session_verify_tests_cli_http_drop(app, ok);
 }
 
@@ -111,8 +115,8 @@ static bool session_verify_tests_cli_http_results_once_and_stale_restore(void) {
     bool ok = session_verify_tests_cli_is(&first_verdict, TEXT("held"))
               && session_verify_tests_cli_is(&stale_verdict, TEXT("held"))
               && session_verify_tests_cli_contains(&detail, TEXT("StaleGeneration"));
-    return session_verify_tests_cli_http_drop(once, ok)
-           && session_verify_tests_cli_http_drop(stale, true);
+    ok = session_verify_tests_cli_http_drop(once, ok);
+    return session_verify_tests_cli_http_drop(stale, ok);
 }
 
 static bool session_verify_tests_cli_http_answered_get_replays_mismatch(void) {
@@ -164,8 +168,10 @@ static bool session_verify_tests_cli_http_headers_are_request_scoped(void) {
         "  expect request GET \"https://example.org/other\"\n"
         "  answer fetch \"https://example.org/items\" with 200 {\"saved\":true}\n"
         "  tap \"save\"\n"
-        "  expect fetch \"https://example.org/items\" has header \"aUtHoRiZaTiOn\"\n"
+        "  expect fetch \"https://example.org/items\" has header \"Content-Type\"\n"
         "  expect request POST \"https://example.org/items\" {\"value\":\"Tea\"}\n"
+        "  expect fetch \"https://example.org/items\" has header \"aUtHoRiZaTiOn\"\n"
+        "  expect fetch \"https://example.org/items\" times == 1\n"
         "test \"GET does not carry POST authorization\":\n"
         "  before data\n"
         "  expect fetch \"https://example.org/other\" has header \"Authorization\"\n";
@@ -225,6 +231,16 @@ static bool session_verify_tests_cli_http_fetch_counts_keep_fixture_edits_separa
         "  expect request PATCH \"https://notes.example/notes/1\" {\"id\":\"1\",\"title\":\"Revised\"}\n"
         "  expect fetch \"https://notes.example/notes/1\" times == 2\n"
         "  expect no requests\n"
+        "test \"count releases across fixture changes\":\n"
+        "  at \"/notes/1\"\n"
+        "  answer fetch \"https://notes.example/notes\" with 200 []\n"
+        "  fail fetch \"https://notes.example/notes/1\" times 1\n"
+        "  expect fetch \"https://notes.example/notes\" method GET times == 2\n"
+        "  pass fetch \"https://notes.example/notes\"\n"
+        "  reload\n"
+        "  back\n"
+        "  expect fetch \"https://notes.example/notes\" method GET times == 4\n"
+        "  expect fetch \"https://notes.example/notes/1\" times == 2\n"
         "test \"a later edit cannot hide a save\":\n"
         "  at \"/notes/1\"\n"
         "  before data\n"
@@ -244,11 +260,19 @@ static bool session_verify_tests_cli_http_fetch_counts_keep_fixture_edits_separa
     const struct json *first =
         session_verify_tests_cli_claim(&receipt, TEXT("the batch and the count are independent"));
     const struct json *second =
+        session_verify_tests_cli_claim(&receipt, TEXT("count releases across fixture changes"));
+    const struct json *third =
         session_verify_tests_cli_claim(&receipt, TEXT("a later edit cannot hide a save"));
     struct json first_verdict = first ? json_member(first, TEXT("verdict")) : json_null();
     struct json second_verdict = second ? json_member(second, TEXT("verdict")) : json_null();
+    struct json third_verdict = third ? json_member(third, TEXT("verdict")) : json_null();
+    struct json third_detail = third ? json_member(third, TEXT("detail")) : json_null();
     bool ok = session_verify_tests_cli_is(&first_verdict, TEXT("held"))
-              && session_verify_tests_cli_is(&second_verdict, TEXT("held"));
+              && session_verify_tests_cli_is(&second_verdict, TEXT("held"))
+              && session_verify_tests_cli_is(&third_verdict, TEXT("false"))
+              && session_verify_tests_cli_contains(
+                  &third_detail,
+                  TEXT("fetch \"https://notes.example/notes/1\" method PATCH expected 0, got 1"));
     return session_verify_tests_cli_http_drop(app, ok);
 }
 

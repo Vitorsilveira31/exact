@@ -32,8 +32,14 @@ static bool session_verify_tests_cli_basic_selection_walk(void) {
     struct json evidence = claim ? json_member(claim, TEXT("evidence")) : json_null();
     struct json walk = json_member(&evidence, TEXT("walk"));
     struct json states = json_member(&walk, TEXT("states"));
+    struct slice_list preview_args = {};
+    PUSH(&preview_args, TEXT("open"));
+    PUSH(&preview_args, TEXT("/"));
+    PUSH(&preview_args, TEXT("--json"));
+    struct cli_outcome preview = session_verify_tests_cli_command(app.path, preview_args);
     bool ok = session_verify_tests_cli_is(&verdict, TEXT("held"))
-              && states.kind == JSON_UNSIGNED && states.whole == 2;
+              && states.kind == JSON_UNSIGNED && states.whole == 2
+              && slice_contains(json_print(json_array(preview.findings)), TEXT("`user-select`"));
     return session_verify_tests_cli_basic_drop(app, ok);
 }
 
@@ -83,26 +89,20 @@ static bool session_verify_tests_cli_basic_host_requirement(void) {
     struct cli_outcome receipt = session_verify_tests_cli_run(app.path, 2);
     const struct json *claim = session_verify_tests_cli_claim(&receipt, TEXT("no-runtime-error"));
     struct json verdict = claim ? json_member(claim, TEXT("verdict")) : json_null();
+    struct json evidence = claim ? json_member(claim, TEXT("evidence")) : json_null();
+    struct json walk = json_member(&evidence, TEXT("walk"));
+    struct json states = json_member(&walk, TEXT("states"));
+    struct json result_verdict = json_member(&receipt.result, TEXT("verdict"));
     bool ok = session_verify_tests_cli_is(&verdict, TEXT("held"))
+              && states.kind == JSON_UNSIGNED && states.whole == 2
+              && session_verify_tests_cli_contains(
+                  &result_verdict, TEXT("verified (hostless):"))
               && !receipt.findings.count;
     return session_verify_tests_cli_basic_drop(app, ok);
 }
 
 static bool session_verify_tests_cli_basic_false_control(void) {
-    static const char source[] =
-        "component App:\n"
-        "  state cleared = false\n"
-        "  action clear:\n"
-        "    cleared = true\n"
-        "  view:\n"
-        "    if cleared:\n"
-        "      text \"Cleared\" testId=\"status\"\n"
-        "    else:\n"
-        "      button \"Clear\" press=clear testId=\"clear\" user-select=\"none\"\n";
-    static const char manifest[] =
-        "{\"app\":{\"id\":\"org.example.selection\",\"name\":\"Selection\"},\"host\":{\"macos\":{}}}";
-    struct session_verify_tests_cli_app app =
-        session_verify_tests_cli_app_new(slice_of(source), (struct slice){}, slice_of(manifest));
+    struct session_verify_tests_cli_app app = session_verify_tests_cli_unnamed(false);
     if (!app.live)
         return false;
     struct cli_outcome receipt = session_verify_tests_cli_run(app.path, 1);

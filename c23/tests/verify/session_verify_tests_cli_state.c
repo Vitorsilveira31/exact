@@ -59,8 +59,9 @@ static bool session_verify_tests_cli_state_verify_does_not_move_routed_session(v
     PUSH(&close_args, TEXT("close"));
     PUSH(&close_args, TEXT("--json"));
     (void)session_verify_tests_cli_command(app.path, close_args);
-    bool ok = before.kind == JSON_STRING && slice_equal(before.string, after.string)
-              && !walked.findings.count;
+    const struct json *runtime = session_verify_tests_cli_claim(&walked, TEXT("no-runtime-error"));
+    bool ok = before.kind == JSON_STRING && json_equal(before, after)
+              && runtime && json_equal(json_member(runtime, TEXT("verdict")), json_text(TEXT("held")));
     return session_verify_tests_cli_state_drop(app, ok);
 }
 
@@ -118,8 +119,8 @@ static bool session_verify_tests_cli_state_timers_keep_deadline_order(void) {
               && inputs.kind == JSON_ARRAY && inputs.array.count == 3
               && slice_is(inputs.array.at[1].string, "clock +10")
               && slice_is(inputs.array.at[2].string, "clock +10");
-    return session_verify_tests_cli_state_drop(named, ok)
-           && session_verify_tests_cli_state_drop(unnamed, true);
+    ok = session_verify_tests_cli_state_drop(named, ok);
+    return session_verify_tests_cli_state_drop(unnamed, ok);
 }
 
 static bool session_verify_tests_cli_state_image_routes_and_unread_scene(void) {
@@ -134,16 +135,43 @@ static bool session_verify_tests_cli_state_image_routes_and_unread_scene(void) {
             session_verify_tests_cli_remove(unread.path);
         return false;
     }
+    struct slice_list open_args = {};
+    PUSH(&open_args, TEXT("open"));
+    PUSH(&open_args, TEXT("/"));
+    PUSH(&open_args, TEXT("--json"));
+    struct cli_outcome opened = session_verify_tests_cli_command(routes.path, open_args);
+    struct json before = json_member(&opened.result, TEXT("checkpoint"));
     struct cli_outcome a = session_verify_tests_cli_run(routes.path, 1);
     struct cli_outcome b = session_verify_tests_cli_run(unread.path, 1);
-    const struct json *ar = session_verify_tests_cli_claim(&a, TEXT("reachability"));
-    const struct json *br = session_verify_tests_cli_claim(&b, TEXT("reachability"));
-    struct json av = ar ? json_member(ar, TEXT("verdict")) : json_null();
-    struct json bv = br ? json_member(br, TEXT("verdict")) : json_null();
-    bool ok = session_verify_tests_cli_is(&av, TEXT("held"))
-              && session_verify_tests_cli_is(&bv, TEXT("unknown"));
-    return session_verify_tests_cli_state_drop(routes, ok)
-           && session_verify_tests_cli_state_drop(unread, true);
+    struct slice_list checkpoint_args = {};
+    PUSH(&checkpoint_args, TEXT("checkpoint"));
+    PUSH(&checkpoint_args, TEXT("--json"));
+    struct cli_outcome checkpoint = session_verify_tests_cli_command(routes.path, checkpoint_args);
+    struct json after = json_member(&checkpoint.result, TEXT("checkpoint"));
+    bool ok = before.kind == JSON_STRING && json_equal(before, after);
+    for (uint32_t i = 0; i < 3; i++) {
+        static const char *facts[] = {"controls", "reachability", "requests"};
+        const struct json *route_claim = session_verify_tests_cli_claim(&a, slice_of(facts[i]));
+        const struct json *unread_claim = session_verify_tests_cli_claim(&b, slice_of(facts[i]));
+        struct json route_verdict =
+            route_claim ? json_member(route_claim, TEXT("verdict")) : json_null();
+        struct json unread_verdict =
+            unread_claim ? json_member(unread_claim, TEXT("verdict")) : json_null();
+        ok = ok && session_verify_tests_cli_is(&route_verdict, TEXT("held"))
+             && session_verify_tests_cli_is(&unread_verdict, TEXT("unknown"));
+        if (ok) {
+            struct json assumptions =
+                unread_claim ? json_member(unread_claim, TEXT("assumes")) : json_null();
+            bool found = false;
+            for (uint32_t j = 0; assumptions.kind == JSON_ARRAY && j < assumptions.array.count; j++)
+                found = found || (assumptions.array.at[j].kind == JSON_STRING
+                                  && slice_contains(assumptions.array.at[j].string,
+                                                    TEXT("unsupported colour for background-color")));
+            ok = ok && found;
+        }
+    }
+    ok = session_verify_tests_cli_state_drop(routes, ok);
+    return session_verify_tests_cli_state_drop(unread, ok);
 }
 
 static bool session_verify_tests_cli_state_timer_and_sequence_unknown_locations(void) {
@@ -160,10 +188,12 @@ static bool session_verify_tests_cli_state_timer_and_sequence_unknown_locations(
         "  view\n"
         "    text ticks.toString()\n";
     struct session_verify_tests_cli_app app =
-        session_verify_tests_cli_app_new(slice_of(source), (struct slice){}, (struct slice){});
+        session_verify_tests_cli_app_copy(TEXT("../session/verify/tests/apps/termination-over-bound"));
     if (!app.live)
         return false;
-    struct cli_outcome receipt = session_verify_tests_cli_run(app.path, 0);
+    bool wrote = session_verify_tests_cli_write_file(app.path, TEXT("app.contract"), slice_of(source));
+    struct cli_outcome receipt =
+        wrote ? session_verify_tests_cli_run(app.path, 0) : (struct cli_outcome){};
     const struct json *claim = session_verify_tests_cli_claim(&receipt, TEXT("termination"));
     struct json verdict = claim ? json_member(claim, TEXT("verdict")) : json_null();
     struct json obligation = claim ? json_member(claim, TEXT("obligation")) : json_null();
@@ -218,54 +248,46 @@ static bool session_verify_tests_cli_state_notes_authored_facts_are_preserved(vo
     return session_verify_tests_cli_state_drop(app, ok);
 }
 
+static bool set_notes_save_guard(struct slice app, struct slice replacement) {
+    struct slice guard = TEXT("isOpen && (hasDraft || loaded)");
+    struct slice source = {};
+    struct file_error io = {};
+    if (!file_read_text(path_join(app, TEXT("app.contract")), &source, &io))
+        return false;
+    uint32_t at = slice_find(source, guard, 0);
+    return at != NONE && slice_find(source, guard, at + guard.length) == NONE
+           && session_verify_tests_cli_write_file(app, TEXT("app.contract"),
+                                                   slice_replace(source, guard, replacement));
+}
+
 static bool session_verify_tests_cli_state_notes_authored_failure_replays(void) {
-    static const char tests[] =
-        "test \"unconditional save\"\n"
-        "  at \"/notes/1\"\n"
-        "  before data\n"
-        "  tap \"save\"\n"
-        "  expect request PATCH \"https://notes.example/notes/1\" {\"id\":\"1\",\"title\":\"\"}\n";
     struct session_verify_tests_cli_app app =
         session_verify_tests_cli_app_copy(TEXT("../apps/notes"));
     if (!app.live)
         return false;
-    bool wrote = session_verify_tests_cli_write_file(app.path, TEXT("app.test.contract"),
-                                                     slice_of(tests));
+    bool wrote = set_notes_save_guard(app.path, TEXT("true"));
     struct cli_outcome receipt = wrote ? session_verify_tests_cli_run(app.path, 1)
                                        : (struct cli_outcome){};
     const struct json *claim =
-        session_verify_tests_cli_claim(&receipt, TEXT("unconditional save"));
+        session_verify_tests_cli_claim(&receipt, TEXT("Save before loading or editing releases no rename"));
     struct json verdict = claim ? json_member(claim, TEXT("verdict")) : json_null();
     struct json witness = claim ? json_member(claim, TEXT("counterexample")) : json_null();
     struct json inputs = json_member(&witness, TEXT("inputs"));
-    bool ok = session_verify_tests_cli_is(&verdict, TEXT("held"))
-              && inputs.kind == JSON_ARRAY && inputs.array.count == 2;
+    struct json detail = claim ? json_member(claim, TEXT("detail")) : json_null();
+    bool ok = session_verify_tests_cli_is(&verdict, TEXT("false"))
+              && json_equal(inputs, json_texts(TEXTS(TEXT("open /notes/1"), TEXT("press save"))))
+              && session_verify_tests_cli_contains(
+                  &detail, TEXT("PATCH https://notes.example/notes/1 {\"id\":\"1\",\"title\":\"\"}"));
     return session_verify_tests_cli_state_drop(app, ok);
 }
 
 static bool session_verify_tests_cli_state_lost_clear_is_counterexample(void) {
-    static const char guard[] = "isOpen && (hasDraft || loaded)";
     static const char changed[] = "isOpen && (hasDraft || loaded) && title != \"\"";
     struct session_verify_tests_cli_app app =
         session_verify_tests_cli_app_copy(TEXT("../apps/notes"));
     if (!app.live)
         return false;
-    struct slice path = path_join(app.path, TEXT("app.contract"));
-    struct slice source = {};
-    struct file_error error = {};
-    bool read = file_read_text(path, &source, &error);
-    uint32_t at = read ? slice_find(source, slice_of(guard), 0) : NONE;
-    bool unique = at != NONE && slice_find(source, slice_of(guard), at + sizeof guard - 1) == NONE;
-    struct slice revised = {};
-    if (unique) {
-        struct slice prefix = {source.at, at};
-        struct slice replacement = slice_of(changed);
-        struct slice suffix = {source.at + at + sizeof guard - 1,
-                               source.length - at - sizeof guard + 1};
-        revised = format("{}{}{}", prefix, replacement, suffix);
-    }
-    bool wrote = unique && session_verify_tests_cli_write_file(app.path, TEXT("app.contract"),
-                                                               revised);
+    bool wrote = set_notes_save_guard(app.path, slice_of(changed));
     struct cli_outcome receipt = wrote ? session_verify_tests_cli_run(app.path, 3)
                                        : (struct cli_outcome){};
     const struct json *claim = session_verify_tests_cli_claim(
@@ -330,8 +352,8 @@ static bool session_verify_tests_cli_state_request_failures_are_independent(void
     struct json yv = y ? json_member(y, TEXT("verdict")) : json_null();
     bool ok = session_verify_tests_cli_is(&xv, TEXT("false"))
               && session_verify_tests_cli_is(&yv, TEXT("unknown"));
-    return session_verify_tests_cli_state_drop(hidden, ok)
-           && session_verify_tests_cli_state_drop(outcomes, true);
+    ok = session_verify_tests_cli_state_drop(hidden, ok);
+    return session_verify_tests_cli_state_drop(outcomes, ok);
 }
 
 static bool session_verify_tests_cli_state_termination_is_independent_of_state_count(void) {
@@ -395,7 +417,7 @@ static bool session_verify_tests_cli_state_no_runtime_error_is_checked(void) {
     struct json evidence = claim ? json_member(claim, TEXT("evidence")) : json_null();
     struct json kind = json_member(&evidence, TEXT("kind"));
     bool ok = session_verify_tests_cli_is(&verdict, TEXT("held"))
-              && session_verify_tests_cli_is(&kind, TEXT("walked"));
+              && session_verify_tests_cli_is(&kind, TEXT("tested"));
     return session_verify_tests_cli_state_drop(app, ok);
 }
 

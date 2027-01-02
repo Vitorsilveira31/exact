@@ -104,7 +104,9 @@ static bool session_verify_tests_cli_copy_path(struct slice from, struct slice t
             break;
         }
     }
-    ok = !ferror(input) && fclose(input) == 0 && fclose(output) == 0 && ok;
+    ok = !ferror(input) && ok;
+    ok = fclose(input) == 0 && ok;
+    ok = fclose(output) == 0 && ok;
     return ok;
 }
 
@@ -124,6 +126,29 @@ struct session_verify_tests_cli_app session_verify_tests_cli_app_copy(struct sli
         return (struct session_verify_tests_cli_app){};
     }
     return (struct session_verify_tests_cli_app){.path = app, .live = true};
+}
+
+struct session_verify_tests_cli_app session_verify_tests_cli_unnamed(bool ios) {
+    struct session_verify_tests_cli_app app =
+        session_verify_tests_cli_app_copy(TEXT("../session/verify/tests/apps/unnamed"));
+    if (!app.live)
+        return app;
+    struct slice source = {};
+    struct file_error io = {};
+    struct slice style = ios ? TEXT("button -exact-press-haptic=\"selection\" press")
+                             : TEXT("button user-select=\"none\" press");
+    struct slice manifest = format(
+        "{{\"app\":{{\"id\":\"org.example.press\",\"name\":\"Press\"}},\"host\":{{\"{}\":{{}}}}}}",
+        ios ? TEXT("ios") : TEXT("macos"));
+    if (!file_read_text(path_join(app.path, TEXT("app.contract")), &source, &io)
+        || !slice_contains(source, TEXT("button press"))
+        || !session_verify_tests_cli_write_file(app.path, TEXT("app.contract"),
+                                                slice_replace(source, TEXT("button press"), style))
+        || !session_verify_tests_cli_write_file(app.path, TEXT("app.json"), manifest)) {
+        session_verify_tests_cli_remove(app.path);
+        return (struct session_verify_tests_cli_app){};
+    }
+    return app;
 }
 
 struct session_verify_tests_cli_app session_verify_tests_cli_app_new(
@@ -165,20 +190,26 @@ struct cli_outcome session_verify_tests_cli_command(struct slice app, struct sli
         .errors = PROCESS_CAPTURED,
     };
     struct process_result output = {};
-    if (!process_run(&process, &output, &error))
+    if (!process_run(&process, &output, &error)) {
+        print_error(format("CLI launch: {}\n", error.text));
         return (struct cli_outcome){};
+    }
     struct json document = {};
     struct slice status = format("exit {}", output.code);
     struct slice parse_error = {};
     const struct json *envelope = verify_session_verify_tests_support_program_envelope(
         &document, output.output, status, output.errors, &parse_error);
-    if (!envelope)
+    if (!envelope) {
+        print_error(format("CLI {}: {}\n", slice_join(args, TEXT(" ")), parse_error));
         return (struct cli_outcome){};
+    }
     const struct json *exit_code = json_get(envelope, TEXT("exit_code"));
     uint64_t parsed_exit_code = 0;
     if (!exit_code || !json_is_u64(exit_code, &parsed_exit_code)
-        || parsed_exit_code != (uint64_t)output.code)
+        || parsed_exit_code != (uint64_t)output.code) {
+        print_error(format("CLI {}: {} disagrees with the envelope\n", slice_join(args, TEXT(" ")), status));
         return (struct cli_outcome){};
+    }
     struct cli_outcome out = {};
     const struct json *result = json_get(envelope, TEXT("result"));
     const struct json *findings = json_get(envelope, TEXT("findings"));
