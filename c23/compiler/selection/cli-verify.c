@@ -1,6 +1,8 @@
 // cli/src/ops/verify.rs, session/verify/src/{lib,walk,key,facts,served}.rs,
 // session/verify/api/src/lib.rs; report slices live in the session arena.
 #include "cli-verify.h"
+#include "check.h"
+#include "check-hosts.h"
 #include "cli-table.h"
 #include "verify-world.h"
 #include "cli-session-internal.h"
@@ -274,6 +276,27 @@ static struct cli_outcome verify_cli_wait_result(struct session_client *client,
     return out;
 }
 
+static struct cli_outcome verify_preflight(struct slice app) {
+    struct slice path = path_join(app, TEXT("app.contract"));
+    struct slice_list hosts = check_configured_hosts(path);
+    if (!hosts.count)
+        return (struct cli_outcome){};
+
+    struct slice source = {};
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)) {
+        struct json_list findings = {};
+        PUSH(&findings, cli_diagnostic_new(&CHECK_FINDING, format("{}: {}", path, io.text)));
+        return cli_outcome_refused(findings);
+    }
+
+    struct json_list findings = {};
+    int status = check_one_host((struct slice){}, path, source, false, &findings);
+    check_configured(hosts, path, source, &findings, &status);
+    return cli_verdict_of(&findings, false) == CLI_VERDICT_PASS ? (struct cli_outcome){}
+                                                               : cli_outcome_refused(findings);
+}
+
 struct cli_outcome cli_verify_run(const struct cli_session_params *params) {
     struct slice app = params->cwd;
     if (params->has_target) {
@@ -289,6 +312,9 @@ struct cli_outcome cli_verify_run(const struct cli_session_params *params) {
         PUSH(&findings, verify_no_app_diag(TEXT("no app.contract in the current directory")));
         return cli_outcome_refused(findings);
     }
+    struct cli_outcome preflight = verify_preflight(app);
+    if (preflight.findings.count)
+        return preflight;
     struct slice error = {};
     struct slice dir = cli_session_dir(app, &error);
     if (!dir.length)

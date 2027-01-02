@@ -10,7 +10,7 @@ struct host_finding {
 };
 LIST(host_findings, struct host_finding);
 
-static struct slice_list configured(struct slice path) {
+struct slice_list check_configured_hosts(struct slice path) {
     struct slice_option file = path_file_name(path);
     if (!file.some || !slice_is(file.value, "app.contract"))
         return (struct slice_list){};
@@ -62,9 +62,10 @@ static bool superseded(const struct json *item, struct host_findings found) {
     return false;
 }
 
-void check_configured(struct slice path, struct slice source, struct json_list *findings, int *status) {
+void check_configured(struct slice_list hosts, struct slice path, struct slice source,
+                      struct json_list *findings, int *status) {
     struct host_findings found = {};
-    EACH (host, configured(path)) {
+    EACH (host, hosts) {
         struct json_list own = {};
         int result = check_one_host(*host, path, source, false, &own);
         if (result > *status)
