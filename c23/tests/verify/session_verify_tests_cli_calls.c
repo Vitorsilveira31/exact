@@ -91,14 +91,24 @@ static bool session_verify_tests_cli_calls_fact_order_is_stable(void) {
 
 static bool session_verify_tests_cli_calls_zero_depth_is_incomplete(void) {
     struct session_verify_tests_cli_app app =
-        session_verify_tests_cli_app_copy(TEXT("../session/verify/tests/apps/url-round-trip"));
+        session_verify_tests_cli_app_copy(TEXT("../session/verify/tests/apps/request-outcomes"));
     if (!app.live)
         return false;
     struct cli_outcome receipt = session_verify_tests_cli_run(app.path, 0);
     struct json coverage = json_member(&receipt.result, TEXT("coverage"));
     struct json verdict = json_member(&receipt.result, TEXT("verdict"));
-    bool ok = slice_is(coverage.string, "incomplete")
-              && session_verify_tests_cli_contains(&verdict, TEXT("unknown"));
+    const struct json *claim = session_verify_tests_cli_claim(&receipt, TEXT("requests"));
+    struct json status = claim ? json_member(claim, TEXT("verdict")) : json_null();
+    struct json obligation = claim ? json_member(claim, TEXT("obligation")) : json_null();
+    struct json first_finding = receipt.findings.count
+                                    ? json_member(&receipt.findings.at[0], TEXT("id"))
+                                    : json_null();
+    bool ok = session_verify_tests_cli_is(&coverage, TEXT("incomplete"))
+              && session_verify_tests_cli_contains(&verdict, TEXT("incomplete"))
+              && receipt.findings.count
+              && session_verify_tests_cli_is(&first_finding, TEXT("verify.incomplete"))
+              && session_verify_tests_cli_is(&status, TEXT("unknown"))
+              && session_verify_tests_cli_contains(&obligation, TEXT("declare a named failure view"));
     return session_verify_tests_cli_calls_drop(app, ok);
 }
 
@@ -250,6 +260,7 @@ static bool session_verify_tests_cli_calls_typescript_failure_is_handled(void) {
         "}\n";
     static const char test[] =
         "test \"arranged\":\n"
+        "  before data\n"
         "  fail call \"load\" as unavailable times 1\n"
         "  defer call \"load\"\n"
         "  clock data\n"
@@ -275,10 +286,15 @@ static bool session_verify_tests_cli_calls_typescript_failure_is_handled(void) {
     bool ok = arranged && unexpected
               && json_equal(json_member(arranged, TEXT("verdict")), json_text(TEXT("held")))
               && json_equal(json_member(unexpected, TEXT("verdict")), json_text(TEXT("false")));
-    if (ok) {
+    if (!ok) {
+        print_error(format("TypeScript failure claims: {} / {}\n", json_print(receipt.result),
+                           json_print(json_array(receipt.findings))));
+    } else {
         struct json detail = json_member(unexpected, TEXT("detail"));
         ok = session_verify_tests_cli_contains(&detail, TEXT("resource item failed:"))
              && session_verify_tests_cli_contains(&detail, TEXT("offline"));
+        if (!ok)
+            print_error(format("unexpected failure detail: {}\n", json_print(detail)));
     }
     return session_verify_tests_cli_calls_drop(app, ok);
 }

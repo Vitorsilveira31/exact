@@ -304,21 +304,30 @@ static bool session_verify_tests_cli_state_enter_submits_save(void) {
         session_verify_tests_cli_app_copy(TEXT("../apps/notes"));
     if (!app.live)
         return false;
+    struct slice original = {};
+    struct file_error io = {};
+    struct slice guard = TEXT("input=edit");
+    bool wrote_source = file_read_text(path_join(app.path, TEXT("app.contract")), &original, &io)
+                        && slice_contains(original, guard)
+                        && session_verify_tests_cli_write_file(
+                            app.path, TEXT("app.contract"),
+                            slice_replace(original, guard, TEXT("input=edit submit=save")));
     static const char source[] =
-        "test \"send title\"\n"
+        "test \"send title\":\n"
         "  at \"/notes/1\"\n"
         "  before data\n"
         "  type \"title\" \"Tea\"\n"
         "  type \"title\" key \"Enter\"\n"
         "  expect request PATCH \"https://notes.example/notes/1\" {\"id\":\"1\",\"title\":\"Tea\"}\n"
-        "test \"unexpected send\"\n"
+        "test \"unexpected send\":\n"
         "  at \"/notes/1\"\n"
         "  before data\n"
         "  type \"title\" \"Tea\"\n"
         "  type \"title\" key \"Enter\"\n"
         "  expect no requests\n";
-    bool wrote = session_verify_tests_cli_write_file(app.path, TEXT("app.test.contract"),
-                                                     slice_of(source));
+    bool wrote = wrote_source
+                 && session_verify_tests_cli_write_file(app.path, TEXT("app.test.contract"),
+                                                        slice_of(source));
     struct cli_outcome receipt = wrote ? session_verify_tests_cli_run(app.path, 2)
                                        : (struct cli_outcome){};
     const struct json *props = json_get(&receipt.result, TEXT("properties"));
@@ -326,8 +335,13 @@ static bool session_verify_tests_cli_state_enter_submits_save(void) {
     if (ok) {
         struct json held = json_member(&props->array.at[0], TEXT("verdict"));
         struct json false_case = json_member(&props->array.at[1], TEXT("verdict"));
+        struct json witness = json_member(&props->array.at[1], TEXT("counterexample"));
+        struct json inputs = json_member(&witness, TEXT("inputs"));
         ok = session_verify_tests_cli_is(&held, TEXT("held"))
-             && session_verify_tests_cli_is(&false_case, TEXT("false"));
+             && session_verify_tests_cli_is(&false_case, TEXT("false"))
+             && json_equal(inputs, json_texts(TEXTS(TEXT("open /notes/1"),
+                                                    TEXT("type title \"Tea\""),
+                                                    TEXT("enter title"))));
     }
     return session_verify_tests_cli_state_drop(app, ok);
 }
