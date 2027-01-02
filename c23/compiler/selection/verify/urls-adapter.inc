@@ -162,36 +162,35 @@ static bool verify_url_adapter_state(void *context, void *raw, struct slice name
         return false;
     }
     const struct plan *plan = engine->plan;
-    for (uint32_t i = 0; i < plan->slots.count; i++) {
-        if (!slice_equal(plan_str(plan, plan->slots.at[i].name), name))
-            continue;
-        *value = state_session_slot(&engine->session.value, i);
-        if (!*value) {
-            *error = TEXT("the committed router slot was not readable");
-            return false;
-        }
-        *value_plan = plan;
-        return true;
+    if (!plan->router.some || plan->router.value >= plan->slots.count
+        || !slice_equal(plan_str(plan, plan->slots.at[plan->router.value].name), name)) {
+        *error = TEXT("the router slot is absent from the engine plan");
+        return false;
     }
-    *error = TEXT("the router slot is absent from the engine plan");
-    return false;
+    *value = state_session_slot(&engine->session.value, plan->router.value);
+    if (!*value) {
+        *error = TEXT("the committed router slot was not readable");
+        return false;
+    }
+    *value_plan = plan;
+    return true;
 }
 
 static bool verify_url_adapter_decode_router(void *context, const struct plan *plan,
                                              const struct plan_value *value,
                                              struct router *out, struct slice *error) {
     struct verify_url_adapter *adapter = context;
-    if (plan != adapter->app->plan) {
-        *error = TEXT("the committed router belongs to a different plan");
-        return false;
-    }
+    const struct plan *declared = adapter->app->plan;
     if (!plan->router.some || plan->router.value >= plan->slots.count
-        || !plan_value_conforms(value, plan, plan->slots.at[plan->router.value].ty)) {
+        || !plan_value_conforms(value, plan, plan->slots.at[plan->router.value].ty)
+        || !declared->router.some || declared->router.value >= declared->slots.count
+        || (declared != plan && !plan_value_conforms(value, declared,
+                                                      declared->slots.at[declared->router.value].ty))) {
         *error = TEXT("the committed router has no readable value of its declared type");
         return false;
     }
     struct core_route_routes *routes = NEW(struct core_route_routes);
-    if (!core_route_routes_new(plan, routes, error))
+    if (!core_route_routes_new(declared, routes, error))
         return false;
     struct router_option router = core_route_routes_router(routes, value);
     if (!router.some) {
@@ -199,7 +198,6 @@ static bool verify_url_adapter_decode_router(void *context, const struct plan *p
         return false;
     }
     *out = router.value;
-    (void)adapter;
     return true;
 }
 

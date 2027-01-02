@@ -141,6 +141,7 @@ bool publication_sites_new(struct plan *shared, struct slice_size_map _uses, str
 #endif
 #if EXACT_NATIVE
         .navigation = navigation,
+        .drawn_bars = links.native && links.native->preview,
         .modal_back = EXACT_INVOKERS && slice_size_map_has(_uses, TEXT("prop.commandfor"))
                       && queries_modal_back_required(plan),
 #endif
