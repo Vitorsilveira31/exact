@@ -28,9 +28,12 @@ static bool pump(struct contract_test *t, struct slice *error) {
 #endif
         struct api_work_data_capability_list work = core_engine_core_engine_take_work(t->engine);
         bool changed = false;
-        TRY(contract_test_collection_pump(t, &changed, error));
+        if (!t->burst)
+            TRY(contract_test_collection_pump(t, &changed, error));
         TRY(contract_test_fetch_pump(t, work, &changed, error));
         TRY(contract_test_call_pump(t, &changed, error));
+        if (t->burst)
+            return true;
         TRY(contract_test_stream_turn(t, &changed, error));
         if (!changed)
             return true;
@@ -54,12 +57,37 @@ bool contract_test_data_turn(struct contract_test *t, struct slice *error) {
     return pump(t, error);
 }
 
+static struct slice declared_slot(struct slice target) {
+    struct slice name, suffix;
+    return slice_split_once(target, TEXT("#"), &name, &suffix) ? name : target;
+}
+
+static void record_held_sends(struct contract_test *t) {
+    if (!t->report || !t->held_sends.count)
+        return;
+    struct json counts = json_object();
+    EACH (reply, t->held_sends) {
+        if (!core_engine_core_engine_accepts_reply(t->engine, &reply->work.capability))
+            continue;
+        struct slice slot = declared_slot(reply->work.target);
+        struct json *count = json_get(&counts, slot);
+        if (count)
+            count->whole++;
+        else
+            json_set(&counts, slot, json_u64(1));
+    }
+    if (counts.object.count)
+        json_set(&t->result->held_sends, format("{}", t->active->line), counts);
+}
+
 static bool clock_settle(struct contract_test *t, struct slice *error) {
     for (uint32_t round = 0; round <= 16; round++) {
         TRY(contract_test_data_turn(t, error));
         struct deadline_option next = core_engine_core_engine_deadline(t->engine);
-        if (!next.some || next.value.at_ms > next.value.now_ms + 1.0)
+        if (!next.some || next.value.at_ms > next.value.now_ms + 1.0) {
+            record_held_sends(t);
             return true;
+        }
         if (round == 16) {
             *error = TEXT("After 16 rounds of `clock settle`, work is still due within 1 ms. Use `clock +N` to advance explicitly.");
             return false;
@@ -224,11 +252,6 @@ static bool release_emit_step(struct contract_test *t, const struct test_steps_s
 #endif
 }
 
-static struct slice declared_slot(struct slice target) {
-    struct slice name, suffix;
-    return slice_split_once(target, TEXT("#"), &name, &suffix) ? name : target;
-}
-
 bool contract_test_send_reply(struct contract_test *t, struct test_send_reply answer, bool releasing,
                               struct slice *error) {
     const struct api_work_data_capability *work = &answer.work;
@@ -251,12 +274,10 @@ bool contract_test_send_reply(struct contract_test *t, struct test_send_reply an
                            : format("the door refused the test reply: {}", session_verdict_debug(result));
         return false;
     }
-    if (answer.injected && t->result->injected_work)
-        *t->result->injected_work = *work;
     if (answer.reply.kind == API_REPLY_CALLED)
-        contract_test_called(t, first, ticket, &answer.reply, answer.failure, answer.injected);
+        contract_test_called(t, first, ticket, &answer.reply, answer.failure);
     else
-        contract_test_injected(t, first, ticket, &answer.reply, answer.failure);
+        contract_test_response(t, first, ticket, &answer.reply, answer.failure);
     return true;
 }
 
@@ -293,17 +314,29 @@ static bool send_step(struct contract_test *t, const struct test_steps_step *ste
     return true;
 }
 
+static bool burst(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
+    contract_test_fetch_input(t);
+    t->before_data = true;
+    t->burst = true;
+    const struct syntax_span *outer = t->active;
+    EACH (input, step->burst.steps) {
+        t->active = BOX(test_steps_step_span(input));
+        if (!slice_in(TEST_STEPS_STEP_KINDS.at[input->kind], "Tap", "TapRefusal", "Type",
+                      "TypeRefusal", "Key", "Clipboard"))
+            return unsupported(input, error);
+        TRY(contract_test_tree(t, input, error));
+        TRY(pump(t, error));
+    }
+    t->active = outer;
+    t->before_data = false;
+    t->burst = false;
+    return true;
+}
+
 static bool run_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
     switch (step->kind) {
     case TEST_STEPS_STEP_BURST:
-        EACH (input, step->burst.steps) {
-            if (!slice_in(TEST_STEPS_STEP_KINDS.at[input->kind], "Tap", "TapRefusal", "Type",
-                          "TypeRefusal", "Key", "Clipboard"))
-                return unsupported(input, error);
-            if (!run_step(t, input, error))
-                return false;
-        }
-        return true;
+        return burst(t, step, error);
     case TEST_STEPS_STEP_EMIT:
         return emit_step(t, step, error);
     case TEST_STEPS_STEP_RELEASE_EMIT:

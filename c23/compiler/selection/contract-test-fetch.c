@@ -22,6 +22,7 @@ struct test_response {
     uint32_t request;
     struct api_reply reply;
     bool served;
+    bool script;
 };
 LIST(test_responses, struct test_response);
 
@@ -156,38 +157,50 @@ static bool accepts(struct contract_test *t, const struct test_response *respons
                             : core_engine_core_engine_accepts_reply(t->engine, cap);
 }
 
+static bool hold_response(struct contract_test_fetch *f, struct test_response response) {
+    const struct api_work_data_capability *request = &f->issued.at[response.request];
+    struct fetch_deferral *best = nullptr;
+    EACH (d, f->deferrals)
+        if (matches(d->selector, request) && (!best || better(d->selector, best->selector)))
+            best = d;
+    if (!best)
+        return false;
+    best->unmet = (struct syntax_span){};
+    PUSH(&best->pending, response);
+    return true;
+}
+
 static bool respond(struct contract_test *t, struct test_response response, bool releasing,
                     struct slice *error) {
     const struct api_work_data_capability *request = &t->fetch->issued.at[response.request];
     const struct data_capability *cap = &request->capability;
     if (!accepts(t, &response))
         return true;
-    if (!releasing) {
-        struct fetch_deferral *best = nullptr;
-        EACH (d, t->fetch->deferrals)
-            if (matches(d->selector, request) && (!best || better(d->selector, best->selector)))
-                best = d;
-        if (best) {
-            best->unmet = (struct syntax_span){};
-            PUSH(&best->pending, response);
-            return true;
-        }
+    if (!releasing && hold_response(t->fetch, response)) {
+        if (!response.script && !response.served)
+            contract_test_record_hit(t, request, &response.reply);
+        return true;
     }
+    if (response.script)
+        return contract_test_script_release(t, cap, &response.reply, error);
     struct slice failure = response.reply.kind == API_REPLY_FAILED
         ? failure_name(response.reply.failed.kind) : (struct slice){};
     if (response.served) {
         uint32_t first = t->engine->log.turns.count;
         TRY(contract_test_served_deliver(t, cap->info.ticket, &response.reply, error));
-        if (t->result->injected_work)
-            *t->result->injected_work = *request;
-        contract_test_injected(t, first, cap->info.ticket, &response.reply, failure);
+        contract_test_record_hit(t, request, &response.reply);
+        contract_test_response(t, first, cap->info.ticket, &response.reply, failure);
         return true;
     }
     bool arranged = response.reply.kind == API_REPLY_FAILED
                     || (response.reply.kind == API_REPLY_RESPONSE
                         && (response.reply.response.status < 200 || response.reply.response.status >= 300));
-    struct test_send_reply ready = {*request, response.reply, failure, arranged, true};
-    return contract_test_send_reply(t, ready, releasing, error);
+    struct test_send_reply ready = {.work = *request, .reply = response.reply,
+                                    .failure = failure, .arranged = arranged};
+    TRY(contract_test_send_reply(t, ready, releasing, error));
+    if (!releasing)
+        contract_test_record_hit(t, request, &response.reply);
+    return true;
 }
 
 static bool defer(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
@@ -279,33 +292,27 @@ static struct slice missing_reply(const struct api_work_data_capability *request
     return format("No reply for {} {}. Add `answer fetch` or `fail fetch`.", request->method, request->url);
 }
 
-bool contract_test_script_fetch(struct contract_test *t, struct api_work_data_capability work,
-                                struct api_reply *reply, bool *matched, struct slice *error) {
+void contract_test_script_fetch(struct contract_test *t, struct api_work_data_capability work,
+                                struct api_reply *reply, bool *matched, bool *held) {
     *matched = false;
+    *held = false;
     if (!t->fetch)
         t->fetch = NEW(struct contract_test_fetch);
     struct slice why = unsigned_request(t, work.headers);
     if (why.length) {
         *reply = (struct api_reply){.kind = API_REPLY_FAILED,
                                     .failed = {.kind = API_FAILURE_KIND_REFUSED, .message = why}};
-        return true;
+        return;
     }
     struct contract_test_fetch *f = t->fetch;
     PUSH(&f->issued, work);
-    EACH (rule, f->deferrals) {
-        if (matches(rule->selector, &work)) {
-            *error = format("The script cannot resume a deferred HTTP request. Remove `defer {}`.",
-                            selector_word(rule->selector));
-            return false;
-        }
-    }
     bool answers = false;
     if (!take_fixture(f, &work, &answers, reply)) {
         why = missing_reply(&work);
         PUSH(&t->result->failures, {*t->active, why});
         *reply = (struct api_reply){.kind = API_REPLY_FAILED,
                                     .failed = {.kind = API_FAILURE_KIND_NETWORK, .message = why}};
-        return true;
+        return;
     }
     if (reply->kind == API_REPLY_FAILED
         && (reply->failed.kind == API_FAILURE_KIND_STATUS || reply->failed.kind == API_FAILURE_KIND_DECODE)) {
@@ -315,8 +322,14 @@ bool contract_test_script_fetch(struct contract_test *t, struct api_work_data_ca
         PUSH(&t->result->failures, {*t->active, why});
     }
     *matched = true;
-    contract_test_record_hit(t, work.capability.info.ticket, reply);
-    return true;
+    contract_test_record_hit(t, &work, reply);
+    struct test_response response = {.request = f->issued.count - 1, .reply = *reply, .script = true};
+    if (t->before_data) {
+        PUSH(&f->opening, response);
+        *held = true;
+    } else {
+        *held = hold_response(f, response);
+    }
 }
 
 static bool observe(struct contract_test *t, const struct api_work_data_capability *request, bool served,
@@ -352,7 +365,7 @@ static bool observe(struct contract_test *t, const struct api_work_data_capabili
         *error = missing_reply(request);
         return false;
     }
-    if (t->before_data && response.reply.kind == API_REPLY_RESPONSE) {
+    if (t->burst || (t->before_data && response.reply.kind == API_REPLY_RESPONSE)) {
         PUSH(&f->opening, response);
     } else if (!respond(t, response, false, error)) {
         *error = format("{}: {}", best->word, *error);

@@ -333,6 +333,8 @@ static bool run_file(struct suite *suite, struct slice name, struct slice path, 
                                  {TEXT("injected"), json_array(result.injected)},
                                  {TEXT("carrier_asks"), json_u64(result.carrier_asks)},
                                  {TEXT("checkpoint"), result.checkpoint.length ? json_text(result.checkpoint) : json_null()});
+        if (result.held_sends.kind == JSON_OBJECT)
+            json_set(&row, TEXT("held_sends"), result.held_sends);
         if (result.unknown.length) {
             suite->unknown++;
             if (!unavailable)

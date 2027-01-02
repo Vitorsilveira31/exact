@@ -518,6 +518,127 @@ static bool session_verify_src_authored_tests_script_http(void) {
            && ok && authored_script_url(app);
 }
 
+static bool authored_send_order(void) {
+    struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/defer_send_tests.rs"));
+    struct slice source, app, test;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("fn seeded_release_preserves_send_order_and_cancellation("), &app)
+        || !authored_rust_fixture(source, app, &test))
+        return false;
+    static const struct {
+        const char *mode, *last;
+        uint32_t held;
+    } cases[] = {{"parallel", "B", 2}, {"queue", "C", 1}, {"", "B", 1}};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        struct slice mode = slice_of(cases[i].mode);
+        struct slice steps = format("{}  expect state result == \"{}\"\n", test, slice_of(cases[i].last));
+        struct session_verify_src_authored_tests_fixture fixture = {};
+        if (!session_verify_src_authored_tests_fixture(slice_replace(app, TEXT("parallel"), mode), steps, &fixture))
+            return false;
+        struct contract_test_result row = {};
+        struct json counts = OBJECT({TEXT("7"), OBJECT({TEXT("result"), json_u64(cases[i].held)})});
+        struct slice_list inputs = TEXTS(TEXT("open /"), TEXT("press send"), TEXT("press send"));
+        if (mode.length)
+            PUSH(&inputs, TEXT("deliver 1 called"));
+        PUSH(&inputs, TEXT("deliver 2 called"));
+        bool ok = session_verify_src_authored_tests_run(&fixture, 0, &row)
+                  && !row.unknown.length && !row.failures.count && !row.assertions.count
+                  && json_equal(row.held_sends, counts) && slice_list_equal(row.inputs, inputs)
+                  && row.injected.count == 2
+                  && json_equal(json_member(&row.injected.at[0], TEXT("ticket")), json_u64(1))
+                  && json_equal(json_member(&row.injected.at[1], TEXT("ticket")), json_u64(2));
+        if (!session_verify_src_authored_tests_remove(fixture.root) || !ok)
+            return false;
+    }
+    return true;
+}
+
+static bool authored_burst_replies(void) {
+    struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/burst_tests.rs"));
+    struct slice source, app, tests;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("fn burst_keeps_startup_replies_and_counts_a_request_from_the_first_input("), &app)
+        || !authored_rust_fixture(source, app, &tests))
+        return false;
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(app, tests, &fixture))
+        return false;
+    bool ok = fixture.file.tests.count == 3;
+    for (uint32_t i = 0; ok && i < fixture.file.tests.count; i++) {
+        struct contract_test_result row = {};
+        ok = session_verify_src_authored_tests_run(&fixture, i, &row)
+             && !row.unknown.length && row.inputs.count && !row.failures.count && !row.assertions.count;
+        if (!ok)
+            print_error(format("burst {:?}: {} failures, {} assertions, {}\n",
+                               fixture.file.tests.at[i].name, row.failures.count, row.assertions.count, row.unknown));
+    }
+    return session_verify_src_authored_tests_remove(fixture.root) && ok;
+}
+
+static bool session_verify_src_authored_tests_script_http_deferrals(void) {
+    struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/script_http_tests.rs"));
+    struct slice source, app, script, sends, fetches, before_data, chain;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("const APP:"), &app)
+        || !authored_rust_fixture(source, TEXT("const SCRIPT:"), &script)
+        || !authored_rust_fixture(source, TEXT("fn a_held_reply_lands_once_unless_its_call_is_cancelled("), &sends)
+        || !authored_rust_fixture(source, TEXT("fn a_deferral_holds_the_reply_to_a_request_from_a_script("), &fetches)
+        || !authored_rust_fixture(source, TEXT("fn a_deferral_takes_a_reply_that_before_data_held("), &before_data)
+        || !authored_rust_fixture(source, TEXT("fn a_deferral_counts_the_reply_that_the_last_step_holds("), &chain))
+        return false;
+
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    struct slice tests = format("{}\n{}\n{}", sends, fetches, before_data);
+    bool loaded = authored_script_load(&fixture, app, script, tests)
+                  && fixture.file.tests.count == 18;
+    static const struct {
+        const char *name;
+        const char *refusal;
+    } expected[] = {
+        {"held nothing", "held no reply"},
+        {"held only a cancelled request", "held no reply"},
+        {"too few", "found 1 pending"},
+    };
+    bool ok = loaded;
+    for (uint32_t i = 0; ok && i < fixture.file.tests.count; i++) {
+        const struct test_decl *test = &fixture.file.tests.at[i];
+        const char *reason = nullptr;
+        for (uint32_t j = 0; j < sizeof expected / sizeof expected[0]; j++)
+            if (slice_is(test->name, expected[j].name))
+                reason = expected[j].refusal;
+        struct contract_test_result row = {.report = true};
+        struct syntax_span span = {};
+        struct slice error = {};
+        bool ran = contract_test_run(fixture.prepared.plan, fixture.prepared.map, fixture.prepared.collection,
+                                     fixture.streams, &fixture.file, test, &row, &span, &error);
+        uint32_t failures = row.failures.count + row.assertions.count + !ran;
+        struct slice why = !ran ? error : row.failures.count ? row.failures.at[0].second
+                          : row.assertions.count ? row.assertions.at[0].second : row.unknown;
+        ok = !row.unknown.length && row.inputs.count && row.carrier_asks
+             && (reason ? failures == 1 && slice_contains(why, slice_of(reason)) : failures == 0);
+        if (!ok)
+            print_error(format("script deferral {:?}: {} failures: {}\n", test->name, failures, why));
+    }
+    if (!fixture.root.length || !session_verify_src_authored_tests_remove(fixture.root) || !ok)
+        return false;
+
+    struct slice chained_app = slice_replace_first(app, TEXT("  action land:"),
+                                                    TEXT("  mutation next as shape string\n  action land:"));
+    chained_app = slice_replace_first(chained_app, TEXT("landed = landed + 1"),
+                                      TEXT("landed = landed + 1\n    send next = load(\"two\")"));
+    struct session_verify_src_authored_tests_fixture chained = {};
+    bool chain_loaded = authored_script_load(&chained, chained_app, script, format("{}\n", chain))
+                        && chained.file.tests.count == 1;
+    struct contract_test_result row = {};
+    bool ran = chain_loaded && session_verify_src_authored_tests_run(&chained, 0, &row)
+               && !row.unknown.length && row.inputs.count && row.carrier_asks == 2 && row.injected.count == 2
+               && row.failures.count == 0 && row.assertions.count == 0;
+    return chained.root.length && session_verify_src_authored_tests_remove(chained.root) && ran;
+}
+
 static bool session_verify_src_authored_tests_request_from_notes_tap(void) {
     static const char test_source[] =
         "test \"exact request\":\n"
@@ -690,6 +811,14 @@ static bool session_verify_src_authored_tests_deferred_reply_fixtures(void) {
                 path_join(root, cases[i]), &fixture))
             return false;
         bool ok = fixture.file.tests.count > 0;
+        if (slice_is(cases[i], "late-replies")) {
+            struct contract_test_result row = {};
+            ok = session_verify_src_authored_tests_run(&fixture, 0, &row)
+                 && !row.unknown.length && !row.failures.count && !row.assertions.count
+                 && row.injected.count == 3;
+            for (uint32_t j = 0; ok && j < row.injected.count; j++)
+                ok = json_equal(json_member(&row.injected.at[j], TEXT("ticket")), json_u64(j + 1));
+        }
         for (uint32_t j = 0; ok && j < fixture.file.tests.count; j++) {
             struct slice name = fixture.file.tests.at[j].name;
             struct json claim = session_verify_src_authored_tests_claim(&fixture, j);
@@ -958,6 +1087,9 @@ bool verify_test_session_verify_src_authored_tests(void) {
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_body_from_engine);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_count_from_engine);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_script_http);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_script_http_deferrals);
+    RUN_AUTHORED_CASE(authored_burst_replies);
+    RUN_AUTHORED_CASE(authored_send_order);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_launch_get_body_forms);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_voice_fixture_records_mapped_tap);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_deferred_reply_fixtures);
