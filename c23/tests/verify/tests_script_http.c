@@ -110,6 +110,17 @@ static bool tests_script_http_a_waiting_send_needs_failure_view(void) {
         || !slice_is(missing_verdict->string, "unknown"))
         return false;
 
+    static const char post[] =
+        "import { fetch } from \"exact:http\";\n"
+        "export function load() {\n"
+        "  try { return fetch(\"https://api.example.test/item\", \"POST\", \"payload\"); }\n"
+        "  catch { return \"caught\"; }\n"
+        "}\n";
+    struct json missing_post = {};
+    if (!tests_script_http_requests(post, saved, &missing_post)
+        || !json_equal(json_member(&missing_post, TEXT("verdict")), json_text(TEXT("unknown"))))
+        return false;
+
     static const char upload[] =
         "import { fetch } from \"exact:http\";\n"
         "function load() {\n"
