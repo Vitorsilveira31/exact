@@ -3,6 +3,7 @@
 
 #include "tests_apps_call_data_src_lib.h"
 #include "../../compiler/selection/session-carried.h"
+#include "../../compiler/selection/session-state-internal.h"
 #include "../../compiler/selection/session-startup.h"
 
 #include <dirent.h>
@@ -227,6 +228,8 @@ static bool tests_support_app_calls_seeded_failure_boundary(struct slice checkou
 }
 
 static bool tests_support_app_calls_session_restore(struct slice app);
+static bool tests_support_app_calls_session_shows(struct session_state *state, struct slice test_id,
+                                                  struct slice expected);
 
 static bool tests_support_app_calls_ordering(struct slice checkout, struct slice temp) {
     struct slice once_app = path_join(temp, TEXT("once"));
@@ -282,41 +285,58 @@ static bool tests_support_app_calls_ordering(struct slice checkout, struct slice
               && core_engine_core_engine_open(older, TEXT("/"), &opened, &refusal)
               && core_engine_core_engine_open(current, TEXT("/next"), &opened, &refusal);
     struct api_call_data_capability_list old_calls = {};
-    struct api_call_data_capability_list current_calls = {};
+    struct session_engine_factory factory = session_startup_factory(stale_app);
+    struct session_state *state = nullptr;
     if (ok) {
         old_calls = core_engine_core_engine_take_calls(older);
-        current_calls = core_engine_core_engine_take_calls(current);
-        ok = old_calls.count == 1 && current_calls.count == 1;
+        state = session_state_new(current, &factory, stale_app, TEXT("restored"), stale_app);
+        session_state_absorb(state, false, 0, (struct api_reply){});
+        ok = old_calls.count == 1 && state->held.count == 1 && state->asked.count == 1;
     }
     if (ok) {
         const struct api_call_data_capability *retired = &old_calls.at[0];
-        const struct api_call_data_capability *live = &current_calls.at[0];
+        const struct session_book_entry *entry = &state->held.at[0];
+        struct api_call_data_capability live = {.capability = entry->capability,
+                                                .target = entry->seen.target,
+                                                .source = entry->seen.url,
+                                                .args = entry->seen.body};
         struct verify_release release = {};
         struct verify_observed before = {}, after = {};
         uint64_t turn = core_engine_core_engine_next_turn_index(current);
-        ok = retired->capability.info.session == live->capability.info.session
-             && retired->capability.info.ticket == live->capability.info.ticket
-             && retired->capability.info.generation != live->capability.info.generation
+        enum verdict admission = VERDICT_ACCEPTED;
+        ok = retired->capability.info.session == live.capability.info.session
+             && retired->capability.info.ticket == live.capability.info.ticket
+             && retired->capability.info.generation != live.capability.info.generation
+             && !u8_list_equal(retired->args, live.args)
+             && !core_engine_core_engine_check_reply_admitted(current, &retired->capability, &admission)
+             && admission == VERDICT_STALE_GENERATION
              && verify_key_observe(current, prepared.plan,
                                    core_engine_core_engine_url(current), world, &release, &before);
         if (ok) {
             struct api_reply reply = verify_world_arrival(world, retired);
-            ok = core_engine_core_engine_deliver(current, &retired->capability, reply)
+            ok = session_state_answer(state, retired->capability.info, reply)
                      == VERDICT_STALE_GENERATION
                  && verify_key_observe(current, prepared.plan,
                                        core_engine_core_engine_url(current), world, &release,
                                        &after)
                  && before.key == after.key
+                 && state->outstanding.count == 1
                  && core_engine_core_engine_turns(current, turn).count == 0;
         }
         if (ok) {
-            struct api_reply reply = verify_world_arrival(world, live);
-            ok = core_engine_core_engine_deliver(current, &live->capability, reply)
+            struct api_reply reply = verify_world_arrival(world, &live);
+            ok = session_state_answer(state, live.capability.info, reply)
                      == VERDICT_ACCEPTED
+                 && !state->outstanding.count
+                 && tests_support_app_calls_session_shows(state, TEXT("item"), TEXT("next"))
                  && core_engine_core_engine_turns(current, turn).count == 1;
         }
     }
     verify_world_drop(world);
+    if (older)
+        core_engine_core_engine_drop(older);
+    if (current)
+        core_engine_core_engine_drop(current);
     return ok;
 }
 
