@@ -251,7 +251,7 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
             return capability_denied(context, TEXT("net.fetch"), outside);
         }
         if (count == 5 && self->fetch)
-            return script_request(self, http_method_as_str(method.value), target, args[3], args[4]);
+            return script_request(self, http_method_as_str(method.value), url.text, args[3], args[4]);
         self->withheld = true;
         return JSValueMakeBoolean(context, true);
     }
