@@ -1,6 +1,7 @@
 // session/src/{state,record}.rs. Replay identity excludes the arrival timestamp.
 #include "contract-test-record.h"
 #include "../core-engine/development-state.h"
+#include "../core-plan/state/failure-read.h"
 
 struct test_record {
     struct u64_slice_map labels;
@@ -195,23 +196,64 @@ static struct slice turn_input(const struct contract_test *t, uint32_t i, const 
     }
 }
 
+// A later delivery can clear the same target before the next assertion.
+void contract_test_observe_delivery(struct contract_test *t, struct slice target,
+                                    enum verdict verdict, bool arranged) {
+    if (!t->engine->session.some || (verdict != VERDICT_ACCEPTED && verdict != VERDICT_REPLY_REFUSED))
+        return;
+    struct failure_target_slice_pair_option failure =
+        state_session_target_failure(&t->engine->session.value, target);
+    if (!failure.some)
+        return;
+    bool send = failure.value.first.kind == FAILURE_TARGET_MUTATION;
+    if (send)
+        slice_set_add(&t->refused_sends, target);
+    if (arranged)
+        return;
+    struct slice message = failure.value.second;
+    if (slice_contains(message, TEXT("the answer does not fit its type")))
+        PUSH(&t->result->unusable, message);
+    PUSH(&t->pending_failures, format("{} {} failed: {}", send ? TEXT("send") : TEXT("resource"),
+                                      target, message));
+}
+
+void contract_test_observe_refusals(struct contract_test *t) {
+    if (!t->engine || !t->engine->inspect.dev)
+        return;
+    struct api_turn_list turns = t->engine->log.turns;
+    for (uint32_t i = t->failure_turn; i < turns.count; i++) {
+        const struct api_turn *turn = &turns.at[i];
+        if (turn->verdict != VERDICT_COMMIT_REFUSED && turn->verdict != VERDICT_REPLY_REFUSED)
+            continue;
+        const struct development_detail *detail =
+            u64_development_detail_map_get(t->engine->inspect.dev->details, turn->index);
+        if (!detail || !detail->refusal.some)
+            continue;
+        struct slice cause = detail->refusal.value;
+        if (turn->cause.kind == API_CAUSE_DELIVER)
+            PUSH(&t->result->unusable, cause);
+        struct slice debug = {};
+        struct slice input = turn_input(t, i, turn, &debug);
+        struct slice commit = turn->verdict == VERDICT_COMMIT_REFUSED
+            ? format("commit refused: {}; nothing changed", cause)
+            : format("reply refused as invalid: {}. Request settled as failed", cause);
+        PUSH(&t->pending_failures, format("turn {} (`{}`): {}", turn->index, input, commit));
+    }
+    t->failure_turn = turns.count;
+}
+
 void contract_test_record(struct contract_test *t, struct contract_test_result *result) {
     if (!t->engine)
+        return;
+    contract_test_observe_refusals(t);
+    t->failure_turn = 0;
+    if (!t->report)
         return;
     uint64_t hash = 0, moved = 0;
     bool complete = true;
     struct api_turn_list turns = t->engine->log.turns;
     for (uint32_t i = 0; i < turns.count; i++) {
         const struct api_turn *turn = &turns.at[i];
-        if (turn->cause.kind == API_CAUSE_DELIVER && t->engine->inspect.dev
-            && (turn->verdict == VERDICT_COMMIT_REFUSED || turn->verdict == VERDICT_REPLY_REFUSED)) {
-            const struct development_detail *d = u64_development_detail_map_get(
-                t->engine->inspect.dev->details, turn->index);
-            if (d && d->refusal.some)
-                PUSH(&result->unusable, d->refusal.value);
-        }
-        if (!t->report)
-            continue;
         struct slice debug = {};
         struct slice input = turn_input(t, i, turn, &debug);
         if (input.length) {
@@ -231,8 +273,6 @@ void contract_test_record(struct contract_test *t, struct contract_test_result *
         hash = digest(hash, debug);
         moved++;
     }
-    if (!t->report)
-        return;
     if (t->record) {
         EACH (op, t->record->between)
             hash = digest(hash, *op);

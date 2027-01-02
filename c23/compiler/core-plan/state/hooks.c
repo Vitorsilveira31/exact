@@ -1,5 +1,5 @@
 // engine/core-plan/src/state/hooks.rs
-#include "../core-plan.h"
+#include "failure-read.h"
 
 static bool state_state_resource_flag(struct state_state *self, size_t index, enum resource_part part);
 static struct size_option state_session_resource_index(struct state_session *self, struct slice name);
@@ -229,6 +229,30 @@ static struct slice_option failure_text_at(const struct state_state *state, size
     if (text->kind != PLAN_VALUE_STR)
         return (struct slice_option){};
     return (struct slice_option){true, text->str};
+}
+
+struct failure_target_slice_pair_option state_session_target_failure(struct state_session *self,
+                                                                    struct slice name) {
+    struct state_state *state = mounted_state_as_ref(&self->state);
+    if (!state)
+        return (struct failure_target_slice_pair_option){};
+    for (uint32_t i = 0; i < self->plan->mutations.count; i++) {
+        if (!slice_equal(plan_str(self->plan, self->plan->mutations.at[i].name), name))
+            continue;
+        size_t cell = data_mutation_cell(state->mutation_start, i, true);
+        if (cell >= state->graph.slots.count)
+            break;
+        const struct plan_value *failure = &state->graph.slots.at[cell].value;
+        if (failure->kind != PLAN_VALUE_OPTION || !failure->option)
+            break;
+        struct slice_option message = failure_text_at(state, cell);
+        return (struct failure_target_slice_pair_option){
+            true, {{.kind = FAILURE_TARGET_MUTATION, .mutation = i},
+                   message.some ? message.value : TEXT("failed")}};
+    }
+    struct size_option index = state_session_resource_index(self, name);
+    return index.some ? state_session_failed_resource(self, index.value)
+                      : (struct failure_target_slice_pair_option){};
 }
 
 // The placeholder that a resource shows until it has a value.

@@ -26,6 +26,9 @@ struct contract_test {
     struct test_record *record;
     struct test_calls *calls;
     struct contract_test_held_emits held_emits;
+    struct slice_list pending_failures;
+    struct slice_set refused_sends;
+    uint32_t failure_turn;
     struct contract_test_result *result;
     const struct syntax_span *active;
     bool report;

@@ -7,6 +7,7 @@
 
 struct call_answer {
     struct slice source;
+    struct slice target;
     struct data_capability capability;
     struct api_reply reply;
     bool injected;
@@ -230,6 +231,7 @@ static bool deliver(struct contract_test *t, struct call_answer answer, struct s
     uint32_t first = t->engine->log.turns.count;
     uint64_t ticket = answer.capability.info.ticket;
     enum verdict verdict = core_engine_core_engine_deliver(t->engine, &answer.capability, answer.reply);
+    contract_test_observe_delivery(t, answer.target, verdict, !answer.reply.called.ok);
     if (!verdict_delivered(verdict) && verdict != VERDICT_DELAYED) {
         *error = format("the door refused the test reply: {}", session_verdict_debug(verdict));
         return false;
@@ -329,7 +331,7 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
         return true;
     struct test_calls *c = calls(t);
     struct call_rule *rule = call_rules_get(c->rules, call->source);
-    struct call_answer answer = {.source = call->source, .capability = call->capability};
+    struct call_answer answer = {.source = call->source, .target = call->target, .capability = call->capability};
     if (rule && (!rule->left.some || rule->left.value)) {
         answer.reply = api_reply_clone(&rule->reply);
         answer.injected = true;

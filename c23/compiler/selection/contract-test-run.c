@@ -231,6 +231,19 @@ static bool run_step(struct contract_test *t, const struct test_steps_step *step
     case TEST_STEPS_STEP_EXPECT_REQUEST:
     case TEST_STEPS_STEP_EXPECT_NO_REQUESTS:
         return contract_test_fetch_step(t, step, error);
+    case TEST_STEPS_STEP_EXPECT_NO_FAILURES:
+        contract_test_observe_refusals(t);
+        EACH (failure, t->pending_failures)
+            emit_failure(t, step, format("expected no failures, but {}", *failure));
+        t->pending_failures.count = 0;
+        t->result->unusable.count = 0;
+        return true;
+    case TEST_STEPS_STEP_EXPECT_REFUSAL:
+        contract_test_observe_refusals(t);
+        if (!slice_set_remove(&t->refused_sends, step->expect_refusal.target))
+            return emit_failure(t, step, format("expected a new refused send for {:?}",
+                                                step->expect_refusal.target));
+        return true;
     case TEST_STEPS_STEP_RESIZE:
     case TEST_STEPS_STEP_ROTATE:
     case TEST_STEPS_STEP_FOLD:
@@ -311,6 +324,8 @@ static bool assertion(const struct test_steps_step *step) {
     case TEST_STEPS_STEP_EXPECT_FETCH:
     case TEST_STEPS_STEP_EXPECT_REQUEST:
     case TEST_STEPS_STEP_EXPECT_NO_REQUESTS:
+    case TEST_STEPS_STEP_EXPECT_NO_FAILURES:
+    case TEST_STEPS_STEP_EXPECT_REFUSAL:
         return true;
     default:
         return false;

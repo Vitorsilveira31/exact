@@ -30,26 +30,20 @@ static struct verify_property_eval property_slot(const struct verify_state *stat
         const struct verify_write *write = &state->observed.writes.at[i];
         if (!slice_equal(write->slot, name))
             continue;
+        struct slice raw = slice_trim(write->value);
+        if (slice_in(raw, "true", "false"))
+            return property_value(property_bool(slice_is(raw, "true")));
+        if (slice_in(raw, "none", "null", "()"))
+            return property_value((struct verify_property_value){.kind = VERIFY_PROPERTY_NONE});
+        double number;
+        if (slice_f64(raw, &number))
+            return property_value(property_number(number));
         struct json parsed = {};
         struct slice parse_error = {};
-        if (!json_parse(write->value, &parsed, &parse_error))
-            return property_unknown(format("cannot read slot `{}`", name));
-        switch (parsed.kind) {
-        case JSON_BOOL:
-            return property_value(property_bool(parsed.boolean));
-        case JSON_UNSIGNED:
-            return property_value(property_number((double)parsed.whole));
-        case JSON_SIGNED:
-            return property_value(property_number((double)parsed.negative));
-        case JSON_DOUBLE:
-            return property_value(property_number(parsed.number));
-        case JSON_STRING:
+        if (raw.length && raw.at[0] == '"' && json_parse(raw, &parsed, &parse_error)
+            && parsed.kind == JSON_STRING)
             return property_value(property_string(parsed.string));
-        case JSON_NULL:
-            return property_value((struct verify_property_value){.kind = VERIFY_PROPERTY_NONE});
-        default:
-            return property_unknown(format("slot `{}` has an unsupported value", name));
-        }
+        return property_value(property_string(raw));
     }
     return property_unknown(format("unknown slot `{}`", name));
 }
