@@ -54,7 +54,7 @@ SOURCES += core-engine/verify-engine-image-nodes.c
 SOURCES += apple/inset-readers.c surface/shader-keys.c surface/assets/bundle.c surface/assets/model.c
 SOURCES += $(wildcard macos/*.c)
 ifeq ($(shell uname -s),Darwin)
-LDLIBS += -framework ImageIO -framework CoreGraphics -framework CoreFoundation -lobjc -lcompression
+LDLIBS += -framework ImageIO -framework CoreGraphics -framework CoreFoundation -framework JavaScriptCore -lobjc -lcompression
 endif
 APK_DELIVERY := delivery/manifest.c delivery/record.c delivery/delivery.c delivery/evolution.c $(wildcard delivery/trust/*.c)
 SOURCES += $(APK_DELIVERY)

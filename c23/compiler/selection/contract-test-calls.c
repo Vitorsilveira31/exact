@@ -1,6 +1,9 @@
 // session/src/test_faults.rs and state/replies.rs
 #include "contract-test-calls.h"
 #include "contract-test-record.h"
+#include "script-module.h"
+#include "../base/file.h"
+#include "../driver/driver.h"
 #include "../core-engine/data/events.h"
 #include "../js-value/js-value.h"
 #include "../model/verdict.h"
@@ -84,7 +87,7 @@ static struct slice exported(const struct plan *plan, struct slice name) {
 }
 
 static struct slice_list declared(const struct plan *plan) {
-    struct slice_list names = {};
+    struct slice_list names = queries_app_source_names(plan);
     EACH (m, plan->modules) {
         struct slice package = plan_str(plan, m->package);
         if (!m->live && (slice_starts(package, TEXT("local/"))
@@ -326,6 +329,22 @@ static bool inject(struct contract_test *t, struct call_answer answer, struct sl
     return true;
 }
 
+static bool load_script(struct contract_test *t, struct slice *error) {
+    struct slice app = {};
+    struct compile_error_list errors = {};
+    if (!t->map || !t->map->sources || !t->map->sources->paths.count
+        || !driver_app_root(t->map->sources->paths.at[0], &app, &errors)) {
+        *error = TEXT("Cannot locate the app directory for the test");
+        return false;
+    }
+    if (path_is_file(path_join(app, TEXT("data/Cargo.toml")))) {
+        *error = TEXT("A Contract test with a data crate needs a process carrier");
+        return false;
+    }
+    t->script = NEW(struct script_module);
+    return script_module_compile(t->script, app, t->plan, error);
+}
+
 static bool answer_call(struct contract_test *t, const struct api_call_data_capability *call, struct slice *error) {
     if (!core_engine_core_engine_accepts_reply(t->engine, &call->capability))
         return true;
@@ -342,6 +361,12 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
         struct slice json = account_default(call->source);
         if (json.length) {
             TRY(answer_json(t->plan, call->source, json, &answer.reply, error));
+        } else if (slice_list_has(t->script ? t->script->sources : queries_app_source_names(t->plan),
+                                  call->source)) {
+            if (!t->script)
+                TRY(load_script(t, error));
+            t->result->carrier_asks++;
+            TRY(script_module_call(t->script, call->source, call->args, &answer.reply, error));
         } else {
             struct slice name = exported(t->plan, call->source);
             struct slice why = format("No double for {:?}. Add an answer call or fail call step.", name);
@@ -350,7 +375,7 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
                 .called.error = {.kind = API_CALL_FAILURE_KIND_UNAVAILABLE, .message = why}};
         }
     }
-    if (t->before_data && answer.injected) {
+    if (t->before_data && (answer.injected || (t->script && slice_list_has(t->script->sources, call->source)))) {
         PUSH(&c->opening, answer);
         return true;
     }

@@ -3,6 +3,7 @@
 #include "contract-test-record.h"
 #include "contract-test-collection.h"
 #include "contract-test-calls.h"
+#include "script-module.h"
 #include "assets.h"
 #include "../core-engine/development-state.h"
 #include "../core-engine/development-views.h"
@@ -36,10 +37,14 @@ static bool post(struct contract_test *t, struct api_event event, struct slice *
     return false;
 }
 
+bool contract_test_data_turn(struct contract_test *t, struct slice *error) {
+    t->before_data = false;
+    return pump(t, error);
+}
+
 static bool clock_settle(struct contract_test *t, struct slice *error) {
     for (uint32_t round = 0; round <= 16; round++) {
-        t->before_data = false;
-        TRY(pump(t, error));
+        TRY(contract_test_data_turn(t, error));
         struct deadline_option next = core_engine_core_engine_deadline(t->engine);
         if (!next.some || next.value.at_ms > next.value.now_ms + 1.0)
             return true;
@@ -59,12 +64,12 @@ static bool clock_settle(struct contract_test *t, struct slice *error) {
 }
 
 static bool clock_step(struct contract_test *t, struct slice arg, struct slice *error) {
+    if (slice_starts(arg, TEXT("until ")))
+        return contract_test_until(t, arg, error);
     if (slice_is(arg, "settle"))
         return clock_settle(t, error);
-    if (slice_is(arg, "data")) {
-        t->before_data = false;
-        return pump(t, error);
-    }
+    if (slice_is(arg, "data"))
+        return contract_test_data_turn(t, error);
     struct slice milliseconds;
     double by;
     if (!slice_strip_prefix(arg, TEXT("+"), &milliseconds) || slice_starts(milliseconds, TEXT("+"))
@@ -73,8 +78,7 @@ static bool clock_step(struct contract_test *t, struct slice arg, struct slice *
         return false;
     }
     double end = t->now + by;
-    t->before_data = false;
-    TRY(pump(t, error));
+    TRY(contract_test_data_turn(t, error));
     do {
         double at = contract_test_stream_due(t, end);
         TRY(post(t, (struct api_event){.kind = API_EVENT_CLOCK, .clock.by_ms = {true, at - t->now}},
@@ -356,6 +360,8 @@ static bool start_test(struct contract_test *t, const struct test_boot *boot, st
     struct syntax_span opening = *span;
     bool reload = t->engine != nullptr;
     if (reload) {
+        if (t->script)
+            script_module_close(t->script);
         if (t->collection)
             t->collection->ticket = 0;
         contract_test_record(t, result);
@@ -496,6 +502,8 @@ bool contract_test_run(struct plan *plan, struct source_map *map, const struct c
     struct contract_test t = {.plan = boot.plan, .map = map, .report = result->report, .result = result,
                               .active = span, .collection = collection};
     bool ok = run_steps(&t, &boot, parts.second, result, span, error);
+    if (t.script)
+        script_module_close(t.script);
     contract_test_call_finish(&t);
     contract_test_record(&t, result);
     return ok;

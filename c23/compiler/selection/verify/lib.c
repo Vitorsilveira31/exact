@@ -367,6 +367,11 @@ static struct cli_outcome verify_lib_run_with_prepared(
     const verify_protocol_model_list no_models = {};
     verify_lib_protocol_coverage(&properties, prepared.plan, prepared.file, &world_lines,
                                  options ? &options->modeled_protocols : &no_models);
+    if (world->script_error.length) {
+        struct slice why = world->script_error;
+        verify_world_drop(world);
+        return verify_lib_refusal(why);
+    }
     struct verify_api_bridge_result bridge =
         verify_api_receipt_bridge(verify_app_name(&prepared), world_lines, claims, properties,
                                   properties_complete, property_error, json_null());
