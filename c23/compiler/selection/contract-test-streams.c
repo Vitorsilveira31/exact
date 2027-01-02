@@ -177,7 +177,12 @@ static void record_stream(struct contract_test *t, uint32_t first, const struct 
 // The test driver presents a decoded value directly to the engine. The authored
 // error when the callback itself refused is the same as for an invalid value.
 static bool present_stream(struct contract_test *t, uint64_t id, struct connection connection,
-                    struct stream_turn event, struct slice *error) {
+                           struct stream_turn event, struct slice *error) {
+    uint64_t ticket = connection.work.capability.info.ticket;
+    struct slice_list readers = core_engine_core_engine_stream_readers(t->engine, ticket);
+    if (!readers.count)
+        PUSH(&readers, connection.work.target);
+    bool invalid = false;
     for (;;) {
         uint32_t first = t->engine->log.turns.count;
         enum verdict result = core_engine_core_engine_stream_turn(t->engine, &connection.work.capability, &event);
@@ -191,12 +196,20 @@ static bool present_stream(struct contract_test *t, uint64_t id, struct connecti
         }
         if (event.kind == STREAM_TURN_END) {
             events_live_stop(&t->engine->calls.live, id);
-            return true;
+            break;
         }
         if (!refused)
-            return true;
+            break;
+        invalid |= result == VERDICT_REPLY_REFUSED;
         event = end_stream(connection.spec, TEXT("Invalid stream event"));
     }
+    struct slice_list reading = core_engine_core_engine_stream_readers(t->engine, ticket);
+    if (invalid || reading.count) {
+        EACH (name, readers)
+            if (invalid || !slice_list_has(reading, *name))
+                contract_test_observe_failure(t, *name, false);
+    }
+    return true;
 }
 
 bool contract_test_stream_turn(struct contract_test *t, bool *changed, struct slice *error) {

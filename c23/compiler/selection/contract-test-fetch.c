@@ -433,7 +433,8 @@ static struct slice issued_text(struct api_work_data_capability_list issued) {
 
 static struct slice unsent(const struct contract_test *t) {
     struct slice_list lines = slice_lines(t->failed_script_message);
-    return lines.count ? format(". The last failed app call: {}", lines.at[0]) : (struct slice){};
+    return lines.count ? format(". The last failed app call: {}{}", lines.at[0],
+                                contract_test_import_fetch(t->failed_script_message)) : (struct slice){};
 }
 
 static bool check_requests(struct contract_test *t, const struct test_steps_step *step,
