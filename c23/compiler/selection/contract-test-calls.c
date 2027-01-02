@@ -1,6 +1,7 @@
 // session/src/test_faults.rs and state/replies.rs
 #include "contract-test-calls.h"
 #include "contract-test-record.h"
+#include "contract-test-streams.h"
 #include "script-module.h"
 #include "script-worker.h"
 #include "verify/verify_process.h"
@@ -480,8 +481,12 @@ bool contract_test_call_pump(struct contract_test *t, bool *changed, struct slic
     }
     struct api_call_data_capability_list issued = core_engine_core_engine_take_test_calls(t->engine);
     *changed |= issued.count != 0;
-    EACH (call, issued)
-        TRY(answer_call(t, call, error));
+    EACH (call, issued) {
+        if (contract_test_local_stream(t->plan, call->source))
+            TRY(contract_test_stream_module_call(t, call, error));
+        else
+            TRY(answer_call(t, call, error));
+    }
     return !t->calls || run_scripts(t, changed, error);
 }
 

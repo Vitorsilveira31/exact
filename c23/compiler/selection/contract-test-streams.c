@@ -3,6 +3,7 @@
 #include "contract-test-streams.h"
 #include "contract-test-record.h"
 #include "../core-engine/data/events.h"
+#include "../js-value/js-value.h"
 #include "../model/verdict.h"
 
 struct schedule {
@@ -15,9 +16,15 @@ struct subscription {
     uint64_t id;
     double start;
     struct schedule *schedule;
+    struct data_capability capability;
+    struct slice target;
+    struct slice source;
+    struct slice_list readers;
+    struct js_value_shape shape;
     uint32_t next;
     uint32_t tries;
     bool opened;
+    bool module;
 };
 
 LIST(schedule_list, struct schedule *);
@@ -26,6 +33,7 @@ LIST(subscription_list, struct subscription);
 struct contract_test_streams {
     struct schedule_list fixtures;
     struct subscription_list active;
+    struct slice_u32_map counts;
     double started_at;
     uint32_t starts;
 };
@@ -37,11 +45,103 @@ static struct schedule *fixture(struct contract_test_streams *streams, struct sl
     return nullptr;
 }
 
-bool contract_test_stream_arm(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
+uint32_t contract_test_stream_subscription_count(const struct contract_test *t, struct slice source) {
+    const uint32_t *count = t->streams ? slice_u32_map_get(t->streams->counts, source) : nullptr;
+    return count ? *count : 0;
+}
+
+static const struct resources_row *find_resource(const struct plan *plan, struct slice name) {
+    EACH (row, plan->resources)
+        if (slice_equal(plan_str(plan, row->name), name))
+            return row;
+    return nullptr;
+}
+
+bool contract_test_local_stream(const struct plan *plan, struct slice source) {
+    const struct modules_row *module = plan_module_named(plan, source);
+    return module && module->live && !module->send
+           && slice_starts(plan_str(plan, module->package), TEXT("local/"));
+}
+
+static bool start_allowed(struct contract_test *t, struct slice target) {
+    struct contract_test_streams *streams = t->streams;
+    if (streams->started_at != t->now) {
+        streams->started_at = t->now;
+        streams->starts = 0;
+    }
+    if (++streams->starts <= 1000)
+        return true;
+    struct slice why = format("Streams started more than 1000 times without the clock moving, the last one for {:?}. "
+                              "A stream opens itself again, or two streams open each other.", target);
+    PUSH(&t->result->failures, {*t->active, why});
+    return false;
+}
+
+static void update_readers(struct contract_test *t, struct subscription *sub, bool starting) {
+    struct slice_list readers = core_engine_core_engine_stream_readers(t->engine, sub->id);
+    if (!readers.count)
+        PUSH(&readers, sub->target);
+    EACH (name, readers) {
+        if (slice_list_has(sub->readers, *name))
+            continue;
+        struct schedule *answer = fixture(t->streams, *name);
+        if (!answer || (!starting && answer->used))
+            continue;
+        answer->used = true;
+        if (!sub->schedule) {
+            sub->schedule = answer;
+            sub->start = t->now;
+        } else if (!u32_stream_event_pair_list_equal(sub->schedule->events, answer->events)) {
+            struct slice why = format("{:?} and {:?} read one call of `{}`, because they ask it the same question, "
+                                      "so they get the same events. The test gives them different ones. "
+                                      "Keep one `answer events` of the two, or give {:?} other arguments.",
+                                      sub->schedule->resource, *name, sub->source, *name);
+            PUSH(&t->result->failures, {*t->active, why});
+        }
+    }
+    sub->readers = readers;
+}
+
+bool contract_test_stream_module_call(struct contract_test *t, const struct api_call_data_capability *call,
+                                      struct slice *error) {
+    if (!core_engine_core_engine_accepts_reply(t->engine, &call->capability))
+        return true;
+    const struct resources_row *row = find_resource(t->plan, call->target);
+    if (!row || !slice_equal(plan_str(t->plan, row->source), call->source)) {
+        *error = format("No resource {:?} reads the local stream `{}`", call->target, call->source);
+        return false;
+    }
+    if (!t->streams)
+        t->streams = NEW(struct contract_test_streams);
+    struct contract_test_streams *streams = t->streams;
+    slice_u32_map_put(&streams->counts, call->source, contract_test_stream_subscription_count(t, call->source) + 1);
+    if (!start_allowed(t, call->target))
+        return true;
+    struct subscription sub = {
+        .id = call->capability.info.ticket,
+        .start = t->now,
+        .capability = data_capability_clone(&call->capability),
+        .target = call->target,
+        .source = call->source,
+        .opened = true,
+        .module = true,
+    };
+    TRY(js_value_shape_from_plan(t->plan, row->ty, &sub.shape, error));
+    update_readers(t, &sub, true);
+    PUSH(&streams->active, sub);
+    return true;
+}
+
+void contract_test_stream_arm(struct contract_test *t, const struct test_steps_step *step) {
     struct slice resource = step->answer_events.resource;
     if (!events_live_spec(&t->engine->calls.live, t->plan, resource).some) {
-        *error = format("No stream resource named {:?}. Use a resource declared in event_streams.", resource);
-        return false;
+        const struct resources_row *row = find_resource(t->plan, resource);
+        if (!row || !contract_test_local_stream(t->plan, plan_str(t->plan, row->source))) {
+            struct slice why = format("No stream resource named {:?}. Use a resource declared in event_streams "
+                                      "or backed by a local module stream.", resource);
+            PUSH(&t->result->failures, {*t->active, why});
+            return;
+        }
     }
     if (!t->streams)
         t->streams = NEW(struct contract_test_streams);
@@ -49,11 +149,10 @@ bool contract_test_stream_arm(struct contract_test *t, const struct test_steps_s
     EACH (item, t->streams->fixtures) {
         if (slice_equal((*item)->resource, resource)) {
             *item = schedule;
-            return true;
+            return;
         }
     }
     PUSH(&t->streams->fixtures, schedule);
-    return true;
 }
 
 static bool commands(struct contract_test *t, bool *changed, struct slice *error) {
@@ -72,7 +171,7 @@ static bool commands(struct contract_test *t, bool *changed, struct slice *error
             t->streams = NEW(struct contract_test_streams);
         struct contract_test_streams *streams = t->streams;
         if (command->kind == STREAM_COMMAND_STOP) {
-            RETAIN(item, &streams->active, item->id != command->stop);
+            RETAIN(item, &streams->active, item->module || item->id != command->stop);
             continue;
         }
         if (command->kind != STREAM_COMMAND_START) {
@@ -83,16 +182,15 @@ static bool commands(struct contract_test *t, bool *changed, struct slice *error
         const struct connection *connection = u64_connection_map_get(t->engine->calls.live.open, id);
         if (!connection)
             continue;
-        if (streams->started_at != t->now) {
-            streams->started_at = t->now;
-            streams->starts = 0;
+        if (!start_allowed(t, connection->work.target)) {
+            contract_test_fetch_stream(t, connection->work);
+            continue;
         }
-        if (++streams->starts > 1000) {
-            *error = format("Streams started more than 1000 times without the clock moving, the last one for {:?}",
-                            connection->work.target);
-            return false;
-        }
-        PUSH(&streams->active, {.id = id, .start = t->now + command->start.wait_ms});
+        PUSH(&streams->active, {
+            .id = id, .start = t->now + command->start.wait_ms,
+            .capability = data_capability_clone(&connection->work.capability),
+            .target = connection->work.target,
+        });
     }
     return true;
 }
@@ -100,7 +198,7 @@ static bool commands(struct contract_test *t, bool *changed, struct slice *error
 static double due(const struct subscription *sub) {
     if (!sub->opened)
         return sub->start;
-    if (sub->next == sub->schedule->events.count)
+    if (!sub->schedule || sub->next == sub->schedule->events.count)
         return INFINITY;
     uint32_t offset = sub->schedule->events.at[sub->next].first;
     return sub->start + offset;
@@ -141,6 +239,46 @@ static struct stream_turn take(struct subscription *sub, struct spec spec, doubl
     return end_stream(spec, event->kind == STREAM_EVENT_ERROR ? TEXT("Stream interrupted") : (struct slice){});
 }
 
+static struct stream_turn take_module(struct subscription *sub, bool *invalid) {
+    const struct stream_event *event = &sub->schedule->events.at[sub->next++].second;
+    if (event->kind == STREAM_EVENT_CLOSE)
+        return (struct stream_turn){.kind = STREAM_TURN_END};
+    if (event->kind == STREAM_EVENT_ERROR)
+        return end_stream((struct spec){}, TEXT("Stream interrupted"));
+    struct plan_value value;
+    struct slice error = {};
+    if (!decode_from_json_text(event->value, &sub->shape, &value, &error)) {
+        *invalid = true;
+        return end_stream((struct spec){}, TEXT("Invalid stream value"));
+    }
+    return (struct stream_turn){.kind = STREAM_TURN_SAMPLE, .sample = value};
+}
+
+static struct slice sample_debug(const struct plan_value *value) {
+    switch (value->kind) {
+    case PLAN_VALUE_NUMBER:
+        return format("Number({:?})", value->number);
+    case PLAN_VALUE_BOOL:
+        return format("Bool({})", value->bool_);
+    case PLAN_VALUE_STR:
+        return format("Str({:?})", value->str);
+    case PLAN_VALUE_UNIT:
+        return TEXT("Unit");
+    case PLAN_VALUE_OPTION:
+        return value->option ? format("Option(Some({}))", sample_debug(value->option)) : TEXT("Option(None)");
+    case PLAN_VALUE_LIST:
+    case PLAN_VALUE_RECORD: {
+        bool list = value->kind == PLAN_VALUE_LIST;
+        struct plan_value_list values = list ? value->list : value->record;
+        struct slice_list parts = {};
+        EACH (item, values)
+            PUSH(&parts, sample_debug(item));
+        return format("{}([{}])", list ? TEXT("List") : TEXT("Record"), slice_join(parts, TEXT(", ")));
+    }
+    }
+    UNREACHABLE("stream sample");
+}
+
 static void record_stream(struct contract_test *t, uint32_t first, const struct stream_turn *turn) {
     struct api_turn_list turns = t->engine->log.turns;
     if (first >= turns.count || turns.at[first].cause.kind != API_CAUSE_DELIVER)
@@ -154,6 +292,14 @@ static void record_stream(struct contract_test *t, uint32_t first, const struct 
     case STREAM_TURN_EVENT:
         label = TEXT("stream event");
         event = format("Event({:?}, ActionsId({}))", turn->event.first, turn->event.second);
+        break;
+    case STREAM_TURN_SAMPLE:
+        label = TEXT("stream event");
+        event = format("Sample({})", sample_debug(&turn->sample));
+        break;
+    case STREAM_TURN_JOIN:
+        label = TEXT("stream latest value");
+        event = TEXT("Join");
         break;
     case STREAM_TURN_LOST:
         label = TEXT("stream lost");
@@ -176,32 +322,33 @@ static void record_stream(struct contract_test *t, uint32_t first, const struct 
 
 // The test driver presents a decoded value directly to the engine. The authored
 // error when the callback itself refused is the same as for an invalid value.
-static bool present_stream(struct contract_test *t, uint64_t id, struct connection connection,
-                           struct stream_turn event, struct slice *error) {
-    uint64_t ticket = connection.work.capability.info.ticket;
-    struct slice_list readers = core_engine_core_engine_stream_readers(t->engine, ticket);
+static bool present_stream(struct contract_test *t, struct subscription *sub, struct spec spec,
+                           struct stream_turn event, bool invalid, struct slice *error) {
+    uint64_t ticket = sub->capability.info.ticket;
+    struct slice_list readers = sub->readers;
     if (!readers.count)
-        PUSH(&readers, connection.work.target);
-    bool invalid = false;
+        PUSH(&readers, sub->target);
     for (;;) {
         uint32_t first = t->engine->log.turns.count;
-        enum verdict result = core_engine_core_engine_stream_turn(t->engine, &connection.work.capability, &event);
+        enum verdict result = core_engine_core_engine_stream_turn(t->engine, &sub->capability, &event);
         if (t->report)
             record_stream(t, first, &event);
         bool refused = result == VERDICT_COMMIT_REFUSED || result == VERDICT_REPLY_REFUSED;
         if (result != VERDICT_ACCEPTED && !refused) {
-            *error = format("Stream {} delivery was refused ({})", connection.work.target,
+            *error = format("Stream {} delivery was refused ({})", sub->target,
                             session_verdict_debug(result));
             return false;
         }
         if (event.kind == STREAM_TURN_END) {
-            events_live_stop(&t->engine->calls.live, id);
+            if (!sub->module)
+                events_live_stop(&t->engine->calls.live, sub->id);
+            REMOVE(&t->streams->active, (uint32_t)(sub - t->streams->active.at), 1);
             break;
         }
         if (!refused)
             break;
         invalid |= result == VERDICT_REPLY_REFUSED;
-        event = end_stream(connection.spec, TEXT("Invalid stream event"));
+        event = end_stream(spec, TEXT("Invalid stream event"));
     }
     struct slice_list reading = core_engine_core_engine_stream_readers(t->engine, ticket);
     if (invalid || reading.count) {
@@ -213,53 +360,61 @@ static bool present_stream(struct contract_test *t, uint64_t id, struct connecti
 }
 
 bool contract_test_stream_turn(struct contract_test *t, bool *changed, struct slice *error) {
+    core_engine_core_engine_take_cancelled(t->engine);
+    if (t->before_data)
+        return true;
     TRY(commands(t, changed, error));
     if (!t->streams)
         return true;
-    EACH (sub, t->streams->active) {
-        if (due(sub) > t->now)
-            continue;
-        *changed = true;
-        const struct connection *connection = u64_connection_map_get(t->engine->calls.live.open, sub->id);
-        if (!connection) {
-            REMOVE(&t->streams->active, (uint32_t)(sub - t->streams->active.at), 1);
-            return true;
+    RETAIN(item, &t->streams->active, core_engine_core_engine_accepts_reply(t->engine, &item->capability));
+    struct u64_option joined = core_engine_core_engine_joined_stream(t->engine);
+    struct subscription *sub = nullptr;
+    double earliest = INFINITY;
+    EACH (item, t->streams->active) {
+        if (item->module)
+            update_readers(t, item, false);
+        double at = due(item);
+        if (item->module && joined.some && item->id == joined.value)
+            at = fmin(at, t->now);
+        if (at <= t->now && at < earliest) {
+            earliest = at;
+            sub = item;
         }
-        // A reconnect reads the schedule in force after the wait, and only then counts as a request.
-        if (!sub->opened) {
-            contract_test_fetch_stream(t, connection->work);
-            struct slice resource = connection->work.target;
-            sub->schedule = fixture(t->streams, resource);
-            if (!sub->schedule)
-                sub->schedule = BOX((struct schedule){.resource = resource});
-            sub->schedule->used = true;
-            sub->opened = true;
-            sub->next = 0;
-            if (!connection->spec.on_open.some)
-                return true;
-            struct stream_turn open = {.kind = STREAM_TURN_OPEN, .open = connection->spec.on_open.value};
-            return present_stream(t, sub->id, *connection, open, error);
-        }
-        struct stream_turn event = take(sub, connection->spec, t->now);
-        return present_stream(t, sub->id, *connection, event, error);
     }
-    return true;
+    if (!sub)
+        return true;
+    *changed = true;
+    if (sub->module) {
+        bool invalid = false;
+        struct stream_turn event = joined.some && sub->id == joined.value
+            ? (struct stream_turn){.kind = STREAM_TURN_JOIN}
+            : take_module(sub, &invalid);
+        return present_stream(t, sub, (struct spec){}, event, invalid, error);
+    }
+    const struct connection *connection = u64_connection_map_get(t->engine->calls.live.open, sub->id);
+    if (!connection) {
+        REMOVE(&t->streams->active, (uint32_t)(sub - t->streams->active.at), 1);
+        return true;
+    }
+    // A reconnect reads the schedule in force after the wait, and only then counts as a request.
+    if (!sub->opened) {
+        contract_test_fetch_stream(t, connection->work);
+        sub->schedule = fixture(t->streams, sub->target);
+        sub->opened = true;
+        sub->next = 0;
+        if (!connection->spec.on_open.some)
+            return true;
+        struct stream_turn open = {.kind = STREAM_TURN_OPEN, .open = connection->spec.on_open.value};
+        return present_stream(t, sub, connection->spec, open, false, error);
+    }
+    struct stream_turn event = take(sub, connection->spec, t->now);
+    return present_stream(t, sub, connection->spec, event, false, error);
 }
 
 void contract_test_stream_reload(struct contract_test *t) {
     if (!t->streams)
         return;
     t->streams->active.count = 0;
+    t->streams->counts = (struct slice_u32_map){};
     t->streams->starts = 0;
-}
-
-bool contract_test_stream_finish(const struct contract_test *t, struct slice *error) {
-    if (t->streams)
-        EACH (item, t->streams->fixtures) {
-            if (!(*item)->used) {
-                *error = format("No subscription took the schedule for {:?}", (*item)->resource);
-                return false;
-            }
-        }
-    return true;
 }

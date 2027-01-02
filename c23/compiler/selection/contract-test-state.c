@@ -1,5 +1,6 @@
 // session/src/test_value.rs
 #include "contract-test.h"
+#include "contract-test-streams.h"
 #include "../base/file.h"
 
 static bool refuse(struct slice *error, struct slice why) {
@@ -304,6 +305,18 @@ bool contract_test_state(struct contract_test *t, const struct test_steps_step *
     bool sent = step->kind == TEST_STEPS_STEP_EXPECT_SENT;
     struct slice path = sent ? step->expect_sent.path : step->expect_state.name;
     const struct expr *value = sent ? &step->expect_sent.value : &step->expect_state.value;
+    if (sent) {
+        struct slice source, rest;
+        if (slice_split_once(path, TEXT("."), &source, &rest) && contract_test_local_stream(t->plan, source))
+            return refuse(error, format("sent {}: The runner keeps no arguments for the local stream `{}`. "
+                                        "Count its subscriptions with `expect sent {} times == N`.", path, source, source));
+        if (value->kind == EXPR_NUMBER && contract_test_local_stream(t->plan, path)) {
+            uint32_t count = contract_test_stream_subscription_count(t, path);
+            return count == value->number.value
+                || refuse(error, format("sent {}: expected {} subscriptions to {}, got {}",
+                                        path, value->number.value, path, count));
+        }
+    }
     if (compare(t, path, sent, sent ? STATE_COMPARISON_EQUAL : step->expect_state.comparison, value, error))
         return true;
     *error = format("{} {}: {}", sent ? TEXT("sent") : TEXT("state"), path, *error);
