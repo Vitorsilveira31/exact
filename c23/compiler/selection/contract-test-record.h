@@ -10,6 +10,7 @@ void contract_test_delivery(struct contract_test *t, uint32_t first, struct slic
 struct slice contract_test_failure_debug(const struct api_reply *reply, struct slice kind);
 void contract_test_injected(struct contract_test *t, uint32_t first, uint64_t ticket,
                             const struct api_reply *reply, struct slice failure);
+void contract_test_record_hit(struct contract_test *t, uint64_t ticket, const struct api_reply *reply);
 void contract_test_called(struct contract_test *t, uint32_t first, uint64_t ticket, const struct api_reply *reply,
                           struct slice kind, bool injected);
 void contract_test_record(struct contract_test *t, struct contract_test_result *result);

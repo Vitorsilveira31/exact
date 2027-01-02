@@ -249,6 +249,76 @@ static struct slice unsigned_request(struct contract_test *t, struct slice_slice
     return (struct slice){};
 }
 
+static struct fetch_fixture *take_fixture(struct contract_test_fetch *f,
+                                          const struct api_work_data_capability *request,
+                                          bool *answers, struct api_reply *reply) {
+    struct fetch_fixture *best = nullptr;
+    EACH (rule, f->fixtures) {
+        *answers |= rule->reply.kind == API_REPLY_RESPONSE;
+        if (rule->left.some && !rule->left.value)
+            continue;
+        if (matches(rule->selector, request) && (!best || better(rule->selector, best->selector)))
+            best = rule;
+    }
+    if (!best)
+        return nullptr;
+    *reply = api_reply_clone(&best->reply);
+    if (reply->kind == API_REPLY_FAILED) {
+        enum api_failure_kind kind = reply->failed.kind;
+        reply->failed.message = kind == API_FAILURE_KIND_NETWORK
+            ? format("fetch failed (driver fault): {}", request->url)
+            : format("the verification world returned {} for {}", failure_name(kind), request->url);
+    }
+    if (best->left.some)
+        best->left.value--;
+    best->unmet_line = 0;
+    return best;
+}
+
+static struct slice missing_reply(const struct api_work_data_capability *request) {
+    return format("No reply for {} {}. Add `answer fetch` or `fail fetch`.", request->method, request->url);
+}
+
+bool contract_test_script_fetch(struct contract_test *t, struct api_work_data_capability work,
+                                struct api_reply *reply, bool *matched, struct slice *error) {
+    *matched = false;
+    if (!t->fetch)
+        t->fetch = NEW(struct contract_test_fetch);
+    struct slice why = unsigned_request(t, work.headers);
+    if (why.length) {
+        *reply = (struct api_reply){.kind = API_REPLY_FAILED,
+                                    .failed = {.kind = API_FAILURE_KIND_REFUSED, .message = why}};
+        return true;
+    }
+    struct contract_test_fetch *f = t->fetch;
+    PUSH(&f->issued, work);
+    EACH (rule, f->deferrals) {
+        if (matches(rule->selector, &work)) {
+            *error = format("The script cannot resume a deferred HTTP request. Remove `defer {}`.",
+                            selector_word(rule->selector));
+            return false;
+        }
+    }
+    bool answers = false;
+    if (!take_fixture(f, &work, &answers, reply)) {
+        why = missing_reply(&work);
+        PUSH(&t->result->failures, {*t->active, why});
+        *reply = (struct api_reply){.kind = API_REPLY_FAILED,
+                                    .failed = {.kind = API_FAILURE_KIND_NETWORK, .message = why}};
+        return true;
+    }
+    if (reply->kind == API_REPLY_FAILED
+        && (reply->failed.kind == API_FAILURE_KIND_STATUS || reply->failed.kind == API_FAILURE_KIND_DECODE)) {
+        why = format("app.ts reads the response to {} {} itself, so `fail fetch` cannot fail it "
+                     "`as {}`. Give the response with `answer fetch`.",
+                     work.method, work.url, slice_ascii_lower(failure_name(reply->failed.kind)));
+        PUSH(&t->result->failures, {*t->active, why});
+    }
+    *matched = true;
+    contract_test_record_hit(t, work.capability.info.ticket, reply);
+    return true;
+}
+
 static bool observe(struct contract_test *t, const struct api_work_data_capability *request, bool served,
                     struct slice *error) {
     struct slice why = unsigned_request(t, request->headers);
@@ -273,28 +343,14 @@ static bool observe(struct contract_test *t, const struct api_work_data_capabili
     PUSH(&f->issued, *request);
     if (!served && !core_engine_core_engine_accepts_reply(t->engine, &request->capability))
         return true;
-    struct fetch_fixture *best = nullptr;
+    struct test_response response = {.request = index, .served = served};
     bool answers = false;
-    EACH (rule, f->fixtures) {
-        answers |= rule->reply.kind == API_REPLY_RESPONSE;
-        if (rule->left.some && !rule->left.value)
-            continue;
-        if (matches(rule->selector, request) && (!best || better(rule->selector, best->selector)))
-            best = rule;
-    }
+    struct fetch_fixture *best = take_fixture(f, request, &answers, &response.reply);
     if (!best) {
         if (!answers)
             return true;
-        *error = format("No reply for {} {}. Add `answer fetch` or `fail fetch`.",
-                        request->method, request->url);
+        *error = missing_reply(request);
         return false;
-    }
-    struct test_response response = {index, api_reply_clone(&best->reply), served};
-    if (response.reply.kind == API_REPLY_FAILED) {
-        enum api_failure_kind kind = response.reply.failed.kind;
-        response.reply.failed.message = kind == API_FAILURE_KIND_NETWORK
-            ? format("fetch failed (driver fault): {}", request->url)
-            : format("the verification world returned {} for {}", failure_name(kind), request->url);
     }
     if (t->before_data && response.reply.kind == API_REPLY_RESPONSE) {
         PUSH(&f->opening, response);
@@ -302,9 +358,6 @@ static bool observe(struct contract_test *t, const struct api_work_data_capabili
         *error = format("{}: {}", best->word, *error);
         return false;
     }
-    if (best->left.some)
-        best->left.value--;
-    best->unmet_line = 0;
     return true;
 }
 
@@ -365,8 +418,14 @@ static struct slice issued_text(struct api_work_data_capability_list issued) {
     return slice_join(labels, TEXT(", "));
 }
 
-static bool check_requests(struct contract_test_fetch *f, const struct test_steps_step *step,
+static struct slice unsent(const struct contract_test *t) {
+    struct slice_list lines = slice_lines(t->failed_script_message);
+    return lines.count ? format(". The last failed app call: {}", lines.at[0]) : (struct slice){};
+}
+
+static bool check_requests(struct contract_test *t, const struct test_steps_step *step,
                            struct slice *error) {
+    struct contract_test_fetch *f = t->fetch;
     struct api_work_data_capability_list issued = SUBLIST(f->issued, f->batch, f->issued.count);
     f->batch = f->issued.count;
     struct slice wanted = TEXT("no HTTP requests");
@@ -382,6 +441,8 @@ static bool check_requests(struct contract_test_fetch *f, const struct test_step
             *error = format("expected JSON body: {}", *error);
             return false;
         }
+        if (!issued.count)
+            hint = unsent(t);
         if (issued.count == 1 && slice_equal(issued.at[0].method, expect.method)
             && slice_equal(issued.at[0].url, expect.url)) {
             struct u8_list bytes = issued.at[0].body;
@@ -406,12 +467,12 @@ static bool check_requests(struct contract_test_fetch *f, const struct test_step
     return false;
 }
 
-static bool check_fetch(const struct contract_test_fetch *f, struct fetch_assertion assertion,
+static bool check_fetch(const struct contract_test *t, struct fetch_assertion assertion,
                         struct slice *error) {
     struct fetch_selector s = {assertion.prefix, assertion.method};
     uint32_t count = 0;
     const struct api_work_data_capability *last = nullptr;
-    EACH (request, f->issued) {
+    EACH (request, t->fetch->issued) {
         if (matches(s, request)) {
             count++;
             last = request;
@@ -420,11 +481,12 @@ static bool check_fetch(const struct contract_test_fetch *f, struct fetch_assert
     if (assertion.check.kind == FETCH_CHECK_TIMES) {
         if (count == assertion.check.times)
             return true;
-        *error = format("{} expected {}, got {}", selector_word(s), assertion.check.times, count);
+        *error = format("{} expected {}, got {}{}", selector_word(s), assertion.check.times, count,
+                        count < assertion.check.times ? unsent(t) : (struct slice){});
         return false;
     }
     if (!last) {
-        *error = format("no matching {}", selector_word(s));
+        *error = format("no matching {}{}", selector_word(s), unsent(t));
         return false;
     }
     struct slice name = assertion.check.has_header;
@@ -447,10 +509,10 @@ bool contract_test_fetch_step(struct contract_test *t, const struct test_steps_s
     case TEST_STEPS_STEP_RELEASE_FETCH:
         return defer(t, step, error);
     case TEST_STEPS_STEP_EXPECT_FETCH:
-        return check_fetch(t->fetch, step->expect_fetch.assertion, error);
+        return check_fetch(t, step->expect_fetch.assertion, error);
     case TEST_STEPS_STEP_EXPECT_NO_REQUESTS:
     case TEST_STEPS_STEP_EXPECT_REQUEST:
-        return check_requests(t->fetch, step, error);
+        return check_requests(t, step, error);
     default:
         UNREACHABLE("contract test fetch step");
     }

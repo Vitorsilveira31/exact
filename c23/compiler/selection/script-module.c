@@ -177,13 +177,14 @@ bool script_module_compile(struct script_module *module, struct slice app, const
 }
 
 bool script_module_call(struct script_module *module, struct slice source, bool one_shot,
-                        struct u8_list args, struct api_reply *reply, bool *answered,
+                        const struct script_fetch *fetch, struct u8_list args,
+                        struct api_reply *reply, bool *answered,
                         struct slice *error) {
     struct json arguments = {}, result = {};
     TRY(script_arguments(module->plan, source, args, &arguments, error));
     struct script_js *runtime = nullptr;
     TRY(script_js_open(module->program, &module->grants, &runtime, error));
-    bool called = script_js_call(runtime, source, one_shot, &arguments, &result, error);
+    bool called = script_js_call(runtime, source, one_shot, fetch, &arguments, &result, error);
     script_js_close(runtime);
     if (!called)
         return false;
