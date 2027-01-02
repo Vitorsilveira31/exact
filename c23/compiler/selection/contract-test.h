@@ -57,7 +57,7 @@ bool contract_test_viewport_step(struct contract_test *t, const struct test_step
 bool contract_test_layout_prepare(struct contract_test *t, struct core_plan_links *links,
                                   struct unlaid_list *unlaid, struct slice *error);
 bool session_model_admit(const struct plan *plan, const struct source_map *map,
-                         struct core_plan_links links, struct slice *reason);
+                         struct core_plan_links links, struct slice *reason, struct slice *error);
 struct slice contract_test_host_requirement(const struct test_decl *test, struct syntax_span *span);
 bool contract_test_verify_load(struct slice app, const struct plan *plan, const struct source_map *map,
                                struct ast_file *out, struct slice *streams, bool *present,

@@ -71,7 +71,7 @@ static bool compile_app(void *context, struct compile_cx *cx, struct port_compil
 }
 
 bool session_model_links(const struct plan *plan, const struct source_map *map,
-                         bool verify, bool offline_images, struct core_plan_links *links,
+                         struct session_model_options options, struct core_plan_links *links,
                          bool *unsupported, struct slice *error) {
     *unsupported = false;
     struct json manifest = map->sources && map->sources->manifest.some
@@ -83,14 +83,16 @@ bool session_model_links(const struct plan *plan, const struct source_map *map,
         return false;
     }
     struct slice reasons[2] = {};
-    for (unsigned ios = 0; ios <= (unsigned)verify; ios++) {
+    for (unsigned ios = 0; ios <= (unsigned)options.verify; ios++) {
         enum metrics_column column = ios ? METRICS_COLUMN_IOS : METRICS_COLUMN_WEB;
-        struct core_plan_links built = development_dynamic_window(column, verify && !offline_images);
+        struct core_plan_links base = options.verify && !options.offline_images
+                                          ? links_dynamic_images(column) : links_dynamic(column);
+        struct core_plan_links built = development_split_readers(base, options.accounts);
         built.theme = (struct theme_link_option){true, development_dynamic_theme((struct theme_link){
             .colour = theme_any_token, .open = session_theme_open_true,
             .themed = theme_themed_full, .contextual = true})};
         built.property_mask = (built.property_mask & ~TABS) | panels_tabs(plan);
-        if (!offline_images)
+        if (!options.offline_images)
             built.property_mask |= IMAGES | IMAGE_ERRORS;
         built = core_plan_links_with_clipboard_writer(built, slice_is(writer, "1"));
         built = core_plan_links_with_wakelock(built, true);
@@ -100,16 +102,17 @@ bool session_model_links(const struct plan *plan, const struct source_map *map,
         } else {
             struct native_tables *portable = BOX(NATIVE_TABLES_PREVIEW);
             portable->host = (struct admission_host_option){true, ADMISSION_HOST_PORTABLE};
-            portable->unpainted = verify;
+            portable->unpainted = options.verify;
             built.native = portable;
         }
-        if (session_model_admit(plan, map, built, &reasons[ios])) {
+        TRY(session_model_admit(plan, map, built, &reasons[ios], error));
+        if (!reasons[ios].length) {
             *links = built;
             return true;
         }
     }
     *unsupported = true;
-    *error = verify
+    *error = options.verify
         ? format("The app cannot run without a host.\nWith the web's rules: A test cannot run {}\nWith iOS's rules: A test cannot run {}\nTest it in a browser with `exact test web`.",
                  reasons[0], reasons[1])
         : format("The app cannot run without a host. A session cannot run {} Open it in a browser with `exact open web /`.",
@@ -138,7 +141,8 @@ static bool create_engine(void *context, bool replay, struct core_engine_core_en
     *map = compiled.ordinary.second;
     struct core_plan_links links = {};
     bool unsupported;
-    TRY(session_model_links(plan, map, replay, false, &links, &unsupported, error));
+    struct session_model_options options = {.verify = replay};
+    TRY(session_model_links(plan, map, options, &links, &unsupported, error));
     struct api_viewport viewport = {390, 844, 17};
     struct styled_platform platform = {
         .measure = contract_test_measure,

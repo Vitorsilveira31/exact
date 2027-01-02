@@ -8,8 +8,11 @@ bool session_startup_create(void *context, struct core_engine_core_engine **out,
                             struct slice *error);
 bool session_replay_create(void *context, struct core_engine_core_engine **out,
                            struct slice *error);
+struct session_model_options {
+    bool verify, offline_images, accounts;
+};
 bool session_model_links(const struct plan *plan, const struct source_map *map,
-                         bool verify, bool offline_images, struct core_plan_links *links,
+                         struct session_model_options options, struct core_plan_links *links,
                          bool *unsupported, struct slice *error);
 // Factory over the canonical app directory `app`.
 struct session_engine_factory session_startup_factory(struct slice app);

@@ -680,13 +680,14 @@ static void ignored_declarations(const struct contract_test *t, struct slice key
 }
 
 bool session_model_admit(const struct plan *plan, const struct source_map *map,
-                         struct core_plan_links links, struct slice *reason) {
+                         struct core_plan_links links, struct slice *reason, struct slice *error) {
+    *reason = (struct slice){};
     struct vm_admission admission = {};
     struct code_scan scan = {};
     struct admission_places places = {.plan = plan};
     TRY(admission_support_inspect_selected((struct plan_view){.plan = plan}, lookup, &links,
                                            core_plan_links_admission_host(links), &scan, links,
-                                           record_site, &places, &admission, reason));
+                                           record_site, &places, &admission, error));
     if (!admission.missing.count)
         return true;
     struct contract_test t = {.plan = plan, .map = map};
@@ -706,7 +707,7 @@ bool session_model_admit(const struct plan *plan, const struct source_map *map,
         }
     }
     *reason = format("{}.", slice_join(names, TEXT(", ")));
-    return false;
+    return true;
 }
 
 static void ignored_boxes(const struct contract_test *t, struct slice key, struct located_keys sites,

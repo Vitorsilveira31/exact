@@ -115,6 +115,21 @@ static bool compile_verify_app(void *context, struct compile_cx *cx, struct port
     return true;
 }
 
+static bool verify_select_model(struct verify_app *self, const struct plan *plan,
+                                struct slice *error) {
+    if (self->model)
+        return true;
+    struct session_model_options options = {
+        .verify = true,
+        .offline_images = self->offline_images,
+        .accounts = self->collection && self->collection->plan.account.some,
+    };
+    struct core_plan_links links = {};
+    TRY(session_model_links(plan, self->map, options, &links, &self->unsupported, error));
+    self->model = BOX(links);
+    return true;
+}
+
 #include "../cli-verify-collection.inc"
 
 static bool verify_make_engine_default(struct verify_app *self,
@@ -122,21 +137,15 @@ static bool verify_make_engine_default(struct verify_app *self,
                                struct verify_collection_engine **collection_out,
                                struct slice *error) {
     *collection_out = nullptr;
-    if (!self->model) {
-        struct core_plan_links links = {};
-        TRY(session_model_links(self->plan, self->map, true, self->offline_images, &links,
-                                &self->unsupported, error));
-        self->model = BOX(links);
-    }
     if (self->collection) {
         struct verify_collection_engine *collection = nullptr;
-        if (!verify_collection_engine_new(self->collection, self->app, *self->model,
-                                          &collection, error))
+        if (!verify_collection_engine_new(self, &collection, error))
             return false;
         *collection_out = collection;
         *out = collection->engine;
         return true;
     }
+    TRY(verify_select_model(self, self->plan, error));
     struct core_plan_links links = *self->model;
     struct api_viewport viewport = {390, 844, 17};
     struct styled_platform platform = {
