@@ -163,13 +163,21 @@ verify_failure_app_call_fixture(struct verify_app *app,
     if (!outcome.checkpoint.length)
         return verify_failure_app_call_unknown(
             TEXT("the authored fixture did not expose its final checkpoint"));
+    if (!outcome.inputs.count)
+        return verify_failure_app_call_unknown(
+            TEXT("the authored fixture did not record its inputs"));
 
     struct json_list record = {};
+    struct slice_list inputs = {};
     EACH (input, outcome.inputs)
+    {
         PUSH(&record, json_text(*input));
+        PUSH(&inputs, *input);
+    }
     return (struct verify_failure_replay_result){
         .status = VERIFY_FAILURE_REPLAYED,
         .checkpoint = outcome.checkpoint,
+        .inputs = inputs,
         .screen = OBJECT({TEXT("witness"), json_text(witness)},
                          {TEXT("present"), json_bool(false)}),
         .record = json_array(record),

@@ -3,6 +3,7 @@
 #include "session-connection.h"
 #include "session-startup.h"
 #include "session-hosts.h"
+#include "session-handles.h"
 #include "../base/file.h"
 #include "../base/thread.h"
 #include "../model/verdict.h"
@@ -14,6 +15,7 @@
 
 enum : uint64_t {
     LONGEST_WAIT_MS = 86400000,
+    VERIFY_POLL_NS = 10000000,
 };
 
 struct session_waiting {
@@ -122,6 +124,23 @@ static int64_t soonest_waiting(const struct session_waiting_list *waiting) {
         if (waiting->at[i].by_ns < soonest)
             soonest = waiting->at[i].by_ns;
     return soonest;
+}
+
+static void sort_handle_rows(struct json_list *rows) {
+    for (uint32_t i = 1; i < rows->count; i++) {
+        struct json row = rows->at[i];
+        const struct json *id = json_get(&row, TEXT("handle"));
+        uint32_t at = i;
+        while (at > 0) {
+            const struct json *prior = json_get(&rows->at[at - 1], TEXT("handle"));
+            if (!id || !prior || id->kind != JSON_STRING || prior->kind != JSON_STRING
+                || slice_order(&prior->string, &id->string) <= 0)
+                break;
+            rows->at[at] = rows->at[at - 1];
+            at--;
+        }
+        rows->at[at] = row;
+    }
 }
 
 static bool start_wait(struct session_state *state, struct session_hosts *hosts, uint64_t seq,
@@ -316,15 +335,18 @@ int session_serve_main(struct slice app, struct slice dir, bool deferred) {
     struct session_state *state = deferred ? nullptr
                                            : session_state_new(engine, factory, app, name, dir);
     struct session_hosts *hosts = session_hosts_new(app, dir);
+    struct session_handles *handles = session_handles_new(app, dir);
     struct channel_sender *inbox_sender = nullptr;
     struct channel_receiver *inbox = nullptr;
     if (!channel_open(sizeof(struct session_message), SIZE_MAX, &inbox_sender, &inbox)) {
         print(TEXT("refused: the session inbox could not be opened\n"));
+        session_handles_close(handles);
         cleanup_socket(socket_path, dir);
         return 1;
     }
     if (!session_connection_accept(listener, inbox_sender, &error)) {
         print(format("refused: {}\n", error));
+        session_handles_close(handles);
         cleanup_socket(socket_path, dir);
         return 1;
     }
@@ -334,20 +356,25 @@ int session_serve_main(struct slice app, struct slice dir, bool deferred) {
     bool closed = false;
     bool engine_used = !deferred;
     while (!closed) {
+        session_handles_poll(handles);
+        session_handles_expire_at(handles, monotonic_ns(), current_checkpoint(state));
         int64_t soonest = soonest_waiting(&waiting);
+        int64_t handle_soonest = session_handles_deadline(handles);
+        if (handle_soonest >= 0 && (soonest < 0 || handle_soonest < soonest))
+            soonest = handle_soonest;
         int64_t now = monotonic_ns();
-        int64_t timeout_ns = -1;
-        if (soonest >= 0)
-            timeout_ns = soonest > now ? soonest - now : 0;
+        int64_t poll_at = now + VERIFY_POLL_NS;
+        if (soonest < 0 || poll_at < soonest)
+            soonest = poll_at;
+        int64_t timeout_ns = soonest > now ? soonest - now : 0;
         struct session_message message = {};
-        enum channel_answer got = timeout_ns < 0
-                                      ? channel_receive(inbox, &message)
-                                      : channel_receive_for(inbox, &message, timeout_ns);
+        enum channel_answer got = channel_receive_for(inbox, &message, timeout_ns);
         uint64_t host_sent_before = hosts->sent;
         if (got == CHANNEL_OK) {
             if (message.kind == SESSION_MSG_CLOSE) {
                 struct slice checkpoint = engine_used ? current_checkpoint(state) : (struct slice){};
                 struct json_list ended = {};
+                session_handles_close(handles);
                 session_hosts_close_all(hosts, &ended);
                 struct json answer = OBJECT({TEXT("closed"), json_array(ended)});
                 struct session_reply_message reply =
@@ -404,6 +431,94 @@ int session_serve_main(struct slice app, struct slice dir, bool deferred) {
                                &waiting);
                     goto after_reply;
                 } else {
+                    const struct json *start_verify = json_get(&op, TEXT("start_verify"));
+                    if (start_verify && op.kind == JSON_OBJECT) {
+                        struct json handle = {};
+                        struct session_refused refused = {};
+                        bool started = false;
+                        if (op.object.count == 1) {
+                            started = session_handles_start_verify(
+                                handles, start_verify, &handle, &refused);
+                        } else {
+                            refused = (struct session_refused){
+                                .refused = true,
+                                .code = TEXT("malformed"),
+                                .message = TEXT("start_verify must be the only operation"),
+                            };
+                        }
+                        struct session_reply_message reply =
+                            {started && !refused.refused
+                                 ? ok_line(message.seq, current_checkpoint(state), handle)
+                                 : err_line(message.seq, current_checkpoint(state),
+                                            refused.code.length ? refused.code : TEXT("internal"),
+                                            refused.message.length
+                                                ? refused.message
+                                                : TEXT("the verify worker could not start"))};
+                        send_message(message.reply, reply);
+                        goto after_reply;
+                    }
+                    bool handles_op =
+                        (op.kind == JSON_STRING && slice_is(op.string, "handles"))
+                        || (op.kind == JSON_OBJECT && op.object.count == 1
+                            && slice_is(op.object.at[0].key, "handles"));
+                    if (handles_op) {
+                        struct json open_answer = {};
+                        struct session_refused ignored = {};
+                        struct slice ignored_checkpoint = {};
+                        struct json handles_op_json = json_text(TEXT("handles"));
+                        (void)session_hosts_handle(hosts, &handles_op_json, &open_answer,
+                                                   &ignored, &ignored_checkpoint);
+                        const struct json *open_value = json_get(&open_answer, TEXT("handles"));
+                        struct json open_rows = open_value ? *open_value
+                                                           : json_array((struct json_list){});
+                        struct json verify_rows = {};
+                        session_handles_list(handles, &verify_rows);
+                        struct json_list combined = {};
+                        if (open_rows.kind == JSON_ARRAY)
+                            EACH (row, open_rows.array)
+                                PUSH(&combined, *row);
+                        if (verify_rows.kind == JSON_ARRAY)
+                            EACH (row, verify_rows.array)
+                                PUSH(&combined, *row);
+                        sort_handle_rows(&combined);
+                        struct session_reply_message reply =
+                            {ok_line(message.seq, current_checkpoint(state),
+                                     OBJECT({TEXT("handles"), json_array(combined)}))};
+                        send_message(message.reply, reply);
+                        goto after_reply;
+                    }
+                    const struct json *wait_handle = json_get(&op, TEXT("wait_handle"));
+                    const struct json *wait_id =
+                        wait_handle ? json_get(wait_handle, TEXT("handle")) : nullptr;
+                    const struct json *within =
+                        wait_handle ? json_get(wait_handle, TEXT("within_ms")) : nullptr;
+                    uint64_t within_ms = 0;
+                    if (op.kind == JSON_OBJECT && op.object.count == 1 && wait_handle
+                        && wait_id && wait_id->kind == JSON_STRING
+                        && json_is_u64(within, &within_ms)
+                        && session_handles_has(handles, wait_id->string)) {
+                        bool pending = false;
+                        struct json answer = {};
+                        struct session_refused refused = {};
+                        struct slice checkpoint = current_checkpoint(state);
+                        bool waited = session_handles_wait(
+                            handles, wait_id->string, within_ms, message.seq, message.reply,
+                            &pending, &answer, &refused, &checkpoint);
+                        if (pending) {
+                            channel_sender_drop(message.reply);
+                            goto after_reply;
+                        }
+                        struct session_reply_message reply =
+                            {waited && !refused.refused
+                                 ? ok_line(message.seq, checkpoint,
+                                           OBJECT({TEXT("open_done"), answer}))
+                                 : err_line(message.seq, checkpoint,
+                                            refused.code.length ? refused.code : TEXT("internal"),
+                                            refused.message.length ? refused.message
+                                                                   : TEXT("verify wait failed"))};
+                        send_message(message.reply, reply);
+                        goto after_reply;
+                    }
                     struct json answer = {};
                     struct session_refused refused = {};
                     struct slice host_checkpoint = {};
@@ -451,6 +566,8 @@ int session_serve_main(struct slice app, struct slice dir, bool deferred) {
         }
     after_reply:
         {
+        session_handles_poll(handles);
+        session_handles_expire_at(handles, monotonic_ns(), current_checkpoint(state));
         if (hosts->sent != host_sent_before) {
             int64_t recheck = monotonic_ns();
             for (uint32_t i = 0; i < waiting.count; i++)
@@ -460,6 +577,7 @@ int session_serve_main(struct slice app, struct slice dir, bool deferred) {
         check_waiting(&waiting, state, hosts);
         }
     }
+    session_handles_close(handles);
     if (hosts->held.count) {
         struct json_list ended = {};
         session_hosts_close_all(hosts, &ended);

@@ -2,18 +2,13 @@
 // Include after walk.inc in the verifier translation unit: replay observes walk-private
 // engine state and deliberately shares that unit's arena and session-owned world.
 #include "child.h"
+#include "replay_observe.h"
+#include "replay_observe.c"
+#include "urls-observation.h"
 
-// An independent session can be driven with cli-session-internal.h, as restart-replay.c and
-// urls-replay.inc do; child_session.h itself only wraps StartVerify/wait_handle/close. The
-// session protocol has url, turns(0), outstanding, take_revision, resize and image_nodes.
-// C's session-state.c returns URL, turn writes, outstanding HTTP work and checkpoint metadata.
-// It has no Record op (Turns(0) is the nearest record; its clock-fired cause loses the pending
-// clock input, as urls-replay.inc explicitly refuses to claim). Its take_revision response has
-// only the header, not the scene rows/revision payload, and image_nodes returns an empty array.
-// Thus the full scene snapshot required by replay.rs::observe cannot be reconstructed from this
-// branch's independent client replies. In Rust, Client::take_revision yields the full Revision
-// and Client::call(ImageNodes) yields the mounted image-node IDs; those are the missing C wire
-// fields/data, not missing Rust client operations.
+// verify_url_session_observe is the URL consumer's provider. It reads the independent session's
+// URL, turn writes, outstanding HTTP work, revision (resizing to DEFAULT_VIEWPORT only when
+// absent), and image-node IDs, then uses the same canonical key projection as key.rs.
 struct verify_replay_result {
     struct verify_drive_result drive;
     struct slice_list inputs;

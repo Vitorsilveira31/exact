@@ -103,11 +103,13 @@ static bool verify_walk_append_orbit(const struct verify_app *app,
     if (!verify_orbit_encode(&orbit, &representative, error))
         return false;
 
-    struct builder bytes = {};
-    put(&bytes, exact->bytes);
-    put(&bytes, representative.bytes);
-    exact->bytes = built(&bytes);
-    exact->digest = sha256(exact->bytes);
+    if (representative.entity_count) {
+        struct builder bytes = {};
+        put(&bytes, exact->bytes);
+        put(&bytes, representative.bytes);
+        exact->bytes = built(&bytes);
+        exact->digest = sha256(exact->bytes);
+    }
     if (representative.stored_ids > summary->max_stored)
         summary->max_stored = representative.stored_ids;
     for (uint32_t i = 0; i < representative.entity_count; i++)

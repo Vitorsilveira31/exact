@@ -289,10 +289,12 @@ static bool linear_push_ineq(struct property_cert_linear_state *s,
                              const struct property_cert_linear_form *b,bool strict,
                              struct slice *error) {
     struct property_cert_linear_form d;
-    __int128 rhs;
-    if(!linear_form_add(&d,a,b,-1)||__builtin_sub_overflow(d.constant,(__int128)strict,&rhs))
+    __int128 negated, rhs;
+    if (!linear_form_add(&d, a, b, -1)
+        || __builtin_sub_overflow((__int128)0, d.constant, &negated)
+        || __builtin_sub_overflow(negated, (__int128)strict, &rhs))
         return linear_fail(error,TEXT("overflow"));
-    PUSH(&s->ineqs,((struct property_cert_ineq){d.terms,rhs}));
+    PUSH(&s->ineqs, ((struct property_cert_ineq){d.terms, rhs}));
     return true;
 }
 static bool linear_assume_cmp(struct property_cert_linear_state *s,enum bin_op op,

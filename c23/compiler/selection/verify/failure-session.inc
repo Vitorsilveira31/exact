@@ -11,6 +11,7 @@
 
 struct verify_failure_session_evidence {
     struct slice checkpoint;
+    struct slice_list inputs;
     struct json screen;
     struct json record;
     bool witness_present;
@@ -230,6 +231,82 @@ static bool failure_session_record(struct session_client *client, struct json *r
     return true;
 }
 
+static bool failure_session_input_text(const struct json *input, struct slice *text) {
+    if (input && input->kind == JSON_STRING) {
+        *text = input->string;
+        return true;
+    }
+    if (!input || input->kind != JSON_OBJECT || input->object.count != 1)
+        return false;
+    struct slice kind = input->object.at[0].key;
+    const struct json *body = &input->object.at[0].value;
+    if (slice_is(kind, "back")) {
+        *text = TEXT("back");
+        return true;
+    }
+    if (slice_is(kind, "open")) {
+        const struct json *url = json_get(body, TEXT("url"));
+        if (url && url->kind == JSON_STRING) {
+            *text = format("open {}", url->string);
+            return true;
+        }
+        return false;
+    }
+    if (slice_is(kind, "press") || slice_is(kind, "scroll")) {
+        const struct json *target = json_get(body, TEXT("target"));
+        if (!target || target->kind != JSON_STRING)
+            return false;
+        if (slice_is(kind, "press")) {
+            *text = format("press {}", target->string);
+            return true;
+        }
+        const struct json *offset = json_get(body, TEXT("offset"));
+        struct slice position = offset && offset->kind == JSON_STRING
+                                    ? offset->string
+                                    : TEXT("refused");
+        *text = format("scroll {} to {}", target->string, position);
+        return true;
+    }
+    if (slice_is(kind, "clock")) {
+        const struct json *by_ms = json_get(body, TEXT("by_ms"));
+        struct slice delta = by_ms && by_ms->kind == JSON_STRING ? by_ms->string : TEXT("settle");
+        *text = format("clock +{}", delta);
+        return true;
+    }
+    if (slice_is(kind, "deliver")) {
+        uint64_t ticket = 0;
+        const struct json *reply = json_get(body, TEXT("reply"));
+        if (!cli_session_member_u64(body, TEXT("ticket"), &ticket)
+            || !reply || reply->kind != JSON_STRING)
+            return false;
+        *text = format("deliver {} {}", ticket, reply->string);
+        return true;
+    }
+    return false;
+}
+
+static bool failure_session_record_inputs(const struct json *record, struct slice_list *inputs,
+                                          struct slice *error) {
+    if (!record || record->kind != JSON_ARRAY) {
+        *error = TEXT("the fresh session record is not an input array");
+        return false;
+    }
+    EACH (entry, record->array) {
+        const struct json *input = json_get(entry, TEXT("input"));
+        struct slice text = {};
+        if (!failure_session_input_text(input, &text)) {
+            *error = TEXT("the fresh session record omitted a typed input");
+            return false;
+        }
+        PUSH(inputs, text);
+    }
+    if (!inputs->count) {
+        *error = TEXT("the fresh session record contained no recorded inputs");
+        return false;
+    }
+    return true;
+}
+
 static bool failure_session_temp_root(struct slice *root, struct slice *error) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
@@ -361,12 +438,15 @@ verify_failure_session_replay(struct slice app, const struct verify_candidate *c
     }
     if (!failure_session_record(&client, &evidence->record, &error))
         goto done;
+    if (!failure_session_record_inputs(&evidence->record, &evidence->inputs, &error))
+        goto done;
     evidence->checkpoint = client.checkpoint;
     if (!evidence->checkpoint.length) {
         error = TEXT("the fresh session did not expose its post-failure checkpoint");
         goto done;
     }
     result = (struct verify_failure_replay_result){VERIFY_FAILURE_REPLAYED, {}};
+    result.inputs = evidence->inputs;
 done:
     struct json closed = {};
     struct slice close_error = {};

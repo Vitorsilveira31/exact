@@ -195,6 +195,19 @@ bool verify_restart_replay(struct slice app, struct slice older_url, struct slic
     }
     ok = true;
 done:
+    if (client.fd > 0) {
+        struct json closed = {};
+        struct slice close_error = {};
+        if (!restart_call(&client, json_text(TEXT("close")), TEXT("closed"), &closed,
+                          &close_error)) {
+            if (error.length)
+                error = format("{}; could not close the fresh verification session: {}", error,
+                               close_error);
+            else
+                error = format("could not close the fresh verification session: {}", close_error);
+            ok = false;
+        }
+    }
     if (client.in)
         fclose(client.in);
     if (client.fd > 0)

@@ -3,6 +3,7 @@
 #include "cli-verify.h"
 #include "verify-world.h"
 #include "cli-session-internal.h"
+#include "session-startup.h"
 #include "verify/urls.h"
 #include "session-state.h"
 #include "contract-test.h"
@@ -26,6 +27,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdatomic.h>
+#include <string.h>
+#include <unistd.h>
 
 struct scene_metrics contract_test_measure(void *, const struct text_measure_request *request);
 
@@ -45,10 +48,13 @@ static const struct slice VERIFY_COVERAGE_NAMES[VERIFY_COVERAGE_SIZE] = {
 #include "verify/walk.inc"
 #include "verify/properties-walk.inc"
 #include "verify/world.c"
+#define json_reader verify_json_text_reader
 #include "verify/replay.c"
+#undef json_reader
 #include "cli-verify-receipt.inc"
 #include "verify/urls-adapter.inc"
 #include "verify/facts.c"
+#include "verify/facts_replay.inc"
 #include "verify/lib.c"
 #include "verify/served.c"
 
@@ -62,6 +68,95 @@ static struct json verify_no_app_diag(struct slice message) {
                         APPLICABILITY_NONE,
                         TEXTS(TEXT("exact"), TEXT("explain"), SESSION_NO_APP.name)));
     return diagnostic;
+}
+
+static bool verify_setting_name(struct slice name) {
+    if (!name.length || name.at[0] < 'A' || name.at[0] > 'Z')
+        return false;
+    for (uint32_t i = 1; i < name.length; i++) {
+        char c = name.at[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
+            return false;
+    }
+    return true;
+}
+
+static struct json verify_cli_settings(struct slice app) {
+    struct u8_list bytes = {};
+    struct file_error io = {};
+    if (!file_read(path_join(app, TEXT("app.json")), &bytes, &io))
+        return json_object();
+    struct json manifest = {};
+    struct slice error = {};
+    if (!json_parse(text_of_bytes(bytes), &manifest, &error))
+        return json_object();
+    const struct json *declared = json_get(&manifest, TEXT("env"));
+    if (!declared)
+        return json_object();
+    if (declared->kind != JSON_ARRAY)
+        return json_object();
+    struct json settings = json_object();
+    for (uint32_t i = 0; i < declared->array.count; i++) {
+        const struct json *entry = &declared->array.at[i];
+        const struct json *name_json =
+            entry->kind == JSON_OBJECT ? json_get(entry, TEXT("name")) : entry;
+        if (!name_json || name_json->kind != JSON_STRING
+            || !verify_setting_name(name_json->string))
+            return json_object();
+        struct slice_option value = environment(name_json->string);
+        json_set(&settings, name_json->string,
+                 value.some ? json_text(value.value) : json_null());
+    }
+    return settings;
+}
+
+static struct json verify_cli_request(const struct cli_session_params *params,
+                                      struct slice app) {
+    struct json request =
+        params->args.kind == JSON_OBJECT ? json_clone(params->args) : json_object();
+    struct slice_option offline = environment(TEXT("EXACT_TEST_OFFLINE_IMAGES"));
+    json_set(&request, TEXT("offline_images"),
+             json_bool(offline.some && slice_is(offline.value, "1")));
+    json_set(&request, TEXT("settings"), verify_cli_settings(app));
+    return request;
+}
+
+static struct cli_outcome verify_cli_handle_outcome(const struct session_client *client,
+                                                    const struct json *handle) {
+    struct slice id = cli_session_member_text(handle, TEXT("handle"));
+    struct slice kind = cli_session_member_text(handle, TEXT("kind"));
+    struct slice host = cli_session_member_text(handle, TEXT("host"));
+    struct slice stage = cli_session_member_text(handle, TEXT("stage"));
+    uint64_t elapsed = 0;
+    (void)cli_session_member_u64(handle, TEXT("stage_elapsed_ms"), &elapsed);
+    struct cli_outcome out = cli_outcome_new(
+        OBJECT({TEXT("checkpoint"), json_text(client->checkpoint)},
+               {TEXT("handle"), *handle}),
+        format("{}: {} {} {} ({} ms)\n", id, kind, host, stage, elapsed));
+    return out;
+}
+
+static bool verify_cli_wait_missed(const struct json *diagnostic) {
+    const struct json *id = json_get(diagnostic, TEXT("id"));
+    return id && id->kind == JSON_STRING && slice_equal(id->string, SESSION_WAIT_MISSED.name);
+}
+
+static struct cli_outcome verify_cli_wait_result(struct session_client *client,
+                                                 const struct json *done) {
+    const struct json *result = json_get(done, TEXT("result"));
+    const struct json *findings = json_get(done, TEXT("findings"));
+    struct cli_outcome out = {};
+    if ((!result || result->kind == JSON_NULL) && findings && findings->kind == JSON_ARRAY
+        && findings->array.count)
+        out.result = OBJECT({TEXT("checkpoint"), json_text(client->checkpoint)});
+    else
+        out.result = result ? *result : json_null();
+    const struct json *text = json_get(done, TEXT("text"));
+    if (text && text->kind == JSON_STRING)
+        out.text = text->string;
+    if (findings && findings->kind == JSON_ARRAY)
+        out.findings = findings->array;
+    return out;
 }
 
 struct cli_outcome cli_verify_run(const struct cli_session_params *params) {
@@ -79,8 +174,58 @@ struct cli_outcome cli_verify_run(const struct cli_session_params *params) {
         PUSH(&findings, verify_no_app_diag(TEXT("no app.contract in the current directory")));
         return cli_outcome_refused(findings);
     }
-    struct cli_outcome out = verify_lib_run(app, &params->args, nullptr);
-    if (out.result.kind == JSON_OBJECT)
-        served_receipt_findings(&out);
+    struct slice error = {};
+    struct slice dir = cli_session_dir(app, &error);
+    if (!dir.length)
+        return cli_session_refused_one(cli_session_internal_diag(error));
+    struct json diagnostic = {};
+    if (!cli_session_start_process(app, dir, TEXT("verify"), &diagnostic))
+        return cli_session_refused_one(diagnostic);
+    struct session_client client = {};
+    if (!cli_session_connect_at(app, TEXT("verify"), &client))
+        return cli_session_refused_one(cli_session_not_running_diag());
+
+    struct json request = verify_cli_request(params, app);
+    struct json handle = {};
+    if (!cli_session_call_variant(
+            &client, OBJECT({TEXT("start_verify"), request}), TEXT("handle"), &handle,
+            &diagnostic)) {
+        struct cli_outcome refused = cli_session_refused_one(diagnostic);
+        if (client.in)
+            fclose(client.in);
+        if (client.fd > 0)
+            close(client.fd);
+        return refused;
+    }
+
+    struct cli_outcome out = {};
+    if (cli_session_argv_flag(params, TEXT("handle"))) {
+        out = verify_cli_handle_outcome(&client, &handle);
+    } else {
+        struct slice id = cli_session_member_text(&handle, TEXT("handle"));
+        int64_t started = clock_monotonic();
+        for (;;) {
+            struct json fields =
+                OBJECT({TEXT("handle"), json_text(id)}, {TEXT("within_ms"), json_u64(5000)});
+            struct json done = {};
+            if (cli_session_call_variant(
+                    &client, OBJECT({TEXT("wait_handle"), fields}), TEXT("open_done"), &done,
+                    &diagnostic)) {
+                out = verify_cli_wait_result(&client, &done);
+                break;
+            }
+            if (!verify_cli_wait_missed(&diagnostic)) {
+                out = cli_session_refused_one(diagnostic);
+                break;
+            }
+            uint64_t seconds = (uint64_t)(clock_monotonic() - started) / 1000000000ULL;
+            fprintf(stderr, "exact verify: %.*s still running (%llu s)\n",
+                    (int)id.length, id.at, (unsigned long long)seconds);
+        }
+    }
+    if (client.in)
+        fclose(client.in);
+    if (client.fd > 0)
+        close(client.fd);
     return out;
 }

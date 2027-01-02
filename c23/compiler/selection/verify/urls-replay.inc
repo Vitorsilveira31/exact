@@ -2,6 +2,7 @@
 // The independent server record is checked before the verifier's key is accepted.
 #include "../cli-session-internal.h"
 #include "../session-wire.h"
+#include "urls-observation.h"
 #include "../../base/file.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -85,9 +86,91 @@ static bool verify_url_replay_send(struct session_client *client,
     return true;
 }
 
+static bool verify_url_replay_event_node_matches(const struct json *turn,
+                                                 const struct verify_input *input) {
+    const struct json *cause = json_get(turn, TEXT("cause"));
+    const struct json *event = cause ? json_get(cause, TEXT("Event")) : nullptr;
+    const struct json *body = nullptr;
+    if (!event || event->kind != JSON_OBJECT || event->object.count != 1)
+        return false;
+    if (input->kind == VINPUT_PRESS) {
+        body = json_get(event, TEXT("Press"));
+        if (!body)
+            body = json_get(event, TEXT("MousePress"));
+    } else if (input->kind == VINPUT_SCROLL) {
+        body = json_get(event, TEXT("Scroll"));
+    }
+    uint64_t node = 0;
+    return body && cli_session_member_u64(body, TEXT("node"), &node) && node == input->node;
+}
+
 static bool verify_url_replay_cause_matches(const struct json *turn,
                                             const struct verify_input *input,
                                             struct slice *error) {
+    const struct json *recorded = json_get(turn, TEXT("input"));
+    if (recorded) {
+        struct slice kind = {};
+        const struct json *body = nullptr;
+        if (recorded->kind == JSON_STRING) {
+            kind = recorded->string;
+        } else if (recorded->kind == JSON_OBJECT && recorded->object.count == 1) {
+            kind = recorded->object.at[0].key;
+            body = &recorded->object.at[0].value;
+        }
+        if (!kind.length) {
+            *error = TEXT("session record has an untyped input");
+            return false;
+        }
+        if (input->kind == VINPUT_OPEN) {
+            const struct json *url = body && body->kind == JSON_OBJECT
+                                         ? json_get(body, TEXT("url"))
+                                         : body;
+            if (slice_is(kind, "open") && url && url->kind == JSON_STRING
+                && slice_equal(url->string, input->url))
+                return true;
+        } else if (input->kind == VINPUT_BACK && slice_is(kind, "back")) {
+            return true;
+        } else if (input->kind == VINPUT_TIMER && slice_is(kind, "clock")) {
+            const struct json *by_ms =
+                body && body->kind == JSON_OBJECT ? json_get(body, TEXT("by_ms")) : nullptr;
+            double recorded_ms = 0;
+            if (by_ms && by_ms->kind == JSON_DOUBLE
+                && by_ms->number == input->by_ms)
+                return true;
+            if (by_ms && by_ms->kind == JSON_UNSIGNED
+                && (double)by_ms->whole == input->by_ms)
+                return true;
+            if (by_ms && by_ms->kind == JSON_SIGNED
+                && (double)by_ms->negative == input->by_ms)
+                return true;
+            if (by_ms && by_ms->kind == JSON_STRING
+                && slice_f64(by_ms->string, &recorded_ms) && recorded_ms == input->by_ms)
+                return true;
+            *error = TEXT("session Record.input clock is absent or differs from requested by_ms");
+            return false;
+        } else if (input->kind == VINPUT_PRESS && slice_is(kind, "press")) {
+            const struct json *target = body && body->kind == JSON_OBJECT
+                                            ? json_get(body, TEXT("target"))
+                                            : body;
+            struct slice expected = format("node {}", (uint64_t)input->node);
+            if (target && target->kind == JSON_STRING
+                && (slice_equal(target->string, expected)
+                    || verify_url_replay_event_node_matches(turn, input)))
+                return true;
+        } else if (input->kind == VINPUT_SCROLL && slice_is(kind, "scroll")) {
+            const struct json *target = body && body->kind == JSON_OBJECT
+                                            ? json_get(body, TEXT("target"))
+                                            : body;
+            struct slice expected = format("node {}", (uint64_t)input->node);
+            if (target && target->kind == JSON_STRING
+                && (slice_equal(target->string, expected)
+                    || verify_url_replay_event_node_matches(turn, input)))
+                return true;
+        }
+        *error = format("typed session record input differs from requested {}",
+                        verify_input_text(input));
+        return false;
+    }
     const struct json *cause = json_get(turn, TEXT("cause"));
     const struct json *open = cause ? json_get(cause, TEXT("Open")) : nullptr;
     const struct json *event = cause ? json_get(cause, TEXT("Event")) : nullptr;
@@ -98,7 +181,7 @@ static bool verify_url_replay_cause_matches(const struct json *turn,
         return false;
     }
     if (input->kind == VINPUT_TIMER) {
-        *error = TEXT("session turns omit the pending clock input from ClockFired; exact replay is unknown");
+        *error = TEXT("session record has no Recorded.input clock by_ms; ClockFired does not identify the requested delta");
         return false;
     }
     if (open || !event) {
@@ -132,18 +215,33 @@ static bool verify_url_replay_cause_matches(const struct json *turn,
 static bool verify_url_replay_history(struct session_client *client,
                                       const struct verify_input_list *path,
                                       struct slice *checkpoint, struct slice *error) {
-    struct json turns = {};
-    if (!verify_url_replay_call(client, json_text(TEXT("turns")), TEXT("turns"), &turns, error))
+    struct json record = {};
+    struct json range = OBJECT({TEXT("Since"), json_null()});
+    if (!verify_url_replay_call(client, OBJECT({TEXT("record"), range}), TEXT("record"),
+                                &record, error))
         return false;
-    if (turns.kind != JSON_ARRAY || turns.array.count != path->count) {
-        *error = format("fresh session recorded {} turns for {} requested inputs",
-                        turns.kind == JSON_ARRAY ? (uint64_t)turns.array.count : UINT64_MAX,
-                        (uint64_t)path->count);
+    if (record.kind != JSON_ARRAY) {
+        *error = format("fresh session returned no typed record: {}", json_print(record));
         return false;
     }
-    for (uint32_t i = 0; i < path->count; i++)
-        if (!verify_url_replay_cause_matches(&turns.array.at[i], &path->at[i], error))
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < record.array.count; i++) {
+        const struct json *turn = &record.array.at[i];
+        const struct json *cause = json_get(turn, TEXT("cause"));
+        if (cause && json_get(cause, TEXT("Deliver")))
+            continue;
+        if (at >= path->count) {
+            *error = TEXT("fresh session record contains an extra non-delivery input");
             return false;
+        }
+        if (!verify_url_replay_cause_matches(turn, &path->at[at++], error))
+            return false;
+    }
+    if (at != path->count) {
+        *error = format("fresh session recorded {} replay inputs for {} requested inputs",
+                        (uint64_t)at, (uint64_t)path->count);
+        return false;
+    }
     if (!client->checkpoint.length) {
         *error = TEXT("fresh session returned no checkpoint after the replay record");
         return false;
@@ -155,7 +253,7 @@ static bool verify_url_replay_history(struct session_client *client,
 static struct slice verify_url_replay_temp_root(struct slice *error) {
     const char *base = getenv("TMPDIR");
     if (!base || !base[0])
-        base = "/tmp";
+        base = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
     struct slice pattern = format("{}/exact-verify-urls-XXXXXX", slice_of(base));
     char *made = mkdtemp((char *)pattern.at);
     if (!made) {
@@ -173,7 +271,9 @@ static void verify_url_replay_remove_root(struct slice root) {
 
 static bool verify_url_replay_fresh_session(struct verify_app *app,
                                             const struct verify_input_list *path,
+                                            struct u64_option *actual_key,
                                             struct slice *checkpoint, struct slice *error) {
+    *actual_key = (struct u64_option){};
     struct slice root = verify_url_replay_temp_root(error);
     if (!root.length)
         return false;
@@ -203,6 +303,16 @@ static bool verify_url_replay_fresh_session(struct verify_app *app,
     }
     if (ok)
         ok = verify_url_replay_history(&client, path, checkpoint, error);
+    if (ok) {
+        struct verify_url_session_observation observed = {};
+        ok = verify_url_session_observe(&client, app, &observed, error);
+        if (ok && !observed.url.length) {
+            *error = TEXT("independent session observation returned no URL");
+            ok = false;
+        }
+        if (ok)
+            *actual_key = (struct u64_option){true, observed.key};
+    }
     struct json closed = {};
     struct slice close_error = {};
     if (!verify_url_replay_call(&client, json_text(TEXT("close")), TEXT("closed"),
@@ -229,12 +339,16 @@ static bool verify_url_replay_independently(struct verify_url_adapter *adapter,
         *error = TEXT("fresh session replay has no inputs");
         return false;
     }
-    if (!verify_url_replay_fresh_session(adapter->app, path, checkpoint, error))
+    if (!verify_url_replay_fresh_session(adapter->app, path, actual_key, checkpoint, error))
         return false;
-    // The local session record proves the path, not the state observed by replay.rs.
-    (void)expected_key;
-    (void)actual_key;
     *actual_inputs = verify_url_adapter_pack(path);
-    *error = TEXT("fresh session has no operation that returns replay.rs observe state; turns and checkpoint cannot confirm the walk key");
-    return false;
+    if (!actual_key->some) {
+        *error = TEXT("independent session observation returned no walk key");
+        return false;
+    }
+    if (actual_key->value != expected_key) {
+        *error = TEXT("fresh session replay reached a different walk key");
+        return true;
+    }
+    return true;
 }

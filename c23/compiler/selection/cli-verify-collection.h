@@ -1,21 +1,5 @@
-// session/verify/src/lib.rs and session/test-driver/src/collection.rs
+// session/verify/src/lib.rs; CLI-facing include for the Verify collection adapter.
 #ifndef EXACT_SELECTION_CLI_VERIFY_COLLECTION_H
 #define EXACT_SELECTION_CLI_VERIFY_COLLECTION_H
-#include "contract-test-collection.h"
-
-struct verify_collection_engine {
-    // The session arena owns the engine storage; test.engine aliases this pointer.
-    struct core_engine_core_engine *engine;
-    struct contract_test test;
-    struct plan *plan;
-    struct test_collection *collection;
-    bool opened;
-};
-
-bool verify_collection_engine_new(const struct compiled_collection *source, struct slice app,
-                                  bool offline_images, struct verify_collection_engine **out,
-                                  struct slice *error);
-bool verify_collection_engine_open(struct verify_collection_engine *self, struct slice url,
-                                   struct slice *error);
-bool verify_collection_engine_pump(struct verify_collection_engine *self, struct slice *error);
+#include "verify/verify_collection.h"
 #endif

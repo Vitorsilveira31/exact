@@ -186,7 +186,7 @@ build/exact-windows.exe: desktop/windows.c desktop/windows-http.h desktop/window
 APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat local-chat notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
-.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist
+.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-verify-regressions
 
 .PHONY: test-android-images
 test-android-images: build/contract
@@ -238,7 +238,7 @@ test-native-corpus: build/contract
 audit-contract-native: build/contract
 	HOSTCC="$(HOSTCC)" python3 -B tests/native_corpus.py build/contract --rust "$(RUST_EXACT)"
 
-test-compiler: build/contract test-android-images test-account-model test-native-corpus
+test-compiler: build/contract test-android-images test-account-model test-native-corpus test-verify-regressions
 	python3 -B tests/local_resource.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/fixture_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -253,6 +253,7 @@ test-compiler: build/contract test-android-images test-account-model test-native
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/route_fragments.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/tap_positions.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/action_cycles.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+
 	python3 -B tests/check_android.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_apps.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/package_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -380,6 +381,32 @@ test-compiler: build/contract test-android-images test-account-model test-native
 	build/contract ../semantics/corpus/views/labelled-controls.contract > build/labels/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/labels exact.c tests/labels.c -o build/labels/check -lm
 	build/labels/check
+
+VERIFY_REGRESSION_FLAGS = -ffp-contract=off -Ibuild/ported -Ivendor/brotli/include \
+	-DEXACT_NATIVE=1 -DEXACT_COLLECTED=1 -DCONTRACT_TS_IMPORTS=1 \
+	-DEXACT_IOS=1 -DCORE_ENGINE_DEVELOPMENT=1 -DCORE_ENGINE_EVENT_STREAMS=1 \
+	-DCORE_ENGINE_APP_MODULES=1 -DCORE_PLAN_APP_MODULES=1 -DCORE_REGIONS_APP_MODULES=1 \
+	-DEXACT_CANVAS_IMAGES=1 -DEXACT_TYPOGRAPHY=1 -DEXACT_BACKGROUND_LAYERS=1 \
+	-DEXACT_HATCHES=1 -DEXACT_AUDIO=1 -DEXACT_FIELD_DECORATIONS=1 \
+	-DKERNEL_STYLE_DECORATION_STYLES=1 -DEXACT_SCENE_ADMISSION=1 -DEXACT_TEXT_LANGUAGE=1
+VERIFY_REGRESSION_LIBS = -lcurl -lm
+ifeq ($(shell uname -s),Darwin)
+VERIFY_REGRESSION_LIBS += -framework ImageIO -framework CoreGraphics -framework CoreFoundation \
+	-lobjc -lcompression
+endif
+
+test-verify-regressions: build/verify-regressions
+	build/verify-regressions
+
+build/verify-regressions: tests/verify_regressions.c tests/verify_regressions.h \
+	compiler/selection/cli-verify.c compiler/selection/verify/walk.c \
+	compiler/selection/verify/properties-cert-linear-state.c \
+	compiler/selection/verify/properties-cert-linear-producer.c \
+	compiler/selection/verify/symmetry.c compiler/selection/verify/symmetry_inputs.c \
+	compiler/selection/verify/results.c compiler/selection/verify/restart-replay.c | build
+	$(MAKE) -C compiler ../build/ported/compiler/libexact.a
+	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) tests/verify_regressions.c \
+		build/ported/compiler/libexact.a $(VERIFY_REGRESSION_LIBS) -o $@
 
 test-corpus: build/contract oracle.h test-sends.h test-clock.h
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS) -O0" python3 tests/corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

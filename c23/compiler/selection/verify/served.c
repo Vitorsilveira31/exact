@@ -93,14 +93,15 @@ static void served_receipt_findings(struct cli_outcome *out) {
     PUSH(&out->findings, finding);
 }
 
-bool verify_run_hostless_cancellable(struct slice app, const struct json *args,
-                                     struct cli_outcome *out, void *token) {
+bool verify_run_hostless_cancellable_with_options(
+    struct slice app, const struct json *args, const struct verify_run_options *options,
+    struct cli_outcome *out, void *token) {
     *out = (struct cli_outcome){};
     struct verify_app cancellation = {.token = token};
     if (verify_cancelled(&cancellation))
         return true;
 
-    *out = verify_lib_run(app, args, token);
+    *out = verify_lib_run(app, args, token, options);
     if (verify_cancelled(&cancellation)) {
         *out = (struct cli_outcome){};
         return true;
@@ -108,6 +109,11 @@ bool verify_run_hostless_cancellable(struct slice app, const struct json *args,
     if (out->result.kind == JSON_OBJECT)
         served_receipt_findings(out);
     return true;
+}
+
+bool verify_run_hostless_cancellable(struct slice app, const struct json *args,
+                                     struct cli_outcome *out, void *token) {
+    return verify_run_hostless_cancellable_with_options(app, args, nullptr, out, token);
 }
 
 bool verify_run_hostless(struct slice app, const struct json *args,

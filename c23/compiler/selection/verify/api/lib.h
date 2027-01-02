@@ -73,10 +73,12 @@ struct verify_api_outcome {
 };
 struct verify_api_claim {
     bool authored;
+    bool preserve_json;
     enum verify_api_fact fact;
     struct slice name, detail;
     struct slice_list assumes;
     struct verify_api_outcome outcome;
+    struct json source_json;
 };
 struct verify_api_deferred {
     enum verify_api_scope scope;
@@ -102,6 +104,7 @@ struct verify_api_receipt {
     uint32_t property_count;
     struct verify_api_deferred *deferred;
     uint32_t deferred_count;
+    struct json extensions;
 };
 
 struct verify_api_validation {
@@ -162,6 +165,16 @@ struct verify_api_receipt verify_api_for_game_lane(
     struct slice game, struct slice pinned_digest,
     const struct verify_api_game_arch_leg *legs, uint32_t leg_count,
     const struct verify_api_deferred *deferred, uint32_t deferred_count);
+struct verify_api_bridge_result {
+    bool ok;
+    struct slice error;
+    struct verify_api_receipt receipt;
+    struct json json;
+};
+struct verify_api_bridge_result verify_api_receipt_bridge(
+    struct slice app, struct slice_list world, struct json claims,
+    struct json properties, bool properties_complete, struct slice properties_error,
+    struct json extensions);
 struct json verify_api_receipt_json(const struct verify_api_receipt *receipt);
 struct slice verify_api_receipt_text(const struct verify_api_receipt *receipt);
 

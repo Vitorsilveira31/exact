@@ -5,6 +5,12 @@
 // fragments own the private walk and receipt records used here.
 #include "authored.h"
 #include "../assets.h"
+#include "api/lib.h"
+#include "facts.h"
+#include "verify_protocol.h"
+#include "verify_lowering.h"
+#include "verify_providers.h"
+#include "served.h"
 
 enum : uint32_t {
     VERIFY_LIB_DEFAULT_DEPTH = 6,
@@ -64,81 +70,19 @@ static struct cli_outcome verify_lib_refusal(struct slice error) {
     return cli_outcome_refused(findings);
 }
 
-static void verify_lib_unique(struct slice_list *items, struct slice value) {
-    if (!value.length)
-        return;
-    EACH (item, *items)
-        if (slice_equal(*item, value))
-            return;
-    PUSH(items, value);
-}
-
-static struct slice verify_lib_package_name(struct slice name) {
-    struct slice package = {};
-    return slice_strip_prefix(name, TEXT("local/"), &package) ? package : name;
-}
-
-static bool verify_lib_package_reached(const struct slice_list *packages, struct slice package) {
-    EACH (item, *packages)
-        if (slice_equal(*item, package))
-            return true;
-    return false;
-}
-
-static struct slice_list verify_lib_reached_packages(const struct plan *plan,
-                                                      const struct ast_file *file,
-                                                      struct slice_list *world_lines) {
-    struct slice_list packages = {}, declared = {};
-    EACH (module, plan->modules)
-        verify_lib_unique(&packages, verify_lib_package_name(plan_str(plan, module->package)));
-    EACH (view, plan->views)
-        verify_lib_unique(&packages, verify_lib_package_name(plan_str(plan, view->package)));
-    EACH (event, plan->module_events)
-        verify_lib_unique(&packages, verify_lib_package_name(plan_str(plan, event->package)));
-    EACH (module, file->modules) {
-        struct slice package = verify_lib_package_name(module->package);
-        verify_lib_unique(&declared, package);
-        if (module->kind != MODULE_DECL_MODULE_KIND_SURFACE)
-            continue;
-        struct slice prefix = format("{}:", package);
-        EACH (surface, plan->surfaces)
-            if (slice_starts(plan_str(plan, surface->name), prefix))
-                verify_lib_unique(&packages, package);
-    }
-    EACH (package, declared)
-        if (!verify_lib_package_reached(&packages, *package))
-            PUSH(world_lines,
-                 format("interface `{}` declares names but has no native operation in the plan",
-                        *package));
-    return packages;
-}
-
 static void verify_lib_protocol_coverage(struct json *properties, const struct plan *plan,
                                          const struct ast_file *file,
-                                         struct slice_list *world_lines) {
-    struct slice_list packages = verify_lib_reached_packages(plan, file, world_lines);
-    if (!packages.count)
-        return;
-    PUSH(&properties->array,
-         verify_claim_unknown(
-             TEXT("protocol-coverage"),
-             TEXT("a concrete native protocol provider or modeled-protocol table"),
-             format("C has no ProtocolCoverage provider for the reached packages: {}",
-                    verify_join_slices(&packages, TEXT(", ")))));
-}
-
-static void verify_lib_authored_tests(struct verify_app *prepared, struct json *properties,
-                                      const struct ast_file *authored_file,
-                                      struct slice authored_streams, bool authored_present) {
-    if (!authored_present)
-        return;
-    // The C worker accepts no Answer object. As in Rust, this is true only
-    // when a caller supplied answers and the app actually makes app calls.
-    bool supplied_answers = false && queries_has_app_sources(prepared->plan);
-    EACH (test, authored_file->tests)
-        PUSH(&properties->array,
-             verify_authored_check(test, supplied_answers, prepared->plan, prepared->map,
-                                   prepared->collection, authored_streams, authored_file));
+                                         struct slice_list *world_lines,
+                                         const verify_protocol_model_list *modeled_protocols) {
+    struct slice_list reached =
+        verify_protocol_reached_packages(plan, file, world_lines);
+    struct verify_protocol_coverage coverage =
+        verify_protocol_evaluate(&reached, modeled_protocols);
+    EACH (line, verify_protocol_receipt_lines(&coverage))
+        PUSH(world_lines, *line);
+    struct json claim = verify_protocol_claim(&coverage);
+    if (claim.kind != JSON_NULL)
+        PUSH(&properties->array, claim);
 }
 
 static void verify_lib_scene_advisories(const struct expanded *expanded,
@@ -232,7 +176,9 @@ static struct verify_fact_panic verify_lib_panic_fact(struct verify_app *app,
 // This is the C counterpart of lib.rs::verify followed by walked. It owns
 // one prepared program, one World, one URL adapter and one walk for the whole
 // receipt; all replays use those same session-scoped objects.
-static struct cli_outcome verify_lib_run(struct slice app, const struct json *args, void *token) {
+static struct cli_outcome verify_lib_run(
+    struct slice app, const struct json *args, void *token,
+    const struct verify_run_options *options) {
     struct verify_walk walk = {
         .fixed = verify_fixed_base(),
         .varied = verify_varied_base(),
@@ -257,11 +203,36 @@ static struct cli_outcome verify_lib_run(struct slice app, const struct json *ar
                               &authored_streams, &authored_present, &error))
         return verify_lib_refusal(error);
 
-    struct verify_world *world = verify_world_new(nullptr);
-    if (!world)
-        return verify_lib_refusal(TEXT("could not create the verification world"));
+    struct verify_world_provider_options provider_options = {
+        .app = prepared.app,
+        .checkout = options && options->checkout.length ? options->checkout : root_checkout(),
+        .plan = prepared.plan,
+        .built_host = false,
+        .answers = options ? options->answers : nullptr,
+        .process = options ? options->process : nullptr,
+    };
+    struct verify_world *world = nullptr;
+    enum verify_world_provider_kind provider_kind = VERIFY_WORLD_PROVIDER_NONE;
+    if (!verify_world_provider_new(&provider_options, &world, &provider_kind, &error)
+        || !world) {
+        if (!error.length) {
+            error = provider_kind == VERIFY_WORLD_PROVIDER_SCRIPT_UNAVAILABLE
+                        ? TEXT("the app selects a TypeScript carrier, which is unavailable")
+                    : provider_kind == VERIFY_WORLD_PROVIDER_PROCESS_MODULE_ABSENT
+                        ? TEXT("the app has no process carrier module")
+                    : provider_kind == VERIFY_WORLD_PROVIDER_PROCESS_BUILD_REFUSED
+                        ? TEXT("the app process carrier could not be built")
+                    : provider_kind == VERIFY_WORLD_PROVIDER_PROCESS_START_REFUSED
+                        ? TEXT("the app process carrier could not be started")
+                        : TEXT("could not create the verification world");
+        }
+        verify_world_drop(world);
+        return verify_lib_refusal(error);
+    }
+    bool supplied_answers = provider_kind == VERIFY_WORLD_PROVIDER_ANSWERS;
     struct verify_url_adapter url_adapter = {
         .app = &prepared,
+        .world = world,
         .unanswered = &walk.unanswered,
     };
     walk.world = world;
@@ -285,8 +256,13 @@ static struct cli_outcome verify_lib_run(struct slice app, const struct json *ar
         const struct manifest *manifest = &prepared.map->sources->manifest.value;
         has_streams = json_get(&manifest->json, TEXT("event_streams")) != nullptr;
     }
-    verify_lib_authored_tests(&prepared, &properties, &authored_file, authored_streams,
-                              authored_present);
+    // Authored Answers tests require an explicit caller provider; the provider
+    // selector has already established whether one was supplied.
+    if (authored_present)
+        EACH (test, authored_file.tests)
+            PUSH(&properties.array,
+                 verify_authored_check(test, supplied_answers, prepared.plan, prepared.map,
+                                       prepared.collection, authored_streams, &authored_file));
 
     struct verify_report report = verify_termination_report(&prepared);
     struct slice_list fixed = walk.fixed;
@@ -294,9 +270,18 @@ static struct cli_outcome verify_lib_run(struct slice app, const struct json *ar
     struct verify_url_claim url_claim =
         verify_url_adapter_claim(&walk.urls, &prepared, world, &walk.unanswered);
     struct verify_fact_panic panic = verify_lib_panic_fact(&prepared, &walk);
+    struct verify_fact_replay controls = {};
+    struct verify_fact_replay reachability = {};
+    verify_facts_replay_ui_candidates(&prepared, &walk, &controls, &reachability);
+    struct verify_failure_request_witness_list request_witnesses =
+        verify_failure_candidate_request_witnesses(&walk.requests);
     struct verify_fact_inputs fact_inputs = {
         .urls = &url_claim,
+        .controls = &controls,
+        .reachability = &reachability,
         .panic = &panic,
+        .request_witnesses = request_witnesses.at,
+        .request_witness_count = request_witnesses.count,
         .app_calls_checked = queries_has_app_sources(prepared.plan),
     };
     struct json claims =
@@ -318,56 +303,42 @@ static struct cli_outcome verify_lib_run(struct slice app, const struct json *ar
     EACH (line, verify_world_fixed(world))
         PUSH(&world_lines, *line);
     verify_lib_scene_advisories(prepared.expanded, &world_lines);
-    verify_lib_protocol_coverage(&properties, prepared.plan, prepared.file, &world_lines);
-
-    size_t held = 0, falsified = 0, unknown = 0, not_proven = 0;
-    for (uint32_t group = 0; group < 2; group++) {
-        struct json *items = group ? &properties : &claims;
-        if (items->kind != JSON_ARRAY)
-            continue;
-        EACH (item, items->array) {
-            struct json verdict = json_member(item, TEXT("verdict"));
-            if (verdict.kind != JSON_STRING)
-                continue;
-            if (slice_equal(verdict.string, TEXT("held")))
-                held++;
-            else if (slice_equal(verdict.string, TEXT("false")))
-                falsified++;
-            else if (slice_equal(verdict.string, TEXT("unknown")))
-                unknown++;
-            else if (slice_equal(verdict.string, TEXT("not-proven")))
-                not_proven++;
-        }
+    const verify_protocol_model_list no_models = {};
+    verify_lib_protocol_coverage(&properties, prepared.plan, prepared.file, &world_lines,
+                                 options ? &options->modeled_protocols : &no_models);
+    struct verify_lowering_report lowering =
+        verify_lowering_validate(prepared.file, prepared.expanded, prepared.plan);
+    if (lowering.mismatches.count) {
+        PUSH(&properties.array,
+             verify_claim_unknown(
+                 TEXT("vm-lowering"), verify_join_slices(&lowering.mismatches, TEXT("; ")),
+                 TEXT("VM lowering validation detected a semantic mismatch between Contract IR and plan bytecode")));
+    } else if (lowering.unknown && options && options->strict_lowering) {
+        PUSH(&properties.array,
+             verify_claim_unknown(
+                 TEXT("vm-lowering"),
+                 format("{} body/bodies outside Stage 2 fragment",
+                        (uint64_t)lowering.unknown),
+                 TEXT("strict VM lowering validation requires every body in the validated fragment")));
+    } else if (lowering.unknown) {
+        PUSH(&world_lines,
+             format("VM lowering partially validated ({} body/bodies outside Stage 2 fragment)",
+                    (uint64_t)lowering.unknown));
+    } else {
+        PUSH(&world_lines, TEXT("VM lowering validated (contract-validate-vm-lowering)"));
     }
-    if (!properties_complete)
-        unknown++;
-    struct slice word = falsified == 0 ? (unknown == 0 ? TEXT("verified") : TEXT("incomplete"))
-                                       : (unknown == 0 ? TEXT("not verified")
-                                                       : TEXT("not verified, incomplete"));
-    struct slice verdict_text =
-        format("{} (hostless): {} held, {} false, {} unknown", word,
-               (uint64_t)held, (uint64_t)falsified, (uint64_t)unknown);
-    if (not_proven)
-        verdict_text = format("{}, {} not proven", verdict_text, (uint64_t)not_proven);
 
-    struct json result = json_object();
-    json_set(&result, TEXT("app"), json_text(verify_app_name(&prepared)));
-    json_set(&result, TEXT("claims"), claims);
-    json_set(&result, TEXT("properties"), properties);
-    json_set(&result, TEXT("coverage"),
-             json_text(unknown ? TEXT("incomplete") : TEXT("complete")));
-    json_set(&result, TEXT("execution"),
-             json_text(falsified ? TEXT("failed") : TEXT("zero-defects")));
-    json_set(&result, TEXT("scope"), json_text(TEXT("hostless")));
-    json_set(&result, TEXT("verdict"), json_text(verdict_text));
-    json_set(&result, TEXT("world"), json_texts(world_lines));
-    json_set(&result, TEXT("symmetry"), symmetry);
-    if (!properties_complete)
-        json_set(&result, TEXT("properties_error"),
-                 json_text(property_error.length ? property_error
-                                                 : TEXT("named-property receipt was unavailable")));
-    struct slice text = verify_render_text(&prepared, result, &fixed, &varied);
-    struct cli_outcome outcome = cli_outcome_new(result, text);
+    struct json extensions = json_object();
+    json_set(&extensions, TEXT("symmetry"), symmetry);
+    struct verify_api_bridge_result bridge =
+        verify_api_receipt_bridge(verify_app_name(&prepared), world_lines, claims, properties,
+                                  properties_complete, property_error, extensions);
+    if (!bridge.ok) {
+        verify_world_drop(world);
+        return verify_lib_refusal(bridge.error);
+    }
+    struct slice text = verify_render_text(&prepared, bridge.json, &fixed, &varied);
+    struct cli_outcome outcome = cli_outcome_new(bridge.json, text);
     verify_world_drop(world);
     return outcome;
 }

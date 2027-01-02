@@ -14,6 +14,7 @@ struct verify_candidate {
     int failure_kind;
     struct verify_work work;
     bool replayed;
+    struct slice_list replay_inputs;
     struct slice replay_checkpoint;
     struct json replay_screen;
     struct json replay_record;
@@ -30,6 +31,7 @@ struct verify_failure_replay_result {
     enum verify_failure_replay_status status;
     struct slice why;
     struct slice checkpoint;
+    struct slice_list inputs;
     struct json screen;
     struct json record;
 };

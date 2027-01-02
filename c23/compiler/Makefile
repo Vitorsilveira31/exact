@@ -39,6 +39,8 @@ SOURCES := $(filter-out core-engine/draw%.c,$(SOURCES))
 VERIFY_FRAGMENTS := selection/verify/call_failures.c selection/verify/call_ordering.c \
                     selection/verify/facts.c selection/verify/failure_replay.c \
                     selection/verify/lib.c selection/verify/replay.c \
+                    selection/verify/replay_observe.c \
+                    selection/verify/verify_collection.c \
                     selection/verify/requests.c selection/verify/results.c \
                     selection/verify/scene_checks.c selection/verify/served.c \
                     selection/verify/walk.c selection/verify/walk_actions.c \

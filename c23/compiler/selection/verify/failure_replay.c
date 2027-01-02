@@ -1,6 +1,26 @@
 // session/verify/src/failure_replay.rs: Candidate::reproduce_observed and admission.
 // Included by failure-replay.inc after its candidate and session helpers.
 #include "failure_view.h"
+#include "facts.h"
+
+LIST(verify_failure_request_witness_list, struct verify_fact_request_witness);
+
+// Feed the facts projection only inputs and checkpoints captured by a completed replay.
+static struct verify_failure_request_witness_list
+verify_failure_candidate_request_witnesses(const struct verify_request_checks *checks) {
+    struct verify_failure_request_witness_list witnesses = {};
+    for (uint32_t i = 0; i < checks->candidates.count; i++) {
+        const struct verify_candidate *candidate = &checks->candidates.at[i];
+        if (!candidate->replayed)
+            continue;
+        PUSH(&witnesses, ((struct verify_fact_request_witness){
+                             .candidate_index = i,
+                             .inputs = candidate->replay_inputs,
+                             .checkpoint = candidate->replay_checkpoint,
+                         }));
+    }
+    return witnesses;
+}
 
 static struct verify_failure_target_option
 verify_failure_candidate_target(const struct verify_candidate *candidate) {
@@ -167,6 +187,7 @@ static void verify_failure_candidate_admit(struct verify_app *app,
     if (result.status == VERIFY_FAILURE_REPLAYED) {
         struct verify_candidate *saved = &checks->candidates.at[checks->candidates.count - 1];
         saved->replayed = true;
+        saved->replay_inputs = result.inputs;
         saved->replay_checkpoint = result.checkpoint;
         saved->replay_screen = result.screen;
         saved->replay_record = result.record;

@@ -391,6 +391,8 @@ static struct json verify_api_evidence_json(const struct verify_api_evidence *ev
 }
 
 static struct json verify_api_claim_json(const struct verify_api_claim *claim) {
+    if (claim->preserve_json)
+        return json_clone(claim->source_json);
     struct json value = json_object();
     json_set(&value, TEXT("fact"), json_text(claim->authored ? claim->name
                                                               : verify_api_fact_name(claim->fact)));
@@ -457,7 +459,227 @@ struct json verify_api_receipt_json(const struct verify_api_receipt *receipt) {
         }
         json_set(&value, TEXT("deferred_obligations"), deferred);
     }
+    if (receipt->extensions.kind == JSON_OBJECT)
+        for (uint32_t i = 0; i < receipt->extensions.object.count; i++)
+            json_set(&value, receipt->extensions.object.at[i].key,
+                     json_clone(receipt->extensions.object.at[i].value));
     return value;
+}
+
+static bool verify_api_json_slice_list(const struct json *value, struct slice_list *out) {
+    if (!value || value->kind != JSON_ARRAY)
+        return false;
+    for (uint32_t i = 0; i < value->array.count; i++) {
+        const struct json *item = &value->array.at[i];
+        if (item->kind != JSON_STRING)
+            return false;
+        PUSH(out, item->string);
+    }
+    return true;
+}
+
+static bool verify_api_json_number(const struct json *object, struct slice key, uint64_t *out) {
+    const struct json *value = json_get(object, key);
+    if (!value || value->kind != JSON_UNSIGNED)
+        return false;
+    *out = value->whole;
+    return true;
+}
+
+static bool verify_api_parse_evidence(const struct json *claim,
+                                      struct verify_api_evidence *out) {
+    const struct json *evidence = json_get(claim, TEXT("evidence"));
+    struct slice kind = {};
+    const struct json *kind_value = evidence ? json_get(evidence, TEXT("kind")) : nullptr;
+    if (!kind_value || !json_is_text(kind_value, &kind))
+        return false;
+    if (slice_equal(kind, TEXT("proved"))) {
+        out->kind = VERIFY_API_PROVED;
+        return true;
+    }
+    if (slice_equal(kind, TEXT("checked"))) {
+        struct slice validator = {};
+        const struct json *walk = json_get(evidence, TEXT("walk"));
+        const struct json *field = walk ? json_get(walk, TEXT("validator")) : nullptr;
+        if (!field || !json_is_text(field, &validator))
+            return false;
+        *out = verify_api_checked(validator);
+        return true;
+    }
+    if (!slice_equal(kind, TEXT("exhaustive")) && !slice_equal(kind, TEXT("tested")))
+        return false;
+    const struct json *walk = json_get(evidence, TEXT("walk"));
+    if (!walk || walk->kind != JSON_OBJECT)
+        return false;
+    struct verify_api_walked parsed = {};
+    struct slice merge = {};
+    const struct json *merge_value = json_get(walk, TEXT("merge"));
+    uint64_t depth = 0, deepest = 0;
+    if (!verify_api_json_slice_list(json_get(walk, TEXT("roots")), &parsed.roots)
+        || !verify_api_json_number(walk, TEXT("depth"), &depth) || depth > UINT32_MAX
+        || !verify_api_json_number(walk, TEXT("deepest"), &deepest) || deepest > UINT32_MAX
+        || !verify_api_json_number(walk, TEXT("budget"), &parsed.budget)
+        || !verify_api_json_number(walk, TEXT("states"), &parsed.states)
+        || !verify_api_json_number(walk, TEXT("events"), &parsed.events)
+        || !verify_api_json_number(walk, TEXT("cut"), &parsed.cut)
+        || !verify_api_json_number(walk, TEXT("elapsed_ms"), &parsed.elapsed_ms)
+        || !merge_value || !json_is_text(merge_value, &merge)
+        || !verify_api_json_slice_list(json_get(walk, TEXT("varied")), &parsed.varied)
+        || !verify_api_json_slice_list(json_get(walk, TEXT("fixed")), &parsed.fixed))
+        return false;
+    parsed.depth = (uint32_t)depth;
+    parsed.deepest = (uint32_t)deepest;
+    if (slice_equal(merge, TEXT("path")))
+        parsed.merge = VERIFY_API_MERGE_PATH;
+    else if (slice_equal(merge, TEXT("key")))
+        parsed.merge = VERIFY_API_MERGE_KEY;
+    else if (slice_equal(merge, TEXT("exact-state")))
+        parsed.merge = VERIFY_API_MERGE_EXACT_STATE;
+    else
+        return false;
+    const struct json *degraded = json_get(walk, TEXT("exact_degraded"));
+    if (degraded && !verify_api_json_slice_list(degraded, &parsed.exact_degraded))
+        return false;
+    *out = (struct verify_api_evidence){
+        .kind = slice_equal(kind, TEXT("exhaustive")) ? VERIFY_API_EXHAUSTIVE
+                                                      : VERIFY_API_TESTED,
+        .walk = parsed,
+    };
+    return true;
+}
+
+static bool verify_api_parse_claim(const struct json *source, struct verify_api_claim *out) {
+    if (source->kind != JSON_OBJECT)
+        return false;
+    struct slice fact_name = {}, verdict = {}, detail = {};
+    const struct json *fact_value = json_get(source, TEXT("fact"));
+    const struct json *verdict_value = json_get(source, TEXT("verdict"));
+    const struct json *detail_value = json_get(source, TEXT("detail"));
+    if (!fact_value || !json_is_text(fact_value, &fact_name)
+        || !verdict_value || !json_is_text(verdict_value, &verdict)
+        || !detail_value || !json_is_text(detail_value, &detail))
+        return false;
+    struct verify_api_claim claim = {
+        .detail = detail,
+        .preserve_json = true,
+        .source_json = json_clone(*source),
+    };
+    bool known_fact = false;
+    for (uint32_t i = 0; i < 7; i++)
+        if (slice_equal(fact_name, verify_api_facts[i])) {
+            claim.fact = (enum verify_api_fact)i;
+            known_fact = true;
+            break;
+        }
+    claim.authored = !known_fact;
+    if (claim.authored)
+        claim.name = fact_name;
+    const struct json *assumes = json_get(source, TEXT("assumes"));
+    if (assumes && !verify_api_json_slice_list(assumes, &claim.assumes))
+        return false;
+    if (slice_equal(verdict, TEXT("held")) || slice_equal(verdict, TEXT("false"))) {
+        if (!verify_api_parse_evidence(source, &claim.outcome.evidence))
+            return false;
+        claim.outcome.verdict = slice_equal(verdict, TEXT("held")) ? VERIFY_API_HELD
+                                                                   : VERIFY_API_FALSE;
+        if (claim.outcome.verdict == VERIFY_API_FALSE) {
+            const struct json *counterexample = json_get(source, TEXT("counterexample"));
+            struct slice checkpoint = {};
+            const struct json *checkpoint_value =
+                counterexample ? json_get(counterexample, TEXT("checkpoint")) : nullptr;
+            const struct json *inputs = counterexample ? json_get(counterexample, TEXT("inputs"))
+                                                       : nullptr;
+            if (!checkpoint_value || !json_is_text(checkpoint_value, &checkpoint)
+                || !verify_api_json_slice_list(inputs, &claim.outcome.counterexample.inputs))
+                return false;
+            claim.outcome.counterexample.checkpoint = checkpoint;
+            const struct json *test = json_get(counterexample, TEXT("test_contract"));
+            if (test) {
+                struct slice source_text = {};
+                if (!json_is_text(test, &source_text))
+                    return false;
+                claim.outcome.counterexample.test_contract =
+                    (struct slice_option){.some = true, .value = source_text};
+            }
+        }
+    } else if (slice_equal(verdict, TEXT("unknown"))
+               || slice_equal(verdict, TEXT("not-proven"))) {
+        struct slice text = {};
+        const struct json *field = json_get(
+            source, slice_equal(verdict, TEXT("unknown")) ? TEXT("obligation") : TEXT("reason"));
+        if (!field || !json_is_text(field, &text))
+            return false;
+        claim.outcome.verdict = slice_equal(verdict, TEXT("unknown")) ? VERIFY_API_UNKNOWN
+                                                                      : VERIFY_API_NOT_PROVEN;
+        claim.outcome.text = text;
+    } else {
+        return false;
+    }
+    *out = claim;
+    return true;
+}
+
+struct verify_api_bridge_result verify_api_receipt_bridge(
+    struct slice app, struct slice_list world, struct json claims_json,
+    struct json properties_json, bool properties_complete, struct slice properties_error,
+    struct json extensions) {
+    if (claims_json.kind != JSON_ARRAY || properties_json.kind != JSON_ARRAY)
+        return (struct verify_api_bridge_result){
+            .error = TEXT("verification claims and properties must be JSON arrays"),
+        };
+    if (extensions.kind != JSON_NULL && extensions.kind != JSON_OBJECT)
+        return (struct verify_api_bridge_result){
+            .error = TEXT("verification receipt extensions must be a JSON object"),
+        };
+    if (!properties_complete && properties_json.array.count == UINT32_MAX)
+        return (struct verify_api_bridge_result){
+            .error = TEXT("verification property receipt count exceeds the supported limit"),
+        };
+    uint32_t property_count =
+        properties_json.array.count + (properties_complete ? 0 : 1);
+    struct verify_api_claim *claims = claims_json.array.count
+        ? allocate(sizeof(*claims) * claims_json.array.count) : nullptr;
+    struct verify_api_claim *properties =
+        property_count ? allocate(sizeof(*properties) * property_count) : nullptr;
+    for (uint32_t i = 0; i < claims_json.array.count; i++)
+        if (!verify_api_parse_claim(&claims_json.array.at[i], &claims[i]))
+            return (struct verify_api_bridge_result){
+                .error = format("verification claim {} has an invalid receipt shape", (uint64_t)i),
+            };
+    for (uint32_t i = 0; i < properties_json.array.count; i++) {
+        if (!verify_api_parse_claim(&properties_json.array.at[i], &properties[i]))
+            return (struct verify_api_bridge_result){
+                .error = format("verification property {} has an invalid receipt shape",
+                                (uint64_t)i),
+            };
+        properties[i].authored = true;
+    }
+    if (!properties_complete) {
+        struct slice obligation =
+            properties_error.length ? properties_error
+                                    : TEXT("named-property receipt was unavailable");
+        struct json retained = extensions.kind == JSON_OBJECT ? json_clone(extensions)
+                                                               : json_object();
+        json_set(&retained, TEXT("properties_error"), json_text(obligation));
+        extensions = retained;
+        struct verify_api_outcome outcome = {
+            .verdict = VERIFY_API_UNKNOWN,
+            .text = obligation,
+        };
+        properties[property_count - 1] = verify_api_authored(
+            TEXT("property-receipt"), outcome, TEXT("named-property receipt was unavailable"));
+    }
+    struct verify_api_validation built = verify_api_receipt_make(
+        app, VERIFY_API_HOSTLESS, world, claims, claims_json.array.count,
+        properties, property_count, nullptr, 0);
+    if (!built.ok)
+        return (struct verify_api_bridge_result){.error = built.error};
+    built.receipt.extensions = extensions;
+    return (struct verify_api_bridge_result){
+        .ok = true,
+        .receipt = built.receipt,
+        .json = verify_api_receipt_json(&built.receipt),
+    };
 }
 
 static struct slice verify_api_join_slices(const struct slice_list *items,
