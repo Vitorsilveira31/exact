@@ -112,7 +112,7 @@ static bool request_line(struct verify_process_transport *p, uint64_t key,
         !put_string(&p->line, &p->line_count, &p->line_room, source, source_count) ||
         !append(&p->line, &p->line_count, &p->line_room, args_key, sizeof args_key - 1)) return false;
     for (size_t i = 0; i < args_count; ++i) {
-        char byte[4];
+        char byte[sizeof(",255")];
         int n = snprintf(byte, sizeof byte, "%s%u", i ? "," : "", (unsigned)args[i]);
         if (n < 0 || (size_t)n >= sizeof byte ||
             !append(&p->line, &p->line_count, &p->line_room, (const uint8_t *)byte, (size_t)n)) return false;

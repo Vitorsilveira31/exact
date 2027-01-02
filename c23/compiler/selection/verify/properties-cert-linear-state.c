@@ -238,7 +238,11 @@ static bool linear_eval_inner(struct property_cert_linear_state *s,const struct 
         struct property_cert_linear_value v;
         if(!linear_eval_inner(s,e->unary.operand,old,budget,&v,error)) return false;
         if(e->unary.op==UN_OP_NOT && v.kind==PROPERTY_CERT_LINEAR_BOOL) {
-            v.boolean.polarity=!v.boolean.polarity; *out=v; return true;
+            if (v.boolean.variable.length)
+                v.boolean.polarity = !v.boolean.polarity;
+            else
+                v.boolean.literal = !v.boolean.literal;
+            *out=v; return true;
         }
         if(e->unary.op==UN_OP_NEG && v.kind==PROPERTY_CERT_LINEAR_INT) {
             struct property_cert_linear_form f;
