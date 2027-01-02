@@ -6,6 +6,7 @@
 #include "assets.h"
 #include "../core-engine/development-state.h"
 #include "../core-engine/development-views.h"
+#include "../core-engine/development-viewport.h"
 #include "../core-plan/admit.h"
 #include "../core-engine/data/events.h"
 #include "../core-link/core-link.h"
@@ -13,6 +14,16 @@
 static bool pump(struct contract_test *t, struct slice *error) {
     // Limit recursive requests, including those made by an event callback.
     for (uint32_t turns = 0; turns < 65536; turns++) {
+#if EXACT_ENGINE_DEVELOPMENT
+        // A fixture reply could overwrite the command before a presenter sees it.
+        struct slice_option command = dev_unpresented_command(t->engine);
+        if (command.some) {
+            t->result->unknown = format(
+                "line {} requested `{}`. Run this interaction with a native presenter.",
+                t->active->line, command.value);
+            return false;
+        }
+#endif
         struct api_work_data_capability_list work = core_engine_core_engine_take_work(t->engine);
         bool changed = false;
         TRY(contract_test_collection_pump(t, &changed, error));
@@ -427,6 +438,8 @@ static bool run_steps(struct contract_test *t, struct test_boot *boot, struct te
             TRY(contract_test_preference_step(t, step, error));
             test_environment_put(&boot->environment, key, step);
         } else if (!run_step(t, step, error)) {
+            if (result->unknown.length)
+                return true;
             if (t->unknown) {
                 result->unknown = format("line {}: {}", span->line, *error);
                 return true;
@@ -483,5 +496,5 @@ bool contract_test_run(struct plan *plan, struct source_map *map, const struct c
     bool ok = run_steps(&t, &boot, parts.second, result, span, error);
     contract_test_call_finish(&t);
     contract_test_record(&t, result);
-    return ok;
+    return ok || result->unknown.length;
 }
