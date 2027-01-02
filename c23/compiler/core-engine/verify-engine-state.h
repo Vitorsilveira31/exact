@@ -18,6 +18,7 @@ struct verify_projection_result {
     enum verify_projection_status status;
     struct verify_projection_opaque_fields opaque;
     struct slice error;
+    uint64_t work_items;
 };
 
 // COMPLETE has no omitted fields. DEGRADED lists every known opaque field and is not exhaustive
