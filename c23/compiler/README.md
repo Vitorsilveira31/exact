@@ -11,6 +11,10 @@ links the Brotli sources under `c23/vendor`. Building the Markdown reader, edito
 the motion engine also needs a Clang with the WebAssembly target and
 `wasm-ld`. Set `WASMCC` to that compiler if it differs from the host compiler.
 
+For a local compilation cache, pass `CC_LAUNCHER=sccache` to Make. The
+compiler disables direct mode so changes to files read by `#embed` enter
+the cache key. The launcher is optional.
+
 ```sh
 make -C c23/compiler -j4
 c23/build/ported/compiler/exact-c build apps/forma-starter/app.contract --target ios -o c23/build/ported/bare.plan
