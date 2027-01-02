@@ -1,0 +1,8 @@
+#ifndef EXACT_C23_TESTS_VERIFY_SESSION_VERIFY_API_TESTS_RECEIPT_H
+#define EXACT_C23_TESTS_VERIFY_SESSION_VERIFY_API_TESTS_RECEIPT_H
+
+#include <stdbool.h>
+
+bool verify_test_session_verify_api_tests_receipt(void);
+
+#endif

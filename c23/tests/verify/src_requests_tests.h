@@ -1,0 +1,6 @@
+#ifndef EXACT_C23_TESTS_VERIFY_SRC_REQUESTS_TESTS_H
+#define EXACT_C23_TESTS_VERIFY_SRC_REQUESTS_TESTS_H
+
+bool verify_test_src_requests_tests(void);
+
+#endif

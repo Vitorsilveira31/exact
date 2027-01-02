@@ -1,9 +1,17 @@
 #ifndef EXACT_SELECTION_CONTRACT_TEST_H
 #define EXACT_SELECTION_CONTRACT_TEST_H
 #include "../core-engine/core-engine.h"
+#include "../core-engine/data/events.h"
 #include "../syntax/syntax.h"
 
 struct compiled_collection;
+
+struct contract_test_held_emit {
+    struct slice name;
+    struct api_event event;
+    bool active;
+};
+LIST(contract_test_held_emits, struct contract_test_held_emit);
 
 struct contract_test {
     struct test_collection *collection;
@@ -17,6 +25,7 @@ struct contract_test {
     struct contract_test_viewport *viewport;
     struct test_record *record;
     struct test_calls *calls;
+    struct contract_test_held_emits held_emits;
     struct contract_test_result *result;
     const struct syntax_span *active;
     bool report;
@@ -26,7 +35,8 @@ struct contract_test {
 
 struct contract_test_result {
     struct syntax_span_slice_pair_list failures, assertions;
-    struct slice_list inputs, unusable;
+    struct slice_list inputs, unusable, handler_actions;
+    struct bool_list skipped_actions;
     struct json_list injected;
     struct slice checkpoint;
     bool report;
@@ -44,6 +54,9 @@ bool contract_test_viewport_step(struct contract_test *t, const struct test_step
 bool contract_test_layout_prepare(struct contract_test *t, struct core_plan_links *links,
                                   struct unlaid_list *unlaid, struct slice *error);
 struct slice contract_test_host_requirement(const struct test_decl *test, struct syntax_span *span);
+bool contract_test_verify_load(struct slice app, const struct plan *plan, const struct source_map *map,
+                               struct ast_file *out, struct slice *streams, bool *present,
+                               struct slice *error);
 bool contract_test_run(struct plan *plan, struct source_map *map, const struct compiled_collection *source,
                        struct slice streams, const struct ast_file *file,
                        const struct test_decl *test, struct contract_test_result *result,

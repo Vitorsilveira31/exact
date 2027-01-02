@@ -411,6 +411,65 @@ static void run_on(struct suite *suite, struct slice_list paths, struct slice pl
     print(TEXT("\n"));
 }
 
+bool contract_test_verify_load(struct slice app, const struct plan *plan, const struct source_map *map,
+                               struct ast_file *out, struct slice *streams, bool *present,
+                               struct slice *error) {
+    *present = false;
+    *streams = TEXT("");
+    *out = (struct ast_file){};
+    struct slice path = path_join(app, TEXT("app.test.contract"));
+    if (!path_is_file(path))
+        return true;
+    *present = true;
+    struct slice text = {};
+    struct file_error read = {};
+    if (!file_read_text(path, &text, &read)) {
+        *error = format("app.test.contract: {}", read.text);
+        return false;
+    }
+    struct ast_file file = {};
+    struct syntax_error syntax = {};
+    if (!parser_parse(text, &file, &syntax)) {
+        *error = format("app.test.contract: [{}] {}", syntax.id, syntax.message);
+        return false;
+    }
+    struct lower_error lower = {};
+    if (!collection_check_collection_port(&file, &lower)) {
+        *error = format("app.test.contract: {}", lower.message);
+        return false;
+    }
+    if (!file.tests.count) {
+        *out = file;
+        return true;
+    }
+    struct slice call_error = {};
+    if (!contract_test_check_calls(plan, file.launch, &call_error)) {
+        *error = format("app.test.contract: {}", call_error);
+        return false;
+    }
+    EACH (test, file.tests)
+        if (!contract_test_check_calls(plan, test->steps, &call_error)) {
+            *error = format("app.test.contract: {}", call_error);
+            return false;
+        }
+    const struct sources_sources *sources = map->sources;
+    if (sources && sources->manifest.some
+        && !selected_streams_for_build(&sources->manifest.value, plan, true, streams, error))
+        return false;
+    struct syntax_span span = {};
+    if (!resolve_addresses(file.launch, sources, &span, error)) {
+        *error = format("app.test.contract:{}:{}: {}", span.line, span.col, *error);
+        return false;
+    }
+    EACH (test, file.tests)
+        if (!resolve_addresses(test->steps, sources, &span, error)) {
+            *error = format("app.test.contract:{}:{}: {}", span.line, span.col, *error);
+            return false;
+        }
+    *out = file;
+    return true;
+}
+
 static bool known_target(struct slice name) {
     EACH (target, MODULE_TARGETS)
         if (slice_equal(name, *target))

@@ -1,0 +1,107 @@
+// session/verify/tests/verify.rs: widget and activity termination inputs stay source-mapped.
+#include "session_verify_tests_verify_termination_entries.h"
+
+#include "../../compiler/base/file.h"
+#include "../../compiler/selection/verify/served.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static bool session_verify_tests_verify_termination_write(struct slice path, struct slice text) {
+    FILE *file = fopen(slice_c(path), "wb");
+    if (!file)
+        return false;
+    bool wrote = fwrite(text.at, 1, text.length, file) == text.length;
+    return fclose(file) == 0 && wrote;
+}
+
+static bool session_verify_tests_verify_termination_case(const char *kind,
+                                                          struct slice source,
+                                                          struct slice manifest,
+                                                          struct slice input,
+                                                          struct slice mutation_from,
+                                                          struct slice mutation_to,
+                                                          struct slice second_from,
+                                                          struct slice second_to) {
+    const char *tmp = getenv("TMPDIR");
+    if (!tmp || !tmp[0])
+        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+    struct slice pattern = format(
+        "{}/exact-verify-entry-{}-XXXXXX", slice_of(tmp), slice_of(kind));
+    char *root = mkdtemp((char *)pattern.at);
+    if (!root)
+        return false;
+    struct slice app = slice_of(root);
+    struct slice contract = path_join(app, TEXT("app.contract"));
+    struct slice app_json = path_join(app, TEXT("app.json"));
+    bool prepared = session_verify_tests_verify_termination_write(contract, source)
+                    && session_verify_tests_verify_termination_write(app_json, manifest);
+    struct json args = json_object();
+    struct cli_outcome observed = {}, repaired = {};
+    bool ran = prepared && verify_run_hostless(app, &args, &observed);
+    struct json original_claims = json_member(&observed.result, TEXT("claims"));
+    struct json original = json_null();
+    if (original_claims.kind == JSON_ARRAY)
+        EACH (claim, original_claims.array) {
+            struct json fact = json_member(claim, TEXT("fact"));
+            if (fact.kind == JSON_STRING && slice_is(fact.string, "termination"))
+                original = *claim;
+        }
+    struct json verdict = json_member(&original, TEXT("verdict"));
+    struct json obligation = json_member(&original, TEXT("obligation"));
+    bool open = verdict.kind == JSON_STRING && slice_is(verdict.string, "unknown")
+                && obligation.kind == JSON_STRING
+                && slice_contains(obligation.string, slice_of(kind))
+                && slice_contains(obligation.string, input)
+                && slice_contains(obligation.string, TEXT("app.contract:"));
+
+    struct slice capped = slice_replace(source, mutation_from, mutation_to);
+    if (second_from.length)
+        capped = slice_replace(capped, second_from, second_to);
+    bool mutated = !slice_equal(capped, source)
+                   && session_verify_tests_verify_termination_write(contract, capped);
+    bool repaired_run = mutated && verify_run_hostless(app, &args, &repaired);
+    struct json claims = json_member(&repaired.result, TEXT("claims"));
+    struct json fixed = json_null();
+    if (claims.kind == JSON_ARRAY)
+        EACH (claim, claims.array) {
+            struct json fact = json_member(claim, TEXT("fact"));
+            if (fact.kind == JSON_STRING && slice_is(fact.string, "termination"))
+                fixed = *claim;
+        }
+    struct json fixed_verdict = json_member(&fixed, TEXT("verdict"));
+    struct json detail = json_member(&fixed, TEXT("detail"));
+    bool closed = fixed_verdict.kind == JSON_STRING && slice_is(fixed_verdict.string, "held")
+                  && detail.kind == JSON_STRING && slice_contains(detail.string, slice_of(kind));
+
+    bool removed = unlink(slice_c(contract)) == 0 && unlink(slice_c(app_json)) == 0
+                   && rmdir(root) == 0;
+    return ran && open && repaired_run && closed && removed;
+}
+
+bool verify_test_session_verify_tests_verify_termination_entries(void) {
+    struct u8_list widget_source = {}, widget_manifest = {}, activity_source = {};
+    struct file_error error = {};
+    bool read = file_read(TEXT("contract/cli/tests/fixtures/termination/widget.txt"),
+                          &widget_source, &error)
+                && file_read(TEXT("contract/cli/tests/fixtures/termination/widget.json"),
+                             &widget_manifest, &error)
+                && file_read(TEXT("contract/cli/tests/fixtures/termination/activity.txt"),
+                             &activity_source, &error);
+    if (!read)
+        return false;
+    struct slice activity_manifest = TEXT(
+        "{\"app\":{\"id\":\"example.bounds\",\"name\":\"Bounds\"},"
+        "\"live_activities\":[{\"kind\":\"bounds\",\"component\":\"Activity\","
+        "\"state\":\"State\",\"preview\":{\"items\":[1,2]},\"push\":true}]}");
+    return session_verify_tests_verify_termination_case(
+               "widget", text_of_bytes(widget_source), text_of_bytes(widget_manifest),
+               TEXT("snapshot_configuration"), TEXT("range(65535)"),
+               TEXT("range(min(65535, 1))"), TEXT("mode.split"),
+               TEXT("mode.slice(0, 1).split"))
+           && session_verify_tests_verify_termination_case(
+               "activity", text_of_bytes(activity_source), activity_manifest,
+               TEXT("snapshot_state"), TEXT("items.join"),
+               TEXT("items.slice(0, 1).join"), (struct slice){}, (struct slice){});
+}

@@ -214,8 +214,16 @@ void contract_test_record(struct contract_test *t, struct contract_test_result *
             continue;
         struct slice debug = {};
         struct slice input = turn_input(t, i, turn, &debug);
-        if (input.length)
+        if (input.length) {
             PUSH(&result->inputs, input);
+            const struct development_detail *detail =
+                t->engine->inspect.dev
+                    ? u64_development_detail_map_get(t->engine->inspect.dev->details, turn->index)
+                    : nullptr;
+            PUSH(&result->handler_actions,
+                 detail && detail->handler.some ? detail->handler.value : (struct slice){});
+            PUSH(&result->skipped_actions, detail && detail->skipped_action);
+        }
         if (turn->verdict == VERDICT_COMMIT_REFUSED && turn->cause.kind == API_CAUSE_EVENT
             && turn->cause.event.kind != API_EVENT_CLOCK)
             continue;

@@ -7,8 +7,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static bool start_session_process(struct slice app, struct slice dir, struct slice host,
-                                  struct json *diagnostic) {
+bool cli_session_start_process(struct slice app, struct slice dir, struct slice host,
+                               struct json *diagnostic) {
     struct file_error io = {};
     struct slice exe = {};
     if (!program_path(&exe, &io)) {
@@ -142,7 +142,7 @@ struct cli_outcome cli_session_open_verb(const struct cli_session_params *params
     struct json diagnostic = {};
     if (!cli_session_connect_at(params->cwd, params->op->verb, &client)) {
         struct slice host = params->has_host ? params->host : (struct slice){};
-        if (!start_session_process(params->cwd, dir, host, &diagnostic))
+        if (!cli_session_start_process(params->cwd, dir, host, &diagnostic))
             return cli_session_refused_one(diagnostic);
         if (!cli_session_connect_at(params->cwd, params->op->verb, &client))
             return cli_session_refused_one(cli_session_not_running_diag());

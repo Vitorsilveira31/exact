@@ -186,7 +186,7 @@ build/exact-windows.exe: desktop/windows.c desktop/windows-http.h desktop/window
 APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat local-chat notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
-.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist
+.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-verify-regressions
 
 .PHONY: test-android-images
 test-android-images: build/contract
@@ -238,7 +238,7 @@ test-native-corpus: build/contract
 audit-contract-native: build/contract
 	HOSTCC="$(HOSTCC)" python3 -B tests/native_corpus.py build/contract --rust "$(RUST_EXACT)"
 
-test-compiler: build/contract test-android-images test-account-model test-native-corpus
+test-compiler: build/contract test-android-images test-account-model test-native-corpus test-verify-regressions
 	python3 -B tests/local_resource.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/fixture_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -253,6 +253,7 @@ test-compiler: build/contract test-android-images test-account-model test-native
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/route_fragments.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS)" python3 -B tests/tap_positions.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/action_cycles.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
+
 	python3 -B tests/check_android.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/check_apps.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
 	python3 -B tests/package_targets.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")
@@ -380,6 +381,102 @@ test-compiler: build/contract test-android-images test-account-model test-native
 	build/contract ../semantics/corpus/views/labelled-controls.contract > build/labels/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/labels exact.c tests/labels.c -o build/labels/check -lm
 	build/labels/check
+
+VERIFY_REGRESSION_FLAGS = -ffp-contract=off -Ibuild/ported -Ivendor/brotli/include \
+	-DEXACT_NATIVE=1 -DEXACT_COLLECTED=1 -DCONTRACT_TS_IMPORTS=1 \
+	-DEXACT_IOS=1 -DCORE_ENGINE_DEVELOPMENT=1 -DCORE_ENGINE_EVENT_STREAMS=1 \
+	-DCORE_ENGINE_APP_MODULES=1 -DCORE_PLAN_APP_MODULES=1 -DCORE_REGIONS_APP_MODULES=1 \
+	-DEXACT_CANVAS_IMAGES=1 -DEXACT_TYPOGRAPHY=1 -DEXACT_BACKGROUND_LAYERS=1 \
+	-DEXACT_HATCHES=1 -DEXACT_AUDIO=1 -DEXACT_FIELD_DECORATIONS=1 \
+	-DKERNEL_STYLE_DECORATION_STYLES=1 -DEXACT_SCENE_ADMISSION=1 -DEXACT_TEXT_LANGUAGE=1
+VERIFY_REGRESSION_LIBS = -lcurl -lm
+ifeq ($(shell uname -s),Darwin)
+VERIFY_REGRESSION_LIBS += -framework ImageIO -framework CoreGraphics -framework CoreFoundation \
+	-lobjc -lcompression
+endif
+
+test-verify-regressions: build/contract build/verify-regressions
+	cd .. && EXACT_VERIFY_TEST_BINARY="$(CURDIR)/build/contract" c23/build/verify-regressions
+
+VERIFY_REGRESSION_TEST_SOURCES := $(wildcard tests/verify/*.c tests/verify/*.h)
+
+build/verify-regressions: build/verify-exact-state.o build/verify-support-outlet.o \
+	build/verify-enum-properties.o tests/verify_regressions.c tests/verify_regressions.h \
+	$(VERIFY_REGRESSION_TEST_SOURCES) \
+	compiler/modules/modules.h compiler/selection/cli-verify.h \
+	compiler/base/flags.h \
+	compiler/selection/cli-verify.c compiler/selection/session-startup.h \
+	compiler/selection/cli-session.h compiler/selection/cli-session-internal.h \
+	compiler/selection/cli-session.c compiler/selection/cli-session-wait-input.inc \
+	compiler/selection/cli-session-wait-test-data.inc \
+	compiler/selection/session-serve.c compiler/selection/session-serve.h \
+	compiler/selection/session-handles.c compiler/selection/session-handles.h \
+	compiler/selection/session-state.c compiler/selection/session-state.h \
+	compiler/selection/contract-test-run.c compiler/selection/contract-test-tree.c \
+	compiler/selection/contract-test.h \
+	compiler/selection/cli-verify-exact-state.h compiler/selection/verify/canonical.h \
+	compiler/selection/contract-test-request.h compiler/selection/verify/authored.h \
+	compiler/selection/verify/child_session.h compiler/selection/verify/served.h \
+	compiler/selection/verify/verify_worker.h compiler/selection/verify/verify_protocol.h \
+	compiler/selection/verify/verify_process_transport.h compiler/selection/verify/urls.h \
+	compiler/selection/verify/symmetry.h compiler/selection/verify/failure_view.h \
+	compiler/selection/verify/properties-cert-footprint.h \
+	compiler/selection/verify/properties-cert-linear-producer.h \
+	compiler/selection/verify/record-input.h \
+	compiler/selection/verify/authored.c compiler/selection/verify/facts.c \
+	compiler/selection/verify/failure-app-call.h \
+	compiler/selection/verify/failure-app-call.inc \
+	compiler/selection/verify/failure-session.inc \
+	compiler/selection/verify/failure_replay.c compiler/selection/verify/key.c \
+	compiler/selection/verify/lib.c compiler/selection/verify/properties-walk.inc \
+	compiler/selection/verify/replay.c compiler/selection/verify/replay_observe.c \
+	compiler/selection/verify/requests.c compiler/selection/verify/served.c \
+	compiler/selection/verify/urls-replay.inc compiler/selection/verify/verify-key-port.inc \
+	compiler/selection/verify/verify_lowering.h \
+	compiler/selection/verify/verify_lowering_vm.inc compiler/selection/verify/walk.inc \
+	compiler/driver/driver.h compiler/api/api.h compiler/plan/plan.h \
+	compiler/selection/verify/walk.c \
+	compiler/selection/verify/properties-cert-linear-state.c \
+	compiler/selection/verify/properties-cert-linear-producer.c \
+	compiler/selection/verify/symmetry.c compiler/selection/verify/symmetry_inputs.c \
+	compiler/selection/verify/results.c compiler/selection/verify/restart-replay.c \
+	../apps/notes/app.contract ../apps/web-fixture/routes/app.contract \
+	../apps/hello/app.contract ../apps/caltrain/app.contract \
+	../apps/navigation-forms/app.contract \
+	../session/verify/tests/apps/call-data/Cargo.toml \
+	../session/verify/tests/apps/call-data/src/lib.rs \
+	../session/verify/tests/apps/image-routes/app.contract \
+	../session/verify/tests/apps/edge/app.contract \
+	../session/verify/tests/apps/unread-scene/app.contract \
+	../session/verify/tests/apps/termination-within-bound/app.contract \
+	../session/verify/tests/apps/unnamed/app.contract \
+	../session/verify/tests/apps/catchall/app.contract \
+	../contract/cli/tests/fixtures/termination/widget.txt \
+	../contract/cli/tests/fixtures/termination/widget.json \
+	../contract/cli/tests/fixtures/termination/activity.txt | build
+	$(MAKE) -C compiler ../build/ported/compiler/libexact.a
+	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) tests/verify_regressions.c \
+		build/verify-exact-state.o build/verify-support-outlet.o \
+		build/verify-enum-properties.o build/ported/compiler/libexact.a \
+		$(VERIFY_REGRESSION_LIBS) -o $@
+
+build/verify-exact-state.o: tests/verify/session_verify_tests_exact_state.c \
+	tests/verify/session_verify_tests_exact_state.h tests/verify/src_canonical.h \
+	compiler/selection/cli-verify.c compiler/selection/cli-verify-exact-state.h \
+	compiler/selection/verify/canonical.h | build
+	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) \
+		-Dcli_verify_run=cli_verify_run_exact_state -c $< -o $@
+
+build/verify-support-outlet.o: tests/verify/session_verify_tests_support_outlet.c \
+	tests/verify/session_verify_tests_support_outlet.h \
+	compiler/selection/cli-verify.c | build
+	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) \
+		-Dcli_verify_run=cli_verify_run_support_outlet -c $< -o $@
+
+build/verify-enum-properties.o: tests/verify/tests_support_enum_properties.c \
+	tests/verify/tests_support_enum_properties.h compiler/selection/cli-verify.c | build
+	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) \
+		-Dcli_verify_run=cli_verify_run_enum_properties -c $< -o $@
 
 test-corpus: build/contract oracle.h test-sends.h test-clock.h
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS) -O0" python3 tests/corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

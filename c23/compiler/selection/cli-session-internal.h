@@ -14,6 +14,8 @@ struct session_client {
 };
 
 struct slice cli_session_dir(struct slice cwd, struct slice *error);
+bool cli_session_start_process(struct slice app, struct slice dir, struct slice host,
+                               struct json *diagnostic);
 bool cli_session_connect_at(struct slice cwd, struct slice verb, struct session_client *client);
 bool cli_session_argv_flag(const struct cli_session_params *params, struct slice name);
 struct cli_outcome cli_session_conflicting(struct slice message);
@@ -23,6 +25,7 @@ struct json cli_session_not_running_diag(void);
 struct cli_outcome cli_session_refused_one(struct json diagnostic);
 bool cli_session_call_variant(struct session_client *client, struct json op, struct slice variant,
                               struct json *payload, struct json *diagnostic);
+bool cli_session_wait_test_data(struct session_client *client, struct json *diagnostic);
 bool cli_session_call_progress(struct session_client *client, struct json *progress,
                                struct json *diagnostic);
 const struct json *cli_session_variant_payload(const struct json *answer, struct slice key);

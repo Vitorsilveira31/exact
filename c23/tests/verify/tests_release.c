@@ -1,0 +1,147 @@
+// session/verify/tests/release.rs
+#include "tests_release.h"
+#include "session_verify_tests_support_program.h"
+
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static const char tests_release_long_app[] =
+    "component App:\n"
+    "  state count = 3\n"
+    "  derive work = range(110).map(i => range(110).map(j => (i * j + count) % 7).filter(n => "
+    "n > 3).length)\n"
+    "  action add(n: number):\n"
+    "    count = (count + n) % 1000\n"
+    "  view:\n"
+    "    main:\n"
+    "      text `${sum(work)}`\n"
+    "      for n in range(40) key=n:\n"
+    "        button `Add ${n}` press=add(n + 1)\n";
+
+static bool tests_release_write_app(struct slice path) {
+    FILE *file = fopen(slice_c(path), "wb");
+    if (!file)
+        return false;
+    size_t length = sizeof tests_release_long_app - 1;
+    bool wrote = fwrite(tests_release_long_app, 1, length, file) == length;
+    return fclose(file) == 0 && wrote;
+}
+
+static bool tests_release_start(struct slice binary, struct slice app, struct slice dir,
+                                struct verify_child_process *process) {
+    int ready_pipe[2] = {-1, -1};
+    if (pipe(ready_pipe) != 0)
+        return false;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(ready_pipe[0]);
+        close(ready_pipe[1]);
+        return false;
+    }
+    if (pid == 0) {
+        close(ready_pipe[0]);
+        int nullfd = open("/dev/null", O_RDONLY);
+        if (nullfd >= 0) {
+            (void)dup2(nullfd, STDIN_FILENO);
+            if (nullfd > STDERR_FILENO)
+                close(nullfd);
+        }
+        (void)dup2(ready_pipe[1], STDOUT_FILENO);
+        close(ready_pipe[1]);
+        char *exe = slice_c(binary);
+        char *app_path = slice_c(app);
+        char *session_dir = slice_c(dir);
+        char *const args[] = {exe, (char *)"--session", app_path, session_dir,
+                              (char *)"verify", nullptr};
+        execv(exe, args);
+        _exit(127);
+    }
+    close(ready_pipe[1]);
+    FILE *ready = fdopen(ready_pipe[0], "r");
+    if (!ready) {
+        close(ready_pipe[0]);
+        (void)waitpid(pid, nullptr, 0);
+        return false;
+    }
+    *process = (struct verify_child_process){.pid = (int32_t)pid, .ready = ready};
+    return true;
+}
+
+static bool tests_release_close_during_walk(struct slice binary) {
+    struct slice root = format("{}/exact-release-close-{}-{}",
+                               directory_temporary(), (uint64_t)process_id(),
+                               clock_monotonic());
+    struct file_error io = {};
+    if (!directory_make(root, &io))
+        return false;
+    struct slice app_file = path_join(root, TEXT("app.contract"));
+    struct slice session_dir = path_join(root, TEXT("session"));
+    bool ok = directory_make(session_dir, &io) && tests_release_write_app(app_file);
+    struct verify_child_process process = {.pid = -1};
+    struct verify_child_client client = {.fd = -1};
+    struct slice error = {};
+    if (ok)
+        ok = tests_release_start(binary, app_file, session_dir, &process);
+    struct slice ready = {};
+    if (ok)
+        ok = verify_child_process_ready(&process, &ready, &error);
+    if (ok)
+        ok = verify_child_client_connect(session_dir, &client, &error);
+    struct slice handle = {};
+    struct json request = json_object();
+    if (ok)
+        ok = verify_child_client_start(&client, &request, &handle, &error);
+
+    int64_t closing_started = 0;
+    if (ok) {
+        struct verify_child_wait_result early =
+            verify_child_client_wait(&client, handle, 1000);
+        ok = early.kind == VERIFY_CHILD_WAIT_MISSED;
+        closing_started = clock_monotonic();
+    }
+    if (client.fd >= 0) {
+        struct slice close_error = {};
+        bool closed = verify_child_client_close(&client, &close_error);
+        ok = ok && closed;
+        verify_child_client_disconnect(&client);
+    }
+    if (process.pid >= 0) {
+        int32_t status = -1;
+        bool waited = verify_child_process_wait(&process, &status, &error);
+        ok = ok && waited && status == 0
+             && clock_monotonic() - closing_started < INT64_C(10000000000);
+    }
+    struct file_error ignored = {};
+    directory_remove_all(root, &ignored);
+    return ok;
+}
+
+static bool tests_release_declared_binary_precedes_session_override(struct slice release_binary) {
+    const char *explicit_value = getenv("EXACT_VERIFY_TEST_BINARY");
+    const char *session_value = getenv("EXACT_SESSION_BINARY");
+    if (!explicit_value || !explicit_value[0] || !session_value || !session_value[0])
+        return true;
+
+    struct slice explicit_binary = slice_of(explicit_value);
+    struct slice session_override = slice_of(session_value);
+    if (slice_equal(explicit_binary, session_override))
+        return true;
+    if (!slice_equal(explicit_binary, release_binary))
+        return false;
+
+    struct slice selected = {};
+    return verify_session_verify_tests_support_program_exact(session_override, &selected)
+           && slice_equal(selected, release_binary)
+           && !slice_equal(selected, session_override);
+}
+
+bool verify_test_session_verify_tests_release(struct slice release_binary) {
+    if (!release_binary.length)
+        return false;
+    return tests_release_close_during_walk(release_binary)
+           && tests_release_declared_binary_precedes_session_override(release_binary);
+}

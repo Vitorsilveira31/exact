@@ -233,6 +233,14 @@ bool contract_test_tree(struct contract_test *t, const struct test_steps_step *s
                 : (struct api_event){.kind = API_EVENT_KEY, .key = {.node = node, .key = key}};
         return post(t, step, TEXT("Key"), event, error);
     }
+    case TEST_STEPS_STEP_SCROLL: {
+        TRY(require(t, step->scroll.target, TEXT("scroll target"), false, &node, error));
+        struct api_event event = {
+            .kind = API_EVENT_SCROLL,
+            .scroll = {.node = node, .motion = {.kind = SCROLL_MOTION_END}},
+        };
+        return post(t, step, TEXT("Scroll"), event, error);
+    }
     default:
         break;
     }

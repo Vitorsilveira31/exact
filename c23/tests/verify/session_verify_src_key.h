@@ -1,0 +1,6 @@
+#ifndef EXACT_C23_TESTS_VERIFY_SESSION_VERIFY_SRC_KEY_H
+#define EXACT_C23_TESTS_VERIFY_SESSION_VERIFY_SRC_KEY_H
+
+bool verify_test_session_verify_src_key(void);
+
+#endif

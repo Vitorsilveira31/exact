@@ -5,6 +5,7 @@
 #include "contract-test-calls.h"
 #include "assets.h"
 #include "../core-engine/development-state.h"
+#include "../core-engine/development-views.h"
 #include "../core-plan/admit.h"
 #include "../core-engine/data/events.h"
 #include "../core-link/core-link.h"
@@ -35,7 +36,31 @@ static bool post(struct contract_test *t, struct api_event event, struct slice *
     return false;
 }
 
+static bool clock_settle(struct contract_test *t, struct slice *error) {
+    for (uint32_t round = 0; round <= 16; round++) {
+        t->before_data = false;
+        TRY(pump(t, error));
+        struct deadline_option next = core_engine_core_engine_deadline(t->engine);
+        if (!next.some || next.value.at_ms > next.value.now_ms + 1.0)
+            return true;
+        if (round == 16) {
+            *error = TEXT("After 16 rounds of `clock settle`, work is still due within 1 ms. Use `clock +N` to advance explicitly.");
+            return false;
+        }
+        double by_ms = next.value.at_ms - next.value.now_ms;
+        if (by_ms < 0.0)
+            by_ms = 0.0;
+        TRY(post(t, (struct api_event){.kind = API_EVENT_CLOCK,
+                                       .clock.by_ms = {true, by_ms}},
+                error));
+        t->now = next.value.now_ms + by_ms;
+    }
+    return true;
+}
+
 static bool clock_step(struct contract_test *t, struct slice arg, struct slice *error) {
+    if (slice_is(arg, "settle"))
+        return clock_settle(t, error);
     if (slice_is(arg, "data")) {
         t->before_data = false;
         return pump(t, error);
@@ -66,8 +91,130 @@ static bool unsupported(const struct test_steps_step *step, struct slice *error)
     return false;
 }
 
+static bool emit_failure(struct contract_test *t, const struct test_steps_step *step,
+                         struct slice why) {
+    PUSH(&t->result->assertions, {test_steps_step_span(step), why});
+    return true;
+}
+
+static struct contract_test_held_emit *held_emit(struct contract_test *t, struct slice name) {
+    EACH (held, t->held_emits)
+        if (slice_equal(held->name, name))
+            return held;
+    return nullptr;
+}
+
+static bool emit_deliver(struct contract_test *t, const struct test_steps_step *step,
+                         struct api_event event, bool sent, bool refused, struct slice *error) {
+    enum verdict verdict = sent ? core_engine_core_engine_post(t->engine, event) : VERDICT_DROPPED;
+    if (verdict == VERDICT_QUEUED)
+        verdict = core_engine_core_engine_run(t->engine);
+    if (verdict == VERDICT_ACCEPTED) {
+        if (refused)
+            return emit_failure(t, step,
+                                TEXT("expected the view event to be refused or dropped, but the app took it"));
+        return true;
+    }
+    if (verdict == VERDICT_DROPPED || verdict == VERDICT_COMMIT_REFUSED) {
+        if (refused)
+            return true;
+        struct slice why = verdict == VERDICT_DROPPED
+                               ? TEXT("the view event was dropped, because its mount is gone, disabled or inert. Add `expect refusal` if the test expects that.")
+                               : TEXT("the view event was refused");
+        return emit_failure(t, step, why);
+    }
+    *error = format("could not deliver the view event (verdict {})", (unsigned)verdict);
+    return false;
+}
+
+static bool emit_step(struct contract_test *t, const struct test_steps_step *step,
+                      struct slice *error) {
+#if !EXACT_CORE_PRODUCT
+    struct api_question question = {
+        .kind = API_QUESTION_FIND,
+        .find = {.test_id = step->emit.target},
+    };
+    struct answered answer;
+    enum verdict refusal;
+    if (!core_engine_core_engine_sync(t->engine, question, &answer, &refusal)
+        || answer.kind != ANSWERED_NODE)
+        return emit_failure(t, step, format("could not read the test witness {:?}", step->emit.target));
+    if (!answer.node.some)
+        return emit_failure(t, step,
+                            format("the Contract test found no view {:?}", step->emit.target));
+
+    uint32_t generation;
+    if (!dev_view_mount(t->engine, answer.node.value, step->emit.event, &generation, error)) {
+        struct slice why = *error;
+        *error = (struct slice){};
+        return emit_failure(t, step, why);
+    }
+    contract_test_fetch_input(t);
+    t->before_data = false;
+    struct api_event event = {
+        .kind = API_EVENT_VIEW,
+        .view = {.node = answer.node.value,
+                 .generation = generation,
+                 .event = step->emit.event,
+                 .payload = step->emit.payload},
+    };
+    if (step->emit.held.some) {
+        struct contract_test_held_emit *prior = held_emit(t, step->emit.held.value);
+        struct contract_test_held_emit value = {
+            .name = step->emit.held.value,
+            .event = event,
+            .active = true,
+        };
+        if (prior)
+            *prior = value;
+        else
+            PUSH(&t->held_emits, value);
+        if (prior)
+            return emit_failure(
+                t, step,
+                format("`{}` already holds an event. Release it first.", step->emit.held.value));
+        return true;
+    }
+    return emit_deliver(t, step, event, true, step->emit.refused, error);
+#else
+    return unsupported(step, error);
+#endif
+}
+
+static bool release_emit_step(struct contract_test *t, const struct test_steps_step *step,
+                              struct slice *error) {
+#if !EXACT_CORE_PRODUCT
+    struct slice name = step->release_emit.name;
+    for (uint32_t i = 0; i < t->held_emits.count; i++) {
+        struct contract_test_held_emit held = t->held_emits.at[i];
+        if (!slice_equal(held.name, name))
+            continue;
+        REMOVE(&t->held_emits, i, 1);
+        return emit_deliver(t, step, held.event, held.active, step->release_emit.refused, error);
+    }
+    return emit_failure(
+        t, step,
+        format("`{}` holds no event. Add `defer emit … as {}` before this step.", name, name));
+#else
+    return unsupported(step, error);
+#endif
+}
+
 static bool run_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
     switch (step->kind) {
+    case TEST_STEPS_STEP_BURST:
+        EACH (input, step->burst.steps) {
+            if (!slice_in(TEST_STEPS_STEP_KINDS.at[input->kind], "Tap", "TapRefusal", "Type",
+                          "TypeRefusal", "Key", "Clipboard"))
+                return unsupported(input, error);
+            if (!run_step(t, input, error))
+                return false;
+        }
+        return true;
+    case TEST_STEPS_STEP_EMIT:
+        return emit_step(t, step, error);
+    case TEST_STEPS_STEP_RELEASE_EMIT:
+        return release_emit_step(t, step, error);
     case TEST_STEPS_STEP_ANSWER_CALL:
     case TEST_STEPS_STEP_FAIL_CALL:
     case TEST_STEPS_STEP_DEFER_CALL:
@@ -93,6 +240,7 @@ static bool run_step(struct contract_test *t, const struct test_steps_step *step
     case TEST_STEPS_STEP_CLOCK:
         return clock_step(t, step->clock.arg, error);
     case TEST_STEPS_STEP_BACK:
+    case TEST_STEPS_STEP_SCROLL:
     case TEST_STEPS_STEP_TAP:
     case TEST_STEPS_STEP_TAP_REFUSAL:
     case TEST_STEPS_STEP_TYPE:
@@ -199,6 +347,8 @@ static bool start_test(struct contract_test *t, const struct test_boot *boot, st
         contract_test_call_reload(t);
         contract_test_fetch_reload(t);
         contract_test_stream_reload(t);
+        EACH (held, t->held_emits)
+            held->active = false;
         t->now = 0;
         t->before_data = false;
     }

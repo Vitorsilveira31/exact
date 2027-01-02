@@ -1,0 +1,8 @@
+#ifndef EXACT_C23_TESTS_VERIFY_SESSION_VERIFY_TESTS_SUPPORT_OUTLET_H
+#define EXACT_C23_TESTS_VERIFY_SESSION_VERIFY_TESTS_SUPPORT_OUTLET_H
+
+#include <stdbool.h>
+
+bool verify_test_session_verify_tests_support_outlet(void);
+
+#endif

@@ -5,8 +5,11 @@
 #include "../core-engine/development-scene.h"
 #include "../core-engine/development-views.h"
 #include "../core-engine/development-state.h"
+#include "../core-engine/development-viewport.h"
+#include "../core-engine/verify-engine-image-nodes.h"
 #include "../model/verdict.h"
 #include "../plan/plan.h"
+#include "verify/replay_scene.inc"
 
 // ---- Digests and checkpoints -----------------------------------------------------
 
@@ -868,16 +871,8 @@ static bool take_revision_answer(struct session_state *state, struct json *answe
         return true;
     }
     state->seen_engine = revision.value.header.revision;
-    struct json header =
-        OBJECT({TEXT("session"), json_u64(revision.value.header.session)},
-               {TEXT("revision"), json_u64(revision.value.header.revision)},
-               {TEXT("base"), json_u64(revision.value.header.base)},
-               {TEXT("tables"), json_u64(revision.value.header.tables)},
-               {TEXT("schema"), json_u64(revision.value.header.schema)},
-               {TEXT("generation"), json_u64(revision.value.header.generation)},
-               {TEXT("whole"), json_u64(revision.value.header.whole)},
-               {TEXT("roots"), json_u64(revision.value.header.roots)});
-    *answer = OBJECT({TEXT("revision"), OBJECT({TEXT("Ok"), OBJECT({TEXT("header"), header})})});
+    *answer = OBJECT({TEXT("revision"),
+                      OBJECT({TEXT("Ok"), replay_scene_revision(&revision.value)})});
     return true;
 }
 
@@ -895,6 +890,110 @@ static bool handle_sync(struct session_state *state, const struct json *body, st
     else
         answer_verdict(answer, verdict);
     return true;
+}
+
+static struct slice session_record_call_failure(const struct api_call_failure *failure) {
+    struct slice kind = TEXT("Unavailable");
+    switch (failure->kind) {
+    case API_CALL_FAILURE_KIND_UNKNOWN_SOURCE: kind = TEXT("UnknownSource"); break;
+    case API_CALL_FAILURE_KIND_BAD_ARGUMENTS: kind = TEXT("BadArguments"); break;
+    case API_CALL_FAILURE_KIND_UNAVAILABLE: kind = TEXT("Unavailable"); break;
+    }
+    return format("failed {} {:?}", kind, failure->message);
+}
+
+static struct slice session_record_reply(const struct session_entry *entry) {
+    if (!entry->has_reply)
+        return TEXT("reply absent");
+    const struct api_reply *reply = &entry->reply;
+    switch (reply->kind) {
+    case API_REPLY_RESPONSE:
+        return format("response {}", (uint64_t)reply->response.status);
+    case API_REPLY_FAILED: {
+        struct slice kind = TEXT("Network");
+        switch (reply->failed.kind) {
+        case API_FAILURE_KIND_NETWORK: kind = TEXT("Network"); break;
+        case API_FAILURE_KIND_TIMEOUT: kind = TEXT("Timeout"); break;
+        case API_FAILURE_KIND_REFUSED: kind = TEXT("Refused"); break;
+        case API_FAILURE_KIND_STATUS: kind = TEXT("Status"); break;
+        case API_FAILURE_KIND_DECODE: kind = TEXT("Decode"); break;
+        }
+        return format("failed {} {:?}", kind, reply->failed.message);
+    }
+    case API_REPLY_CALLED:
+        return reply->called.ok ? TEXT("called")
+                                : session_record_call_failure(&reply->called.error);
+    default:
+        return TEXT("reply absent");
+    }
+}
+
+static struct json session_record_clock(const struct api_event *event) {
+    struct f64_option by_ms = event->clock.by_ms;
+    return OBJECT({TEXT("clock"),
+                   OBJECT({TEXT("by_ms"), by_ms.some ? json_text(format("{}", by_ms.value))
+                                                     : json_null()})});
+}
+
+static struct slice session_record_target(const struct session_state *state, uint64_t index,
+                                          uint32_t node) {
+    const struct development_detail *detail = turn_detail(state->engine, index);
+    return detail && detail->target.some ? detail->target.value
+                                         : format("node {}", (uint64_t)node);
+}
+
+static bool session_record_input(const struct session_state *state, uint64_t index,
+                                 const struct session_entry *entry, struct json *input) {
+    if (entry->kind == SESSION_ENTRY_OPEN) {
+        *input = OBJECT({TEXT("open"), OBJECT({TEXT("url"), json_text(entry->open_url)})});
+        return true;
+    }
+    if (entry->kind == SESSION_ENTRY_DELIVER) {
+        *input = OBJECT({TEXT("deliver"),
+                         OBJECT({TEXT("ticket"), json_u64(entry->ticket)},
+                                {TEXT("reply"), json_text(session_record_reply(entry))})});
+        return true;
+    }
+    if (!entry->has_replay_event)
+        return false;
+    const struct api_event *event = &entry->replay_event;
+    switch (event->kind) {
+    case API_EVENT_PRESS: {
+        uint32_t node = event->press.node;
+        *input = OBJECT({TEXT("press"),
+                         OBJECT({TEXT("target"),
+                                 json_text(session_record_target(state, index, node))})});
+        return true;
+    }
+    case API_EVENT_MOUSE_PRESS: {
+        uint32_t node = event->mouse_press.node;
+        *input = OBJECT({TEXT("press"),
+                         OBJECT({TEXT("target"),
+                                 json_text(session_record_target(state, index, node))})});
+        return true;
+    }
+    case API_EVENT_SCROLL:
+        *input = OBJECT(
+            {TEXT("scroll"),
+             OBJECT({TEXT("target"),
+                     json_text(session_record_target(state, index, event->scroll.node))},
+                    {TEXT("offset"), entry->position.some
+                                         ? json_text(format("{}", entry->position.value.offset))
+                                         : json_null()})});
+        return true;
+    case API_EVENT_BACK:
+    case API_EVENT_DISMISS_MODAL:
+#if EXACT_NATIVE || EXACT_IOS
+    case API_EVENT_TRAVERSE:
+#endif
+        *input = json_text(TEXT("back"));
+        return true;
+    case API_EVENT_CLOCK:
+        *input = session_record_clock(event);
+        return true;
+    default:
+        return false;
+    }
 }
 
 bool session_state_handle(struct session_state *state, const struct json *op, struct json *answer,
@@ -919,6 +1018,29 @@ bool session_state_handle(struct session_state *state, const struct json *op, st
 
     if (slice_is(name, "url")) {
         *answer = OBJECT({TEXT("url"), json_text(core_engine_core_engine_url(state->engine))});
+        return true;
+    }
+    if (slice_is(name, "record")) {
+        const struct json *since = body && body->kind == JSON_OBJECT && body->object.count == 1
+                                       ? json_get(body, TEXT("Since"))
+                                       : nullptr;
+        if (!since || since->kind != JSON_NULL) {
+            session_state_refuse(refused, TEXT("malformed"),
+                                 TEXT("record supports only Since(None) on this endpoint"));
+            return false;
+        }
+        struct api_turn_list turns = core_engine_core_engine_turns(state->engine, 0);
+        struct json_list records = {};
+        EACH (turn, turns) {
+            struct json record = session_json_turn(turn);
+            struct json input = {};
+            if (turn->index < state->journal.count
+                && session_record_input(state, turn->index,
+                                         &state->journal.at[turn->index], &input))
+                json_set(&record, TEXT("input"), input);
+            PUSH(&records, record);
+        }
+        *answer = OBJECT({TEXT("record"), json_array(records)});
         return true;
     }
     if (slice_is(name, "turns")) {
@@ -1184,7 +1306,11 @@ bool session_state_handle(struct session_state *state, const struct json *op, st
         return true;
     }
     if (slice_is(name, "image_nodes")) {
-        *answer = OBJECT({TEXT("image_nodes"), json_array((struct json_list){})});
+        struct u32_list images = verify_engine_image_nodes(state->engine);
+        struct json_list nodes = {};
+        EACH (node, images)
+            PUSH(&nodes, json_u64(*node));
+        *answer = OBJECT({TEXT("image_nodes"), json_array(nodes)});
         return true;
     }
     session_state_refuse(refused, TEXT("malformed"), format("not a request: unknown variant `{}`", name));
@@ -1346,9 +1472,19 @@ bool session_state_holds(struct session_state *state, const struct json *until, 
 
 bool session_state_admit_wait(struct session_state *state, const struct json *until,
                               struct session_refused *refused) {
-    (void)state;
-    (void)until;
-    (void)refused;
+    if (until && until->kind == JSON_STRING && slice_is(until->string, "test_data")) {
+#if EXACT_ENGINE_DEVELOPMENT
+        struct slice_option command = dev_unpresented_command(state->engine);
+        if (command.some) {
+            session_state_refuse(refused, TEXT("engine"),
+                                 format("{} needs a native presenter", command.value));
+            return false;
+        }
+#else
+        (void)state;
+        (void)refused;
+#endif
+    }
     return true;
 }
 

@@ -1,0 +1,6 @@
+#ifndef EXACT_C23_TESTS_VERIFY_SESSION_VERIFY_SRC_RESULTS_H
+#define EXACT_C23_TESTS_VERIFY_SESSION_VERIFY_SRC_RESULTS_H
+
+bool verify_test_session_verify_src_results(void);
+
+#endif
