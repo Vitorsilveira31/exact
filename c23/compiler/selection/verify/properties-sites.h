@@ -12,7 +12,4 @@ struct property_sites_result properties_sites_build(
 struct property_sites_result properties_sites_read_and_build(
     struct slice app_directory, const struct ast_file *, const struct expanded *,
     struct verify_property_site_list *);
-struct slice properties_sites_instance_id(uint32_t instance_index);
-bool properties_sites_action_origin(const struct expanded *, uint32_t action_index,
-                                    struct property_arrival_action *);
 #endif
