@@ -3,6 +3,18 @@
 
 static bool act_eq(struct slice a,struct slice b){return slice_equal(a,b);}
 static bool act_fail(struct slice *error,struct slice text){if(error)*error=text;return false;}
+// Source identifiers cannot contain this control byte, so parameters cannot alias pre-state atoms.
+static struct slice act_pre_symbol(struct slice name) {
+    return format("\x1fpre-state::{}", name);
+}
+static void act_bind(struct property_cert_linear_binding_list *bindings,struct slice name,
+                     struct property_cert_linear_value value) {
+    EACH(binding,*bindings) if(act_eq(binding->name,name)) {
+        binding->value=value;
+        return;
+    }
+    PUSH(bindings,((struct property_cert_linear_binding){name,value}));
+}
 static bool act_const_int(const struct expr *e,__int128 *out) {
     if(e->kind==EXPR_NUMBER&&isfinite(e->number.value)&&trunc(e->number.value)==e->number.value
        &&fabs(e->number.value)<=9007199254740991.0){*out=(__int128)e->number.value;return true;}
@@ -91,8 +103,8 @@ bool properties_cert_linear_pre_state(const struct ast_component *component,cons
                                       struct property_cert_linear_env *old,struct slice *error) {
     *state=(struct property_cert_linear_state){};*old=(struct property_cert_linear_env){};
     EACH(binding,component->states) {
-        struct slice name=format("pre_{}",binding->name);
-        struct property_cert_linear_value value={.kind=PROPERTY_CERT_LINEAR_SYM,.symbol=binding->name};
+        struct slice name=act_pre_symbol(binding->name);
+        struct property_cert_linear_value value={.kind=PROPERTY_CERT_LINEAR_SYM,.symbol=name};
         if(binding->expr.kind==EXPR_BOOL)
             value=(struct property_cert_linear_value){.kind=PROPERTY_CERT_LINEAR_BOOL,
                 .boolean={.variable=name,.polarity=true}};
@@ -104,8 +116,8 @@ bool properties_cert_linear_pre_state(const struct ast_component *component,cons
                 value=(struct property_cert_linear_value){.kind=PROPERTY_CERT_LINEAR_INT,.integer={terms,0}};
             }
         }
-        PUSH(&state->slots,((struct property_cert_linear_binding){binding->name,value}));
-        PUSH(&old->values,((struct property_cert_linear_binding){binding->name,value}));
+        act_bind(&state->slots,binding->name,value);
+        act_bind(&old->values,binding->name,value);
     }
     EACH(param,action->params) {
         struct slice name=param->name;
@@ -124,8 +136,8 @@ bool properties_cert_linear_pre_state(const struct ast_component *component,cons
             struct property_cert_term_list terms={};PUSH(&terms,((struct property_cert_term){name,1}));
             value=(struct property_cert_linear_value){.kind=PROPERTY_CERT_LINEAR_INT,.integer={terms,0}};
         }
-        PUSH(&state->slots,((struct property_cert_linear_binding){name,value}));
-        PUSH(&old->values,((struct property_cert_linear_binding){name,value}));
+        act_bind(&state->slots,name,value);
+        act_bind(&old->values,name,value);
     }
     (void)error;return true;
 }

@@ -11,6 +11,10 @@ static bool linear_step(struct property_cert_linear_budget *budget, struct slice
     (void)error;
     return true;
 }
+static void linear_assume_constant_bool(struct property_cert_linear_state *s, bool value) {
+    PUSH(&s->bools, ((struct property_cert_bool){TEXT("$t"), value}));
+    PUSH(&s->bools, ((struct property_cert_bool){TEXT("$t"), true}));
+}
 static const struct property_cert_domain *linear_domain(const struct property_cert_linear_state *s,
                                                          struct slice name) {
     EACH(d,s->domains) if(linear_eq(d->name,name)) return d;
@@ -321,6 +325,10 @@ static bool linear_assume_cmp(struct property_cert_linear_state *s,enum bin_op o
         return true;
     }
     if(a.kind==PROPERTY_CERT_LINEAR_BOOL&&b.kind==PROPERTY_CERT_LINEAR_BOOL) {
+        if(!a.boolean.variable.length&&!b.boolean.variable.length) {
+            linear_assume_constant_bool(s, (a.boolean.literal==b.boolean.literal)==(op==BIN_OP_EQ));
+            return true;
+        }
         if(a.boolean.variable.length&&b.boolean.variable.length==0) {
             PUSH(&s->bools,((struct property_cert_bool){a.boolean.variable,
                 (a.boolean.polarity==b.boolean.literal)==(op==BIN_OP_EQ)})); return true;
@@ -330,8 +338,7 @@ static bool linear_assume_cmp(struct property_cert_linear_state *s,enum bin_op o
                 (b.boolean.polarity==a.boolean.literal)==(op==BIN_OP_EQ)})); return true;
         }
         if(slice_equal(a.boolean.variable,b.boolean.variable)) {
-            bool av=a.boolean.polarity,bv=b.boolean.polarity;
-            PUSH(&s->bools,((struct property_cert_bool){TEXT("$t"),((av==bv)==(op==BIN_OP_EQ))}));
+            linear_assume_constant_bool(s, (a.boolean.polarity==b.boolean.polarity)==(op==BIN_OP_EQ));
             return true;
         }
     }
@@ -342,8 +349,7 @@ static bool linear_assume(struct property_cert_linear_state *s,const struct expr
                           struct property_cert_linear_budget *budget,struct slice *error) {
     if(!linear_step(budget,error)) return false;
     if(e->kind==EXPR_BOOL) {
-        PUSH(&s->bools,((struct property_cert_bool){TEXT("$t"),e->bool_.value^neg}));
-        PUSH(&s->bools,((struct property_cert_bool){TEXT("$t"),true}));
+        linear_assume_constant_bool(s, e->bool_.value^neg);
         return true;
     }
     if(e->kind==EXPR_UNARY&&e->unary.op==UN_OP_NOT)
@@ -368,10 +374,7 @@ static bool linear_assume(struct property_cert_linear_state *s,const struct expr
         if(v&&v->kind==PROPERTY_CERT_LINEAR_BOOL) {
             if(v->boolean.variable.length)
                 PUSH(&s->bools,((struct property_cert_bool){v->boolean.variable,v->boolean.polarity^neg}));
-            else {
-                PUSH(&s->bools,((struct property_cert_bool){TEXT("$t"),v->boolean.literal^neg}));
-                PUSH(&s->bools,((struct property_cert_bool){TEXT("$t"),true}));
-            }
+            else linear_assume_constant_bool(s, v->boolean.literal^neg);
             return true;
         }
         return linear_fail(error,format("non-boolean `{}`",e->ident.name));
