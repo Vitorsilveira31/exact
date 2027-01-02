@@ -14,6 +14,7 @@ struct call_answer {
     struct data_capability capability;
     struct api_reply reply;
     bool injected;
+    bool arranged_failure;
 };
 LIST(call_answers, struct call_answer);
 
@@ -234,7 +235,7 @@ static bool deliver(struct contract_test *t, struct call_answer answer, struct s
     uint32_t first = t->engine->log.turns.count;
     uint64_t ticket = answer.capability.info.ticket;
     enum verdict verdict = core_engine_core_engine_deliver(t->engine, &answer.capability, answer.reply);
-    contract_test_observe_delivery(t, answer.target, verdict, !answer.reply.called.ok);
+    contract_test_observe_delivery(t, answer.target, verdict, answer.arranged_failure);
     if (!verdict_delivered(verdict) && verdict != VERDICT_DELAYED) {
         *error = format("the door refused the test reply: {}", session_verdict_debug(verdict));
         return false;
@@ -354,6 +355,7 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
     if (rule && (!rule->left.some || rule->left.value)) {
         answer.reply = api_reply_clone(&rule->reply);
         answer.injected = true;
+        answer.arranged_failure = !answer.reply.called.ok;
         if (rule->left.some)
             rule->left.value--;
         rule->unmet = (struct syntax_span){};
