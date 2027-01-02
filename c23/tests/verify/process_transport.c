@@ -4,7 +4,6 @@
 
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 
 bool verify_test_process_transport_args_json(void) {
     static const char *const arguments[] = {
@@ -31,9 +30,14 @@ bool verify_test_process_transport_args_json(void) {
     enum verify_carrier_event event = verify_process_transport_ask(
         process, 37, source, sizeof source - 1, args, sizeof args, 2000,
         nullptr, &answered_key, &reply_json, &reply_json_count, &error);
+    struct json reply = {}, request = {};
+    struct slice why = {};
     bool ok = event == VERIFY_CARRIER_ANSWERED && answered_key == 37
-              && reply_json != nullptr && reply_json_count == sizeof expected - 1
-              && memcmp(reply_json, expected, sizeof expected - 1) == 0;
+              && reply_json != nullptr && reply_json_count <= UINT32_MAX
+              && json_parse((struct slice){(const char *)reply_json, (uint32_t)reply_json_count},
+                            &reply, &why)
+              && json_parse(slice_of(expected), &request, &why)
+              && json_equal(reply, request);
     verify_process_transport_drop(process);
     return ok;
 }

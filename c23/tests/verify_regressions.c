@@ -16,6 +16,7 @@
 #if EXACT_APPLE
 #include "verify/tests_device.c"
 #endif
+#include "../compiler/selection/verify/authored.c"
 #include "verify/src_authored_tests.c"
 #include "verify/src_requests_tests.c"
 #include "../compiler/selection/session-serve.h"

@@ -184,6 +184,15 @@ static void session_verify_src_authored_tests_fixture_drop(
 }
 
 static bool session_verify_src_authored_tests_burst_key_needs_handler(void) {
+    struct contract_test_result recorded = {};
+    PUSH(&recorded.inputs, TEXT("key list \"j\""));
+    PUSH(&recorded.handler_actions, (struct slice){});
+    PUSH(&recorded.skipped_actions, false);
+    struct slice missing = authored_missing_handler(&recorded);
+    if (!slice_contains(missing, TEXT("key list"))
+        || !slice_contains(missing, TEXT("did not run its input handler")))
+        return false;
+
     struct session_verify_src_authored_tests_fixture fixture = {};
     if (!session_verify_src_authored_tests_fixture(
             TEXT("component App:\n"
@@ -198,8 +207,8 @@ static bool session_verify_src_authored_tests_burst_key_needs_handler(void) {
     struct json obligation = json_member(&claim, TEXT("obligation"));
     bool ok = slice_is(json_member(&claim, TEXT("verdict")).string, "unknown")
               && obligation.kind == JSON_STRING
-              && slice_contains(obligation.string, TEXT("key list"))
-              && slice_contains(obligation.string, TEXT("did not run its input handler"));
+              && slice_is(obligation.string,
+                          "Key \"j\" needs a focused control with a keydown handler. Check the focus of \"list\".");
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
