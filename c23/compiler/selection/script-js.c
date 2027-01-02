@@ -14,13 +14,61 @@
 
 typedef void (*set_limit_fn)(JSContextGroupRef, double, bool (*)(JSContextRef, void *), void *);
 
+struct kept_text {
+    struct slice name, literal, escaped;
+};
+LIST(kept_text_list, struct kept_text);
+
 struct script_js {
     JSContextGroupRef group;
     JSGlobalContextRef context;
     JSObjectRef invoke;
     const struct grant_set *grants;
+    struct kept_text_list kept;
     bool active, one_shot, withheld;
 };
+
+static void remember_text(struct script_js *self, struct slice name, struct slice text) {
+    if (slice_characters(text) < 8)
+        return;
+    struct slice quoted = json_print(json_text(text));
+    PUSH(&self->kept, {name, text, slice_range(quoted, 1, quoted.length - 1)});
+}
+
+static void remember_leaves(struct script_js *self, struct slice name, const struct json *value) {
+    if (value->kind == JSON_STRING)
+        remember_text(self, name, value->string);
+    else if (value->kind == JSON_ARRAY) {
+        EACH (item, value->array)
+            remember_leaves(self, name, item);
+    } else if (value->kind == JSON_OBJECT) {
+        EACH (field, value->object) {
+            remember_text(self, name, field->key);
+            remember_leaves(self, name, &field->value);
+        }
+    }
+}
+
+static struct slice disclosed(const struct script_js *self, const struct json *value) {
+    if (value->kind == JSON_STRING) {
+        EACH (item, self->kept)
+            if (slice_contains(value->string, item->literal) || slice_contains(value->string, item->escaped))
+                return item->name;
+    } else if (value->kind == JSON_ARRAY) {
+        EACH (item, value->array) {
+            struct slice found = disclosed(self, item);
+            if (found.length)
+                return found;
+        }
+    } else if (value->kind == JSON_OBJECT) {
+        EACH (field, value->object) {
+            struct slice found = disclosed(self, &field->value);
+            if (found.length)
+                return found;
+        }
+    }
+    return (struct slice){};
+}
 
 static bool stop_execution(JSContextRef, void *) {
     return true;
@@ -87,10 +135,24 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
     }
     if (!slice_is(operation, "read") && !(self->one_shot && slice_in(operation, "write", "remove")))
         return denied;
-    if (slice_is(operation, "write") && (count != 3 || value_text(context, args[2]).length > 65536))
-        return denied;
     struct grants_operation keep = {.kind = GRANTS_OPERATION_SECRET_KEEP, .secret_keep = {target}};
-    return JSValueMakeBoolean(context, grant_set_permits(self->grants, &keep));
+    if (!grant_set_permits(self->grants, &keep))
+        return denied;
+    if (slice_is(operation, "write")) {
+        if (count != 3)
+            return denied;
+        struct slice text = value_text(context, args[2]);
+        if (text.length > 65536)
+            return denied;
+        struct json value;
+        struct slice why;
+        if (json_parse(text, &value, &why)
+            && (value.kind == JSON_STRING || value.kind == JSON_ARRAY || value.kind == JSON_OBJECT))
+            remember_leaves(self, target, &value);
+        else
+            remember_text(self, target, text);
+    }
+    return JSValueMakeBoolean(context, true);
 }
 
 bool script_js_open(struct slice program, const struct grant_set *grants, struct script_js **out,
@@ -211,7 +273,19 @@ bool script_js_call(struct script_js *self, struct slice source, bool one_shot,
         *error = format("app.ts export {} did not settle without host I/O", source);
         return false;
     }
-    return json_parse(value_text(context, answer), result, error);
+    TRY(json_parse(value_text(context, answer), result, error));
+    if (self->kept.count) {
+        struct slice name = disclosed(self, result);
+        if (name.length) {
+            struct json ok = json_member(result, TEXT("ok"));
+            struct slice boundary = ok.kind == JSON_BOOL && ok.boolean
+                                        ? TEXT("the answer") : TEXT("a failure detail");
+            struct slice detail = format("{} holds part of the kept secret `{}`, so it was not delivered",
+                                         boundary, name);
+            *result = OBJECT({TEXT("ok"), json_bool(false)}, {TEXT("message"), json_text(detail)});
+        }
+    }
+    return true;
 }
 #else
 bool script_js_open(struct slice, const struct grant_set *, struct script_js **out, struct slice *error) {
