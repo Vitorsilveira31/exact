@@ -537,6 +537,8 @@ static bool actor_turn(struct contract_test *t, uint64_t cause_id, struct api_wo
                         || (origin_error.length && slice_equal(thrown, origin_error));
         TRY(actor_result(t, result, arranged, error));
     }
+    // A rejection without a ticket explains a missing request. Only delivered failures
+    // enter the engine's failure watch.
     EACH (fault, turn.faults) {
         t->failed_script_target = TEXT("dataActor");
         t->failed_script_message = *fault;
@@ -588,9 +590,13 @@ static bool actor_call_start(struct contract_test *t, const struct api_call_data
     return actor_turn(t, id, call_answer(call).work, false, false, turn, error);
 }
 
+bool contract_test_actor_waiting(struct contract_test *t, uint64_t request) {
+    return t->calls && actor_request_get(&t->calls->actor, request);
+}
+
 void contract_test_script_actor_release(struct contract_test *t, uint64_t request,
                                         const struct api_reply *reply) {
-    if (t->calls && actor_request_get(&t->calls->actor, request))
+    if (contract_test_actor_waiting(t, request))
         PUSH(&t->calls->waiting, {.request = request, .reply = *reply});
 }
 

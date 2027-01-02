@@ -47,6 +47,8 @@ struct script_js {
     struct actor_waiting_request_list waiting_requests;
     struct actor_waiting_call_list waiting_calls;
     struct script_actor_turn *actor_turn;
+    struct slice_list faults;
+    uint64_t dropped_faults;
     uint64_t next_request;
     bool active, one_shot, withheld, actor;
 };
@@ -114,9 +116,12 @@ static struct slice one_line(struct slice message) {
 static JSValueRef rejection_report(JSContextRef context, JSObjectRef function, JSObjectRef,
                                    size_t count, const JSValueRef args[], JSValueRef *) {
     struct script_js *self = JSObjectGetPrivate(function);
-    if (!self || !self->actor || !self->active || !self->actor_turn || count != 1
-        || !JSValueIsString(context, args[0]) || self->actor_turn->faults.count >= 32)
+    if (!self || !self->actor || count != 1 || !JSValueIsString(context, args[0]))
         return JSValueMakeUndefined(context);
+    if (self->faults.count >= 64) {
+        self->dropped_faults++;
+        return JSValueMakeUndefined(context);
+    }
     JSValueRef exception = nullptr;
     JSStringRef raw = JSValueToStringCopy(context, args[0], &exception);
     if (!raw || exception) {
@@ -152,7 +157,7 @@ static JSValueRef rejection_report(JSContextRef context, JSObjectRef function, J
         message = slice_range(message, 0, end);
     if (!message.length)
         message = TEXT("JavaScript promise rejected");
-    PUSH(&self->actor_turn->faults, message);
+    PUSH(&self->faults, message);
     return JSValueMakeUndefined(context);
 }
 
@@ -376,6 +381,12 @@ static bool actor_poll(struct script_js *self, struct script_actor_turn *turn, s
         PUSH(&turn->results, {call.id, result});
         JSValueUnprotect(context, call.read);
         REMOVE(&self->waiting_calls, i, 1);
+    }
+    // The first turn also reports rejections raised while loading the module.
+    turn->faults = TAKE(&self->faults);
+    if (self->dropped_faults) {
+        PUSH(&turn->faults, format("{} actor diagnostics dropped", self->dropped_faults));
+        self->dropped_faults = 0;
     }
     return true;
 }

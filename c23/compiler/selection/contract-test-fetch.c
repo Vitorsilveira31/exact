@@ -155,7 +155,7 @@ static bool arm(struct contract_test_fetch *f, const struct test_steps_step *ste
 
 static bool accepts(struct contract_test *t, const struct test_response *response) {
     if (response->actor_request)
-        return true;
+        return contract_test_actor_waiting(t, response->actor_request);
     const struct data_capability *cap = &t->fetch->issued.at[response->request].capability;
     return response->served ? t->collection->served->ticket == cap->info.ticket
                             : core_engine_core_engine_accepts_reply(t->engine, cap);
