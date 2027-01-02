@@ -331,6 +331,22 @@ static void collect_read(struct slice_list *read_files, const struct check_repor
             PUSH(read_files, entry->key);
 }
 
+static void check_widgets_warning(struct slice host, struct slice path,
+                                  const struct check_report *report, struct json_list *findings) {
+    struct slice_option parent = path_parent(path);
+    struct manifest manifest = {};
+    struct slice error = {};
+    if (!parent.some || !manifest_read(parent.value.length ? parent.value : TEXT("."), &manifest, &error))
+        return;
+    struct json widgets = json_member(&manifest.json, TEXT("widgets"));
+    if (widgets.kind == JSON_ARRAY && widgets.array.count)
+        PUSH(findings, finding(&((struct compile_error){
+            .pass = TEXT("mobile-warning"),
+            .id = TEXT("widgets"),
+            .message = format("`widgets` in app.json has no effect on {}. An iPhone app has them: run `exact build ios`.", host),
+        }), report));
+}
+
 static int check_source(struct slice host, struct slice path, struct slice source, bool strict,
                         struct json_list *findings, struct json_list *holes,
                         const struct slice_slice_map *overlays, struct slice_list *read_files) {
@@ -369,17 +385,7 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
         slice_slice_map_put(&session.contract_overlays, canonical, source);
     if (web) {
         int result = web_check_site(path, &session, findings);
-        struct slice_option parent = path_parent(path);
-        struct manifest manifest = {};
-        struct slice manifest_error = {};
-        if (parent.some && manifest_read(parent.value.length ? parent.value : TEXT("."), &manifest, &manifest_error)) {
-            struct json widgets = json_member(&manifest.json, TEXT("widgets"));
-            if (widgets.kind == JSON_ARRAY && widgets.array.count)
-                PUSH(findings, OBJECT({TEXT("id"), json_text(TEXT("check.warning"))},
-                                      {TEXT("severity"), json_text(TEXT("warning"))},
-                                      {TEXT("message"), json_text(TEXT("`widgets` in app.json has no effect on web. An iPhone app has them: run `exact build ios`."))},
-                                      {TEXT("actual"), json_text(TEXT("widgets"))}));
-        }
+        check_widgets_warning(host, path, &report, findings);
         collect_read(read_files, &report);
         return result;
     }
@@ -426,20 +432,8 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
         if (!ok && message.length)
             PUSH(&errors, {.message = message});
     }
-    if (!preview && slice_in(host, "macos", "linux")) {
-        struct slice_option parent = path_parent(path);
-        struct manifest manifest = {};
-        struct slice manifest_error = {};
-        if (parent.some && manifest_read(parent.value.length ? parent.value : TEXT("."), &manifest, &manifest_error)) {
-            struct json widgets = json_member(&manifest.json, TEXT("widgets"));
-            if (widgets.kind == JSON_ARRAY && widgets.array.count)
-                PUSH(findings, finding(&((struct compile_error){
-                    .pass = TEXT("mobile-warning"),
-                    .id = TEXT("widgets"),
-                    .message = format("`widgets` in app.json has no effect on {}. An iPhone app has them: run `exact build ios`.", host),
-                }), &report));
-        }
-    }
+    if (!preview && slice_in(host, "macos", "linux"))
+        check_widgets_warning(host, path, &report, findings);
     if (ok && !preview && slice_in(host, "macos", "linux")) {
         struct slice_option parent = path_parent(path);
         struct manifest manifest = {};
