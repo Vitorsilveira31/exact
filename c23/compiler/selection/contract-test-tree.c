@@ -234,12 +234,24 @@ bool contract_test_tree(struct contract_test *t, const struct test_steps_step *s
         return post(t, step, TEXT("Key"), event, error);
     }
     case TEST_STEPS_STEP_SCROLL: {
-        TRY(require(t, step->scroll.target, TEXT("scroll target"), false, &node, error));
-        struct api_event event = {
-            .kind = API_EVENT_SCROLL,
-            .scroll = {.node = node, .motion = {.kind = SCROLL_MOTION_END}},
-        };
-        return post(t, step, TEXT("Scroll"), event, error);
+        struct slice id = step->scroll.target;
+        TRY(find(t, id, &found, error));
+        if (!found.some) {
+            PUSH(&t->result->assertions, {step->scroll.span,
+                format("the Contract test found no scroll target {:?}{}", id, missing_hint(t->plan, id))});
+            return false;
+        }
+        struct api_event event = {.kind = API_EVENT_REVEAL, .reveal = {.node = found.value}};
+        enum verdict verdict = core_engine_core_engine_post(t->engine, event);
+        if (verdict == VERDICT_QUEUED)
+            verdict = core_engine_core_engine_run(t->engine);
+        if (verdict == VERDICT_ACCEPTED)
+            return true;
+        if (verdict == VERDICT_DROPPED) {
+            PUSH(&t->result->assertions, {step->scroll.span, format("scroll target {:?} is unavailable", id)});
+            return false;
+        }
+        return fail(error, TEXT("the Contract test's scroll was refused"));
     }
     default:
         break;

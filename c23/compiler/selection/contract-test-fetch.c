@@ -173,26 +173,19 @@ static bool respond(struct contract_test *t, struct test_response response, bool
             return true;
         }
     }
-    uint32_t first = t->engine->log.turns.count;
-    if (response.served) {
-        TRY(contract_test_served_deliver(t, cap->info.ticket, &response.reply, error));
-    } else {
-        enum verdict result = core_engine_core_engine_deliver(t->engine, cap, response.reply);
-        bool arranged = response.reply.kind == API_REPLY_FAILED
-                        || (response.reply.kind == API_REPLY_RESPONSE
-                            && (response.reply.response.status < 200 || response.reply.response.status >= 300));
-        contract_test_observe_delivery(t, request->target, result, arranged);
-        if (!verdict_delivered(result) && result != VERDICT_DELAYED) {
-            *error = releasing ? format("Could not release the reply to request {} ({})", cap->info.ticket,
-                                        session_verdict_debug(result))
-                               : format("the door refused the test reply: {}", session_verdict_debug(result));
-            return false;
-        }
-    }
     struct slice failure = response.reply.kind == API_REPLY_FAILED
         ? failure_name(response.reply.failed.kind) : (struct slice){};
-    contract_test_injected(t, first, cap->info.ticket, &response.reply, failure);
-    return true;
+    if (response.served) {
+        uint32_t first = t->engine->log.turns.count;
+        TRY(contract_test_served_deliver(t, cap->info.ticket, &response.reply, error));
+        contract_test_injected(t, first, cap->info.ticket, &response.reply, failure);
+        return true;
+    }
+    bool arranged = response.reply.kind == API_REPLY_FAILED
+                    || (response.reply.kind == API_REPLY_RESPONSE
+                        && (response.reply.response.status < 200 || response.reply.response.status >= 300));
+    struct test_send_reply ready = {*cap, response.reply, request->target, failure, arranged, true};
+    return contract_test_send_reply(t, ready, releasing, error);
 }
 
 static bool defer(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {

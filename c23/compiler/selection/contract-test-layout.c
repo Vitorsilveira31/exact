@@ -6,6 +6,7 @@
 #include "../driver/driver.h"
 #include "../core-engine/development-scene.h"
 #include "../core-engine/development-scroll.h"
+#include "../core-engine/development-viewport.h"
 
 // kernel/style/src/mono_text.rs. A collapsed space belongs to the run where
 // the whitespace began, even when the next word uses another font size.
@@ -368,6 +369,98 @@ static bool read_live(struct contract_test *t, struct box_operand *inputs, unsig
     return true;
 }
 
+static bool drag_touch(struct contract_test *t, struct slice target, uint32_t node, uint32_t mount,
+                       enum touch_phase phase, double x, double y,
+                       double left, double top, struct slice *error) {
+    struct api_event event = {
+        .kind = API_EVENT_TOUCH,
+        .touch = {.node = node,
+                  .mount = mount,
+                  .phase = phase,
+                  .offset = {{x, y}},
+                  .client = {{x + left, y + top}}},
+    };
+    enum verdict verdict = core_engine_core_engine_post(t->engine, event);
+    if (verdict == VERDICT_QUEUED)
+        verdict = core_engine_core_engine_run(t->engine);
+    if (verdict != VERDICT_ACCEPTED) {
+        struct slice name = phase == TOUCH_PHASE_DOWN ? TEXT("Down")
+                            : phase == TOUCH_PHASE_MOVE ? TEXT("Move") : TEXT("Up");
+        if (verdict == VERDICT_DROPPED || verdict == VERDICT_COMMIT_REFUSED) {
+            PUSH(&t->result->assertions, {*t->active, format("touch {} refused on {:?}", name, target)});
+            return false;
+        }
+        return failed(error, format("could not deliver touch {} to {:?}", name, target));
+    }
+    return contract_test_data_turn(t, error);
+}
+
+bool contract_test_drag(struct contract_test *t, const struct test_steps_step *step,
+                        struct slice *error) {
+    const typeof(step->drag) *drag = &step->drag;
+    if (drag->to.some || drag->into.some || drag->mouse || drag->path.count || drag->during.count) {
+        t->result->unknown = format("line {} requires a host for this drag", drag->span.line);
+        return false;
+    }
+
+    struct api_question question = {.kind = API_QUESTION_FIND,
+                                    .find = {.test_id = drag->target}};
+    struct answered answer;
+    enum verdict refusal;
+    if (!core_engine_core_engine_sync(t->engine, question, &answer, &refusal)
+        || answer.kind != ANSWERED_NODE)
+        return failed(error, format("could not resolve drag target {:?}", drag->target));
+    if (!answer.node.some) {
+        PUSH(&t->result->assertions, {drag->span, format("the Contract test found no drag target {:?}", drag->target)});
+        return false;
+    }
+
+    struct u32_option mount;
+    if (!dev_pointer_mount(t->engine, answer.node.value, &mount, &refusal)) {
+        if (refusal == VERDICT_DROPPED)
+            PUSH(&t->result->assertions, {drag->span, format("drag target {:?} is unavailable", drag->target)});
+        else
+            *error = TEXT("the Contract test's drag was refused");
+        return false;
+    }
+    if (!mount.some) {
+        t->result->unknown =
+            format("line {}: drag on {:?} needs a host, explicit pointer handlers or a local view drag",
+                   drag->span.line, drag->target);
+        return false;
+    }
+
+    struct box_operand input = {
+        .target = {.kind = LAYOUT_BOX_LIVE, .live = drag->target},
+    };
+    input.node = answer.node.value;
+    TRY(measurable(t, &input, error));
+    struct snapshot_snapshot scene;
+    TRY(dev_read_scene(t->engine, &scene, error));
+    struct u32_f64_x2_pair_list offsets = dev_scroll_offsets(t->engine);
+    struct measured_box box;
+    TRY(read_box(&scene, offsets, &input, &box, error));
+    double x = drag->from.some ? drag->from.value.first : box.width / 2.;
+    double y = drag->from.some ? drag->from.value.second : box.height / 2.;
+    double end_x = x + drag->dx, end_y = y + drag->dy;
+    if (!isfinite(x) || !isfinite(y) || !isfinite(end_x) || !isfinite(end_y))
+        return failed(error, TEXT("drag coordinates must be finite"));
+
+    struct f64_option delays[] = {drag->press, drag->over, drag->hold};
+    for (unsigned i = 0; i < 3; i++)
+        if (delays[i].some && (!isfinite(delays[i].value) || delays[i].value < 0))
+            return failed(error, TEXT("drag durations must be finite and nonnegative"));
+    TRY(drag_touch(t, drag->target, input.node, mount.value, TOUCH_PHASE_DOWN, x, y, box.x, box.y, error));
+    for (unsigned i = 0; i < 2; i++)
+        if (delays[i].some)
+            TRY(contract_test_advance(t, delays[i].value, error));
+    TRY(drag_touch(t, drag->target, input.node, mount.value, TOUCH_PHASE_MOVE, end_x, end_y, box.x, box.y, error));
+    if (drag->hold.some)
+        TRY(contract_test_advance(t, drag->hold.value, error));
+    return drag_touch(t, drag->target, input.node, mount.value, TOUCH_PHASE_UP, end_x, end_y,
+                      box.x, box.y, error);
+}
+
 static bool read_saved(struct contract_test *t, struct box_operand *input, struct slice *error) {
     if (input->target.kind == LAYOUT_BOX_LIVE)
         return true;
@@ -619,7 +712,9 @@ struct admission_places {
 };
 
 static void record_site(void *context, struct admission_site site, struct slice key) {
-    if (!authored_inert(key))
+    bool package_site = site.kind == ADMISSION_SITE_MODULE_SOURCE || site.kind == ADMISSION_SITE_SEND
+                        || site.kind == ADMISSION_SITE_RESOURCE;
+    if (!package_site && !authored_inert(key))
         return;
     struct admission_places *places = context;
     struct slice written = key;
@@ -631,6 +726,60 @@ static void record_site(void *context, struct admission_site site, struct slice 
             written = format("style.{}", generated_style_id_name(style.value));
     }
     PUSH(&places->sites, {site, key, written});
+}
+
+struct package_call {
+    struct str_id source;
+    struct admission_site_set sites;
+};
+LIST(package_calls, struct package_call);
+
+static bool package_call_source(const struct plan *plan, struct admission_site site, struct str_id *out) {
+    struct str_id source;
+    switch (site.kind) {
+    case ADMISSION_SITE_MODULE_SOURCE:
+        source = site.module_source;
+        break;
+    case ADMISSION_SITE_SEND:
+        source = site.send;
+        break;
+    case ADMISSION_SITE_RESOURCE:
+        if (site.resource >= plan->resources.count)
+            return false;
+        source = plan->resources.at[site.resource].source;
+        break;
+    default:
+        return false;
+    }
+    *out = source;
+    return true;
+}
+
+static const struct modules_row *package_call_module(const struct plan *plan, struct str_id source) {
+    for (uint32_t i = 0; i < plan->modules.count; i++) {
+        const struct modules_row *module = &plan->modules.at[i];
+        if (module->source < plan->sources.count
+            && slice_equal(plan_str(plan, plan->sources.at[module->source].name), plan_str(plan, source)))
+            return module;
+    }
+    return nullptr;
+}
+
+static struct slice package_call_places(const struct source_map *map, const struct plan *plan,
+                                        struct admission_site_set sites, struct slice text) {
+    if (!map)
+        return text;
+    struct slice_u32_pair_set places = {};
+    EACH (site, sites) {
+        struct slice_syntax_span_pair_option source = source_map_admission_source(map, plan, *site);
+        if (source.some && source.value.second.line)
+            slice_u32_pair_set_add(&places, (struct slice_u32_pair){source.value.first,
+                                                                   source.value.second.line});
+    }
+    struct slice_list labels = {};
+    EACH (place, places)
+        PUSH(&labels, format("{}:{}", place->first, place->second));
+    return labels.count ? format("{} ({})", text, slice_join(labels, TEXT(", "))) : text;
 }
 
 static struct support_lower_option lookup(void *context, struct slice key) {
@@ -692,7 +841,32 @@ bool session_model_admit(const struct plan *plan, const struct source_map *map,
         return true;
     struct contract_test t = {.plan = plan, .map = map};
     struct slice_list names = {};
+    struct package_calls calls = {};
     EACH (entry, admission.missing) {
+        bool called = false;
+        EACH (located, places.sites) {
+            if (!slice_equal(located->key, entry->key))
+                continue;
+            struct str_id source;
+            if (!package_call_source(plan, located->site, &source) || !package_call_module(plan, source))
+                continue;
+            called = true;
+            bool found = false;
+            EACH (call, calls) {
+                if (slice_equal(plan_str(plan, call->source), plan_str(plan, source))) {
+                    admission_site_set_add(&call->sites, located->site);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                struct package_call call = {.source = source};
+                admission_site_set_add(&call.sites, located->site);
+                PUSH(&calls, call);
+            }
+        }
+        if (called)
+            continue;
         struct slice_set written = {};
         EACH (site, places.sites)
             if (slice_equal(site->key, entry->key))
@@ -705,6 +879,14 @@ bool session_model_admit(const struct plan *plan, const struct source_map *map,
             EACH (item, items)
                 PUSH(&names, item->text);
         }
+    }
+    EACH (call, calls) {
+        const struct modules_row *module = package_call_module(plan, call->source);
+        if (!module)
+            continue;
+        struct slice text = format("the call to `{}` from `{}`", plan_str(plan, module->declared),
+                                   plan_str(plan, module->package));
+        PUSH(&names, package_call_places(map, plan, call->sites, text));
     }
     *reason = format("{}.", slice_join(names, TEXT(", ")));
     return true;

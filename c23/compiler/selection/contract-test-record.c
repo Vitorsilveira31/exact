@@ -129,6 +129,18 @@ static struct slice event_input(const struct api_event *e, const struct developm
     case API_EVENT_BACK:
         *debug = TEXT("Event(Back)");
         return TEXT("back");
+    case API_EVENT_REVEAL:
+        *debug = format("Event(Reveal {{ node: {} }})", e->reveal.node);
+        return format("reveal {}", target(d, e->reveal.node));
+    case API_EVENT_TOUCH: {
+        const struct touch *touch = &e->touch;
+        struct slice phase = touch->phase == TOUCH_PHASE_DOWN ? TEXT("Down")
+                             : touch->phase == TOUCH_PHASE_MOVE ? TEXT("Move") : TEXT("Up");
+        struct slice offset = format("[{:?}, {:?}]", touch->offset.at[0], touch->offset.at[1]);
+        *debug = format("Event(Touch(Touch {{ node: {}, mount: {}, phase: {}, offset: {}, client: [{:?}, {:?}] }}))",
+                        touch->node, touch->mount, phase, offset, touch->client.at[0], touch->client.at[1]);
+        return format("touch {} {} {}", phase, target(d, touch->node), offset);
+    }
     case API_EVENT_PRESS:
         *debug = format("Event(Press {{ node: {} }})", e->press.node);
         return format("press {}", target(d, e->press.node));

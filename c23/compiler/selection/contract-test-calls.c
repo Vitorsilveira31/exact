@@ -230,19 +230,10 @@ static struct test_calls *calls(struct contract_test *t) {
 }
 
 static bool deliver(struct contract_test *t, struct call_answer answer, struct slice *error) {
-    if (!core_engine_core_engine_accepts_reply(t->engine, &answer.capability))
-        return true;
-    uint32_t first = t->engine->log.turns.count;
-    uint64_t ticket = answer.capability.info.ticket;
-    enum verdict verdict = core_engine_core_engine_deliver(t->engine, &answer.capability, answer.reply);
-    contract_test_observe_delivery(t, answer.target, verdict, answer.arranged_failure);
-    if (!verdict_delivered(verdict) && verdict != VERDICT_DELAYED) {
-        *error = format("the door refused the test reply: {}", session_verdict_debug(verdict));
-        return false;
-    }
     struct slice kind = answer.reply.called.ok ? (struct slice){} : call_kind(answer.reply.called.error.kind);
-    contract_test_called(t, first, ticket, &answer.reply, kind, answer.injected);
-    return true;
+    struct test_send_reply ready = {answer.capability, answer.reply, answer.target, kind,
+                                    answer.arranged_failure, answer.injected};
+    return contract_test_send_reply(t, ready, false, error);
 }
 
 static void idle_deferral(struct contract_test *t, struct slice name, struct syntax_span span) {
