@@ -212,7 +212,7 @@ bool verify_child_process_ready(struct verify_child_process *process, struct sli
         free(buffer);
         return false;
     }
-    *line = slice_trim((struct slice){buffer, (uint32_t)got});
+    *line = slice_copy(slice_trim((struct slice){buffer, (uint32_t)got}));
     free(buffer);
     return slice_is(*line, "ready");
 }

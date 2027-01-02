@@ -194,11 +194,13 @@ static bool write_all(int fd, struct slice bytes) {
 
 static bool send_request(struct channel_sender *inbox, struct session_message message,
                          struct channel_receiver *reply_receiver, struct session_reply_message *reply) {
-    if (channel_send(inbox, &message) != CHANNEL_OK)
+    // A successful send transfers both endpoints to the session loop.
+    if (channel_send(inbox, &message) != CHANNEL_OK) {
+        channel_sender_drop(message.reply);
+        channel_receiver_drop(message.ack);
         return false;
-    if (channel_receive(reply_receiver, reply) != CHANNEL_OK)
-        return false;
-    return true;
+    }
+    return channel_receive(reply_receiver, reply) == CHANNEL_OK;
 }
 
 static void *connection_thread(void *raw) {
@@ -279,6 +281,8 @@ static void *connection_thread(void *raw) {
         struct channel_receiver *ack_receiver = nullptr;
         if (close
             && !channel_open(sizeof(uint8_t), 1, &ack_sender, &ack_receiver)) {
+            channel_sender_drop(reply_sender);
+            channel_receiver_drop(reply_receiver);
             arena_end(arena);
             break;
         }
@@ -295,10 +299,7 @@ static void *connection_thread(void *raw) {
             }
             if (ack_sender)
                 channel_sender_drop(ack_sender);
-            if (ack_receiver)
-                channel_receiver_drop(ack_receiver);
         }
-        channel_sender_drop(reply_sender);
         channel_receiver_drop(reply_receiver);
         arena_end(arena);
         if (got && room > 64 * 1024) {
