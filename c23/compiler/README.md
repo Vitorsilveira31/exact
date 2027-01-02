@@ -305,9 +305,15 @@ run the Rust `exact` executable. Set `TEST_HARNESS` to reuse a prebuilt
 harness without invoking Cargo. `VERIFY_CASE` is an exact full test name for
 the CLI comparison and a fixture label for `compare-verify`.
 
+Debug fault cases require the local C compiler build and a debug Rust CLI
+and harness. The runner links two instrumented translation units against the
+local library in a temporary directory. Each case runs in its own harness
+process so the test can choose when to start a session with a fault. A C
+case passes only if the requested fault ran and the original assertions passed.
+The three fault cases marked hourly also build their fixture carriers.
+
 The CLI report shows each test's Rust and C status. `same/pass` means both
 passed; `diverge` means their statuses differ; `both fail` means both failed;
 `ignored` means both were ignored. `blocked` marks a case the C runner cannot
-exercise, not a pass. The full suite reports blocked cases and fails; a
-selected unblocked case is not affected by blocked cases outside the
-selection.
+exercise, such as a debug fault with an external C executable. Any blocked
+case in the selection makes the command fail.
