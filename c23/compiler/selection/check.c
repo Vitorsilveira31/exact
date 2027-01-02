@@ -3,10 +3,13 @@
 #include "check-mobile.h"
 #include "check-diagnostics.h"
 #include "check-hosts.h"
+#include "queries.h"
+#include "../apple/apple.h"
 #include "../driver/check-target.h"
 #include "../lower/lower.h"
 #include "../web/decorations.h"
 #include "../web/cli.h"
+#include "../macos/macos.h"
 #include <stdio.h>
 
 struct check_options {
@@ -14,6 +17,231 @@ struct check_options {
     struct slice host, entry, stdin_as;
     bool json, strict, input;
 };
+
+static bool linux_delivery_command(void *context, struct slice name, uint64_t argc) {
+    (void)context;
+    (void)argc;
+    return slice_in(name, "deliveryActivate", "deliveryCheck");
+}
+
+static bool linux_activity_send_instruction(void *context, struct bytecode_instruction instruction) {
+    const struct plan *plan = context;
+    return instruction.op == OPCODE_SEND
+           && slice_in(plan_str(plan, (struct str_id){(uint32_t)instruction.args.at[1]}),
+                       "startActivity", "updateActivity", "endActivity");
+}
+
+static bool linux_activity_provider_selected(const struct plan *plan, const struct json *manifest) {
+    struct json host = json_member(manifest, TEXT("host"));
+    struct json linux = json_member(&host, TEXT("linux"));
+    EACH (module, plan->modules)
+        if (slice_equal(local_provider_interface(plan_str(plan, module->package)), NOTIFICATIONS))
+            return false;
+    return json_member(&linux, TEXT("drawing")).kind != JSON_NULL
+           || code_any_instruction(plan, linux_activity_send_instruction, (void *)plan);
+}
+
+static bool macos_launches_documents(const struct json *manifest) {
+    struct json launch = json_member(manifest, TEXT("launch_handler"));
+    struct json mode = json_member(&launch, TEXT("client_mode"));
+    struct json_list values = mode.kind == JSON_ARRAY ? mode.array : (struct json_list){&mode, 1, 0};
+    EACH (item, values)
+        if (item->kind == JSON_STRING) {
+            if (slice_is(item->string, "navigate-new"))
+                return true;
+            if (slice_in(item->string, "auto", "navigate-existing", "focus-existing"))
+                return false;
+        }
+    return false;
+}
+
+static bool macos_account_page_zoom_command(void *context, struct slice name, uint64_t argc) {
+    (void)context;
+    (void)argc;
+    return slice_is(name, "setPageZoom");
+}
+
+static bool macos_account_open_window_command(void *context, struct slice name, uint64_t argc) {
+    (void)context;
+    (void)argc;
+    return slice_is(name, "openWindow");
+}
+
+static bool macos_account_style_reads_viewport(void *context, uint16_t id, struct plan_code code,
+                                                struct slice text) {
+    (void)context;
+    (void)id;
+    (void)code;
+    return env_reads_local_region(text) || inset_readers_reads_local_safe_area(text)
+           || inset_readers_reads_window_safe_area(text) || env_reads_window_insets(text);
+}
+
+static bool macos_account_geometry_wants(const struct plan *plan, struct slice group, struct slice name) {
+    EACH (resource, plan->resources)
+        if (geometry_wants(plan, resource, group, name))
+            return true;
+    return false;
+}
+
+// Mirrors appkit_viewport, appkit_window_insets and SelectedPlan::viewport in host/macos.
+static bool plan_reads_viewport(const struct plan *plan) {
+    return core_plan_binds_property(plan, GENERATED_PROP_ID_VIEWPORT_FIT)
+           || geometry_reads_resource(plan, TEXT("exactGeometry"), TEXTS(TEXT("observations")))
+           || geometry_reads_resource(plan, TEXT("exactViewport"),
+                                      TEXTS(TEXT("safeAreaTop"), TEXT("safeAreaRight"),
+                                            TEXT("safeAreaBottom"), TEXT("safeAreaLeft"),
+                                            TEXT("screenReader"), TEXT("displayMode"),
+                                            TEXT("fullscreen"), TEXT("prefersColorScheme"),
+                                            TEXT("prefersReducedMotion"),
+                                            TEXT("prefersReducedTransparency"),
+                                            TEXT("prefersContrast"),
+                                            TEXT("differentiateWithoutColor"),
+                                            TEXT("showBorders")))
+           || geometry_hierarchy(plan)
+           || macos_account_geometry_wants(plan, TEXT("chrome"), TEXT("auxiliaryTopLeftArea"))
+           || macos_account_geometry_wants(plan, TEXT("chrome"), TEXT("auxiliaryTopRightArea"))
+           || inset_readers_style_reads(plan, macos_account_style_reads_viewport, nullptr)
+           || queries_any_command(plan, macos_account_page_zoom_command, nullptr);
+}
+
+static bool manifest_has_rust_drawing(const struct json *manifest) {
+    struct json worlds = json_member(manifest, TEXT("worlds"));
+    struct json surfaces = json_member(manifest, TEXT("surfaces"));
+    return (worlds.kind == JSON_OBJECT && worlds.object.count)
+           || (surfaces.kind == JSON_OBJECT && surfaces.object.count);
+}
+
+static bool plan_uses_custom_fonts(const struct plan *plan) {
+    return plan->faces.count || plan->families.count || plan->stacks.count > 8;
+}
+
+static bool plan_uses_account_native_events(const struct plan *plan) {
+    EACH (handler, plan->handlers)
+        if (handler->event == EVENT_KIND_HOVER)
+            return true;
+    return false;
+}
+
+static bool plan_uses_account_menu_commands(const struct plan *plan) {
+    EACH (binding, plan->bindings) {
+        if (!bindings_row_is_prop(*binding, GENERATED_PROP_ID_MENU_PLACEMENT))
+            continue;
+        struct slice_option literal = native_tables_literal_string(plan, binding->expr);
+        if (!literal.some)
+            return true;
+        EACH (word, slice_split_whitespace(literal.value))
+            if (!slice_in(*word, "none", "dock", "status", "selection", "only", "search", "separator"))
+                return true;
+    }
+    return false;
+}
+
+// Mirrors navigation_chrome in apple/tool/src/selection/bars.rs.
+static bool plan_uses_account_navigation_chrome(const struct plan *plan) {
+    if (!plan->router.some)
+        return false;
+    if (core_plan_binds_property(plan, GENERATED_PROP_ID_NAVIGATION_BAR)
+        || core_plan_binds_property(plan, GENERATED_PROP_ID_NAVIGATION_SCROLL)
+        || core_plan_binds_property(plan, GENERATED_PROP_ID_VIEWPORT_FIT))
+        return true;
+    EACH (entry, native_tables_listeners(plan, EVENT_KIND_NAVIGATE))
+        if (entry->second.node_type != GENERATED_NODE_TYPE_WEB_VIEW)
+            return true;
+    return false;
+}
+
+// Mirrors window_links, plan_uses_window_links and plan_uses_named_windows in
+// engine/core-plan/src/native_tables.rs.
+static bool macos_account_window_target(struct slice target) {
+    return native_tables_new_window_target(target) || native_tables_appkit_window_name(target);
+}
+
+static bool plan_uses_account_window_links(const struct plan *plan) {
+    EACH (node, plan->nodes) {
+        bool internal = false;
+        struct bool_option target = {};
+        bool settings = false;
+        EACH (binding, sites_node_bindings(plan, node)) {
+            if (bindings_row_is_prop(*binding, GENERATED_PROP_ID_HREF)) {
+                struct slice_option href = native_tables_literal_string(plan, binding->expr);
+                internal = !href.some
+                           || (slice_starts(href.value, TEXT("/"))
+                               && !slice_starts(href.value, TEXT("//")));
+            } else if (bindings_row_is_prop(*binding, GENERATED_PROP_ID_TARGET)) {
+                struct slice_option name = native_tables_literal_string(plan, binding->expr);
+                target = (struct bool_option){true, !name.some || macos_account_window_target(name.value)};
+            } else if (bindings_row_is_prop(*binding, GENERATED_PROP_ID_ACCESSIBILITY_KEY_SHORTCUTS)) {
+                struct slice_option keys = native_tables_literal_string(plan, binding->expr);
+                settings = !keys.some || native_tables_appkit_settings_shortcut(keys.value);
+            }
+        }
+        if (internal && (target.some ? target.value : settings))
+            return true;
+    }
+    return false;
+}
+
+static bool plan_uses_account_multiple_windows(const struct plan *plan) {
+    return plan->route_windows.count
+           || queries_any_command(plan, macos_account_open_window_command, nullptr)
+           || plan_uses_account_window_links(plan);
+}
+
+static bool plan_reads_account_window_name(const struct plan *plan) {
+    EACH (resource, plan->resources) {
+        if (!slice_is(plan_str(plan, resource->source), "exactPage"))
+            continue;
+        const struct types_row *type = plan_type(plan, resource->ty);
+        for (uint32_t i = 0; i < type->fields.len; i++)
+            if (slice_is(plan_str(plan, plan_field(plan, type->fields.start + i)->name), "name"))
+                return true;
+    }
+    return false;
+}
+
+static bool plan_uses_account_named_multiple_windows(const struct plan *plan) {
+    return plan_uses_account_multiple_windows(plan) && plan_reads_account_window_name(plan);
+}
+
+// Mirrors SelectedPlan::menus and selection::menu_commands in host/macos/src/select.rs
+// and apple/tool/src/selection.rs.
+static bool plan_requires_account_menus(const struct plan *plan) {
+    if (core_plan_binds_property(plan, GENERATED_PROP_ID_ACCESSIBILITY_KEY_SHORTCUTS)
+        || core_plan_binds_property(plan, GENERATED_PROP_ID_MENU_REMOVE)
+        || core_plan_binds_property(plan, GENERATED_PROP_ID_MENU_KEYS)
+        || plan_uses_account_menu_commands(plan))
+        return true;
+    EACH (binding, plan->bindings)
+        if (native_tables_binding_uses_menu_placement(plan, *binding, TEXT("dock"))
+            || native_tables_binding_uses_menu_placement(plan, *binding, TEXT("status"))
+            || native_tables_binding_uses_menu_placement(plan, *binding, TEXT("search")))
+            return true;
+    return false;
+}
+
+static bool macos_account_host_command(void *context, struct slice name, uint64_t argc) {
+    (void)context;
+    return slice_is(name, "openURL") || slice_is(name, "share") || slice_is(name, "close") && argc == 0
+           || slice_is(name, "saveFile.text") || slice_is(name, "setScheme")
+           || core_plan_appkit_command(name)
+           || slice_in(name, "focus", "blur", "selectText", "setRangeText", "format")
+           || slice_is(name, "setSelectionRange") && argc == 3
+           || slice_is(name, "requestFullscreen") && argc == 0
+           || slice_is(name, "scrollIntoView") && (argc == 4 || argc == 7)
+           || slice_is(name, "scrollBy") && argc == 3;
+}
+
+static bool plan_uses_account_host_commands(const struct plan *plan) {
+    if (queries_any_command(plan, macos_account_host_command, nullptr))
+        return true;
+    for (uint32_t i = 0; i < plan->types.count; i++)
+        if (plan_is_text_range(plan, i))
+            return true;
+    EACH (node, plan->nodes)
+        if (lists_selection(plan, node).some)
+            return true;
+    return false;
+}
 
 static struct json range_for(struct slice_slice_map files, struct slice file, struct syntax_span span) {
     const struct slice *text = slice_slice_map_get(files, file);
@@ -141,6 +369,17 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
         slice_slice_map_put(&session.contract_overlays, canonical, source);
     if (web) {
         int result = web_check_site(path, &session, findings);
+        struct slice_option parent = path_parent(path);
+        struct manifest manifest = {};
+        struct slice manifest_error = {};
+        if (parent.some && manifest_read(parent.value.length ? parent.value : TEXT("."), &manifest, &manifest_error)) {
+            struct json widgets = json_member(&manifest.json, TEXT("widgets"));
+            if (widgets.kind == JSON_ARRAY && widgets.array.count)
+                PUSH(findings, OBJECT({TEXT("id"), json_text(TEXT("check.warning"))},
+                                      {TEXT("severity"), json_text(TEXT("warning"))},
+                                      {TEXT("message"), json_text(TEXT("`widgets` in app.json has no effect on web. An iPhone app has them: run `exact build ios`."))},
+                                      {TEXT("actual"), json_text(TEXT("widgets"))}));
+        }
         collect_read(read_files, &report);
         return result;
     }
@@ -159,8 +398,23 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
             check_mobile_warnings(plan, map, host, ok && report.ok, strict, &warnings);
         } else {
             ok = check_field_decorations(plan, host, &message);
-            if (ok && slice_is(host, "macos"))
+            if (ok && slice_is(host, "macos")) {
                 ok = check_engine_host(plan, map, host, &message, &errors) && !errors.count;
+                bool account_collection = compiled.kind == PORT_COMPILED_COLLECTION
+                                          && collection_plan_account_partition(&compiled.collection.plan).some;
+                if (account_collection) {
+                    uint32_t kept = 0;
+                    EACH (error, errors) {
+                        if (slice_in(error->id, "completion.exactAccount", "completion.exactSignIn",
+                                     "completion.exactSignOut", "resource.exactAccount",
+                                     "send.exactSignIn", "send.exactSignOut"))
+                            continue;
+                        errors.at[kept++] = *error;
+                    }
+                    errors.count = kept;
+                    ok = !errors.count;
+                }
+            }
         }
         if ((warnings.count || errors.count) && map->sources) {
             const struct sources_sources *sources = map->sources;
@@ -172,10 +426,109 @@ static int check_source(struct slice host, struct slice path, struct slice sourc
         if (!ok && message.length)
             PUSH(&errors, {.message = message});
     }
+    if (!preview && slice_in(host, "macos", "linux")) {
+        struct slice_option parent = path_parent(path);
+        struct manifest manifest = {};
+        struct slice manifest_error = {};
+        if (parent.some && manifest_read(parent.value.length ? parent.value : TEXT("."), &manifest, &manifest_error)) {
+            struct json widgets = json_member(&manifest.json, TEXT("widgets"));
+            if (widgets.kind == JSON_ARRAY && widgets.array.count)
+                PUSH(findings, finding(&((struct compile_error){
+                    .pass = TEXT("mobile-warning"),
+                    .id = TEXT("widgets"),
+                    .message = format("`widgets` in app.json has no effect on {}. An iPhone app has them: run `exact build ios`.", host),
+                }), &report));
+        }
+    }
+    if (ok && !preview && slice_in(host, "macos", "linux")) {
+        struct slice_option parent = path_parent(path);
+        struct manifest manifest = {};
+        struct slice manifest_error = {};
+        if (parent.some && manifest_read(parent.value.length ? parent.value : TEXT("."), &manifest, &manifest_error)) {
+            struct slice root = parent.value.length ? parent.value : TEXT(".");
+            const struct plan *checked_plan = compiled.kind == PORT_COMPILED_ORDINARY
+                                                  ? &compiled.ordinary.first
+                                                  : &compiled.collection.plan.plan;
+            bool account_collection = compiled.kind == PORT_COMPILED_COLLECTION
+                                      && collection_plan_account_partition(&compiled.collection.plan).some;
+            if (slice_is(host, "macos") && account_collection) {
+                struct macos_app_config config = {};
+                struct slice config_error = {};
+                struct slice_option name = path_file_name(root);
+                bool parsed = macos_parse_config(&manifest.json, name.some ? name.value : TEXT("app"),
+                                                 &config, &config_error);
+                struct slice prohibited = {};
+                if (parsed
+                    && (config.window.keep_running || config.accessory || config.workspace.some
+                        || config.document.kind == JSON_OBJECT || macos_launches_documents(&manifest.json)
+                        || plan_reads_viewport(checked_plan) || manifest_has_rust_drawing(&manifest.json)
+                        || plan_uses_account_named_multiple_windows(checked_plan)
+                        || plan_requires_account_menus(checked_plan)
+                        || plan_uses_account_navigation_chrome(checked_plan)
+                        || plan_uses_account_host_commands(checked_plan)
+                        || select_frames(checked_plan) || select_video(checked_plan)
+                        || select_vectors(checked_plan)
+                        || plan_uses_custom_fonts(checked_plan)
+                        || plan_uses_account_native_events(checked_plan)))
+                    prohibited = TEXT("The macOS account collection supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
+                else if (path_is_file(path_join(root, TEXT("app.ibc"))))
+                    prohibited = TEXT("Remove bundled `app.ibc` from this macOS account collection.");
+                else if (path_is_file(path_join(root, TEXT("app.ts"))))
+                    prohibited = TEXT("Remove app.ts from this macOS account collection.");
+                else if (path_exists(path_join(root, TEXT("delivery.json"))))
+                    prohibited = TEXT("Remove delivery.json from this macOS account collection.");
+                else if (parsed && config.store)
+                    prohibited = TEXT("Remove host.macos.store from this macOS account collection.");
+                if (prohibited.length)
+                    PUSH(&errors, ((struct compile_error){.message = prohibited}));
+            }
+            if (slice_is(host, "macos") && queries_has_app_sources(checked_plan)
+                && !path_is_file(path_join(root, TEXT("app.ts")))) {
+                struct macos_app_config config = {};
+                struct slice config_error = {};
+                struct slice_option name = path_file_name(root);
+                if (macos_parse_config(&manifest.json, name.some ? name.value : TEXT("app"), &config,
+                                       &config_error)
+                    && config.rust_package.some) {
+                    bool store = config.store && path_is_file(path_join(root, TEXT("store.rs")));
+                    if (!store)
+                        PUSH(&errors, ((struct compile_error){
+                            .message = format("Use host.macos.store with store.rs to call {} on the Mac, or supply app.ts.",
+                                              config.rust_package.value),
+                        }));
+                }
+            }
+            if (slice_is(host, "linux")) {
+                struct activity_list activities = {};
+                struct slice activity_error = {};
+                struct json host_config = json_member(&manifest.json, TEXT("host"));
+                struct json linux = json_member(&host_config, TEXT("linux"));
+                struct json updates = json_member(&linux, TEXT("activityUpdates"));
+                if (linux_activity_provider_selected(checked_plan, &manifest.json)
+                    && manifest_live_activities(&manifest, &activities, &activity_error)) {
+                    if (json_get(&linux, TEXT("activityUpdates"))) {
+                        PUSH(&errors, ((struct compile_error){
+                            .message = TEXT("Linux activity push requires a signed drawing release."),
+                        }));
+                    } else {
+                        EACH (activity, activities)
+                            if (activity->push && json_member(&updates, activity->kind).kind != JSON_STRING) {
+                                struct slice message = format("Activity {} requires push. Set its public HTTPS URL in host.linux.activityUpdates for a signed drawing release.",
+                                                              activity->kind);
+                                if (queries_any_command(checked_plan, linux_delivery_command, nullptr))
+                                    message = format("{} Linux live Rust queries also need support for delivery commands", message);
+                                PUSH(&errors, ((struct compile_error){.message = message}));
+                                break;
+                            }
+                    }
+                }
+            }
+        }
+    }
     EACH (error, errors)
         PUSH(findings, finding(error, &report));
     collect_read(read_files, &report);
-    return ok && report.ok ? 0 : 1;
+    return ok && report.ok && !errors.count ? 0 : 1;
 }
 
 int check_one_host(struct slice host, struct slice path, struct slice source, bool strict,
