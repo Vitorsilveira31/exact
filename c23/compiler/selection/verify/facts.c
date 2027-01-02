@@ -383,6 +383,11 @@ static struct verify_fact_result verify_facts_requests(
     return verify_fact_observed(TEXT("requests"), evidence, coverage, (struct slice_list){});
 }
 
+static int verify_unpaired_order(const void *a, const void *b) {
+    const struct verify_unpaired *left = a, *right = b;
+    return slice_compare(left->target, right->target);
+}
+
 static struct verify_fact_result verify_facts_single_results(
     const struct verify_walk *walk, const struct slice_list *fixed,
     const struct slice_list *varied, bool app_calls_checked) {
@@ -407,6 +412,17 @@ static struct verify_fact_result verify_facts_single_results(
                    "; {} app-call schedules, {} late, {} duplicate, {} newer-first ({} superseded), {} restore pairs",
                    checks->app_schedules, checks->app_late, checks->app_duplicates,
                    checks->app_pairs, checks->app_superseded, (uint64_t)checks->app_tried_restore);
+        if (checks->unpaired.count) {
+            struct verify_unpaired *targets = copied(checks->unpaired.at,
+                                                       checks->unpaired.count * sizeof *targets);
+            qsort(targets, checks->unpaired.count, sizeof *targets, verify_unpaired_order);
+            put(&detail, TEXT("; unresolved newer-first pairs by target: "));
+            for (uint32_t i = 0; i < checks->unpaired.count; i++) {
+                if (i)
+                    put(&detail, TEXT(", "));
+                put_format(&detail, "{} ({})", targets[i].target, targets[i].count);
+            }
+        }
     }
     struct slice kind = verify_walk_evidence_kind(walk);
     struct json evidence = verify_evidence(walk, &claim_fixed, &claim_varied, &kind);

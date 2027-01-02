@@ -11,6 +11,7 @@ struct session_reply_message {
 enum session_message_kind : uint8_t {
     SESSION_MSG_CALL,
     SESSION_MSG_CLOSE,
+    SESSION_MSG_CARRIED,
 };
 
 struct session_message {
@@ -21,6 +22,7 @@ struct session_message {
     struct slice error_message;
     struct channel_sender *reply;
     struct channel_receiver *ack;
+    struct session_call_job *carried;
 };
 
 // The socket name of the session kept under `dir`.

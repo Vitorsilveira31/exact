@@ -485,5 +485,10 @@ static bool verify_walk_run(struct verify_app *app, const struct expanded *expan
     }
 finish:
     verify_child_journal_close(&journal);
+    if (walk->cancelled || verify_cancelled(app)) {
+        walk->cancelled = true;
+        *error = TEXT("the walk was cancelled");
+        return false;
+    }
     return ok;
 }

@@ -9,6 +9,9 @@
 
 struct process_context {
     struct verify_process_transport *process;
+    struct slice executable;
+    void *token;
+    bool (*cancelled)(void *);
     uint64_t key;
     bool ready;
     struct verify_world_heard pending;
@@ -109,19 +112,38 @@ static enum verify_carrier_event process_call(struct process_context *context, u
     return VERIFY_CARRIER_ANSWERED;
 }
 
-static struct api_reply process_answer(struct process_context *context,
-                                       struct slice source, struct u8_list args) {
+static bool start_transport(struct process_context *context, struct slice *error) {
+    const char *spawn_error = nullptr;
+    context->process = verify_process_transport_spawn(slice_c(context->executable), nullptr, 0,
+                                                       &spawn_error);
+    if (!context->process) {
+        *error = slice_copy(slice_of(spawn_error ? spawn_error : "the carrier did not start"));
+        free((void *)spawn_error);
+        return false;
+    }
+    verify_process_transport_set_cancel(context->process, context->token, context->cancelled);
+    return true;
+}
+
+struct api_reply verify_process_call(struct process_context *context, struct slice source,
+                                     struct u8_list args) {
     if (context->key == UINT64_MAX)
         return failure(source, TEXT("carrier call key overflow"));
     uint64_t key = ++context->key;
     struct api_reply reply = {};
     struct slice why = {};
+    if (!context->process && !start_transport(context, &why))
+        return failure(source, why);
     enum verify_carrier_event event = process_call(context, key, source, args, &reply, &why);
-    return event == VERIFY_CARRIER_ANSWERED ? reply : failure(source, why);
+    if (event == VERIFY_CARRIER_ANSWERED)
+        return reply;
+    reply = failure(source, why);
+    verify_process_close(context);
+    return reply;
 }
 
 static struct api_reply answer(void *opaque, struct slice source, struct u8_list args) {
-    return process_answer(opaque, source, args);
+    return verify_process_call(opaque, source, args);
 }
 
 static bool issued(void *opaque, const struct data_capability *capability,
@@ -129,7 +151,7 @@ static bool issued(void *opaque, const struct data_capability *capability,
                    struct api_reply *out) {
     (void)capability;
     (void)target;
-    *out = process_answer(opaque, source, args);
+    *out = verify_process_call(opaque, source, args);
     return true;
 }
 
@@ -197,67 +219,48 @@ static bool receive(void *opaque, uint64_t timeout_ms, struct verify_world_heard
     return true;
 }
 
-static void destroy(void *opaque) {
-    struct process_context *context = opaque;
+void verify_process_close(struct process_context *context) {
     if (context == NULL) return;
     verify_process_transport_drop(context->process);
     context->process = NULL;
-    // The verify_world owner frees this context with its arena.
 }
 
-// The caller supplies only the executable returned by a faithful built() port and argv words.
-// Ownership transfers into the returned verify_world, including all child teardown.
-static struct verify_world *verify_world_process_start(const char *executable,
-                                                       const char *const *arguments,
-                                                       size_t argument_count,
-                                                       struct slice *error) {
-    const char *spawn_error = NULL;
-    struct verify_process_transport *process =
-        verify_process_transport_spawn(executable, arguments, argument_count, &spawn_error);
-    if (process == NULL) {
-        *error = format("{}", slice_of(spawn_error ? spawn_error : "the carrier did not start"));
-        free((void *)spawn_error);
-        return NULL;
+static void destroy(void *opaque) {
+    verify_process_close(opaque);
+}
+
+static struct process_context *start_process(struct slice executable, struct slice *error,
+                                             void *token, bool (*cancelled)(void *)) {
+    if (!executable.length || memchr(executable.at, '\0', executable.length)) {
+        *error = TEXT("invalid carrier executable path");
+        return nullptr;
     }
     struct process_context *context = NEW(struct process_context);
-    context->process = process;
-    struct verify_world_carrier carrier = {
-        .context = context,
-        .answer = answer,
-        .issued = issued,
-        .reads_target = reads_target,
-        .stateful = stateful,
-        .state_key = state_key,
-        .reset = reset,
-        .destroy = destroy,
-        .ask = ask,
-        .receive = receive,
-    };
-    struct verify_world *world = verify_world_new(&carrier);
-    if (world == NULL) {
-        destroy(context);
-        *error = TEXT("could not create verify_world");
-    }
-    return world;
+    context->executable = executable;
+    context->token = token;
+    context->cancelled = cancelled;
+    return start_transport(context, error) ? context : nullptr;
 }
 
-static struct verify_world *verify_world_process_start_slice(
-    struct slice executable, const char *const *arguments, size_t argument_count,
-    struct slice *error) {
-    if (!executable.length || memchr(executable.at, '\0', executable.length) != NULL) {
-        *error = TEXT("invalid carrier executable path");
-        return NULL;
+struct process_context *verify_process_open_cancellable(struct slice app, struct slice checkout,
+                                                        struct slice *error, void *token,
+                                                        bool (*cancelled)(void *)) {
+    struct verify_carrier_build_result built =
+        verify_carrier_built_for_app_cancellable(app, checkout, token, cancelled);
+    if (built.kind != VERIFY_CARRIER_BUILT) {
+        *error = built.refusal.length ? built.refusal : TEXT("the app carrier did not build");
+        return nullptr;
     }
-    char *path = malloc((size_t)executable.length + 1);
-    if (path == NULL) {
-        *error = TEXT("allocate carrier executable path: out of memory");
-        return NULL;
+    if (cancelled && cancelled(token)) {
+        *error = TEXT("cancelled");
+        return nullptr;
     }
-    memcpy(path, executable.at, executable.length);
-    path[executable.length] = '\0';
-    struct verify_world *world = verify_world_process_start(path, arguments, argument_count, error);
-    free(path);
-    return world;
+    return start_process(built.executable, error, token, cancelled);
+}
+
+struct process_context *verify_process_open(struct slice app, struct slice checkout,
+                                            struct slice *error) {
+    return verify_process_open_cancellable(app, checkout, error, nullptr, nullptr);
 }
 
 struct verify_world_process_prepared verify_world_process_prepare(struct slice app,
@@ -275,15 +278,26 @@ struct verify_world_process_prepared verify_world_process_prepare(struct slice a
         };
 
     struct slice error = {};
-    struct verify_world *world =
-        verify_world_process_start_slice(built.executable, nullptr, 0, &error);
-    if (!world)
+    struct process_context *context = start_process(built.executable, &error, nullptr, nullptr);
+    if (!context)
         return (struct verify_world_process_prepared){
             .kind = VERIFY_WORLD_PROCESS_START_REFUSED,
             .reason = error.length ? error : TEXT("the app carrier did not start"),
         };
+    struct verify_world_carrier carrier = {
+        .context = context,
+        .answer = answer,
+        .issued = issued,
+        .reads_target = reads_target,
+        .stateful = stateful,
+        .state_key = state_key,
+        .reset = reset,
+        .destroy = destroy,
+        .ask = ask,
+        .receive = receive,
+    };
     return (struct verify_world_process_prepared){
         .kind = VERIFY_WORLD_PROCESS_READY,
-        .world = world,
+        .world = verify_world_new(&carrier),
     };
 }

@@ -1,4 +1,5 @@
 #include "src_canonical.h"
+#include "../../compiler/driver/driver.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -52,7 +53,7 @@ static struct slice session_verify_src_canonical_static_name(struct slice line) 
     };
     for (size_t i = 0; i < sizeof visibility / sizeof visibility[0]; i++)
         if (slice_starts(line, visibility[i])) {
-            line = slice_range(line, visibility[i].length, line.length);
+            line = session_verify_src_canonical_trim(slice_range(line, visibility[i].length, line.length));
             break;
         }
     if (!slice_starts(line, TEXT("static ")))
@@ -280,6 +281,8 @@ static bool session_verify_src_canonical_walk(struct slice root, struct slice re
                 (*count)++;
                 if (!session_verify_src_canonical_inventory_contains(found.at[i].path,
                                                                        found.at[i].name)) {
+                    print_error(format("{}:{}: unlisted static `{}`\n", child,
+                                       (uint64_t)found.at[i].line, found.at[i].name));
                     ok = false;
                     break;
                 }
@@ -306,25 +309,6 @@ bool session_verify_src_canonical_verify_inventory(struct slice root, uint32_t *
     return true;
 }
 
-static struct slice session_verify_src_canonical_root(void) {
-    char cwd[4096];
-    if (!getcwd(cwd, sizeof cwd))
-        return (struct slice){};
-    struct slice root = slice_of(cwd);
-    for (;;) {
-        struct slice probe = format("{}/engine/core/src", root);
-        struct stat info = {};
-        if (!stat(slice_c(probe), &info) && S_ISDIR(info.st_mode))
-            return root;
-        if (slice_is(root, TEXT("/")))
-            return (struct slice){};
-        uint32_t end = root.length;
-        while (end > 1 && root.at[end - 1] != '/')
-            end--;
-        root = slice_range(root, 0, end > 1 ? end - 1 : 1);
-    }
-}
-
 bool verify_test_session_verify_src_canonical(void) {
     static const char source[] =
         "static FIRST: u8 = 0; // retained\n"
@@ -333,15 +317,16 @@ bool verify_test_session_verify_src_canonical(void) {
         "mod tests {\n"
         "  static IGNORED: u8 = 1;\n"
         "}\n"
-        "static LOWER: u8 = 0;\n"
+        "static lower: u8 = 0;\n"
+        "static UNLISTED_MUTABLE_CACHE: u8 = 0;\n"
         "static { NOT_A_DECL }\n";
     struct session_verify_src_canonical_static_list found =
-        session_verify_src_canonical_scan_statics(TEXT("fixture.rs"), slice_of(source));
+        session_verify_src_canonical_scan_statics(TEXT("runner/src/synthetic_seed.rs"), slice_of(source));
     uint32_t inventory_count = 0;
     enum session_verify_src_canonical_class class = SESSION_VERIFY_SRC_CANONICAL_FIXED;
-    struct slice root = session_verify_src_canonical_root();
-    return found.count == 2
-           && slice_equal(found.at[0].path, TEXT("fixture.rs"))
+    struct slice root = root_checkout();
+    return found.count == 3
+           && slice_equal(found.at[0].path, TEXT("runner/src/synthetic_seed.rs"))
            && found.at[0].line == 1 && slice_equal(found.at[0].name, TEXT("FIRST"))
            && found.at[1].line == 2 && slice_equal(found.at[1].name, TEXT("SECOND_2"))
            && session_verify_src_canonical_inventory_contains(
@@ -349,8 +334,8 @@ bool verify_test_session_verify_src_canonical(void) {
            && session_verify_src_canonical_classify(
                TEXT("kernel/style/src/style/roles.rs"), TEXT("GENERATION"), &class)
            && class == SESSION_VERIFY_SRC_CANONICAL_CROSS_SESSION_COUNTER
-           && !session_verify_src_canonical_inventory_contains(
-               TEXT("runner/src/synthetic_seed.rs"), TEXT("UNLISTED_MUTABLE_CACHE"))
+           && found.at[2].line == 8 && slice_is(found.at[2].name, "UNLISTED_MUTABLE_CACHE")
+           && !session_verify_src_canonical_inventory_contains(found.at[2].path, found.at[2].name)
            && root.length
            && session_verify_src_canonical_verify_inventory(root, &inventory_count)
            && inventory_count >= 50;

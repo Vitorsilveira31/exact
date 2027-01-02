@@ -28,7 +28,7 @@ static bool session_verify_src_authored_tests_write(struct slice path, struct sl
 static struct slice session_verify_src_authored_tests_temp(void) {
     const char *temporary = getenv("TMPDIR");
     if (!temporary || !temporary[0])
-        temporary = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        temporary = "/tmp";
     struct slice pattern =
         format("{}/exact-authored-tests-XXXXXX", slice_of(temporary));
     char *root = mkdtemp((char *)pattern.at);
@@ -184,6 +184,15 @@ static void session_verify_src_authored_tests_fixture_drop(
 }
 
 static bool session_verify_src_authored_tests_burst_key_needs_handler(void) {
+    struct contract_test_result recorded = {};
+    PUSH(&recorded.inputs, TEXT("key list \"j\""));
+    PUSH(&recorded.handler_actions, (struct slice){});
+    PUSH(&recorded.skipped_actions, false);
+    struct slice missing = authored_missing_handler(&recorded);
+    if (!slice_contains(missing, TEXT("key list"))
+        || !slice_contains(missing, TEXT("did not run its input handler")))
+        return false;
+
     struct session_verify_src_authored_tests_fixture fixture = {};
     if (!session_verify_src_authored_tests_fixture(
             TEXT("component App:\n"
@@ -195,11 +204,11 @@ static bool session_verify_src_authored_tests_burst_key_needs_handler(void) {
             &fixture))
         return false;
     struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
-    struct json obligation = json_member(claim, TEXT("obligation"));
-    bool ok = slice_is(json_member(claim, TEXT("verdict")).string, "unknown")
+    struct json obligation = json_member(&claim, TEXT("obligation"));
+    bool ok = slice_is(json_member(&claim, TEXT("verdict")).string, "unknown")
               && obligation.kind == JSON_STRING
-              && slice_contains(obligation.string, TEXT("key list"))
-              && slice_contains(obligation.string, TEXT("did not run its input handler"));
+              && slice_is(obligation.string,
+                          "Key \"j\" needs a focused control with a keydown handler. Check the focus of \"list\".");
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
@@ -238,7 +247,7 @@ static bool session_verify_src_authored_tests_burst_replays_stale_focus(void) {
     struct json claim = loaded ? session_verify_src_authored_tests_claim(&fixture, 0) : json_null();
     bool ok = ran && fixture.file.tests.count == 1 && observed.assertions.count == 1
               && slice_contains(observed.assertions.at[0].second, TEXT("selected"))
-              && slice_is(json_member(claim, TEXT("verdict")).string, "false");
+              && slice_is(json_member(&claim, TEXT("verdict")).string, "false");
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
@@ -271,7 +280,7 @@ static bool session_verify_src_authored_tests_emit_from_original_fixture(void) {
     struct json claim = copied ? session_verify_src_authored_tests_claim(&fixture, 0) : json_null();
     bool ok = ran && fixture.file.tests.count == 1 && observed.assertions.count == 1
               && slice_contains(observed.assertions.at[0].second, TEXT("no view"))
-              && slice_is(json_member(claim, TEXT("verdict")).string, "false");
+              && slice_is(json_member(&claim, TEXT("verdict")).string, "false");
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
@@ -341,7 +350,9 @@ static bool session_verify_src_authored_tests_unavailable_targets_are_false(void
     bool ok = fixture.file.tests.count == 4;
     for (uint32_t i = 0; ok && i < fixture.file.tests.count; i++) {
         struct json claim = session_verify_src_authored_tests_claim(&fixture, i);
-        ok = slice_is(json_member(claim, TEXT("verdict")).string, "false");
+        ok = slice_is(json_member(&claim, TEXT("verdict")).string, "false");
+        if (!ok)
+            fprintf(stderr, "unavailable target %u: %s\n", i, slice_c(json_print(claim)));
     }
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
@@ -382,10 +393,10 @@ static bool session_verify_src_authored_tests_wired_control_refusals(void) {
     struct json repeated = session_verify_src_authored_tests_claim(&fixture, 0);
     struct json unwired = session_verify_src_authored_tests_claim(&fixture, 1);
     struct json focus = session_verify_src_authored_tests_claim(&fixture, 2);
-    ok = ok && slice_is(json_member(repeated, TEXT("verdict")).string, "held")
-         && slice_is(json_member(unwired, TEXT("verdict")).string, "unknown")
-         && slice_is(json_member(focus, TEXT("verdict")).string, "unknown")
-         && slice_contains(json_member(focus, TEXT("obligation")).string,
+    ok = ok && slice_is(json_member(&repeated, TEXT("verdict")).string, "held")
+         && slice_is(json_member(&unwired, TEXT("verdict")).string, "unknown")
+         && slice_is(json_member(&focus, TEXT("verdict")).string, "unknown")
+         && slice_contains(json_member(&focus, TEXT("obligation")).string,
                            TEXT("press title did not run its input handler"));
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
@@ -407,7 +418,9 @@ static bool session_verify_src_authored_tests_touch_reads_character(void) {
             &fixture))
         return false;
     struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
-    bool ok = slice_is(json_member(claim, TEXT("verdict")).string, "held");
+    bool ok = slice_is(json_member(&claim, TEXT("verdict")).string, "held");
+    if (!ok)
+        fprintf(stderr, "touch character: %s\n", slice_c(json_print(claim)));
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
@@ -462,7 +475,7 @@ static bool session_verify_src_authored_tests_request_from_notes_tap(void) {
         if (!ok)
             break;
         struct json claim = session_verify_src_authored_tests_claim(&fixture, i);
-        ok = slice_is(json_member(claim, TEXT("verdict")).string, verdicts[i]);
+        ok = slice_is(json_member(&claim, TEXT("verdict")).string, verdicts[i]);
         ok = ok && (i == 0 ? observed.assertions.count == 0
                            : observed.assertions.count > 0);
     }
@@ -499,8 +512,8 @@ static bool session_verify_src_authored_tests_request_body_from_engine(void) {
     struct json equivalent = session_verify_src_authored_tests_claim(&fixture, 0);
     struct json different = session_verify_src_authored_tests_claim(&fixture, 1);
     bool ok = ran && observed.assertions.count == 0 && fixture.file.tests.count == 2
-              && slice_is(json_member(equivalent, TEXT("verdict")).string, "held")
-              && slice_is(json_member(different, TEXT("verdict")).string, "false");
+              && slice_is(json_member(&equivalent, TEXT("verdict")).string, "held")
+              && slice_is(json_member(&different, TEXT("verdict")).string, "false");
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
@@ -531,7 +544,7 @@ static bool session_verify_src_authored_tests_request_count_from_engine(void) {
     bool ran = session_verify_src_authored_tests_run(&fixture, 0, &observed);
     struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
     bool ok = ran && observed.assertions.count == 1
-              && slice_is(json_member(claim, TEXT("verdict")).string, "false");
+              && slice_is(json_member(&claim, TEXT("verdict")).string, "false");
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
@@ -557,8 +570,8 @@ static bool session_verify_src_authored_tests_launch_get_body_forms(void) {
     struct json bodiless = session_verify_src_authored_tests_claim(&fixture, 0);
     struct json null = session_verify_src_authored_tests_claim(&fixture, 1);
     bool ok = ran && launch.assertions.count == 0 && fixture.file.tests.count == 2
-              && slice_is(json_member(bodiless, TEXT("verdict")).string, "held")
-              && slice_is(json_member(null, TEXT("verdict")).string, "held");
+              && slice_is(json_member(&bodiless, TEXT("verdict")).string, "held")
+              && slice_is(json_member(&null, TEXT("verdict")).string, "held");
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
@@ -570,7 +583,7 @@ static bool session_verify_src_authored_tests_voice_fixture_records_mapped_tap(v
         return false;
     struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
     bool ok = fixture.file.tests.count > 0
-              && slice_is(json_member(claim, TEXT("verdict")).string, "held");
+              && slice_is(json_member(&claim, TEXT("verdict")).string, "held");
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
@@ -594,7 +607,17 @@ static bool session_verify_src_authored_tests_deferred_reply_fixtures(void) {
                            ? TEXT("false")
                            : TEXT("unknown"))
                     : TEXT("held");
-            ok = slice_is(json_member(claim, TEXT("verdict")).string, expected);
+            struct json verdict = json_member(&claim, TEXT("verdict"));
+            ok = verdict.kind == JSON_STRING && slice_equal(verdict.string, expected);
+            if (slice_is(name, "fails at 138: a deferral held nothing before a reload")) {
+                struct json why = json_member(&claim, TEXT("obligation"));
+                ok = ok && why.kind == JSON_STRING && slice_contains(why.string, TEXT("line 138:"))
+                     && slice_contains(why.string, TEXT("held no reply"));
+            }
+            if (!ok)
+                fprintf(stderr, "deferred reply fixture %s test %s: expected %s, got %s\n",
+                        slice_c(cases[i]), slice_c(name), slice_c(expected),
+                        slice_c(json_print(claim)));
         }
         session_verify_src_authored_tests_fixture_drop(&fixture);
         if (!ok)
@@ -619,8 +642,8 @@ static bool session_verify_src_authored_tests_timer_native_edit_is_unknown(void)
             &fixture))
         return false;
     struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
-    struct json obligation = json_member(claim, TEXT("obligation"));
-    bool ok = slice_is(json_member(claim, TEXT("verdict")).string, "unknown")
+    struct json obligation = json_member(&claim, TEXT("obligation"));
+    bool ok = slice_is(json_member(&claim, TEXT("verdict")).string, "unknown")
               && obligation.kind == JSON_STRING
               && slice_contains(obligation.string, TEXT("line 2"))
               && slice_contains(obligation.string, TEXT("setRangeText"));
@@ -651,13 +674,16 @@ static bool session_verify_src_authored_tests_later_unmodeled_input_keeps_failur
     struct json closed = session_verify_src_authored_tests_claim(&fixture, 0);
     struct json open = session_verify_src_authored_tests_claim(&fixture, 1);
     struct slice closed_text = json_print(closed);
-    struct json open_obligation = json_member(open, TEXT("obligation"));
-    bool ok = slice_is(json_member(closed, TEXT("verdict")).string, "false")
+    struct json open_obligation = json_member(&open, TEXT("obligation"));
+    bool ok = slice_is(json_member(&closed, TEXT("verdict")).string, "false")
               && slice_contains(closed_text, TEXT("Closed"))
               && slice_contains(closed_text, TEXT("drag"))
-              && slice_is(json_member(open, TEXT("verdict")).string, "unknown")
+              && slice_is(json_member(&open, TEXT("verdict")).string, "unknown")
               && open_obligation.kind == JSON_STRING
               && slice_contains(open_obligation.string, TEXT("drag"));
+    if (!ok)
+        fprintf(stderr, "later unmodeled input: closed=%s open=%s\n",
+                slice_c(closed_text), slice_c(json_print(open)));
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
@@ -807,32 +833,42 @@ static bool session_verify_src_authored_tests_supplied_answers_are_unknown(void)
     struct json claim =
         verify_authored_check(&file.tests.at[0], true, nullptr, nullptr, nullptr,
                               (struct slice){}, &file);
-    return slice_is(json_member(claim, TEXT("verdict")).string, "unknown")
-           && slice_is(json_member(claim, TEXT("obligation")).string,
+    return slice_is(json_member(&claim, TEXT("verdict")).string, "unknown")
+           && slice_is(json_member(&claim, TEXT("obligation")).string,
                        "the walk's supplied app answers cannot start a fresh test session");
 }
 
 bool verify_test_session_verify_src_authored_tests(void) {
-    return session_verify_src_authored_tests_timer_native_edit_is_unknown()
-           && session_verify_src_authored_tests_enter_key_forms()
-           && session_verify_src_authored_tests_request_assertions()
-           && session_verify_src_authored_tests_request_body_semantics()
-           && session_verify_src_authored_tests_bodiless_and_null()
-           && session_verify_src_authored_tests_missing_method_is_refused()
-           && session_verify_src_authored_tests_burst_key_needs_handler()
-           && session_verify_src_authored_tests_burst_replays_stale_focus()
-           && session_verify_src_authored_tests_emit_from_original_fixture()
-           && session_verify_src_authored_tests_deferred_emit_fixture()
-           && session_verify_src_authored_tests_deferred_emit_reload()
-           && session_verify_src_authored_tests_unavailable_targets_are_false()
-           && session_verify_src_authored_tests_wired_control_refusals()
-           && session_verify_src_authored_tests_touch_reads_character()
-           && session_verify_src_authored_tests_request_from_notes_tap()
-           && session_verify_src_authored_tests_request_body_from_engine()
-           && session_verify_src_authored_tests_request_count_from_engine()
-           && session_verify_src_authored_tests_launch_get_body_forms()
-           && session_verify_src_authored_tests_voice_fixture_records_mapped_tap()
-           && session_verify_src_authored_tests_deferred_reply_fixtures()
-           && session_verify_src_authored_tests_later_unmodeled_input_keeps_failure()
-           && session_verify_src_authored_tests_supplied_answers_are_unknown();
+    bool ok = true;
+#define RUN_AUTHORED_CASE(test) \
+    do { \
+        if (!(test)()) { \
+            fprintf(stderr, "authored test failed: %s\n", #test); \
+            ok = false; \
+        } \
+    } while (0)
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_timer_native_edit_is_unknown);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_enter_key_forms);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_assertions);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_body_semantics);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_bodiless_and_null);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_missing_method_is_refused);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_burst_key_needs_handler);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_burst_replays_stale_focus);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_emit_from_original_fixture);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_deferred_emit_fixture);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_deferred_emit_reload);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_unavailable_targets_are_false);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_wired_control_refusals);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_touch_reads_character);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_from_notes_tap);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_body_from_engine);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_count_from_engine);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_launch_get_body_forms);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_voice_fixture_records_mapped_tap);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_deferred_reply_fixtures);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_later_unmodeled_input_keeps_failure);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_supplied_answers_are_unknown);
+#undef RUN_AUTHORED_CASE
+    return ok;
 }

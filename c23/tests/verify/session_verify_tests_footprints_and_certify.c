@@ -14,14 +14,19 @@ static bool session_verify_tests_footprints_and_certify_frames(void) {
         "component Probe:\n"
         "  state probeSlot = 0\n"
         "  state userSlot = 0\n"
+        "  task poll mount:\n"
+        "    every(1000, tick)\n"
         "  action helper:\n"
         "    probeSlot = probeSlot + 1\n"
         "  action tick:\n"
         "    helper()\n"
+        "  action userTap:\n"
+        "    userSlot = userSlot + 1\n"
         "  after clock \"probe only writes probeSlot\":\n"
         "    only writes probeSlot\n"
         "  view:\n"
-        "    text \"probe\"\n";
+        "    button press=userTap testId=\"tap\":\n"
+        "      text `${probeSlot}`\n";
     struct ast_file file = {};
     struct expanded expanded = {};
     struct syntax_error syntax = {};
@@ -38,32 +43,21 @@ static bool session_verify_tests_footprints_and_certify_frames(void) {
         &footprints, (struct property_kind){.kind = PROPERTY_KIND_CLOCK}, (struct slice){},
         allowed);
     if (!clean.checked || clean.writes.count != 1
-        || !slice_is(clean.writes.at[0], TEXT("probeSlot")) || !clean.visited)
+        || !slice_is(clean.writes.at[0], "probeSlot") || !clean.visited)
         return false;
 
-    static const char seeded[] =
-        "component Probe:\n"
-        "  state probeSlot = 0\n"
-        "  state userSlot = 0\n"
-        "  action helper:\n"
-        "    probeSlot = probeSlot + 1\n"
-        "    userSlot = 99\n"
-        "  action tick:\n"
-        "    helper()\n"
-        "  after clock \"probe only writes probeSlot\":\n"
-        "    only writes probeSlot\n"
-        "  view:\n"
-        "    text \"probe\"\n";
+    struct slice seeded = slice_replace(slice_of(source), TEXT("  action helper:\n"),
+                                        TEXT("  action helper:\n    userSlot = 99\n"));
     struct ast_file bad_file = {};
     struct expanded bad_expanded = {};
-    if (!parser_parse_source(slice_of(seeded), 0, &bad_file, &syntax)
+    if (!parser_parse_source(seeded, 0, &bad_file, &syntax)
         || !inline_expand(&bad_file, &bad_expanded, &syntax)
         || !properties_cert_compute_footprints(&bad_file, &bad_expanded, &footprints))
         return false;
     struct property_only_writes_result bad = properties_cert_check_only_writes(
         &footprints, (struct property_kind){.kind = PROPERTY_KIND_CLOCK}, (struct slice){},
         allowed);
-    return !bad.checked && slice_is(bad.offending_slot, TEXT("userSlot"))
+    return !bad.checked && slice_is(bad.offending_slot, "userSlot")
            && slice_contains(bad.reason, TEXT("helper"));
 }
 
@@ -247,7 +241,7 @@ static bool session_verify_tests_footprints_and_certify_locality(void) {
                                     &file.components.at[0].properties.at[0].lines.at[0].form.expr,
                                     &local_reads);
     struct property_locality local = properties_cert_check_locality(&footprints, local_reads);
-    if (local.kind != PROPERTY_LOCALITY_COMPONENT || !slice_is(local.component, TEXT("CounterA")))
+    if (local.kind != PROPERTY_LOCALITY_COMPONENT || !slice_is(local.component, "CounterA"))
         return false;
     struct slice_list joint_reads = {};
     PUSH(&joint_reads, TEXT("a"));
@@ -279,14 +273,14 @@ static bool session_verify_tests_footprints_and_certify_legacy_forms(void) {
         return false;
     const struct property_decl *properties = file.components.at[0].properties.at;
     if (properties[0].lines.at[0].form.kind != PROPERTY_FORM_HOLD
-        || properties[0].lines.at[0].form.hold.second.kind != PROPERTY_TEST_STAYS
+        || properties[0].lines.at[0].form.hold.test.kind != PROPERTY_TEST_STAYS
         || properties[1].lines.at[0].form.kind != PROPERTY_FORM_HOLD
-        || properties[1].lines.at[0].form.hold.second.kind != PROPERTY_TEST_STAYS
-        || properties[1].lines.at[0].form.hold.second.stays.kind != PROPERTY_VALUE_NUMBER
-        || properties[1].lines.at[0].form.hold.second.stays.number != 0.0
-        || signbit(properties[1].lines.at[0].form.hold.second.stays.number)
+        || properties[1].lines.at[0].form.hold.test.kind != PROPERTY_TEST_STAYS
+        || properties[1].lines.at[0].form.hold.test.stays.kind != PROPERTY_VALUE_NUMBER
+        || properties[1].lines.at[0].form.hold.test.stays.number != 0.0
+        || signbit(properties[1].lines.at[0].form.hold.test.stays.number)
         || properties[2].lines.at[0].form.kind != PROPERTY_FORM_HOLD
-        || properties[2].lines.at[0].form.hold.second.kind != PROPERTY_TEST_IN
+        || properties[2].lines.at[0].form.hold.test.kind != PROPERTY_TEST_IN
         || properties[3].lines.at[0].form.kind != PROPERTY_FORM_EXPR)
         return false;
 
@@ -314,7 +308,7 @@ static bool session_verify_tests_footprints_and_certify_write(
 static bool session_verify_tests_footprints_and_certify_e2e(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-footprint-certify-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -322,63 +316,89 @@ static bool session_verify_tests_footprints_and_certify_e2e(void) {
     struct slice app = slice_of(root);
     struct slice app_path = path_join(app, TEXT("app.contract"));
     struct slice sidecar_path = path_join(app, TEXT("app.test.contract"));
-    static const char source[] =
-        "component App:\n"
+    static const char counter[] =
+        "component StepCounter:\n"
         "  state count: number = 0\n"
-        "  state nowMs: number = 0\n"
-        "  always \"count bounded\":\n"
+        "  always \"count stays in [0, 10]\":\n"
         "    expect count >= 0 && count <= 10\n"
         "  action inc:\n"
         "    if count < 10:\n"
         "      count = count + 1\n"
-        "  action tick:\n"
-        "    nowMs = nowMs + 1\n"
+        "  action dec:\n"
+        "    if count > 0:\n"
+        "      count = count - 1\n"
         "  view:\n"
         "    column:\n"
         "      button press=inc testId=\"inc\"\n"
         "        text \"Inc\"\n"
-        "      button press=tick testId=\"tick\"\n"
+        "      button press=dec testId=\"dec\"\n"
+        "        text \"Dec\"\n"
+        "      text `${count}`\n";
+    static const char frames[] =
+        "component SidecarDemo:\n"
+        "  state count: number = 0\n"
+        "  state nowMs: number = 0\n"
+        "  action noop:\n"
+        "    let _ = count\n"
+        "  action tick:\n"
+        "    nowMs = nowMs + 1\n"
+        "  view:\n"
+        "    column:\n"
+        "      button press=noop\n"
+        "        text \"Noop\"\n"
+        "      button press=tick\n"
         "        text \"Tick\"\n";
     static const char sidecar[] =
+        "after \"noop\" \"noop writes only none\":\n"
+        "  writes none\n"
         "after \"tick\" \"tick writes only nowMs\":\n"
         "  only writes nowMs\n";
-    bool ok = session_verify_tests_footprints_and_certify_write(app_path, slice_of(source))
-              && session_verify_tests_footprints_and_certify_write(sidecar_path,
-                                                                    slice_of(sidecar));
     struct cli_session_params params = {
         .cwd = app,
-        .args = OBJECT({TEXT("depth"), json_u64(2), TEXT("budget"), json_u64(32)}),
+        .args = OBJECT({TEXT("depth"), json_u64(2)}, {TEXT("states"), json_u64(32)}),
     };
-    struct cli_outcome outcome = {};
-    if (ok)
-        outcome = cli_verify_run(&params);
-    struct json properties = json_member(&outcome.result, TEXT("properties"));
-    bool checked_linear = false, checked_frame = false;
-    if (properties.kind == JSON_ARRAY) {
+    bool ok = true;
+    for (unsigned i = 0; i < 2; i++) {
+        if (!session_verify_tests_footprints_and_certify_write(app_path, slice_of(i ? frames : counter))
+            || (i && !session_verify_tests_footprints_and_certify_write(sidecar_path, slice_of(sidecar)))) {
+            ok = false;
+            break;
+        }
+        struct cli_outcome outcome = verify_fixture_run(&params);
+        struct json properties = json_member(&outcome.result, TEXT("properties"));
+        if (outcome.findings.count || properties.kind != JSON_ARRAY) {
+            print_error(format("certification findings: {}\n", json_print(json_array(outcome.findings))));
+            ok = false;
+            continue;
+        }
+        bool checked_counter = false, checked_tick = false, checked_noop = false;
         EACH (property, properties.array) {
             struct json fact = json_member(property, TEXT("fact"));
             struct json verdict = json_member(property, TEXT("verdict"));
             struct json evidence = json_member(property, TEXT("evidence"));
             struct json walk = json_member(&evidence, TEXT("walk"));
             struct json validator = json_member(&walk, TEXT("validator"));
-            if (fact.kind != JSON_STRING || verdict.kind != JSON_STRING
+            if (fact.kind != JSON_STRING || verdict.kind != JSON_STRING || validator.kind != JSON_STRING
+                || !slice_is(cli_session_member_text(&evidence, TEXT("kind")), "checked")
                 || !slice_is(verdict.string, "held"))
                 continue;
-            checked_linear |= slice_contains(fact.string, TEXT("count bounded"))
-                              && slice_is(validator.string, "contract-certify-validator");
-            checked_frame |= slice_contains(fact.string, TEXT("tick writes only nowMs"))
-                             && slice_is(validator.string, "contract-effect-footprint-frame");
+            checked_counter |= slice_is(fact.string, "count stays in [0, 10]")
+                               && slice_is(validator.string, "contract-certify-validator");
+            if (slice_is(validator.string, "contract-effect-footprint-frame")) {
+                checked_noop |= slice_is(fact.string, "noop writes only none");
+                checked_tick |= slice_is(fact.string, "tick writes only nowMs");
+            }
         }
+        ok &= i ? checked_tick && checked_noop : checked_counter;
     }
-    bool cleaned = unlink(slice_c(sidecar_path)) == 0 && unlink(slice_c(app_path)) == 0
-                   && rmdir(slice_c(app)) == 0;
-    return ok && !outcome.findings.count && checked_linear && checked_frame && cleaned;
+    struct file_error error = {};
+    return directory_remove_all(app, &error) && ok;
 }
 
 static bool session_verify_tests_footprints_and_certify_e2e_false_replay(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-joint-certify-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -401,11 +421,11 @@ static bool session_verify_tests_footprints_and_certify_e2e_false_replay(void) {
     bool ok = session_verify_tests_footprints_and_certify_write(app_path, slice_of(source));
     struct cli_session_params params = {
         .cwd = app,
-        .args = OBJECT({TEXT("depth"), json_u64(1), TEXT("budget"), json_u64(32)}),
+        .args = OBJECT({TEXT("depth"), json_u64(1)}, {TEXT("states"), json_u64(32)}),
     };
     struct cli_outcome outcome = {};
     if (ok)
-        outcome = cli_verify_run(&params);
+        outcome = verify_fixture_run(&params);
     struct json properties = json_member(&outcome.result, TEXT("properties"));
     bool replayed_false = false;
     if (properties.kind == JSON_ARRAY) {
@@ -429,7 +449,7 @@ static bool session_verify_tests_footprints_and_certify_e2e_false_replay(void) {
 static bool session_verify_tests_footprints_and_certify_typecheck_refusal(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-certify-typecheck-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -447,7 +467,7 @@ static bool session_verify_tests_footprints_and_certify_typecheck_refusal(void) 
     struct cli_outcome outcome = {};
     if (wrote) {
         struct cli_session_params params = {.cwd = app, .args = json_object()};
-        outcome = cli_verify_run(&params);
+        outcome = verify_fixture_run(&params);
     }
     bool refused = wrote && outcome.findings.count != 0;
     bool cleaned = unlink(slice_c(app_path)) == 0 && rmdir(slice_c(app)) == 0;
@@ -480,6 +500,8 @@ static bool session_verify_tests_footprints_and_certify_negative_controls(void) 
         struct syntax_error syntax = {};
         if (!parser_parse_source(source, 0, &file, &syntax)
             || !file.components.count || !file.components.at[0].properties.count) {
+            fprintf(stderr, "unsupported-operation case failed to parse: `%s`\n",
+                    unsupported[i].expression);
             ok = false;
             break;
         }
@@ -488,24 +510,34 @@ static bool session_verify_tests_footprints_and_certify_negative_controls(void) 
             (struct slice_list){});
         ok = verdict.kind == PROPERTY_CERT_LINEAR_UNKNOWN
              && slice_contains(verdict.reason, slice_of(unsupported[i].reason));
+        if (!ok)
+            fprintf(stderr, "unsupported-operation case `%s` did not report `%s`\n",
+                    unsupported[i].expression, unsupported[i].reason);
     }
 
-    static const char capture[] =
-        "component CaptureCheck:\n"
-        "  state out: number = 0\n"
-        "  after \"run\" \"capture reflexivity\":\n"
-        "    expect capture_x <= capture_x\n"
-        "  action run(capture_x: number):\n"
-        "    out = 1\n"
-        "  view:\n"
-        "    text `${out}`\n";
-    struct ast_file capture_file = {};
-    struct syntax_error syntax = {};
-    if (ok && (!parser_parse_source(slice_of(capture), 0, &capture_file, &syntax)
-               || !capture_file.components.count
-               || !capture_file.components.at[0].properties.count))
-        ok = false;
-    if (ok) {
+    static const char *capture_predicates[] = {"capture_x <= capture_x",
+                                               "capture_x == capture_x"};
+    for (size_t i = 0; ok && i < sizeof capture_predicates / sizeof capture_predicates[0]; i++) {
+        struct slice capture = format(
+            "component CaptureCheck:\n"
+            "  state out: number = 0\n"
+            "  after \"run\" \"capture reflexivity\":\n"
+            "    expect {}\n"
+            "  action run(capture_x: number):\n"
+            "    out = 1\n"
+            "  view:\n"
+            "    text `${{out}}`\n",
+            slice_of(capture_predicates[i]));
+        struct ast_file capture_file = {};
+        struct syntax_error syntax = {};
+        if (!parser_parse_source(capture, 0, &capture_file, &syntax)
+            || !capture_file.components.count
+            || !capture_file.components.at[0].properties.count) {
+            fprintf(stderr, "capture negative control parse failed for `%s`\n",
+                    capture_predicates[i]);
+            ok = false;
+            break;
+        }
         struct slice_list captures = {};
         PUSH(&captures, TEXT("capture_x"));
         struct property_cert_linear_verdict verdict = properties_cert_linear_certify_property(
@@ -514,6 +546,9 @@ static bool session_verify_tests_footprints_and_certify_negative_controls(void) 
         ok = verdict.kind == PROPERTY_CERT_LINEAR_UNKNOWN
              && (slice_contains(verdict.reason, TEXT("finiteness"))
                  || slice_contains(verdict.reason, TEXT("NaN")));
+        if (!ok)
+            fprintf(stderr, "capture negative control failed for `%s`: %.*s\n",
+                    capture_predicates[i], (int)verdict.reason.length, verdict.reason.at);
     }
     arena_end(arena);
     return ok;
@@ -656,7 +691,7 @@ static bool session_verify_tests_footprints_and_certify_prestate_parameter_colli
         "  action set{}:\n"
         "    x = {}\n"
         "  view:\n"
-        "    text `${x}`\n",
+        "    text `${{x}}`\n",
         slice_of(action), slice_of(action[0] == '(' ? "pre_x" : "x"));
     struct ast_file file = {};
     struct syntax_error syntax = {};
@@ -865,75 +900,105 @@ static bool session_verify_tests_footprints_and_certify_q7_measurement(void) {
     struct arena *arena = arena_begin();
     size_t checked = 0, exhaustive = 0, unknown = 0;
     const size_t false_count = 0;
-    for (size_t i = 0; i < sizeof population / sizeof population[0]; i++) {
-        struct slice app_name = slice_of(population[i].app);
-        struct slice app_root = path_join(cli_cwd(), format("apps/{}", app_name));
+    struct {
+        struct slice name;
+        struct ast_file file;
+        struct expanded expanded;
+        struct property_program_footprints footprints;
+    } apps[4] = {};
+    static const char *app_names[] = {"hello", "notes", "caltrain", "navigation-forms"};
+    for (size_t i = 0; i < sizeof apps / sizeof apps[0]; i++) {
+        apps[i].name = slice_of(app_names[i]);
+        struct slice app_root = path_join(cli_cwd(), format("apps/{}", apps[i].name));
         struct slice entry = path_join(app_root, TEXT("app.contract"));
         struct slice source = {};
         struct file_error read_error = {};
         if (!file_read_text(entry, &source, &read_error)) {
+            fprintf(stderr, "Q7 load failed for app %s: could not read app.contract\n",
+                    app_names[i]);
             arena_end(arena);
             return false;
         }
         struct ast_file_sources_sources_pair loaded = {};
         struct compile_error_list load_errors = {};
         if (!sources_load(entry, source, app_root, &loaded, &load_errors)) {
+            fprintf(stderr, "Q7 load failed for app %s: sources_load rejected app.contract\n",
+                    app_names[i]);
             arena_end(arena);
             return false;
         }
         struct expanded_syntax_error_list_pair expansion =
             inline_expand_checked_for_verification(&loaded.first);
         if (expansion.second.count) {
+            fprintf(stderr, "Q7 load failed for app %s: inline expansion reported %u errors\n",
+                    app_names[i], expansion.second.count);
             arena_end(arena);
             return false;
         }
-        struct ast_file file = loaded.first;
-        struct expanded expanded = expansion.first;
-        struct ast_component *component = nullptr;
+        apps[i].file = loaded.first;
+        apps[i].expanded = expansion.first;
+        if (!properties_cert_compute_footprints(&apps[i].file, &apps[i].expanded,
+                                                &apps[i].footprints)) {
+            fprintf(stderr, "Q7 footprint computation failed for app %s\n", app_names[i]);
+            arena_end(arena);
+            return false;
+        }
+    }
+    for (size_t i = 0; i < sizeof population / sizeof population[0]; i++) {
+        struct slice app_name = slice_of(population[i].app);
+        struct ast_file *file = nullptr;
+        struct property_program_footprints *footprints = nullptr;
+        for (size_t j = 0; j < sizeof apps / sizeof apps[0]; j++)
+            if (slice_is(apps[j].name, population[i].app)) {
+                file = &apps[j].file;
+                footprints = &apps[j].footprints;
+                break;
+            }
+        if (!file || !footprints) {
+            fprintf(stderr, "Q7 case %zu (%s) has no loaded app\n", i, population[i].app);
+            arena_end(arena);
+            return false;
+        }
         struct slice component_name = slice_is(app_name, "hello") ? TEXT("Hello")
                                       : slice_is(app_name, "notes") ? TEXT("Notes")
                                       : slice_is(app_name, "caltrain") ? TEXT("Caltrain")
                                                                         : TEXT("Inventory");
-        EACH(candidate, file.components)
-            if (slice_equal(candidate->name, component_name)) component = candidate;
-        if (!component) {
+        bool component_found = false;
+        EACH(candidate, file->components)
+            if (slice_equal(candidate->name, component_name)) component_found = true;
+        if (!component_found) {
+            fprintf(stderr, "Q7 case %zu (%s) component %.*s is missing\n", i,
+                    population[i].app, (int)component_name.length, component_name.at);
             arena_end(arena);
             return false;
         }
-        struct slice property_source =
-            format("component Probe:\n  state probe = 0\n  {}\n  view:\n    text \"probe\"\n",
-                   slice_of(population[i].property));
+        struct slice property_source = slice_of(population[i].property);
         struct ast_file property_file = {};
         struct syntax_error syntax = {};
         if (!parser_parse_source(property_source, 0, &property_file, &syntax)
-            || !property_file.components.count || !property_file.components.at[0].properties.count) {
+            || property_file.properties.count != 1
+            || !property_file.properties.at[0].lines.count) {
+            fprintf(stderr, "Q7 case %zu (%s) property parse failed: %s\n", i,
+                    population[i].app, population[i].property);
             arena_end(arena);
             return false;
         }
-        struct property_decl property = property_file.components.at[0].properties.at[0];
-        PUSH(&component->properties, property);
-
-        const struct property_decl *added = &component->properties.at[component->properties.count - 1];
-        if (added->lines.at[0].form.kind == PROPERTY_FORM_ONLY_WRITES) {
-            struct property_program_footprints footprints = {};
-            if (!properties_cert_compute_footprints(&file, &expanded, &footprints)) {
-                arena_end(arena);
-                return false;
-            }
-            struct slice action = added->kind.kind == PROPERTY_KIND_AFTER ? added->kind.after
-                                                                           : (struct slice){};
+        struct property_decl property = property_file.properties.at[0];
+        if (property.lines.at[0].form.kind == PROPERTY_FORM_ONLY_WRITES) {
+            struct slice action = property.kind.kind == PROPERTY_KIND_AFTER ? property.kind.after
+                                                                             : (struct slice){};
             struct property_only_writes_result frame = properties_cert_check_only_writes(
-                &footprints, added->kind, action, added->lines.at[0].form.only_writes);
+                footprints, property.kind, action, property.lines.at[0].form.only_writes);
             if (frame.checked)
                 checked++;
             else
                 unknown++;
-            continue;
-        }
-        if (population[i].walk_exhausted)
+        } else if (property.lines.at[0].form.kind == PROPERTY_FORM_EXPR
+                   && population[i].walk_exhausted) {
             exhaustive++;
-        else
+        } else {
             unknown++;
+        }
     }
     fprintf(stderr,
             "Q7 baseline across 4 in-tree apps (N=%zu): checked=%zu, exhaustive=%zu, "
@@ -943,27 +1008,49 @@ static bool session_verify_tests_footprints_and_certify_q7_measurement(void) {
                         == sizeof population / sizeof population[0]
                     && unknown > checked + false_count
                     && unknown > checked + exhaustive + false_count;
+    if (!measured)
+        fprintf(stderr,
+                "Q7 measurement failed: expected N=%zu and unknown to exceed checked+false "
+                "and checked+exhaustive+false\n",
+                sizeof population / sizeof population[0]);
     arena_end(arena);
     return measured;
 }
 
 bool verify_test_session_verify_tests_footprints_and_certify(void) {
     struct arena *arena = arena_begin();
-    bool ok = session_verify_tests_footprints_and_certify_frames()
-              && session_verify_tests_footprints_and_certify_linear()
-              && session_verify_tests_footprints_and_certify_requires()
-              && session_verify_tests_footprints_and_certify_locality()
-              && session_verify_tests_footprints_and_certify_legacy_forms()
-              && session_verify_tests_footprints_and_certify_negative_controls()
-              && session_verify_tests_footprints_and_certify_boolean_negation()
-              && session_verify_tests_footprints_and_certify_boolean_constant_comparisons()
-              && session_verify_tests_footprints_and_certify_prestate_parameter_collision()
-              && session_verify_tests_footprints_and_certify_prestate_integrality()
-              && session_verify_tests_footprints_and_certify_symbolic_comparisons()
-              && session_verify_tests_footprints_and_certify_w10()
-              && session_verify_tests_footprints_and_certify_e2e()
-              && session_verify_tests_footprints_and_certify_e2e_false_replay()
-              && session_verify_tests_footprints_and_certify_typecheck_refusal();
+    static const struct {
+        const char *name;
+        bool (*run)(void);
+    } checks[] = {
+        {"frames", session_verify_tests_footprints_and_certify_frames},
+        {"linear", session_verify_tests_footprints_and_certify_linear},
+        {"requires", session_verify_tests_footprints_and_certify_requires},
+        {"locality", session_verify_tests_footprints_and_certify_locality},
+        {"legacy forms", session_verify_tests_footprints_and_certify_legacy_forms},
+        {"negative controls", session_verify_tests_footprints_and_certify_negative_controls},
+        {"boolean negation", session_verify_tests_footprints_and_certify_boolean_negation},
+        {"boolean constant comparisons",
+         session_verify_tests_footprints_and_certify_boolean_constant_comparisons},
+        {"prestate parameter collision",
+         session_verify_tests_footprints_and_certify_prestate_parameter_collision},
+        {"prestate integrality",
+         session_verify_tests_footprints_and_certify_prestate_integrality},
+        {"symbolic comparisons",
+         session_verify_tests_footprints_and_certify_symbolic_comparisons},
+        {"W10", session_verify_tests_footprints_and_certify_w10},
+        {"end-to-end certification", session_verify_tests_footprints_and_certify_e2e},
+        {"false replay", session_verify_tests_footprints_and_certify_e2e_false_replay},
+        {"typecheck refusal",
+         session_verify_tests_footprints_and_certify_typecheck_refusal},
+    };
+    bool ok = true;
+    for (size_t i = 0; i < sizeof checks / sizeof checks[0]; i++) {
+        if (!checks[i].run()) {
+            fprintf(stderr, "footprints-and-certify failed: %s\n", checks[i].name);
+            ok = false;
+        }
+    }
     arena_end(arena);
     return ok;
 }

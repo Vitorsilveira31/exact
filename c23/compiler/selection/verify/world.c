@@ -70,12 +70,20 @@ static bool verify_world_bytes_equal(struct u8_list a, struct u8_list b) {
     return a.count == b.count && (!a.count || memcmp(a.at, b.at, a.count) == 0);
 }
 
-static bool verify_world_answer_key_equal(const struct verify_world_cache_entry *entry,
-                                          struct slice source, struct u8_list args,
-                                          bool has_target, struct slice target) {
-    return slice_equal(entry->source, source) && verify_world_bytes_equal(entry->args, args)
-           && entry->has_target == has_target
-           && (!has_target || slice_equal(entry->target, target));
+static bool verify_world_reads_target(const struct verify_world *world) {
+    return world->script || (world->has_carrier && world->carrier.reads_target
+                             && world->carrier.reads_target(world->carrier.context));
+}
+
+static const struct verify_world_cache_entry *verify_world_cached(
+    const struct verify_world *world, struct slice source, struct u8_list args,
+    struct slice target, bool has_target) {
+    EACH (entry, world->kept)
+        if (slice_equal(entry->source, source) && verify_world_bytes_equal(entry->args, args)
+            && entry->has_target == has_target
+            && (!has_target || slice_equal(entry->target, target)))
+            return entry;
+    return nullptr;
 }
 
 static struct api_reply verify_world_call_error(enum api_call_failure_kind kind,
@@ -143,17 +151,14 @@ static bool verify_world_answer(struct verify_world *world,
         return true;
     }
 
-    bool has_target = world->script || (carrier && carrier->reads_target
-                                        && carrier->reads_target(carrier->context));
-    for (uint32_t i = 0; i < world->kept.count; i++) {
-        struct verify_world_cache_entry *entry = &world->kept.at[i];
-        if (verify_world_answer_key_equal(entry, call->source, call->args, has_target,
-                                          call->target)) {
-            *has_reply = entry->has_reply;
-            if (*has_reply)
-                *out = api_reply_clone(&entry->reply);
-            return true;
-        }
+    bool has_target = verify_world_reads_target(world);
+    const struct verify_world_cache_entry *cached =
+        verify_world_cached(world, call->source, call->args, call->target, has_target);
+    if (cached) {
+        *has_reply = cached->has_reply;
+        if (*has_reply)
+            *out = api_reply_clone(&cached->reply);
+        return true;
     }
 
     if (!carrier && !world->script) {

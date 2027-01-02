@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -17,7 +18,7 @@ struct src_walk_fixture {
 static bool src_walk_fixture_make(struct src_walk_fixture *fixture, struct slice source) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-walk-tests-XXXXXX", slice_of(tmp));
     fixture->root = mkdtemp((char *)pattern.at);
     if (!fixture->root)
@@ -337,7 +338,7 @@ static bool src_walk_cancelled_walk_builds_no_fourth_engine(void) {
     struct src_walk_fixture fixture = {};
     if (!src_walk_fixture_make(&fixture, source))
         return false;
-    struct atomic_bool cancelled = ATOMIC_VAR_INIT(false);
+    atomic_bool cancelled = false;
     struct src_walk_engine_counter counter = {.cancelled = &cancelled};
     struct src_walk_run run = {};
     struct slice error = {};
@@ -409,8 +410,11 @@ static bool src_walk_properties(struct src_walk_fixture *fixture, struct json *p
     };
     walk.url_context = &adapter;
     walk.url_ops = verify_url_adapter_engine_ops();
+    *properties = json_array((struct json_list){});
     bool ok = verify_walk_run(&app, app.expanded, &walk, &error)
               && verify_properties_receipt(&app, &walk, properties, &error);
+    if (!ok)
+        print_error(format("component properties: {}\n", error));
     verify_world_drop(world);
     return ok;
 }
@@ -421,8 +425,12 @@ static bool src_walk_property_verdicts(struct json *properties, const char *firs
         return false;
     const struct json *a = json_get(&properties->array.at[0], TEXT("verdict"));
     const struct json *b = json_get(&properties->array.at[1], TEXT("verdict"));
-    return a && a->kind == JSON_STRING && slice_is(a->string, first)
-           && b && b->kind == JSON_STRING && slice_is(b->string, second);
+    bool ok = a && a->kind == JSON_STRING && slice_is(a->string, first)
+              && b && b->kind == JSON_STRING && slice_is(b->string, second);
+    if (!ok)
+        print_error(format("expected {} and {}, got {}\n", slice_of(first), slice_of(second),
+                           json_print(*properties)));
+    return ok;
 }
 
 bool verify_test_src_walk_after_components(void) {

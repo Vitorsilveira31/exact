@@ -31,17 +31,17 @@ static bool verify_call_matching(const struct verify_release *rel, uint64_t tick
 }
 
 static bool verify_call_replay(struct verify_app *app, struct verify_walk *walk,
-                               const struct verify_input_list *path, uint64_t ticket,
+                               const struct verify_input_list *path, const struct verify_call *expected,
                                bool has_hold, uint64_t hold,
                                struct core_engine_core_engine **out_engine,
                                struct verify_collection_engine **out_collection,
                                struct verify_release *out_rel, struct verify_settle_opts *out_opts,
-                               bool *late, struct slice *error) {
+                               struct data_capability *capability, bool *late, struct slice *error) {
     struct core_engine_core_engine *engine = nullptr;
     struct verify_collection_engine *collection = nullptr;
     if (!verify_make_engine(app, &engine, &collection, error))
         return false;
-    struct verify_settle_opts opts = {.has_stop_at = true, .stop_at = ticket,
+    struct verify_settle_opts opts = {.has_stop_at = true, .stop_at = expected->ticket,
                                       .has_hold = has_hold, .hold = hold};
     struct verify_release rel = {};
     struct verify_drive_result result = {};
@@ -64,6 +64,11 @@ static bool verify_call_replay(struct verify_app *app, struct verify_walk *walk,
         if (!verify_settle_with(walk->world, engine, collection, &rel, &walk->unanswered, &opts,
                                 error))
             return false;
+    }
+    if (!verify_call_matching(&rel, expected->ticket, expected, capability)) {
+        *error = format("the deferred replay did not release the same call for ticket {}",
+                        expected->ticket);
+        return false;
     }
     *out_engine = engine;
     *out_collection = collection;
@@ -287,8 +292,9 @@ static void verify_call_ordering_check(struct verify_app *app, struct verify_wal
         bool late = false;
         struct slice error = {};
         bool paired = has_earlier;
-        bool ok = verify_call_replay(app, walk, path, ticket, has_earlier, earlier, &engine,
-                                     &collection, &rel, &opts, &late, &error);
+        struct data_capability capability = {};
+        bool ok = verify_call_replay(app, walk, path, call, has_earlier, earlier, &engine,
+                                     &collection, &rel, &opts, &capability, &late, &error);
         if (!ok && has_earlier) {
             bool found = false;
             for (uint32_t i = 0; i < checks->unpaired.count; i++)
@@ -303,21 +309,14 @@ static void verify_call_ordering_check(struct verify_app *app, struct verify_wal
                     format("{} while holding ticket {}: {}", name, earlier, error);
             paired = false;
             error = (struct slice){};
-            ok = verify_call_replay(app, walk, path, ticket, false, 0, &engine, &collection,
-                                    &rel, &opts, &late, &error);
+            ok = verify_call_replay(app, walk, path, call, false, 0, &engine, &collection,
+                                    &rel, &opts, &capability, &late, &error);
         }
         if (!ok) {
             verify_call_record_gap(checks, name, error);
             continue;
         }
         checks->app_late += late;
-        struct data_capability capability = {};
-        if (!verify_call_matching(&rel, ticket, call, &capability)) {
-            verify_call_record_gap(checks, name,
-                                   format("the deferred replay did not release the same call for ticket {}",
-                                          ticket));
-            continue;
-        }
         struct api_call_data_capability arrival = {
             .capability = capability,
             .target = call->target,

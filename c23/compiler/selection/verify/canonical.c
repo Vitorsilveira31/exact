@@ -16,50 +16,12 @@ uint64_t verify_canonical_engine_boundary_violations(
     if (!engine) return 0;
     uint64_t violations = engine->queue.count ? 1 : 0;
 #if EXACT_NATIVE
-    if (engine->view.scene.out.some && engine->view.scene.out.value.third.some)
+    if (host_publication_in_flight(&engine->view.status))
         violations++;
 #else
     if (publisher_canonical_stamp(&engine->view.scene).second) violations++;
 #endif
     return violations;
-}
-
-bool verify_canonical_engine_metrics(const struct core_engine_core_engine *engine,
-                                     struct verify_canonical_metrics *out,
-                                     struct slice *error) {
-    if (!engine || !out) {
-        if (error) *error = TEXT("missing engine or canonical metrics output");
-        return false;
-    }
-    uint64_t work_items = 1;
-    if (engine->session.some) {
-        struct state_session *session = (struct state_session *)&engine->session.value;
-        struct state_state *state = mounted_state_as_ref(&session->state);
-        if (!state || !engine->plan) {
-            if (error) *error = TEXT("exact-state work accounting has no mounted state or plan");
-            return false;
-        }
-        const struct plan *plan = engine->plan;
-        work_items += plan->slots.count;
-        if (state_session_data((struct state_session *)session))
-            work_items += (uint64_t)plan->resources.count + plan->mutations.count;
-
-        struct reader_projection reader = state_session_reader(session);
-        struct text_node_slot_id_list_pair_core_fault_result_list preorder =
-            reader_projection_preorder(&reader, engine->view.sites.roots);
-        EACH (row, preorder) {
-            if (!row->ok) {
-                if (error) *error = TEXT("exact-state work accounting found a stale scene slot");
-                return false;
-            }
-            work_items++;
-        }
-    }
-    *out = (struct verify_canonical_metrics){
-        .boundary_violations = verify_canonical_engine_boundary_violations(engine),
-        .work_items = work_items,
-    };
-    return true;
 }
 
 struct verify_canonical_state verify_canonical_state_from_core(
@@ -70,19 +32,9 @@ struct verify_canonical_state verify_canonical_state_from_core(
         .status = projection.status,
         .opaque = projection.opaque,
         .error = projection.error,
+        .work_items = projection.work_items,
+        .boundary_violations = verify_canonical_engine_boundary_violations(engine),
     };
-    state.boundary_violations = verify_canonical_engine_boundary_violations(engine);
-    struct verify_canonical_metrics metrics = {};
-    struct slice metrics_error = {};
-    if (!verify_canonical_engine_metrics(engine, &metrics, &metrics_error)) {
-        if (state.status != VERIFY_PROJECTION_ERROR) {
-            state.status = VERIFY_PROJECTION_ERROR;
-            state.error = metrics_error;
-        }
-        return state;
-    }
-    state.boundary_violations = metrics.boundary_violations;
-    state.work_items = metrics.work_items;
     if (projection.status == VERIFY_PROJECTION_ERROR) return state;
 
     struct builder bytes = {};

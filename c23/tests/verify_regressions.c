@@ -1,16 +1,53 @@
 #include "verify_regressions.h"
 #include "../compiler/base/flags.h"
+#include "../compiler/selection/cli-verify.c"
 #include "verify/session_verify_tests_exact_state.h"
 #include "verify/session_verify_tests_support_outlet.h"
+#include "verify/tests_support_app_calls.h"
 #include "verify/tests_support_enum_properties.h"
+
+static bool verify_regressions_children_exited(void);
+
+static bool verify_fixture_close(struct slice app) {
+    struct session_client client = {};
+    if (!cli_session_connect_at(app, TEXT("close"), &client))
+        return true;
+    struct slice error = {};
+    bool closed = verify_replay_close(&client, &error);
+    verify_replay_disconnect(&client);
+    if (!closed)
+        print_error(format("closing fixture session: {}\n", error));
+    return closed;
+}
+
+static struct cli_outcome verify_fixture_run(const struct cli_session_params *params) {
+    struct slice state = path_join(params->cwd, TEXT(".exact"));
+    if (path_exists(state)) {
+        print_error(format("fixture already has session state: {}\n", state));
+        return (struct cli_outcome){};
+    }
+    struct cli_outcome outcome = cli_verify_run(params);
+    if (!verify_fixture_close(params->cwd) || !verify_regressions_children_exited())
+        return (struct cli_outcome){};
+    struct file_error error = {};
+    if (path_exists(state) && !directory_remove_all(state, &error)) {
+        print_error(format("removing fixture state: {}\n", error.text));
+        return (struct cli_outcome){};
+    }
+    return outcome;
+}
 
 #include "verify/tests_apps_call_data_src_lib.c"
 #include "verify/tests_support_app_calls.c"
+#include "verify/tests_support_enum_properties.c"
+#include "verify/session_verify_tests_support_outlet.c"
+#include "verify/session_verify_tests_exact_state.c"
 #include "verify/tests_readings.c"
 #include "verify/typed_failures.c"
 #if EXACT_APPLE
 #include "verify/tests_device.c"
 #endif
+#include "../compiler/selection/verify/authored.c"
 #include "verify/src_authored_tests.c"
 #include "verify/src_requests_tests.c"
 #include "../compiler/selection/session-serve.h"
@@ -197,14 +234,13 @@ static bool verify_regressions_restart_replay_closes_session(void) {
         .cwd = app_dir,
         .args = OBJECT({TEXT("depth"), json_u64(1)}),
     };
-    struct cli_outcome outcome = cli_verify_run(&params);
+    struct cli_outcome outcome = verify_fixture_run(&params);
     struct slice response = json_print(outcome.result);
     bool receipt_ok = slice_contains(response, TEXT("single-results"))
                       && slice_contains(response, TEXT(VERIFY_REGRESSIONS_RESTART_EXPECTED));
-    bool children_ok = verify_regressions_children_exited();
     unlink(slice_c(app_file));
     rmdir(slice_c(app_dir));
-    return receipt_ok && children_ok;
+    return receipt_ok;
 }
 
 #if !defined(_WIN32)
@@ -247,123 +283,126 @@ static int verify_regressions_manual(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-    if (argc >= 4 && slice_is(slice_of(argv[1]), "--session"))
-        return session_serve_main(slice_of(argv[2]), slice_of(argv[3]), true);
+    if (argc >= 4 && slice_is(slice_of(argv[1]), "--session")) {
+        struct slice mode = argc >= 5 ? slice_of(argv[4]) : (struct slice){};
+        if (slice_is(mode, "verify-replay"))
+            return session_serve_replay(slice_of(argv[2]), slice_of(argv[3]));
+        return session_serve_main(slice_of(argv[2]), slice_of(argv[3]),
+                                  slice_in(mode, "web", "verify", "ios"));
+    }
     int manual = verify_regressions_manual(argc, argv);
     if (manual >= 0)
         return manual;
 
+    bool list = argc == 2 && !strcmp(argv[1], "--list-groups");
+    const char *group = argc == 3 && !strcmp(argv[1], "--group") ? argv[2] : nullptr;
+    if (argc != 1 && !group && !list) {
+        fputs("usage: verify_regressions [--group <name>] | --list-groups | "
+              "--manual <name> | --session <args...>\n",
+              stderr);
+        return 2;
+    }
+    static const struct {
+        const char *name;
+        bool (*run)(void);
+        const char *failure;
+    } checks[] = {
+        {"regressions", verify_regressions_linear_constant_is_not_certified, "linear constant regression failed"},
+        {"regressions", verify_regressions_empty_orbit_does_not_append, "empty-orbit append regression failed"},
+        {"authored", verify_test_session_verify_src_authored_tests, "authored-source regression failed"},
+        {"verify", verify_test_session_verify_tests_verify, "hostless Verify receipt regression failed"},
+        {"verify", verify_test_session_verify_tests_verify_fixtures, "hostless Verify fixture regressions failed"},
+        {"verify", verify_test_session_verify_tests_verify_answers, "hostless Verify answers regression failed"},
+        {"verify", verify_test_session_verify_tests_verify_termination_entries, "Verify termination-entry regressions failed"},
+        {"verify", verify_test_session_verify_tests_verify_packages, "Verify package regressions failed"},
+        {"verify", verify_test_session_verify_tests_verify_caltrain, "Caltrain provider regression failed"},
+        {"requests", verify_test_src_requests_tests, "request failure regressions failed"},
+        {"source", verify_test_src_key_tests, "source-key regression failed"},
+        {"session", verify_test_session_verify_src_key, "session source-key regression failed"},
+        {"source", verify_test_scene_checks, "scene-check regression failed"},
+        {"source", verify_test_src_seed, "restored-panic seed regression failed"},
+        {"source", verify_test_session_verify_src_results_tests, "results arrival regression failed"},
+        {"source", verify_test_termination_tests, "termination recompile regression failed"},
+        {"session", verify_test_session_verify_tests_served, "resident-session regressions failed"},
+        {"session", verify_test_session_verify_tests_s4_protocol_validate_scene, "S4 protocol/scene regressions failed"},
+        {"source", verify_test_session_verify_src_results, "source-results regression failed"},
+        {"requests", verify_test_session_verify_src_requests, "session source-requests regression failed"},
+        {"requests", verify_test_api_src_scope_tests, "API scope regression failed"},
+        {"verify", verify_test_session_verify_api_src_lib, "Verify API library regression failed"},
+        {"verify", verify_test_session_verify_api_tests_receipt, "Verify API receipt regression failed"},
+        {"session", verify_test_src_child, "child-session regression failed"},
+        {"source", verify_test_src_urls_tests, "source URL regression failed"},
+        {"symmetry", verify_test_symmetry, "symmetry regression failed"},
+#if !defined(_WIN32)
+        {"session-cli", verify_regressions_session_cli, "session CLI regressions failed"},
+#endif
+        {"scripts", verify_test_tests_script_http, "script HTTP regression failed"},
+        {"scripts", verify_test_tests_script_secrets, "script secrets regression failed"},
+        {"footprints-and-certify", verify_test_session_verify_tests_footprints_and_certify, "footprints/certification regressions failed"},
+        {"footprints-and-certify", verify_test_session_verify_tests_footprints_and_certify_q7_measurement, "Q7 producer measurement failed"},
+        {"regressions", verify_test_session_verify_tests_exact_state, "exact-state regressions failed"},
+        {"support", verify_test_tests_support_enum_properties, "enum-properties regression failed"},
+        {"support", verify_test_session_verify_tests_support_outlet, "outlet support regression failed"},
+        {"walk", verify_test_src_walk_timer, "walk timer regression failed"},
+        {"walk", verify_test_src_walk_seeded_timer, "seeded walk timer regression failed"},
+        {"walk", verify_test_src_walk_stateful_provider, "stateful-provider walk regression failed"},
+        {"walk", verify_test_src_walk_seeded_stateful_provider, "seeded stateful-provider walk regression failed"},
+        {"walk", verify_test_src_walk_after_components, "post-component walk regression failed"},
+        {"walk", verify_test_src_walk_always_components, "always-component walk regression failed"},
+        {"walk", verify_test_src_walk_cancelled, "cancelled walk regression failed"},
+        {"regressions", verify_test_session_verify_tests_id_and_enum, "ID/enum regressions failed"},
+#if !defined(_WIN32)
+        {"process", verify_test_process_transport_args_json, "process transport regression failed"},
+#endif
+    };
+    if (list) {
+        for (size_t i = 0; i < sizeof checks / sizeof checks[0]; i++) {
+            size_t j = 0;
+            while (j < i && strcmp(checks[j].name, checks[i].name))
+                j++;
+            if (j == i)
+                puts(checks[i].name);
+        }
+        puts("release");
+        return 0;
+    }
+
     struct arena *arena = arena_begin();
-    bool ok = verify_regressions_linear_constant_is_not_certified();
-    if (!ok)
-        fputs("linear constant regression failed\n", stderr);
-    if (ok && !(ok = verify_regressions_empty_orbit_does_not_append()))
-        fputs("empty-orbit append regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_src_authored_tests()))
-        fputs("authored-source regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_verify()))
-        fputs("hostless Verify receipt regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_verify_fixtures()))
-        fputs("hostless Verify fixture regressions failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_verify_answers()))
-        fputs("hostless Verify answers regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_verify_termination_entries()))
-        fputs("Verify termination-entry regressions failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_verify_packages()))
-        fputs("Verify package regressions failed\n", stderr);
-    // Caltrain's carrier is a boundary double; it covers hostless receipt/projection behavior,
-    // not the app's real native package or external service behavior.
-    if (ok && !(ok = verify_test_session_verify_tests_verify_caltrain()))
-        fputs("Caltrain partial-double regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_requests_tests()))
-        fputs("request failure regressions failed\n", stderr);
-    if (ok && !(ok = verify_test_src_key_tests()))
-        fputs("source-key regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_src_key()))
-        fputs("session source-key regression failed\n", stderr);
-    if (ok && !(ok = verify_test_scene_checks()))
-        fputs("scene-check regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_seed()))
-        fputs("restored-panic seed regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_src_results_tests()))
-        fputs("results arrival regression failed\n", stderr);
-    if (ok && !(ok = verify_test_termination_tests()))
-        fputs("termination recompile regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_served()))
-        fputs("resident-session regressions failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_s4_protocol_validate_scene()))
-        fputs("S4 protocol/scene regressions failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_src_results()))
-        fputs("source-results regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_src_requests()))
-        fputs("session source-requests regression failed\n", stderr);
-    if (ok && !(ok = verify_test_api_src_scope_tests()))
-        fputs("API scope regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_api_src_lib()))
-        fputs("Verify API library regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_api_tests_receipt()))
-        fputs("Verify API receipt regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_child()))
-        fputs("child-session regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_urls_tests()))
-        fputs("source URL regression failed\n", stderr);
-    if (ok && !(ok = verify_test_symmetry()))
-        fputs("symmetry regression failed\n", stderr);
-#if !defined(_WIN32)
-    if (ok && !(ok = verify_regressions_session_cli()))
-        fputs("session CLI no-app regression failed\n", stderr);
-#endif
-    if (ok && !(ok = verify_test_tests_script_http()))
-        fputs("script HTTP regression failed\n", stderr);
-    if (ok && !(ok = verify_test_tests_script_secrets()))
-        fputs("script secrets regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_footprints_and_certify()))
-        fputs("footprints/certification regressions failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_footprints_and_certify_q7_measurement()))
-        fputs("Q7 producer measurement failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_exact_state()))
-        fputs("exact-state regressions failed\n", stderr);
-    if (ok && !(ok = verify_test_tests_support_enum_properties()))
-        fputs("enum-properties regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_support_outlet()))
-        fputs("outlet support regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_walk_timer()))
-        fputs("walk timer regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_walk_seeded_timer()))
-        fputs("seeded walk timer regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_walk_stateful_provider()))
-        fputs("stateful-provider walk regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_walk_seeded_stateful_provider()))
-        fputs("seeded stateful-provider walk regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_walk_after_components()))
-        fputs("post-component walk regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_walk_always_components()))
-        fputs("always-component walk regression failed\n", stderr);
-    if (ok && !(ok = verify_test_src_walk_cancelled()))
-        fputs("cancelled walk regression failed\n", stderr);
-    if (ok && !(ok = verify_test_session_verify_tests_id_and_enum()))
-        fputs("ID/enum regressions failed\n", stderr);
-#if !defined(_WIN32)
-    if (ok && !(ok = verify_test_process_transport_args_json()))
-        fputs("process transport regression failed\n", stderr);
-#endif
-    if (ok) {
+    bool ok = true, ran = false;
+    for (size_t i = 0; i < sizeof checks / sizeof checks[0]; i++) {
+        if (group && strcmp(group, checks[i].name))
+            continue;
+        ran = true;
+        if (!checks[i].run()) {
+            fputs(checks[i].failure, stderr);
+            fputc('\n', stderr);
+            ok = false;
+        }
+    }
+    if (!group || !strcmp(group, "release")) {
+        ran = true;
         const char *verify_binary = getenv("EXACT_VERIFY_TEST_BINARY");
         const char *session_binary = getenv("EXACT_SESSION_BINARY");
-        if (verify_binary && verify_binary[0] && session_binary && session_binary[0]
-            && strcmp(verify_binary, session_binary) != 0) {
-            if (!(ok = verify_test_session_verify_tests_release(slice_of(argv[0]))))
-                fputs("release close or binary-precedence regression failed\n", stderr);
-        } else {
+        if (!verify_binary || !*verify_binary || !session_binary || !*session_binary
+            || !strcmp(verify_binary, session_binary))
             fputs("SKIP release binary-precedence: requires distinct "
                   "EXACT_VERIFY_TEST_BINARY and EXACT_SESSION_BINARY\n",
                   stderr);
-            if (!(ok = verify_test_session_verify_tests_release(slice_of(argv[0]))))
-                fputs("release-close regression failed\n", stderr);
+        struct slice binary = {};
+        if (!verify_session_verify_tests_support_program_exact(slice_of(argv[0]), &binary)
+            || !verify_test_session_verify_tests_release(binary)) {
+            fputs("release close or binary-precedence regression failed\n", stderr);
+            ok = false;
         }
     }
-    if (ok && !(ok = verify_regressions_restart_replay_closes_session()))
+    if ((!group || !strcmp(group, "session")) && !verify_regressions_restart_replay_closes_session()) {
         fputs("restart-replay close regression failed\n", stderr);
+        ok = false;
+    }
     arena_end(arena);
+    if (!ran) {
+        fprintf(stderr, "unknown group: %s\n", group);
+        return 2;
+    }
     return ok ? 0 : 1;
 }

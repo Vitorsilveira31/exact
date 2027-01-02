@@ -25,7 +25,4 @@ void verify_named_properties(struct verify_app *, const struct verify_walk *,
                              const struct verify_property_site_list *,
                              const struct ast_file *, const struct expanded *,
                              struct property_cert_linear_session *, struct json *);
-bool verify_property_replay_state(struct verify_app *, const struct verify_walk *,
-                                  const struct verify_state *, struct verify_state *,
-                                  struct slice *checkpoint, struct slice *error);
 #endif

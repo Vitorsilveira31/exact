@@ -28,14 +28,14 @@ bool verify_session_verify_tests_support_program_exact(struct slice executable,
     return true;
 }
 
-const Json *verify_session_verify_tests_support_program_envelope(Document *document,
-                                                                 struct slice stdout_text,
-                                                                 struct slice status_text,
-                                                                 struct slice stderr_text,
-                                                                 struct slice *error) {
-    const Json *root = json_read(document, stdout_text.at, (int)stdout_text.length);
-    if (!root && error)
-        *error = format("no envelope: invalid JSON\n{}\n{}",
-                        status_text, stderr_text);
-    return root;
+const struct json *verify_session_verify_tests_support_program_envelope(
+    struct json *document, struct slice stdout_text, struct slice status_text,
+    struct slice stderr_text, struct slice *error) {
+    if (!json_parse(stdout_text, document, error)) {
+        if (error)
+            *error = format("no envelope: invalid JSON\n{}\n{}",
+                            status_text, stderr_text);
+        return nullptr;
+    }
+    return document;
 }

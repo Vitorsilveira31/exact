@@ -4,6 +4,7 @@
 #include "symmetry_inputs.h"
 #include "canonical.h"
 #include "../cli-verify-collection.h"
+#include "../manifest.h"
 
 struct verify_app;
 typedef bool (*verify_walk_engine_factory)(
@@ -179,6 +180,10 @@ static bool verify_make_engine(struct verify_app *self,
                                struct core_engine_core_engine **out,
                                struct verify_collection_engine **collection_out,
                                struct slice *error) {
+    if (verify_cancelled(self)) {
+        *error = TEXT("the walk was cancelled");
+        return false;
+    }
     if (self->engine_factory)
         return self->engine_factory(self->engine_factory_context, self, out, collection_out,
                                     error);
@@ -251,6 +256,11 @@ static bool verify_prepare(struct slice app, void *token, bool offline_images,
                                 .plan = plan, .map = map, .file = file,
                                 .expanded = expanded, .collection = collection, .token = token,
                                 .offline_images = offline_images};
+    struct slice clipboard_writer = {};
+    if (select_manifest(plan, TEXT("--has-clipboard-writer"),
+                        path_join(canonical, TEXT("app.json")), &clipboard_writer, error)
+        != QUERY_OK)
+        return false;
     self->symmetry = verify_symmetry_inputs_make(file, plan);
     return true;
 }

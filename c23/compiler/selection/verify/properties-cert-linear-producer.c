@@ -23,7 +23,7 @@ static bool producer_goal_at(const struct property_cert_linear_state *state,cons
     }
     struct slice obligation=format("{}::c{}",prefix,(*index)++);
     if(goal->kind==EXPR_BINARY&&goal->binary.op==BIN_OP_EQ) {
-        struct property_cert_linear_state probe=*state;
+        struct property_cert_linear_state probe = properties_cert_linear_fork(state);
         struct property_cert_linear_value a,b;
         struct slice ignored={};
         if(properties_cert_linear_eval(&probe,goal->binary.left,old,budget,&a,&ignored)
@@ -200,7 +200,7 @@ static bool producer_requires_hook(void *context,const struct property_cert_line
     struct producer_requires_context *cx=context;
     if(!producer_eq(name,cx->target->name))return true;
     cx->found=true;
-    struct property_cert_linear_state called=*current;
+    struct property_cert_linear_state called = properties_cert_linear_fork(current);
     for(uint32_t i=0;i<cx->target->params.count&&i<args.count;i++) {
         struct property_cert_linear_value value;struct slice error={};
         if(!properties_cert_linear_eval(&called,&args.at[i],cx->old,budget,&value,&error))return false;

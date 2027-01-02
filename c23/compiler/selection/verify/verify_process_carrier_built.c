@@ -10,6 +10,10 @@
 
 #define MARKER "carrier.key"
 
+static bool is_cancelled(void *token, bool (*cancelled)(void *)) {
+    return cancelled && cancelled(token);
+}
+
 static bool refuse(struct slice *error, struct slice why) {
     *error = why;
     return false;
@@ -52,7 +56,8 @@ static struct slice cargo_error_tail(struct slice text) {
 }
 
 static bool run_cargo(struct slice cwd, struct slice_list words, struct slice *stdout_text,
-                      struct slice *stderr_text, struct slice *error) {
+                      struct slice *stderr_text, struct slice *error,
+                      void *token, bool (*cancelled)(void *)) {
     struct process command = {
         .words = words,
         .directory = cwd,
@@ -61,8 +66,9 @@ static bool run_cargo(struct slice cwd, struct slice_list words, struct slice *s
     };
     struct process_result result = {};
     struct file_error io = {};
-    if (!process_run(&command, &result, &io))
-        return refuse(error, format("cargo did not run: {}", io.text));
+    if (!process_run_cancellable(&command, &result, &io, token, cancelled))
+        return refuse(error, is_cancelled(token, cancelled) ? TEXT("cancelled") :
+                      format("cargo did not run: {}", io.text));
     *stdout_text = result.output;
     *stderr_text = result.errors;
     if (result.code != 0) return refuse(error, cargo_error_tail(result.errors));
@@ -82,7 +88,7 @@ static void cargo_base(struct slice_list *words, struct slice action, struct sli
 }
 
 static bool complete_lock(const struct verify_carrier_inputs *inputs, struct slice dir,
-                          struct slice *error) {
+                          struct slice *error, void *token, bool (*cancelled)(void *)) {
     struct slice joined;
     if (!verify_carrier_lock_joined(inputs->app_lock, inputs->has_app_lock,
                                     inputs->exact_lock, &joined, error)) return false;
@@ -96,12 +102,13 @@ static bool complete_lock(const struct verify_carrier_inputs *inputs, struct sli
     PUSH(&update, TEXT("--offline"));
     struct slice stdout_text = {}, stderr_text = {};
     struct slice why = {};
-    bool has_cargo_error = !run_cargo(inputs->data, update, &stdout_text, &stderr_text, &why);
+    bool has_cargo_error = !run_cargo(inputs->data, update, &stdout_text, &stderr_text, &why, token, cancelled);
+    if (is_cancelled(token, cancelled)) return refuse(error, TEXT("cancelled"));
     if (has_cargo_error && inputs->has_app_lock) {
         struct slice_list online = {};
         cargo_base(&online, TEXT("update"), manifest);
         PUSH(&online, TEXT("--workspace"));
-        has_cargo_error = !run_cargo(inputs->data, online, &stdout_text, &stderr_text, &why);
+        has_cargo_error = !run_cargo(inputs->data, online, &stdout_text, &stderr_text, &why, token, cancelled);
     }
     struct slice lock_text;
     struct file_error io = {};
@@ -137,13 +144,14 @@ static struct slice artifact_from_messages(struct slice messages, struct slice *
 
 static bool build_product(const struct verify_carrier_module *module,
                           const struct verify_carrier_inputs *inputs, struct slice dir,
-                          struct slice target, struct slice *product, struct slice *error) {
+                          struct slice target, struct slice *product, struct slice *error,
+                          void *token, bool (*cancelled)(void *)) {
     struct slice manifest = path_join(dir, TEXT("Cargo.toml"));
     struct slice source = path_join(dir, TEXT("main.rs"));
     struct slice main = format("#![allow(warnings)]\nfn main() {{\n    exact_engine_carrier::serve({});\n}}\n",
                                construct_source(module->source));
     if (!write_text(manifest, inputs->manifest, error) || !write_text(source, main, error) ||
-        !complete_lock(inputs, dir, error)) return false;
+        !complete_lock(inputs, dir, error, token, cancelled)) return false;
 
     struct slice_list build = {};
     cargo_base(&build, TEXT("build"), manifest);
@@ -155,19 +163,24 @@ static bool build_product(const struct verify_carrier_module *module,
     PUSH(&build, TEXT("--target-dir"));
     PUSH(&build, target);
     struct slice stdout_text = {}, stderr_text = {};
-    if (!run_cargo(inputs->data, build, &stdout_text, &stderr_text, error))
+    if (!run_cargo(inputs->data, build, &stdout_text, &stderr_text, error, token, cancelled))
         return refuse(error, format("the data crate did not build:\n{}", *error));
     *product = artifact_from_messages(stdout_text, error);
     return product->length != 0;
 }
 
-static bool cache_lock(struct slice root, int32_t *fd, struct slice *error) {
+static bool cache_lock(struct slice root, int32_t *fd, struct slice *error,
+                       void *token, bool (*cancelled)(void *)) {
     struct slice lock_path = path_join(root, TEXT("build.lock"));
     struct file_error io = {};
     if (!file_open(lock_path, (struct file_options){.read = true, .write = true, .create = true},
                    fd, &io))
         return refuse(error, format("{}: {}", lock_path, io.text));
     for (;;) {
+        if (is_cancelled(token, cancelled)) {
+            file_close(*fd);
+            return refuse(error, TEXT("cancelled"));
+        }
         if (file_try_lock(*fd, &io)) return true;
         if (io.kind != FILE_WOULD_BLOCK) {
             file_close(*fd);
@@ -211,8 +224,8 @@ static bool keep_product(struct slice product, struct slice root, struct slice k
     return true;
 }
 
-struct verify_carrier_build_result verify_carrier_built_for_app(struct slice app,
-                                                                struct slice checkout) {
+struct verify_carrier_build_result verify_carrier_built_for_app_cancellable(
+    struct slice app, struct slice checkout, void *token, bool (*cancelled)(void *)) {
     struct verify_carrier_build_result result = {.kind = VERIFY_CARRIER_NO_APP};
     struct verify_carrier_module module = {};
     struct slice error = {};
@@ -257,7 +270,7 @@ struct verify_carrier_build_result verify_carrier_built_for_app(struct slice app
     }
 
     int32_t lock_fd = -1;
-    if (!cache_lock(root, &lock_fd, &error)) {
+    if (!cache_lock(root, &lock_fd, &error, token, cancelled)) {
         result.refusal = error;
         return result;
     }
@@ -269,7 +282,7 @@ struct verify_carrier_build_result verify_carrier_built_for_app(struct slice app
         } else {
             struct slice product = {};
             struct slice target = path_join(root, TEXT("target"));
-            if (build_product(&module, &inputs, dir, target, &product, &error))
+            if (build_product(&module, &inputs, dir, target, &product, &error, token, cancelled))
                 (void)keep_product(product, root, key, &executable, &error);
         }
     }
@@ -282,4 +295,9 @@ struct verify_carrier_build_result verify_carrier_built_for_app(struct slice app
     result.kind = VERIFY_CARRIER_BUILT;
     result.executable = executable;
     return result;
+}
+
+struct verify_carrier_build_result verify_carrier_built_for_app(struct slice app,
+                                                                struct slice checkout) {
+    return verify_carrier_built_for_app_cancellable(app, checkout, nullptr, nullptr);
 }

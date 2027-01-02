@@ -1,6 +1,6 @@
 // session/verify/tests/exact_state.rs (LLP 1196 D1a).
 #include "session_verify_tests_exact_state.h"
-#include "../../compiler/selection/cli-verify.c"
+#include "session_verify_tests_cli_support.h"
 #include "../../compiler/selection/cli-verify-exact-state.h"
 #include "../../compiler/selection/verify/canonical.h"
 #include "src_canonical.h"
@@ -54,7 +54,7 @@ static bool session_verify_tests_exact_state_open(
     const char *source, struct session_verify_tests_exact_state_app *app) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-exact-state-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -84,13 +84,10 @@ static bool session_verify_tests_exact_state_write(struct slice path, const char
 static struct cli_outcome session_verify_tests_exact_state_run(
     const struct session_verify_tests_exact_state_app *app, uint64_t depth, uint64_t budget,
     struct slice merge) {
-    struct cli_session_params params = {
-        .cwd = app->directory,
-        .args = OBJECT({TEXT("depth"), json_u64(depth)},
-                       {TEXT("budget"), json_u64(budget)},
-                       {TEXT("merge"), json_text(merge)}),
-    };
-    return cli_verify_run(&params);
+    struct json args = OBJECT({TEXT("depth"), json_u64(depth)},
+                              {TEXT("states"), json_u64(budget)},
+                              {TEXT("merge"), json_text(merge)});
+    return verify_lib_run_with_prepared(app->directory, &args, nullptr, nullptr, nullptr);
 }
 
 static const struct json *session_verify_tests_exact_state_claim(
@@ -125,10 +122,10 @@ static bool session_verify_tests_exact_state_walk_is(
     const struct json *kind = evidence ? json_get(evidence, TEXT("kind")) : nullptr;
     bool matches = !outcome->findings.count && actual_merge && actual_merge->kind == JSON_STRING
                    && slice_equal(actual_merge->string, merge)
-                   && actual_states && actual_states->kind == JSON_NUMBER
-                   && actual_states->number == (double)states
-                   && actual_cut && actual_cut->kind == JSON_NUMBER
-                   && actual_cut->number == (double)cut && kind && kind->kind == JSON_STRING
+                   && actual_states && actual_states->kind == JSON_UNSIGNED
+                   && actual_states->whole == states
+                   && actual_cut && actual_cut->kind == JSON_UNSIGNED
+                   && actual_cut->whole == cut && kind && kind->kind == JSON_STRING
                    && slice_equal(kind->string, evidence_kind);
     if (!matches || !slice_equal(merge, TEXT("exact-state")))
         return matches;
@@ -138,6 +135,7 @@ static bool session_verify_tests_exact_state_walk_is(
 #if EXACT_NATIVE
     return status && status->kind == JSON_STRING && slice_is(status->string, "DEGRADED")
            && opaque && opaque->kind == JSON_ARRAY && opaque->array.count == 1
+           && opaque->array.at[0].kind == JSON_STRING
            && slice_is(opaque->array.at[0].string, "CoreEngine.native");
 #else
     return status && status->kind == JSON_STRING && slice_is(status->string, "COMPLETE")
@@ -195,7 +193,7 @@ static bool session_verify_tests_exact_state_collision_index(void) {
 }
 
 static bool session_verify_tests_exact_state_engine(
-    const struct verify_app *prepared, struct core_engine_core_engine **engine) {
+    struct verify_app *prepared, struct core_engine_core_engine **engine) {
     struct verify_collection_engine *collection = nullptr;
     struct slice error = {};
     if (!verify_make_engine(prepared, engine, &collection, &error) || collection)
@@ -313,6 +311,39 @@ static bool session_verify_tests_exact_state_replay(void) {
                                       TEXT("observation"), TEXT("canonical"));
 }
 
+static bool session_verify_tests_exact_state_epoch(struct slice directory) {
+    struct verify_app prepared = {};
+    struct slice error = {};
+    struct core_engine_core_engine *engine = nullptr;
+    if (!verify_prepare(directory, nullptr, false, &prepared, &error)
+        || !session_verify_tests_exact_state_engine(&prepared, &engine))
+        return false;
+    struct verify_canonical_index normal = {}, seeded = {};
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < 3; i++) {
+        struct builder bytes = {};
+        struct verify_projection_result projection = verify_engine_state(engine, &bytes);
+        struct verify_canonical_state state = verify_canonical_state_from_core(
+            engine, projection, built(&bytes), false, (struct slice){}, false);
+        uint32_t existing = UINT32_MAX;
+        bool merged = verify_canonical_index_visit(&normal, state, i, &existing);
+        uint32_t generation = engine->view.generation;
+        uint64_t turn = core_engine_core_engine_next_turn_index(engine);
+        for (unsigned j = 0; j < sizeof generation; j++)
+            put_byte(&bytes, (char)(generation >> (8 * j)));
+        for (unsigned j = 0; j < sizeof turn; j++)
+            put_byte(&bytes, (char)(turn >> (8 * j)));
+        struct verify_canonical_state raw = verify_canonical_state_from_core(
+            engine, projection, built(&bytes), false, (struct slice){}, false);
+        ok = state.status != VERIFY_PROJECTION_ERROR
+             && (i == 2 ? merged && existing == 0 : !merged)
+             && !verify_canonical_index_visit(&seeded, raw, i, &existing)
+             && (i == 2 || session_verify_tests_exact_state_press(engine, TEXT("flip")));
+    }
+    core_engine_core_engine_drop(engine);
+    return ok;
+}
+
 static bool session_verify_tests_exact_state_toggle_cycle_and_cut(void) {
     static const char source[] =
         "component Toggle:\n"
@@ -322,7 +353,7 @@ static bool session_verify_tests_exact_state_toggle_cycle_and_cut(void) {
         "  view:\n"
         "    column:\n"
         "      text (on ? \"on\" : \"off\")\n"
-        "      button \"Flip\" press=flip\n";
+        "      button \"Flip\" press=flip testId=\"flip\"\n";
     struct session_verify_tests_exact_state_app app = {};
     if (!session_verify_tests_exact_state_open(source, &app))
         return false;
@@ -336,8 +367,77 @@ static bool session_verify_tests_exact_state_toggle_cycle_and_cut(void) {
     const struct json *cut_walk =
         session_verify_tests_exact_state_walk(&cut, TEXT("controls"));
     const struct json *cut_count = cut_walk ? json_get(cut_walk, TEXT("cut")) : nullptr;
-    ok = ok && !cut.findings.count && cut_count && cut_count->kind == JSON_NUMBER
-         && cut_count->number == 1;
+    ok = ok && !cut.findings.count && cut_count && cut_count->kind == JSON_UNSIGNED
+         && cut_count->whole == 1 && session_verify_tests_exact_state_epoch(app.directory);
+    return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
+}
+
+static bool session_verify_tests_exact_state_lossy_slot(void) {
+    static const char source[] =
+        "component Lossy:\n"
+        "  state shown = 0\n"
+        "  state secret = 0\n"
+        "  action bump:\n"
+        "    secret = secret + 1\n"
+        "  action reveal:\n"
+        "    shown = secret\n"
+        "  view:\n"
+        "    column:\n"
+        "      text `${shown}`\n"
+        "      button \"Reveal\" press=reveal\n"
+        "      button \"Bump\" press=bump\n";
+    struct session_verify_tests_exact_state_app app = {};
+    if (!session_verify_tests_exact_state_open(source, &app))
+        return false;
+    struct verify_app prepared = {};
+    struct slice error = {};
+    struct verify_world *world = verify_world_new(nullptr);
+    bool ok = world && verify_prepare(app.directory, nullptr, false, &prepared, &error)
+              && prepared.plan->slots.count == 2
+              && slice_is(plan_str(prepared.plan, prepared.plan->slots.at[1].name), "secret");
+    prepared.exact_state = true;
+    struct verify_walk walk = {.world = world, .budget = 2, .merge_kind = 1};
+    struct verify_url_adapter adapter = {.app = &prepared, .world = world, .unanswered = &walk.unanswered};
+    walk.url_context = &adapter;
+    walk.url_ops = verify_url_adapter_engine_ops();
+    verify_url_checks_init(&walk.urls);
+    struct verify_found found = {.walk = &walk, .states = &walk.states, .keys = &walk.keys};
+    struct verify_walk_orbit_summary orbit = {};
+    struct verify_input_list path = {};
+    PUSH(&path, ((struct verify_input){.kind = VINPUT_OPEN, .url = TEXT("/")}));
+    struct slice before = {};
+    for (unsigned i = 0; ok && i < 2; i++) {
+        struct verify_drive_result fork = {};
+        ok = verify_drive(&prepared, world, &walk.unanswered, &path, &fork, &error)
+             && fork.ok && fork.observed.presses.count == 2;
+        if (ok) {
+            // Omit the hidden slot only at the projection boundary. Replay still sees the full plan.
+            struct plan truncated = *fork.engine->plan;
+            truncated.slots.count--;
+            struct core_engine_core_engine projected = *fork.engine;
+            projected.plan = &truncated;
+            struct builder bytes = {};
+            struct verify_projection_result projection = verify_engine_state(&projected, &bytes);
+            struct verify_canonical_state lossy = verify_canonical_state_from_core(
+                &projected, projection, built(&bytes), false, (struct slice){}, false);
+            ok = projection.status != VERIFY_PROJECTION_ERROR
+                 && (!i || !slice_equal(before, fork.exact.bytes));
+            if (ok)
+                verify_visit(&prepared, world, &found, path, fork.observed, lossy, &projection,
+                             true, &fork.released, fork.engine, &orbit);
+            before = fork.exact.bytes;
+            if (!i)
+                PUSH(&path, ((struct verify_input){.kind = VINPUT_PRESS,
+                                                   .node = fork.observed.presses.at[1]}));
+        }
+        if (fork.engine)
+            core_engine_core_engine_drop(fork.engine);
+    }
+    ok = ok && verify_canonical_index_merges(&found.exact) == 1
+         && walk.exact_falsified && walk.states.count == 2 && walk.declined_paths.count == 1
+         && slice_starts(walk.declined_paths.at[0], TEXT("merge falsified:"));
+    if (world)
+        verify_world_drop(world);
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }
 
@@ -494,8 +594,8 @@ static bool session_verify_tests_exact_state_budget_keeps_destination(void) {
         session_verify_tests_exact_state_walk(&cut, TEXT("controls"));
     const struct json *cut_count = cut_walk ? json_get(cut_walk, TEXT("cut")) : nullptr;
     const struct json *cut_properties = json_get(&cut.result, TEXT("properties"));
-    bool ok = !cut.findings.count && cut_count && cut_count->kind == JSON_NUMBER
-              && cut_count->number == 1 && cut_properties && cut_properties->kind == JSON_ARRAY
+    bool ok = !cut.findings.count && cut_count && cut_count->kind == JSON_UNSIGNED
+              && cut_count->whole == 1 && cut_properties && cut_properties->kind == JSON_ARRAY
               && cut_properties->array.count == 1;
     if (ok) {
         const struct json *verdict = json_get(&cut_properties->array.at[0], TEXT("verdict"));
@@ -568,7 +668,7 @@ static bool session_verify_tests_exact_state_refused_merge_name(void) {
         .cwd = app.directory,
         .args = OBJECT({TEXT("merge"), json_text(TEXT("bogus"))}),
     };
-    struct cli_outcome result = cli_verify_run(&params);
+    struct cli_outcome result = verify_fixture_run(&params);
     bool ok = result.findings.count > 0;
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }
@@ -583,7 +683,7 @@ static struct slice session_verify_tests_exact_state_repo_root(void) {
         struct stat info = {};
         if (!stat(slice_c(probe), &info) && S_ISDIR(info.st_mode))
             return root;
-        if (slice_is(root, TEXT("/")))
+        if (slice_is(root, "/"))
             return (struct slice){};
         uint32_t end = root.length;
         while (end > 1 && root.at[end - 1] != '/')
@@ -593,9 +693,14 @@ static struct slice session_verify_tests_exact_state_repo_root(void) {
 }
 
 static bool session_verify_tests_exact_state_existing_app(struct slice app_path) {
-    struct session_verify_tests_exact_state_app app = {.directory = app_path};
+    struct session_verify_tests_cli_app copy = session_verify_tests_cli_app_copy(app_path);
+    if (!copy.live)
+        return false;
+    struct session_verify_tests_exact_state_app app = {.directory = copy.path};
     struct cli_outcome result =
         session_verify_tests_exact_state_run(&app, 8, 400, TEXT("exact-state"));
+    if (!session_verify_tests_cli_remove(copy.path))
+        return false;
     const struct json *walk =
         session_verify_tests_exact_state_walk(&result, TEXT("controls"));
     const struct json *merge = walk ? json_get(walk, TEXT("merge")) : nullptr;
@@ -607,8 +712,8 @@ static bool session_verify_tests_exact_state_existing_app(struct slice app_path)
     const struct json *status = projection ? json_get(projection, TEXT("status")) : nullptr;
     const struct json *opaque = projection ? json_get(projection, TEXT("opaque")) : nullptr;
     bool base = !result.findings.count && merge && merge->kind == JSON_STRING
-                && slice_is(merge->string, "exact-state") && cut && cut->kind == JSON_NUMBER
-                && cut->number == 0 && kind && kind->kind == JSON_STRING
+                && slice_is(merge->string, "exact-state") && cut && cut->kind == JSON_UNSIGNED
+                && cut->whole == 0 && kind && kind->kind == JSON_STRING
                 && slice_equal(kind->string, SESSION_VERIFY_EXACT_STATE_EVIDENCE);
 #if EXACT_NATIVE
     return base && status && status->kind == JSON_STRING && slice_is(status->string, "DEGRADED")
@@ -912,37 +1017,54 @@ static bool session_verify_tests_exact_state_queued_boundary(void) {
     struct scene_revision_option revision = {};
     if (ok)
         ok = core_engine_core_engine_take_revision(flight, &revision, &error)
-             && revision.some && flight->view.scene.out.some
-             && flight->view.scene.out.value.third.some
+             && revision.some
              && verify_canonical_engine_boundary_violations(flight) > 0;
     if (ok) {
         struct builder bytes = {};
         struct verify_projection_result projection = verify_engine_state(flight, &bytes);
         ok = projection.status == VERIFY_PROJECTION_ERROR
              && slice_contains(projection.error, TEXT("publication in flight"));
+        const struct scene_header *header = &revision.value.header;
+        struct acknowledgement ack =
+            acknowledgement_new(header->session, header->revision, header->generation);
+        ok = ok && core_engine_core_engine_acknowledge(flight, ack) == VERDICT_ACCEPTED
+             && !verify_canonical_engine_boundary_violations(flight)
+             && verify_engine_state(flight, &bytes).status != VERIFY_PROJECTION_ERROR;
     }
+    if (flight)
+        core_engine_core_engine_drop(flight);
+    if (engine)
+        core_engine_core_engine_drop(engine);
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }
 
 bool verify_test_session_verify_tests_exact_state(void) {
-    return session_verify_tests_exact_state_provider_bytes()
-           && session_verify_tests_exact_state_collision_index()
-           && session_verify_tests_exact_state_signed_zero()
-           && session_verify_tests_exact_state_replay()
-           && session_verify_tests_exact_state_toggle_cycle_and_cut()
-           && session_verify_tests_exact_state_after_properties()
-           && session_verify_tests_exact_state_radio_actions()
-           && session_verify_tests_exact_state_timer_reaches_after()
-           && session_verify_tests_exact_state_refused_timer_is_not_after_clock()
-           && session_verify_tests_exact_state_budget_keeps_destination()
-           && session_verify_tests_exact_state_nested_list_scroll()
-           && session_verify_tests_exact_state_wide_color()
-           && session_verify_tests_exact_state_refused_merge_name()
-           && session_verify_tests_exact_state_existing_apps()
-           && session_verify_tests_exact_state_linear_work()
-           && session_verify_tests_exact_state_unrelated_walk_replay()
-           && session_verify_tests_exact_state_hidden_resource()
-           && session_verify_tests_exact_state_absolute_clock()
-           && session_verify_tests_exact_state_queued_boundary()
-           && verify_test_session_verify_src_canonical();
+    bool ok = true;
+#define EXACT_STATE_CASE(name) \
+    if (!session_verify_tests_exact_state_##name()) { \
+        fprintf(stderr, "exact-state failed: %s\n", #name); \
+        ok = false; \
+    }
+    EXACT_STATE_CASE(provider_bytes)
+    EXACT_STATE_CASE(collision_index)
+    EXACT_STATE_CASE(signed_zero)
+    EXACT_STATE_CASE(replay)
+    EXACT_STATE_CASE(toggle_cycle_and_cut)
+    EXACT_STATE_CASE(lossy_slot)
+    EXACT_STATE_CASE(after_properties)
+    EXACT_STATE_CASE(radio_actions)
+    EXACT_STATE_CASE(timer_reaches_after)
+    EXACT_STATE_CASE(refused_timer_is_not_after_clock)
+    EXACT_STATE_CASE(budget_keeps_destination)
+    EXACT_STATE_CASE(nested_list_scroll)
+    EXACT_STATE_CASE(wide_color)
+    EXACT_STATE_CASE(refused_merge_name)
+    EXACT_STATE_CASE(existing_apps)
+    EXACT_STATE_CASE(linear_work)
+    EXACT_STATE_CASE(unrelated_walk_replay)
+    EXACT_STATE_CASE(hidden_resource)
+    EXACT_STATE_CASE(absolute_clock)
+    EXACT_STATE_CASE(queued_boundary)
+#undef EXACT_STATE_CASE
+    return verify_test_session_verify_src_canonical() && ok;
 }

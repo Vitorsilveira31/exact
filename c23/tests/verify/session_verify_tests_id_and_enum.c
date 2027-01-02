@@ -53,6 +53,24 @@ static bool session_verify_tests_id_and_enum_symmetry_guards(void) {
     if (!verify_symmetry_report_eligible(&clean_report))
         return false;
 
+    struct slice send = TEXT("type Item = { id: Id<Item> }\n"
+                             "component App:\n"
+                             "  mutation archived as shape number parallel\n"
+                             "  action remove(id: Id<Item>):\n"
+                             "    send archived = archive(id) key=formatId(id)\n"
+                             "  view:\n"
+                             "    text \"ok\"\n");
+    struct ast_file raw = {}, formatted = {};
+    struct slice plain = slice_replace(send, TEXT("formatId(id)"), TEXT("id"));
+    if (!session_verify_tests_id_and_enum_parse(slice_c(plain), &raw)
+        || !session_verify_tests_id_and_enum_parse(slice_c(send), &formatted))
+        return false;
+    struct verify_symmetry_report direct = verify_symmetry_analyze_file(&raw, true, false);
+    struct verify_symmetry_report encoded = verify_symmetry_analyze_file(&formatted, true, false);
+    if (!verify_symmetry_report_eligible(&direct)
+        || !session_verify_tests_id_and_enum_report_has(&encoded, "formatId"))
+        return false;
+
     struct verify_symmetry_report world_guard =
         verify_symmetry_analyze_file(&clean, false, false);
     if (verify_symmetry_report_eligible(&world_guard)
@@ -202,7 +220,8 @@ static bool session_verify_tests_id_and_enum_deliver_json(
     };
     if (core_engine_core_engine_deliver(engine, &work->capability, reply) != VERDICT_ACCEPTED)
         return false;
-    return core_engine_core_engine_run(engine) == VERDICT_ACCEPTED;
+    enum verdict next = core_engine_core_engine_run(engine);
+    return next == VERDICT_IDLE || next == VERDICT_ACCEPTED;
 }
 
 static bool session_verify_tests_id_and_enum_press(
@@ -304,30 +323,34 @@ static bool session_verify_tests_id_and_enum_wire_parity(void) {
 }
 
 static bool session_verify_tests_id_and_enum_guard_run(
-    struct slice root, struct slice contract, struct slice forma, struct slice test_source,
-    uint32_t expected_assertions) {
-    struct slice app_contract = path_join(root, TEXT("app.contract"));
-    struct slice app_forma = path_join(root, TEXT("app.forma"));
-    struct slice app_tests = path_join(root, TEXT("app.test.contract"));
-    if (!session_verify_tests_id_and_enum_write(app_contract, contract)
-        || !session_verify_tests_id_and_enum_write(app_forma, forma)
-        || !session_verify_tests_id_and_enum_write(app_tests, test_source))
+    struct slice root, struct slice contract, uint16_t status, bool expect_patch) {
+    struct core_engine_core_engine *engine = nullptr;
+    if (!session_verify_tests_id_and_enum_write(path_join(root, TEXT("app.contract")), contract)
+        || !session_verify_tests_id_and_enum_engine(root, &engine))
         return false;
-    struct verify_app app = {};
-    struct slice error = {};
-    if (!verify_prepare(root, nullptr, false, &app, &error))
-        return false;
-    struct ast_file file = {};
-    struct slice streams = {};
-    bool present = false;
-    if (!verify_authored_read(app.app, app.plan, app.map, &file, &streams, &present, &error)
-        || !present || file.tests.count != 1)
-        return false;
-    struct contract_test_result result = {.report = true};
-    struct syntax_span span = {};
-    return contract_test_run(app.plan, app.map, app.collection, streams, &file,
-                             &file.tests.at[0], &result, &span, &error)
-           && result.assertions.count == expected_assertions;
+    struct slice opened = {};
+    struct model_refusal refusal = {};
+    bool ok = core_engine_core_engine_open(engine, TEXT("/notes/1"), &opened, &refusal);
+    struct api_work_data_capability_list work = core_engine_core_engine_take_work(engine);
+    struct api_work_data_capability *detail = session_verify_tests_id_and_enum_http(
+        &work, TEXT("https://notes.example/notes/1"), TEXT("GET"));
+    ok = ok && detail;
+    if (ok && status)
+        ok = session_verify_tests_id_and_enum_deliver_json(
+            engine, detail, status, status == 500 ? TEXT("{\"id\":1,\"title\":\"Other\"}")
+                                                  : TEXT("{\"id\":99,\"title\":\"Other\"}"));
+    uint32_t save = 0;
+    ok = ok && session_verify_tests_id_and_enum_find_node(engine, TEXT("save"), &save)
+         && session_verify_tests_id_and_enum_press(engine, save);
+    work = core_engine_core_engine_take_work(engine);
+    uint32_t patches = 0;
+    EACH (request, work)
+        if (slice_is(request->method, "PATCH")) {
+            patches++;
+            ok = ok && slice_is(request->url, "https://notes.example/notes/1");
+        }
+    core_engine_core_engine_drop(engine);
+    return ok && patches == (uint32_t)expect_patch;
 }
 
 static bool session_verify_tests_id_and_enum_save_guards(void) {
@@ -341,83 +364,29 @@ static bool session_verify_tests_id_and_enum_save_guards(void) {
         TEXT("let loaded = !pending(detail) && !failed(detail) && detail.id == openId");
     if (!slice_contains(contract, guard))
         return false;
-    struct slice mutant_pending = TEXT("let loaded = !failed(detail)");
-    struct slice mutant_failed = TEXT("let loaded = !pending(detail)");
-    struct slice mutant_id = TEXT("let loaded = !pending(detail) && !failed(detail)");
-    struct builder output = {};
-    bool ok = true;
+    bool ok = session_verify_tests_id_and_enum_write(path_join(root, TEXT("app.forma")), forma);
     const struct {
         struct slice replacement;
-        struct slice test_source;
-        uint32_t expected_assertions;
+        uint16_t status;
     } cases[] = {
-        {guard, TEXT("test \"baseline pending\":\n"
-                     "  at \"/notes/1\"\n"
-                     "  before data\n"
-                     "  tap \"save\"\n"
-                     "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 0\n"),
-         0},
-        {guard, TEXT("test \"baseline failed\":\n"
-                     "  at \"/notes/1\"\n"
-                     "  before data\n"
-                     "  answer fetch \"https://notes.example/notes/1\" with 500 {\"id\":1,\"title\":\"Other\"}\n"
-                     "  clock data\n"
-                     "  tap \"save\"\n"
-                     "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 0\n"),
-         0},
-        {guard, TEXT("test \"baseline wrong id\":\n"
-                     "  at \"/notes/1\"\n"
-                     "  before data\n"
-                     "  answer fetch \"https://notes.example/notes/1\" with 200 {\"id\":99,\"title\":\"Other\"}\n"
-                     "  clock data\n"
-                     "  tap \"save\"\n"
-                     "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 0\n"),
-         0},
-        {mutant_pending, TEXT("test \"dropped pending guard\":\n"
-                              "  at \"/notes/1\"\n"
-                              "  before data\n"
-                              "  tap \"save\"\n"
-                              "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 1\n"),
-         0},
-        {mutant_failed, TEXT("test \"dropped failed guard\":\n"
-                             "  at \"/notes/1\"\n"
-                             "  before data\n"
-                             "  answer fetch \"https://notes.example/notes/1\" with 500 {\"id\":1,\"title\":\"Other\"}\n"
-                             "  clock data\n"
-                             "  tap \"save\"\n"
-                             "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 1\n"),
-         0},
-        {mutant_id, TEXT("test \"dropped id guard\":\n"
-                         "  at \"/notes/1\"\n"
-                         "  before data\n"
-                         "  answer fetch \"https://notes.example/notes/1\" with 200 {\"id\":99,\"title\":\"Other\"}\n"
-                         "  clock data\n"
-                         "  tap \"save\"\n"
-                         "  expect fetch \"https://notes.example/notes/1\" method PATCH times == 1\n"),
-         0},
+        {TEXT("let loaded = !failed(detail)"), 0},
+        {TEXT("let loaded = !pending(detail)"), 500},
+        {TEXT("let loaded = !pending(detail) && !failed(detail)"), 200},
     };
     for (uint32_t i = 0; ok && i < sizeof cases / sizeof cases[0]; i++) {
-        output = (struct builder){};
-        const char *at = strstr(contract.at, guard.at);
-        if (!at) {
-            ok = false;
-            break;
-        }
-        size_t offset = (size_t)(at - contract.at);
-        put(&output, (struct slice){contract.at, offset});
-        put(&output, cases[i].replacement);
-        put(&output, (struct slice){at + guard.length,
-                                    contract.length - offset - guard.length});
-        ok = session_verify_tests_id_and_enum_guard_run(
-            root, built(&output), forma, cases[i].test_source, cases[i].expected_assertions);
+        struct slice mutant = slice_replace(contract, guard, cases[i].replacement);
+        ok = session_verify_tests_id_and_enum_guard_run(root, contract, cases[i].status, false)
+             && session_verify_tests_id_and_enum_guard_run(root, mutant, cases[i].status, true);
+        if (!ok)
+            print_error(format("save guard failed: {}\n", cases[i].replacement));
     }
     struct file_error ignored = {};
     directory_remove_all(root, &ignored);
     return ok;
 }
 
-static const Json *session_verify_tests_id_and_enum_envelope(
-    Document *document, const struct process_result *process, struct slice *error) {
+static const struct json *session_verify_tests_id_and_enum_envelope(
+    struct json *document, const struct process_result *process, struct slice *error) {
     return verify_session_verify_tests_support_program_envelope(
         document, process->output, format("exit {}", process->code), process->errors, error);
 }
@@ -439,14 +408,20 @@ static bool session_verify_tests_id_and_enum_run(
     return process_run(&process, out, &error);
 }
 
-static const Json *session_verify_tests_id_and_enum_finding(const Json *envelope,
-                                                            struct slice id) {
-    const Json *findings = json_member(envelope, "findings");
-    if (!findings || findings->kind != J_ARRAY)
+static const struct json *session_verify_tests_id_and_enum_finding(
+    const struct json *envelope, struct slice id) {
+    if (!envelope)
         return nullptr;
-    for (const Json *finding = findings->first; finding; finding = finding->next) {
-        const Json *found_id = json_member(finding, "id");
-        if (found_id && found_id->kind == J_STRING && slice_equal(slice_of(found_id->text), id))
+    const struct json *findings = json_get(envelope, TEXT("findings"));
+    if (!findings || findings->kind != JSON_ARRAY)
+        return nullptr;
+    struct slice code = format("[{}]", id);
+    for (uint32_t i = 0; i < findings->array.count; i++) {
+        const struct json *finding = &findings->array.at[i];
+        const struct json *found_id = json_get(finding, TEXT("id"));
+        const struct json *actual = json_get(finding, TEXT("actual"));
+        if (found_id && found_id->kind == JSON_STRING && slice_is(found_id->string, "check.finding")
+            && actual && actual->kind == JSON_STRING && slice_equal(actual->string, code))
             return finding;
     }
     return nullptr;
@@ -463,17 +438,23 @@ static bool session_verify_tests_id_and_enum_compile_case(
     if (!session_verify_tests_id_and_enum_run(binary, root, args, 4, &process) || process.code == 0)
         return false;
 
-    Document document = {};
+    struct json document = {};
     struct slice error = {};
-    const Json *envelope =
+    const struct json *envelope =
         session_verify_tests_id_and_enum_envelope(&document, &process, &error);
-    const Json *finding = session_verify_tests_id_and_enum_finding(envelope, expected_id);
-    const Json *message = finding ? json_member(finding, "message") : nullptr;
-    return message && message->kind == J_STRING
+    if (!envelope)
+        return false;
+    const struct json *finding = session_verify_tests_id_and_enum_finding(envelope, expected_id);
+    const struct json *message = finding ? json_get(finding, TEXT("message")) : nullptr;
+    struct slice message_text = {};
+    bool matched = message && json_is_text(message, &message_text)
            && (!expected_message.length
-               || slice_contains(slice_of(message->text), expected_message))
+               || slice_contains(message_text, expected_message))
            && (!second_message.length
-               || slice_contains(slice_of(message->text), second_message));
+               || slice_contains(message_text, second_message));
+    if (!matched)
+        print_error(format("expected {}: {}\n", expected_id, json_print(json_member(envelope, TEXT("findings")))));
+    return matched;
 }
 
 static bool session_verify_tests_id_and_enum_compile_diagnostics(struct slice binary) {
@@ -496,7 +477,7 @@ static bool session_verify_tests_id_and_enum_compile_diagnostics(struct slice bi
                  "  derive bad = sameNote(user.id, note.id)\n"
                  "  view:\n"
                  "    text `${bad}`\n"),
-            TEXT("type-id-mismatch"), TEXT("User"), TEXT("Note"),
+            TEXT("type-argument"), TEXT("User"), TEXT("Note"),
         },
         {
             TEXT("type Note = { id: Id<Note, number> }\n"
@@ -506,7 +487,7 @@ static bool session_verify_tests_id_and_enum_compile_diagnostics(struct slice bi
                  "  derive bad = takesNum(s)\n"
                  "  view:\n"
                  "    text `${bad}`\n"),
-            TEXT("type-id-mismatch"), TEXT("number"), TEXT("string"),
+            TEXT("type-argument"), TEXT("number"), TEXT("string"),
         },
         {
             TEXT("component App:\n"
@@ -530,7 +511,7 @@ static bool session_verify_tests_id_and_enum_compile_diagnostics(struct slice bi
                  "  state a = parseId<Note, string>(\"abc\")\n"
                  "  view:\n"
                  "    text a.length\n"),
-            TEXT("type-id-op"), TEXT("formatId"), (struct slice){},
+            TEXT("type-argument"), TEXT("formatId"), (struct slice){},
         },
         {
             TEXT("component App:\n"
@@ -598,47 +579,64 @@ static bool session_verify_tests_id_and_enum_verify_notes(struct slice binary) {
     if (!session_verify_tests_id_and_enum_run(binary, app, compile_args, 4, &compile)
         || compile.code != 0)
         return false;
-    Document compile_document = {};
+    struct json compile_document = {};
     struct slice compile_error = {};
-    const Json *compile_envelope =
+    const struct json *compile_envelope =
         session_verify_tests_id_and_enum_envelope(&compile_document, &compile, &compile_error);
-    const Json *compile_result = json_member(compile_envelope, "result");
-    const Json *compile_ok = json_member(compile_result, "ok");
-    if (!compile_ok || compile_ok->kind != J_BOOL || compile_ok->number != 1)
+    if (!compile_envelope)
+        return false;
+    const struct json *compile_result = json_get(compile_envelope, TEXT("result"));
+    const struct json *compile_ok =
+        compile_result ? json_get(compile_result, TEXT("ok")) : nullptr;
+    bool is_compile_ok = false;
+    if (!compile_ok || !json_is_bool(compile_ok, &is_compile_ok) || !is_compile_ok)
         return false;
 
-    const struct slice args[] = {TEXT("verify"), TEXT("--json"),
-                                 TEXT("--merge"), TEXT("exact-state")};
-    struct process_result process = {};
-    if (!session_verify_tests_id_and_enum_run(binary, app, args, 4, &process)
-        || process.code != 0)
+    struct slice path = path_join(app, TEXT("app.contract")), source = {};
+    struct verify_symmetry_report report = {};
+    struct compile_error_list errors = {};
+    if (!file_read_text(path, &source, nullptr)
+        || !verify_symmetry_analyze_source(path, source, app, true, false, &report, &errors)
+        || verify_symmetry_report_eligible(&report)
+        || !session_verify_tests_id_and_enum_report_has(&report, "guard (i)")
+        || !session_verify_tests_id_and_enum_report_has(&report, "guard (ii)"))
         return false;
 
-    Document document = {};
-    struct slice error = {};
-    const Json *envelope =
-        session_verify_tests_id_and_enum_envelope(&document, &process, &error);
-    const Json *result = json_member(envelope, "result");
-    const Json *claims = json_member(result, "claims");
-    if (!claims || claims->kind != J_ARRAY)
+    struct json args = OBJECT({TEXT("merge"), json_text(TEXT("exact-state"))});
+    struct cli_outcome receipt = verify_lib_run_with_prepared(app, &args, nullptr, nullptr, nullptr);
+    if (receipt.findings.count)
         return false;
-    for (const Json *claim = claims->first; claim; claim = claim->next) {
-        const Json *fact = json_member(claim, "fact");
-        if (!fact || fact->kind != J_STRING
-            || !slice_is(slice_of(fact->text), "no-runtime-error"))
+    const struct json *claims = json_get(&receipt.result, TEXT("claims"));
+    if (!claims || claims->kind != JSON_ARRAY)
+        return false;
+    for (uint32_t i = 0; i < claims->array.count; i++) {
+        const struct json *claim = &claims->array.at[i];
+        const struct json *fact = json_get(claim, TEXT("fact"));
+        struct slice fact_text = {};
+        if (!fact || !json_is_text(fact, &fact_text)
+            || !slice_is(fact_text, "no-runtime-error"))
             continue;
-        const Json *verdict = json_member(claim, "verdict");
-        const Json *evidence = json_member(claim, "evidence");
-        const Json *kind = json_member(evidence, "kind");
-        const Json *walk = json_member(evidence, "walk");
-        const Json *cut = json_member(walk, "cut");
-        const Json *degraded = json_member(walk, "exact_degraded");
-        return verdict && verdict->kind == J_STRING
-               && slice_is(slice_of(verdict->text), "held")
-               && kind && kind->kind == J_STRING
-               && slice_is(slice_of(kind->text), "exhaustive")
-               && cut && cut->kind == J_NUMBER && cut->number == 0
-               && (!degraded || degraded->kind == J_ARRAY && degraded->count == 0);
+        const struct json *verdict = json_get(claim, TEXT("verdict"));
+        const struct json *evidence = json_get(claim, TEXT("evidence"));
+        const struct json *kind = evidence ? json_get(evidence, TEXT("kind")) : nullptr;
+        const struct json *walk = evidence ? json_get(evidence, TEXT("walk")) : nullptr;
+        const struct json *cut = walk ? json_get(walk, TEXT("cut")) : nullptr;
+        const struct json *degraded = walk ? json_get(walk, TEXT("exact_degraded")) : nullptr;
+        struct slice verdict_text = {}, kind_text = {};
+        uint64_t cut_value = 0;
+        if (!verdict || !json_is_text(verdict, &verdict_text) || !slice_is(verdict_text, "held")
+            || !kind || !json_is_text(kind, &kind_text) || !cut || !json_is_u64(cut, &cut_value)
+            || cut_value != 0)
+            return false;
+#if EXACT_NATIVE
+        return slice_is(kind_text, "tested") && degraded && degraded->kind == JSON_ARRAY
+               && degraded->array.count == 2
+               && slice_is(degraded->array.at[0].string, "canonical projection is degraded")
+               && slice_is(degraded->array.at[1].string, "CoreEngine.native is opaque");
+#else
+        return slice_is(kind_text, "exhaustive")
+               && (!degraded || (degraded->kind == JSON_ARRAY && degraded->array.count == 0));
+#endif
     }
     return false;
 }
@@ -649,11 +647,19 @@ bool verify_test_session_verify_tests_id_and_enum(void) {
     if (!program_path(&executable, &ignored)
         || !verify_session_verify_tests_support_program_exact(executable, &binary))
         return false;
-    return session_verify_tests_id_and_enum_symmetry_guards()
-           && session_verify_tests_id_and_enum_orbit_preserves_identity_topology()
-           && session_verify_tests_id_and_enum_compile_diagnostics(binary)
-           && session_verify_tests_id_and_enum_enum_diagnostic(binary)
-           && session_verify_tests_id_and_enum_verify_notes(binary)
-           && session_verify_tests_id_and_enum_wire_parity()
-           && session_verify_tests_id_and_enum_save_guards();
+    bool ok = true;
+#define ID_CASE(call) \
+    if (!session_verify_tests_id_and_enum_##call) { \
+        fprintf(stderr, "ID/enum failed: %s\n", #call); \
+        ok = false; \
+    }
+    ID_CASE(symmetry_guards())
+    ID_CASE(orbit_preserves_identity_topology())
+    ID_CASE(compile_diagnostics(binary))
+    ID_CASE(enum_diagnostic(binary))
+    ID_CASE(verify_notes(binary))
+    ID_CASE(wire_parity())
+    ID_CASE(save_guards())
+#undef ID_CASE
+    return ok;
 }

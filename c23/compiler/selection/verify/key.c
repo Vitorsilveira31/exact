@@ -1,6 +1,8 @@
 // Port of session/verify/src/key.rs: Schema::read, Snapshot::project, and observe.
 // Include in walk.inc after verify_observed, verify_role_text, and the verify-key helpers.
 
+#include "../queries.h"
+
 static bool verify_key_observe(struct core_engine_core_engine *engine, const struct plan *plan,
                                struct slice url, struct verify_world *world,
                                struct verify_release *released, struct verify_observed *out) {
@@ -68,9 +70,12 @@ static bool verify_key_observe(struct core_engine_core_engine *engine, const str
     }
 
     put(&text, TEXT("unread false\n"));
-    struct verify_reachability_report reachability =
-        verify_check_pointer_reachability(&scene, nullptr, nullptr);
-    out->occluded = verify_scene_live_occlusions(&reachability);
+    bool images = select_images(plan);
+    if (!images) {
+        struct verify_reachability_report reachability =
+            verify_check_pointer_reachability(&scene, nullptr, nullptr);
+        out->occluded = verify_scene_live_occlusions(&reachability);
+    }
     struct scene_entry_slice_pair_ref_list entries = snapshot_snapshot_entries(&scene);
     for (uint32_t i = 0; i < entries.count; i++) {
         const struct scene_entry_slice_pair *pair = entries.at[i];
@@ -88,7 +93,7 @@ static bool verify_key_observe(struct core_engine_core_engine *engine, const str
         put_format(&text, "provider {}\n", built(&provider_text));
 
     // Image identity comes only from the engine's observable node-ID set.
-    struct u32_list image_nodes = verify_engine_image_nodes(engine);
+    struct u32_list image_nodes = images ? verify_engine_image_nodes(engine) : (struct u32_list){};
     struct u32_list order = snapshot_snapshot_all_reading_order(&scene);
     EACH (node, order) {
         const struct scene_item *item = snapshot_snapshot_item(&scene, *node);

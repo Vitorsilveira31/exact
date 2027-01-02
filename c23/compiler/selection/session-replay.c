@@ -246,6 +246,27 @@ bool session_state_reopen(struct session_state *state, struct slice id, struct j
                       TEXT("; the app or the engine changed since")));
         return false;
     }
+    EACH (entry, fresh->held) {
+        struct session_book_entry *old = session_state_book_find(state, entry->info.ticket);
+        if (old)
+            entry->info.generation = old->info.generation;
+        if (!old || !capability_info_equal(&old->info, &entry->info)
+            || !slice_equal(old->seen.target, entry->seen.target)
+            || !slice_equal(old->seen.method, entry->seen.method)
+            || !slice_equal(old->seen.url, entry->seen.url)
+            || !slice_slice_pair_list_equal(old->seen.headers, entry->seen.headers)
+            || !u8_list_equal(old->seen.body, entry->seen.body)
+            || old->seen.forced != entry->seen.forced
+            || old->seen.cacheable != entry->seen.cacheable) {
+            session_state_refuse(refused, TEXT("not-reproduced"),
+                                 format("request {} differs from the journal; the app or the engine "
+                                        "changed since", entry->info.ticket));
+            return false;
+        }
+        entry->seen.capability = entry->info;
+        entry->dispatch = old->dispatch;
+        entry->saved = old->saved;
+    }
     struct session_seen_list reissued = {};
     EACH (ticket, fresh->outstanding) {
         struct session_book_entry *book = session_state_book_find(fresh, *ticket);
@@ -257,7 +278,7 @@ bool session_state_reopen(struct session_state *state, struct slice id, struct j
     state->outstanding = fresh->outstanding;
     state->retired = fresh->retired;
     state->asked = fresh->asked;
-    state->dispatched_calls = fresh->dispatched_calls;
+    state->withheld_calls = fresh->withheld_calls;
     state->cancelled = (struct u64_list){};
     state->work = reissued;
     state->seen_engine = fresh->seen_engine;

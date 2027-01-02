@@ -22,5 +22,7 @@ struct verify_carrier_build_result {
 // Calling this function may invoke Cargo and compile trusted app Rust sources.
 struct verify_carrier_build_result verify_carrier_built_for_app(struct slice app,
                                                                 struct slice checkout);
+struct verify_carrier_build_result verify_carrier_built_for_app_cancellable(
+    struct slice app, struct slice checkout, void *token, bool (*cancelled)(void *));
 
 #endif

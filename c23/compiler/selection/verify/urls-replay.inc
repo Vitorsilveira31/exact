@@ -280,66 +280,6 @@ static void verify_url_replay_remove_root(struct slice root) {
     (void)directory_remove_all(root, &ignored);
 }
 
-static bool verify_url_replay_fresh_session(struct verify_app *app,
-                                            const struct verify_input_list *path,
-                                            struct u64_option *actual_key,
-                                            struct slice_list *recorded_inputs,
-                                            struct slice *checkpoint, struct slice *error) {
-    *actual_key = (struct u64_option){};
-    struct slice root = verify_url_replay_temp_root(error);
-    if (!root.length)
-        return false;
-    struct slice dir = cli_session_dir(root, error);
-    if (!dir.length) {
-        verify_url_replay_remove_root(root);
-        return false;
-    }
-    struct json diagnostic = {};
-    if (!cli_session_start_process(app->app, dir, TEXT("verify-replay"), &diagnostic)) {
-        *error = format("cannot start independent URL replay session: {}", json_print(diagnostic));
-        verify_url_replay_remove_root(root);
-        return false;
-    }
-    struct session_client client = {};
-    if (!cli_session_connect_at(root, TEXT("verify"), &client)) {
-        *error = TEXT("cannot connect to independent URL replay session");
-        verify_url_replay_remove_root(root);
-        return false;
-    }
-    bool ok = true;
-    for (uint32_t i = 0; i < path->count; i++) {
-        if (!verify_url_replay_send(&client, &path->at[i], error)) {
-            ok = false;
-            break;
-        }
-    }
-    if (ok)
-        ok = verify_url_replay_history(&client, path, checkpoint, recorded_inputs, error);
-    if (ok) {
-        struct verify_url_session_observation observed = {};
-        ok = verify_url_session_observe(&client, app, &observed, error);
-        if (ok && !observed.url.length) {
-            *error = TEXT("independent session observation returned no URL");
-            ok = false;
-        }
-        if (ok)
-            *actual_key = (struct u64_option){true, observed.key};
-    }
-    struct json closed = {};
-    struct slice close_error = {};
-    if (!verify_url_replay_call(&client, json_text(TEXT("close")), TEXT("closed"),
-                                &closed, &close_error) && ok) {
-        *error = format("cannot close independent URL replay session: {}", close_error);
-        ok = false;
-    }
-    if (client.in)
-        fclose(client.in);
-    if (client.fd > 0)
-        close(client.fd);
-    verify_url_replay_remove_root(root);
-    return ok;
-}
-
 static bool verify_url_replay_independently(struct verify_url_adapter *adapter,
                                             const struct verify_input_list *path,
                                             uint64_t expected_key,
@@ -351,14 +291,17 @@ static bool verify_url_replay_independently(struct verify_url_adapter *adapter,
         *error = TEXT("fresh session replay has no inputs");
         return false;
     }
-    if (!verify_url_replay_fresh_session(adapter->app, path, actual_key, &adapter->recorded,
-                                         checkpoint, error))
+    struct verify_replay_result replay = {};
+    if (!verify_replay_run(adapter->app, adapter->world, path, false, &replay, error))
         return false;
-    *actual_inputs = verify_url_adapter_pack(path);
-    if (!actual_key->some) {
-        *error = TEXT("independent session observation returned no walk key");
+    if (!replay.drive.observed.url.length) {
+        *error = TEXT("independent session observation returned no URL");
         return false;
     }
+    adapter->recorded = replay.inputs;
+    *checkpoint = replay.drive.checkpoint;
+    *actual_key = (struct u64_option){true, replay.drive.observed.key};
+    *actual_inputs = verify_url_adapter_pack(path);
     if (actual_key->value != expected_key) {
         *error = TEXT("fresh session replay reached a different walk key");
         return true;

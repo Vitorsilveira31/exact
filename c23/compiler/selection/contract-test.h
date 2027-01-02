@@ -13,6 +13,14 @@ struct contract_test_held_emit {
 };
 LIST(contract_test_held_emits, struct contract_test_held_emit);
 
+struct test_send_reply {
+    struct api_work_data_capability work;
+    struct api_reply reply;
+    struct slice failure;
+    bool arranged, injected;
+};
+LIST(test_send_replies, struct test_send_reply);
+
 struct contract_test {
     struct test_collection *collection;
     struct core_engine_core_engine *engine;
@@ -27,6 +35,8 @@ struct contract_test {
     struct test_calls *calls;
     struct script_module *script;
     struct contract_test_held_emits held_emits;
+    struct slice_set deferred_sends;
+    struct test_send_replies held_sends;
     struct slice_list pending_failures;
     struct slice_set refused_sends;
     uint32_t failure_turn;
@@ -42,6 +52,7 @@ struct contract_test_result {
     struct slice_list inputs, unusable, handler_actions;
     struct bool_list skipped_actions;
     struct json_list injected;
+    struct api_work_data_capability *injected_work;
     uint32_t carrier_asks;
     struct slice checkpoint;
     bool report;
@@ -50,6 +61,9 @@ struct contract_test_result {
 };
 
 struct root_settings *contract_test_settings(void);
+bool contract_test_advance(struct contract_test *t, double by, struct slice *error);
+bool contract_test_send_reply(struct contract_test *t, struct test_send_reply answer, bool releasing,
+                              struct slice *error);
 bool contract_test_stored(struct root_settings *settings, const struct plan *plan,
                           const struct test_steps_step *step, struct slice *error);
 void contract_test_fetch_reload(struct contract_test *t);
@@ -76,6 +90,7 @@ bool contract_test_state(struct contract_test *t, const struct test_steps_step *
 bool contract_test_until(struct contract_test *t, struct slice arg, struct slice *error);
 bool contract_test_data_turn(struct contract_test *t, struct slice *error);
 bool contract_test_tree(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
+bool contract_test_drag(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
 bool contract_test_fetch_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
 bool contract_test_fetch_pump(struct contract_test *t, struct api_work_data_capability_list work,
                               bool *changed, struct slice *error);

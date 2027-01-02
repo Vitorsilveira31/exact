@@ -27,34 +27,26 @@ bool verify_plan_state_prefix(const struct core_engine_core_engine *engine, stru
                               struct slice *error) {
     if (!engine || !out)
         return verify_plan_state_fail(error, "missing engine or output");
-    if (!engine->plan)
-        return verify_plan_state_fail(error, "engine has no plan");
-    if (!engine->session.some) {
-        union {
-            double number;
-            uint64_t bits;
-        } now = {.number = 0.0};
-        verify_plan_state_u64(out, now.bits);
-        put_byte(out, 0);
-        return true;
-    }
+    if (!engine->session.some || !engine->plan)
+        return verify_plan_state_fail(error, "engine has no session or plan");
 
     const struct state_session *session = &engine->session.value;
     struct state_state *state = mounted_state_as_ref(&session->state);
-    if (!state)
-        return verify_plan_state_fail(error, "engine session has no mounted state");
     const struct plan *plan = engine->plan;
-    union {
-        double number;
-        uint64_t bits;
-    } settled = {.number = state->settled_ms};
     union {
         double number;
         uint64_t bits;
     } now = {.number = session->now_ms};
 
+    put(out, TEXT("EXC1"));
     verify_plan_state_u64(out, now.bits);
-    put_byte(out, 1);
+    put_byte(out, state != nullptr);
+    if (!state)
+        return true;
+    union {
+        double number;
+        uint64_t bits;
+    } settled = {.number = state->settled_ms};
     verify_plan_state_u64(out, settled.bits);
     verify_plan_state_u64(out, plan->slots.count);
     for (uint32_t i = 0; i < plan->slots.count; i++) {

@@ -1,6 +1,7 @@
 // session/verify/src/failure_replay.rs through the Contract test driver.
 #include "failure-app-call.h"
 #include "../contract-test.h"
+#include "../contract-test-record.h"
 
 static struct slice verify_failure_app_call_word(int kind) {
     switch (kind) {
@@ -134,27 +135,29 @@ verify_failure_app_call_unknown(struct slice why) {
                                                   .why = why};
 }
 
-static bool verify_failure_injection_matches(const struct json *injected,
-                                             const struct verify_candidate *candidate) {
+static struct slice verify_failure_injection_error(const struct json *injected,
+                                                   const struct verify_candidate *candidate) {
+    struct api_reply expected = candidate->call
+        ? verify_call_failure_reply(candidate->failure_kind, candidate->work.url)
+        : verify_failure_reply(candidate->failure_kind, candidate->work.url);
+    struct json reply = json_member(injected, TEXT("reply"));
+    if (!json_equal(reply, session_json_reply(&expected))) {
+        struct api_reply actual = {};
+        struct slice error = {};
+        if (!session_json_reply_read(&reply, &actual, &error))
+            return error;
+        struct slice kind = {};
+        if (actual.kind == API_REPLY_FAILED)
+            kind = slice_of(verify_failure_name(actual.failed.kind));
+        else if (actual.kind == API_REPLY_CALLED && !actual.called.ok)
+            kind = slice_of(verify_call_failure_name(actual.called.error.kind));
+        struct slice detail = kind.length ? contract_test_failure_debug(&actual, kind) : json_print(reply);
+        return format("the test delivered the wrong failure: {}", detail);
+    }
     uint64_t ticket = 0;
-    const struct json *wire_ticket = json_get(injected, TEXT("ticket"));
-    const struct json *reply = json_get(injected, TEXT("reply"));
-    const struct json *called = reply ? json_get(reply, TEXT("Called")) : nullptr;
-    const struct json *failure = candidate->call
-        ? (called ? json_get(called, TEXT("Err")) : nullptr)
-        : (reply ? json_get(reply, TEXT("Failed")) : nullptr);
-    const struct json *kind = failure ? json_get(failure, TEXT("kind")) : nullptr;
-    const struct json *message = failure ? json_get(failure, TEXT("message")) : nullptr;
-    struct slice expected_kind = slice_of(candidate->call
-        ? verify_call_failure_name(candidate->failure_kind)
-        : verify_failure_name(candidate->failure_kind));
-    struct slice expected_message = candidate->call
-        ? verify_call_failure_reply(candidate->failure_kind, candidate->work.url).called.error.message
-        : verify_failure_reply(candidate->failure_kind, candidate->work.url).failed.message;
-    return wire_ticket && json_is_u64(wire_ticket, &ticket) && ticket == candidate->work.ticket
-           && kind && kind->kind == JSON_STRING && slice_equal(kind->string, expected_kind)
-           && message && message->kind == JSON_STRING
-           && slice_equal(message->string, expected_message);
+    if (!cli_session_member_u64(injected, TEXT("ticket"), &ticket) || ticket != candidate->work.ticket)
+        return TEXT("the fixture failed a different release");
+    return (struct slice){};
 }
 
 static struct verify_failure_replay_result
@@ -184,7 +187,8 @@ verify_failure_fixture(struct verify_app *app,
         return verify_failure_app_call_unknown(
             TEXT("the private fixture adapter does not reconstruct the app's selected event streams"));
 
-    struct contract_test_result outcome = {.report = true, .withhold_http = true};
+    struct api_work_data_capability hit = {};
+    struct contract_test_result outcome = {.report = true, .withhold_http = true, .injected_work = &hit};
     struct syntax_span span = {};
     if (!contract_test_run(app->plan, app->map, app->collection, (struct slice){}, &file, test,
                            &outcome, &span, &error))
@@ -196,10 +200,16 @@ verify_failure_fixture(struct verify_app *app,
         return verify_failure_app_call_unknown(
             format("the failure fixture did not settle cleanly: {}",
                    outcome.failures.at[0].second));
-    if (outcome.injected.count != 1
-        || !verify_failure_injection_matches(&outcome.injected.at[0], candidate))
+    if (outcome.injected.count != 1)
         return verify_failure_app_call_unknown(
-            TEXT("the fixture did not inject exactly the candidate failure and ticket"));
+            format("expected one injected failure, got {}", outcome.injected.count));
+    error = verify_failure_injection_error(&outcome.injected.at[0], candidate);
+    if (error.length)
+        return verify_failure_app_call_unknown(error);
+    struct verify_work work = {.target = hit.target, .method = hit.method, .url = hit.url,
+                               .headers = hit.headers, .body_bytes = hit.body, .forced = hit.forced};
+    if (hit.capability.info.ticket != candidate->work.ticket || !verify_same_request(&work, &candidate->work))
+        return verify_failure_app_call_unknown(TEXT("the fixture failed a different release"));
 
     struct slice expected_assertion =
         format("expected tree to have {:?}", witness);

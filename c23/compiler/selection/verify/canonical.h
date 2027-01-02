@@ -3,18 +3,9 @@
 #define EXACT_SELECTION_VERIFY_CANONICAL_H
 #include "../../core-engine/verify-engine-state.h"
 
-struct verify_canonical_metrics {
-    uint64_t boundary_violations;
-    uint64_t work_items;
-};
-
 // Counts the two quiescent-boundary violations represented by CoreEngine::canonical.
 uint64_t verify_canonical_engine_boundary_violations(
     const struct core_engine_core_engine *engine);
-// Mirrors the production work-item accounting in CoreEngine::canonical and Session::canonical_encode.
-bool verify_canonical_engine_metrics(const struct core_engine_core_engine *engine,
-                                     struct verify_canonical_metrics *out,
-                                     struct slice *error);
 
 // `core_bytes` come directly from verify_engine_state. The provider suffix is
 // part of canonical identity; no CLI envelope is included in `bytes`.

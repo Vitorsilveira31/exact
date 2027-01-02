@@ -1,7 +1,5 @@
 #include "session_verify_tests_support_outlet.h"
 
-#include "../../compiler/selection/cli-verify.c"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +18,7 @@ static struct cli_outcome session_verify_tests_support_outlet_run(struct slice a
         .cwd = app_dir,
         .args = OBJECT({TEXT("depth"), json_u64(1)}),
     };
-    return cli_verify_run(&params);
+    return verify_fixture_run(&params);
 }
 
 static const struct json *session_verify_tests_support_outlet_fact(const struct json *result) {
@@ -38,7 +36,7 @@ static const struct json *session_verify_tests_support_outlet_fact(const struct 
 bool verify_test_session_verify_tests_support_outlet(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-outlet-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -86,7 +84,7 @@ bool verify_test_session_verify_tests_support_outlet(void) {
         "      a \"Home\" href=\"/\"\n";
 
     bool ok = session_verify_tests_support_outlet_write(
-        app_file, (struct slice){(uint8_t *)initial, sizeof initial - 1});
+        app_file, (struct slice){initial, sizeof initial - 1});
     struct cli_outcome first = ok ? session_verify_tests_support_outlet_run(app_dir)
                                   : (struct cli_outcome){};
     const struct json *claim = session_verify_tests_support_outlet_fact(&first.result);
@@ -103,7 +101,7 @@ bool verify_test_session_verify_tests_support_outlet(void) {
 
     if (ok)
         ok = session_verify_tests_support_outlet_write(
-            app_file, (struct slice){(uint8_t *)unbounded, sizeof unbounded - 1});
+            app_file, (struct slice){unbounded, sizeof unbounded - 1});
     struct cli_outcome second = ok ? session_verify_tests_support_outlet_run(app_dir)
                                    : (struct cli_outcome){};
     claim = session_verify_tests_support_outlet_fact(&second.result);

@@ -2,9 +2,9 @@
 // Include after walk.inc, where its session-private structs and replay functions are defined.
 #include "properties-sites.h"
 
-bool verify_property_replay_state(struct verify_app *app, const struct verify_walk *walk,
-                                  const struct verify_state *recorded, struct verify_state *out,
-                                  struct slice *checkpoint, struct slice *error) {
+static bool verify_property_replay_state(struct verify_app *app, const struct verify_walk *walk,
+                                         const struct verify_state *recorded, struct verify_state *out,
+                                         struct slice *error) {
     struct verify_drive_result replay = {};
     struct slice_list unanswered = walk->unanswered;
     if (!verify_drive(app, walk->world, &unanswered, &recorded->path, &replay, error))
@@ -25,8 +25,6 @@ bool verify_property_replay_state(struct verify_app *app, const struct verify_wa
         .exact = replay.exact,
         .projection = replay.projection,
     };
-    if (checkpoint)
-        *checkpoint = replay.checkpoint;
     return true;
 }
 

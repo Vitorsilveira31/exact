@@ -88,12 +88,15 @@ struct session_book_entry {
     struct data_capability capability;
     struct capability_info info;
     struct session_seen seen;
+    uint64_t dispatch;
+    struct api_reply *saved;
 };
 LIST(session_book_list, struct session_book_entry);
 
 struct session_engine_factory {
     void *context;
     bool (*create)(void *context, struct core_engine_core_engine **out, struct slice *error);
+    bool replay_calls;
 };
 
 struct session_state {
@@ -111,7 +114,7 @@ struct session_state {
     struct u64_list outstanding;
     struct u64_list retired;
     struct u64_list asked;
-    struct u64_list dispatched_calls;
+    struct u64_list withheld_calls;
     struct u64_list cancelled;
     struct session_seen_list work;
     uint64_t seen_engine, seen_presented;

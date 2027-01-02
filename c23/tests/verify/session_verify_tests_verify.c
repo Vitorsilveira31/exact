@@ -47,7 +47,7 @@ static bool session_verify_tests_verify_write(struct slice path, struct slice co
 static bool session_verify_tests_verify_all_facts(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-suite-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -62,7 +62,7 @@ static bool session_verify_tests_verify_all_facts(void) {
     struct cli_session_params params = {.cwd = app, .args = OBJECT({TEXT("depth"), json_u64(0)})};
     struct cli_outcome outcome = {};
     if (ok)
-        outcome = cli_verify_run(&params);
+        outcome = verify_fixture_run(&params);
     if (!ok || outcome.findings.count || outcome.result.kind != JSON_OBJECT) {
         session_verify_tests_verify_remove_tree(app);
         return false;
@@ -84,9 +84,9 @@ static bool session_verify_tests_verify_all_facts(void) {
     ok = ok && verdict.kind == JSON_STRING
          && slice_contains(verdict.string, TEXT("(hostless):"));
     struct slice serialized = json_print(outcome.result);
-    Document document = {};
+    struct json document = {};
     struct slice parse_error = {};
-    const Json *parsed = verify_session_verify_tests_support_program_envelope(
+    const struct json *parsed = verify_session_verify_tests_support_program_envelope(
         &document, serialized, TEXT("0"), (struct slice){}, &parse_error);
     ok = ok && parsed != nullptr;
     return session_verify_tests_verify_remove_tree(app) && ok;

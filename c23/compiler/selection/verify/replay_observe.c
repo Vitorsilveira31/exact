@@ -536,7 +536,7 @@ bool verify_replay_client_observe(struct session_client *client, const struct pl
     }
 
     (void)replay_observe_revision(client, decode_revision, &data, &why);
-    if (!replay_observe_images(client, &data, &why))
+    if (select_images(plan) && !replay_observe_images(client, &data, &why))
         replay_observe_unknown(&data, why);
     replay_observe_project(plan, &data, out);
     if (data.unknown.length && !out->unread) {

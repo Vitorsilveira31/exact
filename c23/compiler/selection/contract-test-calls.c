@@ -2,21 +2,12 @@
 #include "contract-test-calls.h"
 #include "contract-test-record.h"
 #include "script-module.h"
+#include "verify/verify_process.h"
 #include "../base/file.h"
 #include "../driver/driver.h"
 #include "../core-engine/data/events.h"
 #include "../js-value/js-value.h"
 #include "../model/verdict.h"
-
-struct call_answer {
-    struct slice source;
-    struct slice target;
-    struct data_capability capability;
-    struct api_reply reply;
-    bool injected;
-    bool arranged_failure;
-};
-LIST(call_answers, struct call_answer);
 
 struct call_rule {
     struct api_reply reply;
@@ -26,7 +17,7 @@ struct call_rule {
 };
 
 struct call_deferral {
-    struct call_answers held;
+    struct test_send_replies held;
     struct syntax_span unmet;
 };
 
@@ -34,9 +25,10 @@ MAP(call_rules, struct slice, struct call_rule, slice_order);
 MAP(call_deferrals, struct slice, struct call_deferral, slice_order);
 
 struct test_calls {
+    struct process_context *process;
     struct call_rules rules;
     struct call_deferrals deferred;
-    struct call_answers opening;
+    struct test_send_replies opening;
 };
 
 static struct slice account_default(struct slice name) {
@@ -229,22 +221,6 @@ static struct test_calls *calls(struct contract_test *t) {
     return t->calls;
 }
 
-static bool deliver(struct contract_test *t, struct call_answer answer, struct slice *error) {
-    if (!core_engine_core_engine_accepts_reply(t->engine, &answer.capability))
-        return true;
-    uint32_t first = t->engine->log.turns.count;
-    uint64_t ticket = answer.capability.info.ticket;
-    enum verdict verdict = core_engine_core_engine_deliver(t->engine, &answer.capability, answer.reply);
-    contract_test_observe_delivery(t, answer.target, verdict, answer.arranged_failure);
-    if (!verdict_delivered(verdict) && verdict != VERDICT_DELAYED) {
-        *error = format("the door refused the test reply: {}", session_verdict_debug(verdict));
-        return false;
-    }
-    struct slice kind = answer.reply.called.ok ? (struct slice){} : call_kind(answer.reply.called.error.kind);
-    contract_test_called(t, first, ticket, &answer.reply, kind, answer.injected);
-    return true;
-}
-
 static void idle_deferral(struct contract_test *t, struct slice name, struct syntax_span span) {
     if (span.line) {
         struct slice why = format("line {}: `defer call {:?}` held no reply. Put it before the step that makes "
@@ -271,7 +247,7 @@ static bool defer_call(struct contract_test *t, const struct test_steps_step *st
         *error = format("No deferral for `call {:?}`. Use `defer call {:?}` first.", target, target);
         return false;
     }
-    RETAIN(r, &rule->held, core_engine_core_engine_accepts_reply(t->engine, &r->capability));
+    RETAIN(r, &rule->held, core_engine_core_engine_accepts_reply(t->engine, &r->work.capability));
     struct u32_option times = step->release_call.times;
     uint32_t count = times.some ? times.value : rule->held.count;
     if (count > rule->held.count) {
@@ -279,7 +255,7 @@ static bool defer_call(struct contract_test *t, const struct test_steps_step *st
         return false;
     }
     for (uint32_t i = 0; i < count; i++)
-        TRY(deliver(t, rule->held.at[i], error));
+        TRY(contract_test_send_reply(t, rule->held.at[i], false, error));
     if (!times.some) {
         idle_deferral(t, target, rule->unmet);
         call_deferrals_remove(&c->deferred, name, nullptr);
@@ -314,23 +290,24 @@ bool contract_test_call_step(struct contract_test *t, const struct test_steps_st
     return true;
 }
 
-static bool inject(struct contract_test *t, struct call_answer answer, struct slice name, struct slice *error) {
-    struct call_deferral *rule = call_deferrals_get(t->calls->deferred, name);
+static bool inject(struct contract_test *t, struct test_send_reply answer, struct slice *error) {
+    struct call_deferral *rule = call_deferrals_get(t->calls->deferred, answer.work.url);
     if (!rule)
-        return deliver(t, answer, error);
+        return contract_test_send_reply(t, answer, false, error);
     rule->unmet = (struct syntax_span){};
     // A deferral accepts the fixture now. Only the delivery turn waits for release.
     if (answer.injected) {
-        struct slice kind = answer.reply.called.ok ? (struct slice){} : call_kind(answer.reply.called.error.kind);
-        contract_test_called(t, t->engine->log.turns.count, answer.capability.info.ticket, &answer.reply,
-                             kind, true);
+        if (t->result->injected_work)
+            *t->result->injected_work = answer.work;
+        contract_test_called(t, t->engine->log.turns.count, answer.work.capability.info.ticket,
+                             &answer.reply, answer.failure, true);
         answer.injected = false;
     }
     PUSH(&rule->held, answer);
     return true;
 }
 
-static bool load_script(struct contract_test *t, struct slice *error) {
+static bool load_carrier(struct contract_test *t, struct slice *error) {
     struct slice app = {};
     struct compile_error_list errors = {};
     if (!t->map || !t->map->sources || !t->map->sources->paths.count
@@ -339,8 +316,8 @@ static bool load_script(struct contract_test *t, struct slice *error) {
         return false;
     }
     if (path_is_file(path_join(app, TEXT("data/Cargo.toml")))) {
-        *error = TEXT("A Contract test with a data crate needs a process carrier");
-        return false;
+        t->calls->process = verify_process_open(app, root_checkout(), error);
+        return t->calls->process != nullptr;
     }
     t->script = NEW(struct script_module);
     return script_module_compile(t->script, app, t->plan, error);
@@ -351,11 +328,14 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
         return true;
     struct test_calls *c = calls(t);
     struct call_rule *rule = call_rules_get(c->rules, call->source);
-    struct call_answer answer = {.source = call->source, .target = call->target, .capability = call->capability};
+    bool carried = false;
+    struct test_send_reply answer = {.work = {.capability = call->capability,
+                                               .target = call->target, .method = TEXT("call"),
+                                               .url = call->source, .body = call->args}};
     if (rule && (!rule->left.some || rule->left.value)) {
         answer.reply = api_reply_clone(&rule->reply);
         answer.injected = true;
-        answer.arranged_failure = !answer.reply.called.ok;
+        answer.arranged = !answer.reply.called.ok;
         if (rule->left.some)
             rule->left.value--;
         rule->unmet = (struct syntax_span){};
@@ -365,18 +345,23 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
             TRY(answer_json(t->plan, call->source, json, &answer.reply, error));
         } else if (slice_list_has(t->script ? t->script->sources : queries_app_source_names(t->plan),
                                   call->source)) {
-            if (!t->script)
-                TRY(load_script(t, error));
+            if (!t->script && !c->process)
+                TRY(load_carrier(t, error));
+            carried = true;
             t->result->carrier_asks++;
-            bool one_shot = call->capability.info.kind.kind == PROTOCOL_KIND_ONE_SHOT;
-            bool answered;
-            TRY(script_module_call(t->script, call->source, one_shot, call->args,
-                                   &answer.reply, &answered, error));
-            if (!answered) {
-                if (t->result->withhold_http)
-                    return true;
-                *error = format("The call to `{}` is waiting for an HTTP reply", call->source);
-                return false;
+            if (c->process) {
+                answer.reply = verify_process_call(c->process, call->source, call->args);
+            } else {
+                bool one_shot = call->capability.info.kind.kind == PROTOCOL_KIND_ONE_SHOT;
+                bool answered;
+                TRY(script_module_call(t->script, call->source, one_shot, call->args,
+                                       &answer.reply, &answered, error));
+                if (!answered) {
+                    if (t->result->withhold_http)
+                        return true;
+                    *error = format("The call to `{}` is waiting for an HTTP reply", call->source);
+                    return false;
+                }
             }
         } else {
             struct slice name = exported(t->plan, call->source);
@@ -386,19 +371,21 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
                 .called.error = {.kind = API_CALL_FAILURE_KIND_UNAVAILABLE, .message = why}};
         }
     }
-    if (t->before_data && (answer.injected || (t->script && slice_list_has(t->script->sources, call->source)))) {
+    if (!answer.reply.called.ok)
+        answer.failure = call_kind(answer.reply.called.error.kind);
+    if (t->before_data && (answer.injected || carried)) {
         PUSH(&c->opening, answer);
         return true;
     }
-    return inject(t, answer, call->source, error);
+    return inject(t, answer, error);
 }
 
 bool contract_test_call_pump(struct contract_test *t, bool *changed, struct slice *error) {
     if (!t->before_data && t->calls && t->calls->opening.count) {
-        struct call_answers ready = TAKE(&t->calls->opening);
+        struct test_send_replies ready = TAKE(&t->calls->opening);
         *changed = true;
         EACH (answer, ready)
-            TRY(inject(t, *answer, answer->source, error));
+            TRY(inject(t, *answer, error));
     }
     struct api_call_data_capability_list issued = core_engine_core_engine_take_test_calls(t->engine);
     *changed |= issued.count != 0;
@@ -409,6 +396,8 @@ bool contract_test_call_pump(struct contract_test *t, bool *changed, struct slic
 
 void contract_test_call_reload(struct contract_test *t) {
     if (t->calls) {
+        verify_process_close(t->calls->process);
+        t->calls->process = nullptr;
         t->calls->opening.count = 0;
         EACH (rule, t->calls->deferred)
             idle_deferral(t, rule->key, rule->value.unmet);
@@ -419,6 +408,7 @@ void contract_test_call_reload(struct contract_test *t) {
 void contract_test_call_finish(struct contract_test *t) {
     if (!t->calls)
         return;
+    verify_process_close(t->calls->process);
     EACH (rule, t->calls->rules)
         unmet(t, &rule->value);
     EACH (rule, t->calls->deferred)

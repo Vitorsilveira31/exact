@@ -11,6 +11,7 @@ struct session_verify_tests_cli_app {
 struct session_verify_tests_cli_app session_verify_tests_cli_app_new(
     struct slice contract, struct slice test_contract, struct slice manifest);
 struct session_verify_tests_cli_app session_verify_tests_cli_app_copy(struct slice source);
+struct session_verify_tests_cli_app session_verify_tests_cli_unnamed(bool ios);
 bool session_verify_tests_cli_write_file(struct slice app, struct slice name,
                                          struct slice contents);
 struct cli_outcome session_verify_tests_cli_command(struct slice app, struct slice_list args);

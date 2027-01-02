@@ -33,6 +33,15 @@ void contract_test_delivery(struct contract_test *t, uint32_t first, struct slic
         u64_slice_map_put(&r->replies, first, replay);
 }
 
+struct slice contract_test_failure_debug(const struct api_reply *reply, struct slice kind) {
+    if (reply->kind == API_REPLY_FAILED)
+        return format("Failed {{ kind: {}, message: {:?} }}", kind, reply->failed.message);
+    struct api_call_failure failure = reply->called.error;
+    struct slice code = failure.source_code.some ? format("Some({:?})", failure.source_code.value) : TEXT("None");
+    return format("Called(Err(CallFailure {{ kind: {}, message: {:?}, source_code: {} }}))",
+                  kind, failure.message, code);
+}
+
 void contract_test_injected(struct contract_test *t, uint32_t first, uint64_t ticket,
                             const struct api_reply *reply, struct slice failure) {
     if (!t->report)
@@ -70,7 +79,7 @@ void contract_test_injected(struct contract_test *t, uint32_t first, uint64_t ti
                                      {TEXT("message"), json_text(reply->failed.message)});
         value = OBJECT({TEXT("Failed"), details});
         label = format("failed {} {:?}", failure, reply->failed.message);
-        debug = format("Failed {{ kind: {}, message: {:?} }}", failure, reply->failed.message);
+        debug = contract_test_failure_debug(reply, failure);
     }
     PUSH(&record(t)->injected, OBJECT({TEXT("ticket"), json_u64(ticket)}, {TEXT("reply"), value}));
     contract_test_delivery(t, first, label, format("Deliver({}, Some({}))", ticket, debug));
@@ -101,9 +110,7 @@ void contract_test_called(struct contract_test *t, uint32_t first, uint64_t tick
             json_set(&details, TEXT("source_code"), json_text(failure.source_code.value));
         result = OBJECT({TEXT("Err"), details});
         label = format("failed {} {:?}", kind, failure.message);
-        struct slice code = failure.source_code.some ? format("Some({:?})", failure.source_code.value) : TEXT("None");
-        debug = format("Called(Err(CallFailure {{ kind: {}, message: {:?}, source_code: {} }}))",
-                       kind, failure.message, code);
+        debug = contract_test_failure_debug(reply, kind);
     }
     if (injected) {
         struct json value = OBJECT({TEXT("Called"), result});
@@ -129,6 +136,18 @@ static struct slice event_input(const struct api_event *e, const struct developm
     case API_EVENT_BACK:
         *debug = TEXT("Event(Back)");
         return TEXT("back");
+    case API_EVENT_REVEAL:
+        *debug = format("Event(Reveal {{ node: {} }})", e->reveal.node);
+        return format("reveal {}", target(d, e->reveal.node));
+    case API_EVENT_TOUCH: {
+        const struct touch *touch = &e->touch;
+        struct slice phase = touch->phase == TOUCH_PHASE_DOWN ? TEXT("Down")
+                             : touch->phase == TOUCH_PHASE_MOVE ? TEXT("Move") : TEXT("Up");
+        struct slice offset = format("[{:?}, {:?}]", touch->offset.at[0], touch->offset.at[1]);
+        *debug = format("Event(Touch(Touch {{ node: {}, mount: {}, phase: {}, offset: {}, client: [{:?}, {:?}] }}))",
+                        touch->node, touch->mount, phase, offset, touch->client.at[0], touch->client.at[1]);
+        return format("touch {} {} {}", phase, target(d, touch->node), offset);
+    }
     case API_EVENT_PRESS:
         *debug = format("Event(Press {{ node: {} }})", e->press.node);
         return format("press {}", target(d, e->press.node));

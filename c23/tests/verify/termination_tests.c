@@ -114,7 +114,11 @@ bool verify_test_termination_tests(void) {
     struct cli_outcome control = {};
     if (ok) {
         control = termination_tests_run_prepared(&prepared);
-        ok = termination_tests_unknown_over_bound(&control);
+        const struct json *claim = termination_tests_claim(&control, TEXT("termination"));
+        struct json obligation = claim ? json_member(claim, TEXT("obligation")) : json_null();
+        ok = obligation.kind == JSON_STRING
+             && slice_contains(obligation.string, TEXT("app.contract:"))
+             && !slice_contains(obligation.string, TEXT("Cannot place termination warnings"));
     }
 
     struct slice invalid_source = slice_replace(source, TEXT("state size = 257"),

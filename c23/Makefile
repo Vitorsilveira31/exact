@@ -7,6 +7,7 @@ WASMCC ?= clang
 WASM_OPT ?= -Oz
 SDUI_BACKEND ?= local
 export SDUI_BACKEND
+export SCCACHE_DIRECT := false
 WASMFLAGS ?= --target=wasm32 -std=c23 $(WASM_OPT) -nostdlib -ffreestanding -Wl,--no-entry,--strip-all,-z,stack-size=1048576
 .PHONY: all generate headless web linux windows
 .PHONY: generate-web
@@ -396,10 +397,13 @@ compare-verify-cli:
 	@test -n "$(RUST_EXACT)" || { echo "set RUST_EXACT to the prebuilt Rust exact executable" >&2; exit 2; }
 	python3 -B tests/verify_cli.py \
 		"$(abspath $(RUST_EXACT))" "$(abspath $(C_EXACT))" \
+		$(if $(RUST_CHECKOUT),--rust-checkout "$(abspath $(RUST_CHECKOUT))") \
+		$(if $(filter 1,$(VERIFY_HOURLY)),--hourly) \
 		$(if $(TEST_HARNESS),--harness "$(abspath $(TEST_HARNESS))") \
 		$(if $(VERIFY_CASE),--case "$(VERIFY_CASE)")
 
 VERIFY_REGRESSION_FLAGS = -ffp-contract=off -Ibuild/ported -Ivendor/brotli/include \
+	-DEXACT_RUST_SOURCES=1 -DEXACT_CALTRAIN=1 \
 	-DEXACT_NATIVE=1 -DEXACT_COLLECTED=1 -DCONTRACT_TS_IMPORTS=1 \
 	-DEXACT_IOS=1 -DCORE_ENGINE_DEVELOPMENT=1 -DCORE_ENGINE_EVENT_STREAMS=1 \
 	-DCORE_ENGINE_APP_MODULES=1 -DCORE_PLAN_APP_MODULES=1 -DCORE_REGIONS_APP_MODULES=1 \
@@ -412,51 +416,26 @@ VERIFY_REGRESSION_LIBS += -framework ImageIO -framework CoreGraphics -framework 
 	-framework JavaScriptCore -lobjc -lcompression
 endif
 
-test-verify-regressions: build/contract build/verify-regressions
-	cd .. && EXACT_VERIFY_TEST_BINARY="$(CURDIR)/build/contract" c23/build/verify-regressions
+VERIFY_CLI := build/ported/compiler/exact-c
+.PHONY: force-verify-compiler
+$(VERIFY_CLI): force-verify-compiler
+	$(MAKE) -C compiler PLATFORM=compiler OUT=../build/ported ../$@
 
-VERIFY_REGRESSION_TEST_SOURCES := $(wildcard tests/verify/*.c tests/verify/*.h)
+test-verify-regressions: build/verify-regressions
+	cd .. && EXACT_TOOLCHAIN_ROOT="$$PWD" EXACT_VERIFY_TEST_BINARY="$(CURDIR)/$(VERIFY_CLI)" \
+		c23/build/verify-regressions
 
-build/verify-regressions: build/verify-exact-state.o build/verify-support-outlet.o \
-	build/verify-enum-properties.o tests/verify_regressions.c tests/verify_regressions.h \
-	$(VERIFY_REGRESSION_TEST_SOURCES) \
-	compiler/modules/modules.h compiler/selection/cli-verify.h \
-	compiler/base/flags.h \
-	compiler/selection/cli-verify.c compiler/selection/session-startup.h \
-	compiler/selection/cli-session.h compiler/selection/cli-session-internal.h \
-	compiler/selection/cli-session.c compiler/selection/cli-session-wait-input.inc \
-	compiler/selection/cli-session-wait-test-data.inc \
-	compiler/selection/session-serve.c compiler/selection/session-serve.h \
-	compiler/selection/session-handles.c compiler/selection/session-handles.h \
-	compiler/selection/session-state.c compiler/selection/session-state.h \
-	compiler/selection/contract-test-run.c compiler/selection/contract-test-tree.c \
-	compiler/selection/contract-test.h \
-	compiler/selection/cli-verify-exact-state.h compiler/selection/verify/canonical.h \
-	compiler/selection/contract-test-request.h compiler/selection/verify/authored.h \
-	compiler/selection/verify/child_session.h compiler/selection/verify/served.h \
-	compiler/selection/verify/verify_worker.h compiler/selection/verify/verify_protocol.h \
-	compiler/selection/verify/verify_process_transport.h compiler/selection/verify/urls.h \
-	compiler/selection/verify/symmetry.h compiler/selection/verify/failure_view.h \
-	compiler/selection/verify/properties-cert-footprint.h \
-	compiler/selection/verify/properties-cert-linear-producer.h \
-	compiler/selection/verify/record-input.h \
-	compiler/selection/verify/authored.c compiler/selection/verify/facts.c \
-	compiler/selection/verify/failure-app-call.h \
-	compiler/selection/verify/failure-app-call.inc \
-	compiler/selection/verify/failure-session.inc \
-	compiler/selection/verify/failure_replay.c compiler/selection/verify/key.c \
-	compiler/selection/verify/lib.c compiler/selection/verify/properties-walk.inc \
-	compiler/selection/verify/replay.c compiler/selection/verify/replay_observe.c \
-	compiler/selection/verify/requests.c compiler/selection/verify/served.c \
-	compiler/selection/verify/urls-replay.inc compiler/selection/verify/verify-key-port.inc \
-	compiler/selection/verify/verify_lowering.h \
-	compiler/selection/verify/verify_lowering_vm.inc compiler/selection/verify/walk.inc \
-	compiler/driver/driver.h compiler/api/api.h compiler/plan/plan.h \
-	compiler/selection/verify/walk.c \
-	compiler/selection/verify/properties-cert-linear-state.c \
-	compiler/selection/verify/properties-cert-linear-producer.c \
-	compiler/selection/verify/symmetry.c compiler/selection/verify/symmetry_inputs.c \
-	compiler/selection/verify/results.c compiler/selection/verify/restart-replay.c \
+build/verify-regressions.o: tests/verify_regressions.c Makefile | build $(VERIFY_CLI)
+	$(CC_LAUNCHER) $(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) -MMD -MP \
+		-c $< -o $@
+
+VERIFY_PROVIDER_OBJECTS = build/verify-caltrain.o build/verify-source.o
+$(VERIFY_PROVIDER_OBJECTS): build/verify-%.o: compiler/apps/%.c Makefile | build
+	$(CC_LAUNCHER) $(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) -MMD -MP -c $< -o $@
+
+-include build/verify-regressions.d $(VERIFY_PROVIDER_OBJECTS:.o=.d)
+
+build/verify-regressions: build/verify-regressions.o $(VERIFY_PROVIDER_OBJECTS) $(VERIFY_CLI) \
 	../apps/notes/app.contract ../apps/web-fixture/routes/app.contract \
 	../apps/hello/app.contract ../apps/caltrain/app.contract \
 	../apps/navigation-forms/app.contract \
@@ -470,30 +449,10 @@ build/verify-regressions: build/verify-exact-state.o build/verify-support-outlet
 	../session/verify/tests/apps/catchall/app.contract \
 	../contract/cli/tests/fixtures/termination/widget.txt \
 	../contract/cli/tests/fixtures/termination/widget.json \
-	../contract/cli/tests/fixtures/termination/activity.txt | build
-	$(MAKE) -C compiler ../build/ported/compiler/libexact.a
-	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) tests/verify_regressions.c \
-		build/verify-exact-state.o build/verify-support-outlet.o \
-		build/verify-enum-properties.o build/ported/compiler/libexact.a \
+	../contract/cli/tests/fixtures/termination/activity.txt \
+	../contract/tests/reference/host/apple/tests/ExactKitTests/SnapshotFixtures/activity-envelope.json | build
+	$(HOSTCC) $(CFLAGS) build/verify-regressions.o $(VERIFY_PROVIDER_OBJECTS) build/ported/compiler/libexact.a \
 		$(VERIFY_REGRESSION_LIBS) -o $@
-
-build/verify-exact-state.o: tests/verify/session_verify_tests_exact_state.c \
-	tests/verify/session_verify_tests_exact_state.h tests/verify/src_canonical.h \
-	compiler/selection/cli-verify.c compiler/selection/cli-verify-exact-state.h \
-	compiler/selection/verify/canonical.h | build
-	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) \
-		-Dcli_verify_run=cli_verify_run_exact_state -c $< -o $@
-
-build/verify-support-outlet.o: tests/verify/session_verify_tests_support_outlet.c \
-	tests/verify/session_verify_tests_support_outlet.h \
-	compiler/selection/cli-verify.c | build
-	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) \
-		-Dcli_verify_run=cli_verify_run_support_outlet -c $< -o $@
-
-build/verify-enum-properties.o: tests/verify/tests_support_enum_properties.c \
-	tests/verify/tests_support_enum_properties.h compiler/selection/cli-verify.c | build
-	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) \
-		-Dcli_verify_run=cli_verify_run_enum_properties -c $< -o $@
 
 test-corpus: build/contract oracle.h test-sends.h test-clock.h
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS) -O0" python3 tests/corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

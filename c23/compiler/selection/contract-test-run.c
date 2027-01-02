@@ -7,13 +7,25 @@
 #include "assets.h"
 #include "../core-engine/development-state.h"
 #include "../core-engine/development-views.h"
+#include "../core-engine/development-viewport.h"
 #include "../core-plan/admit.h"
 #include "../core-engine/data/events.h"
 #include "../core-link/core-link.h"
+#include "../model/verdict.h"
 
 static bool pump(struct contract_test *t, struct slice *error) {
     // Limit recursive requests, including those made by an event callback.
     for (uint32_t turns = 0; turns < 65536; turns++) {
+#if EXACT_ENGINE_DEVELOPMENT
+        // A fixture reply could overwrite the command before a presenter sees it.
+        struct slice_option command = dev_unpresented_command(t->engine);
+        if (command.some) {
+            t->result->unknown = format(
+                "line {} requested `{}`. Run this interaction with a native presenter.",
+                t->active->line, command.value);
+            return false;
+        }
+#endif
         struct api_work_data_capability_list work = core_engine_core_engine_take_work(t->engine);
         bool changed = false;
         TRY(contract_test_collection_pump(t, &changed, error));
@@ -77,7 +89,15 @@ static bool clock_step(struct contract_test *t, struct slice arg, struct slice *
         *error = format("Unsupported test clock step {:?}", arg);
         return false;
     }
+    return contract_test_advance(t, by, error);
+}
+
+bool contract_test_advance(struct contract_test *t, double by, struct slice *error) {
     double end = t->now + by;
+    if (!isfinite(end)) {
+        *error = TEXT("the test clock overflowed");
+        return false;
+    }
     TRY(contract_test_data_turn(t, error));
     do {
         double at = contract_test_stream_due(t, end);
@@ -204,6 +224,75 @@ static bool release_emit_step(struct contract_test *t, const struct test_steps_s
 #endif
 }
 
+static struct slice declared_slot(struct slice target) {
+    struct slice name, suffix;
+    return slice_split_once(target, TEXT("#"), &name, &suffix) ? name : target;
+}
+
+bool contract_test_send_reply(struct contract_test *t, struct test_send_reply answer, bool releasing,
+                              struct slice *error) {
+    const struct api_work_data_capability *work = &answer.work;
+    if (!core_engine_core_engine_accepts_reply(t->engine, &work->capability))
+        return true;
+    uint64_t ticket = work->capability.info.ticket;
+    if (slice_set_has(t->deferred_sends, declared_slot(work->target))) {
+        EACH (held, t->held_sends)
+            if (held->work.capability.info.ticket == ticket)
+                return true;
+        PUSH(&t->held_sends, answer);
+        return true;
+    }
+    uint32_t first = t->engine->log.turns.count;
+    enum verdict result = core_engine_core_engine_deliver(t->engine, &work->capability, answer.reply);
+    contract_test_observe_delivery(t, work->target, result, answer.arranged);
+    if (!verdict_delivered(result) && result != VERDICT_DELAYED) {
+        *error = releasing ? format("Could not release the reply to request {} ({})", ticket,
+                                    session_verdict_debug(result))
+                           : format("the door refused the test reply: {}", session_verdict_debug(result));
+        return false;
+    }
+    if (answer.injected && t->result->injected_work)
+        *t->result->injected_work = *work;
+    if (answer.reply.kind == API_REPLY_CALLED)
+        contract_test_called(t, first, ticket, &answer.reply, answer.failure, answer.injected);
+    else
+        contract_test_injected(t, first, ticket, &answer.reply, answer.failure);
+    return true;
+}
+
+static bool send_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
+    bool defer = step->kind == TEST_STEPS_STEP_DEFER_SEND;
+    struct slice slot = defer ? step->defer_send.slot : step->release_send.slot;
+    bool found = false;
+    EACH (mutation, t->plan->mutations)
+        if (slice_equal(declared_slot(plan_str(t->plan, mutation->name)), slot)) {
+            found = true;
+            break;
+        }
+    if (!found) {
+        *error = format("No component has a mutation `{}`. In `send saved = save()`, the name is `saved`.", slot);
+        return false;
+    }
+    if (defer) {
+        if (slice_set_add(&t->deferred_sends, slot))
+            return true;
+        *error = format("Already deferring `{}`. Use `release send {}` first.", slot, slot);
+        return false;
+    }
+    if (!slice_set_remove(&t->deferred_sends, slot)) {
+        *error = format("No deferral for `{}`. Use `defer send {}` before the send.", slot, slot);
+        return false;
+    }
+    struct test_send_replies ready = TAKE(&t->held_sends);
+    EACH (reply, ready) {
+        if (slice_equal(declared_slot(reply->work.target), slot))
+            TRY(contract_test_send_reply(t, *reply, true, error));
+        else
+            PUSH(&t->held_sends, *reply);
+    }
+    return true;
+}
+
 static bool run_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
     switch (step->kind) {
     case TEST_STEPS_STEP_BURST:
@@ -219,6 +308,9 @@ static bool run_step(struct contract_test *t, const struct test_steps_step *step
         return emit_step(t, step, error);
     case TEST_STEPS_STEP_RELEASE_EMIT:
         return release_emit_step(t, step, error);
+    case TEST_STEPS_STEP_DEFER_SEND:
+    case TEST_STEPS_STEP_RELEASE_SEND:
+        return send_step(t, step, error);
     case TEST_STEPS_STEP_ANSWER_CALL:
     case TEST_STEPS_STEP_FAIL_CALL:
     case TEST_STEPS_STEP_DEFER_CALL:
@@ -269,6 +361,10 @@ static bool run_step(struct contract_test *t, const struct test_steps_step *step
         if (step->kind == TEST_STEPS_STEP_BACK)
             return post(t, (struct api_event){.kind = API_EVENT_BACK}, error);
         return contract_test_tree(t, step, error);
+    case TEST_STEPS_STEP_DRAG:
+        contract_test_fetch_input(t);
+        t->before_data = false;
+        return contract_test_drag(t, step, error);
     case TEST_STEPS_STEP_EXPECT_STATE:
     case TEST_STEPS_STEP_EXPECT_SENT:
         return contract_test_state(t, step, error);
@@ -366,6 +462,8 @@ static bool start_test(struct contract_test *t, const struct test_boot *boot, st
         contract_test_call_reload(t);
         contract_test_fetch_reload(t);
         contract_test_stream_reload(t);
+        t->deferred_sends = (struct slice_set){};
+        t->held_sends.count = 0;
         EACH (held, t->held_emits)
             held->active = false;
         t->now = 0;
@@ -446,6 +544,11 @@ static bool run_steps(struct contract_test *t, struct test_boot *boot, struct te
             TRY(contract_test_preference_step(t, step, error));
             test_environment_put(&boot->environment, key, step);
         } else if (!run_step(t, step, error)) {
+            if ((step->kind == TEST_STEPS_STEP_DRAG || step->kind == TEST_STEPS_STEP_SCROLL)
+                && !error->length && result->assertions.count)
+                return true;
+            if (result->unknown.length)
+                return true;
             if (t->unknown) {
                 result->unknown = format("line {}: {}", span->line, *error);
                 return true;
@@ -502,5 +605,5 @@ bool contract_test_run(struct plan *plan, struct source_map *map, const struct c
     bool ok = run_steps(&t, &boot, parts.second, result, span, error);
     contract_test_call_finish(&t);
     contract_test_record(&t, result);
-    return ok;
+    return ok || result->unknown.length;
 }

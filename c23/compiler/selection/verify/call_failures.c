@@ -33,6 +33,10 @@ static void verify_calls_failures_check(struct verify_app *app, struct verify_wa
             return;
 
         uint64_t ticket = released->calls.latest.at[li];
+        if (verify_u64_contains(&released->calls.cancelled_at_release, ticket)) {
+            checks->app_cancelled++;
+            continue;
+        }
         struct verify_call *call = nullptr;
         for (uint32_t i = 0; i < released->calls.all.count; i++)
             if (released->calls.all.at[i].ticket == ticket) {
@@ -41,10 +45,6 @@ static void verify_calls_failures_check(struct verify_app *app, struct verify_wa
             }
         if (!call)
             continue;
-        if (verify_u64_contains(&released->calls.cancelled_at_release, ticket)) {
-            checks->app_cancelled++;
-            continue;
-        }
         if (slice_equal(call->target, TEXT("@local/effects"))) {
             checks->app_unnamed++;
             continue;

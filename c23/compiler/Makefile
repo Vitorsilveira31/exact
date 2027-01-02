@@ -158,6 +158,15 @@ $(DIR)/exact-c: $(DIR)/main.o $(LIB)
 	@set -e; binary="$@.tmp.$$$$"; \
 	    $(CC) $(LDFLAGS) $^ $(GC) $(LDLIBS) -lcurl -lm -o "$$binary"; \
 	    mv "$$binary" $@
+
+.PHONY: verify-mutations
+verify-mutations:
+	@test -n "$(OVERLAY)" -a -f "$(OVERLAY)/mutation.h"
+	@test -f "$(DIR)/main.o" -a -f "$(LIB)"
+	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) -c "$(OVERLAY)/selection/cli-verify.c" -o "$(OVERLAY)/cli-verify.o"
+	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) -c "$(OVERLAY)/selection/verify/urls-check.c" -o "$(OVERLAY)/urls-check.o"
+	$(CC) $(LDFLAGS) $(DIR)/main.o "$(OVERLAY)/cli-verify.o" "$(OVERLAY)/urls-check.o" \
+	    $(LIB) $(GC) $(LDLIBS) -lcurl -lm -o "$(OVERLAY)/exact-c"
 else ifeq ($(PLATFORM),android)
 ANDROID_JNI := $(filter $(DIR)/android/hybrid%.o,$(OBJECTS))
 ifneq ($(ANDROID_GESTURES),1)

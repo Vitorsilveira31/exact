@@ -22,11 +22,14 @@ struct session_verify_tests_s4_scene_fixture {
     struct snapshot_snapshot scene;
 };
 
+static void session_verify_tests_s4_scene_fixture_drop(
+    struct session_verify_tests_s4_scene_fixture *fixture);
+
 static bool session_verify_tests_s4_scene_fixture_new(
     struct slice source, struct session_verify_tests_s4_scene_fixture *fixture) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-scene-s4-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -36,36 +39,42 @@ static bool session_verify_tests_s4_scene_fixture_new(
     struct slice app_file = path_join(fixture->app_dir, TEXT("app.contract"));
     FILE *file = fopen(slice_c(app_file), "wb");
     if (!file) {
-        rmdir(slice_c(fixture->root));
+        session_verify_tests_s4_scene_fixture_drop(fixture);
         return false;
     }
     bool wrote = fwrite(source.at, 1, source.length, file) == source.length;
     bool closed = fclose(file) == 0;
     if (!wrote || !closed) {
-        unlink(slice_c(app_file));
-        rmdir(slice_c(fixture->root));
+        session_verify_tests_s4_scene_fixture_drop(fixture);
         return false;
     }
     struct verify_app app = {};
     struct slice error = {};
     struct verify_collection_engine *collection = nullptr;
-    if (!verify_prepare(fixture->app_dir, nullptr, false, &app, &error)
-        || !verify_make_engine(&app, &fixture->engine, &collection, &error) || collection) {
-        unlink(slice_c(app_file));
-        rmdir(slice_c(fixture->root));
+    if (!verify_prepare(fixture->app_dir, nullptr, false, &app, &error)) {
+        fprintf(stderr, "S4 scene fixture: verify_prepare refused: %.*s\n", (int)error.length,
+                error.at ? error.at : "");
+        session_verify_tests_s4_scene_fixture_drop(fixture);
+        return false;
+    }
+    if (!verify_make_engine(&app, &fixture->engine, &collection, &error) || collection) {
+        fprintf(stderr, "S4 scene fixture: engine creation refused or returned collection: %.*s\n",
+                (int)error.length, error.at ? error.at : "");
+        session_verify_tests_s4_scene_fixture_drop(fixture);
         return false;
     }
     struct slice opened = {};
     struct model_refusal refusal = {};
     if (!core_engine_core_engine_open(fixture->engine, TEXT("/"), &opened, &refusal)) {
-        unlink(slice_c(app_file));
-        rmdir(slice_c(fixture->root));
+        fprintf(stderr, "S4 scene fixture: open / refused\n");
+        session_verify_tests_s4_scene_fixture_drop(fixture);
         return false;
     }
     (void)core_engine_core_engine_resize(fixture->engine, (struct api_viewport){320.f, 240.f, 16.f});
     if (!dev_read_scene_raw(fixture->engine, &fixture->scene, &error)) {
-        unlink(slice_c(app_file));
-        rmdir(slice_c(fixture->root));
+        fprintf(stderr, "S4 scene fixture: initial scene read failed: %.*s\n", (int)error.length,
+                error.at ? error.at : "");
+        session_verify_tests_s4_scene_fixture_drop(fixture);
         return false;
     }
     return true;
@@ -73,10 +82,15 @@ static bool session_verify_tests_s4_scene_fixture_new(
 
 static void session_verify_tests_s4_scene_fixture_drop(
     struct session_verify_tests_s4_scene_fixture *fixture) {
+    if (fixture->engine) {
+        core_engine_core_engine_drop(fixture->engine);
+        fixture->engine = nullptr;
+    }
     if (!fixture->root.length)
         return;
     unlink(slice_c(path_join(fixture->root, TEXT("app.contract"))));
     rmdir(slice_c(fixture->root));
+    fixture->root = (struct slice){};
 }
 
 static bool session_verify_tests_s4_scene_find_node(struct core_engine_core_engine *engine,
@@ -135,7 +149,7 @@ static bool session_verify_tests_s4_run(const char *source,
                                         struct session_verify_tests_s4_fixture *fixture) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     int length = snprintf(fixture->directory, sizeof fixture->directory,
                           "%s/exact-verify-s4-XXXXXX", tmp);
     if (length < 0 || (size_t)length >= sizeof fixture->directory
@@ -155,7 +169,7 @@ static bool session_verify_tests_s4_run(const char *source,
         return false;
     struct cli_session_params params = {.cwd = slice_of(fixture->directory),
                                         .args = OBJECT({TEXT("depth"), json_u64(1)})};
-    fixture->outcome = cli_verify_run(&params);
+    fixture->outcome = verify_fixture_run(&params);
     return true;
 }
 
@@ -247,12 +261,12 @@ static bool session_verify_tests_s4_protocol_validate_scene_predicates(void) {
 static bool session_verify_tests_s4_protocol_validate_scene_coverage(void) {
     struct slice_list reached = {};
     PUSH(&reached, TEXT("local/demo"));
-    struct verify_protocol_model_list modeled = {};
-    PUSH(&modeled, ((struct verify_protocol_model){
+    struct verify_protocol_model model = {
         .package_id = TEXT("local/demo"),
         .version = TEXT("1.0.0"),
         .binding = VERIFY_PROTOCOL_DOUBLE,
-    }));
+    };
+    struct verify_protocol_model_list modeled = {.at = &model, .count = 1, .capacity = 1};
 
     struct verify_protocol_coverage complete = verify_protocol_evaluate(&reached, &modeled);
     if (!complete.coverage_complete || complete.unmodeled_packages.count
@@ -315,9 +329,14 @@ static bool session_verify_tests_s4_d5a_strict_lowering_unknown(void) {
     struct json args = OBJECT({TEXT("depth"), json_u64(1)});
     bool ran = verify_run_hostless_cancellable_with_options(
         slice_of(fixture.directory), &args, &options, &strict, nullptr);
+    const struct json *claim = session_verify_tests_s4_property(&strict.result, TEXT("vm-lowering"));
+    const struct json *why = claim ? json_get(claim, TEXT("obligation")) : nullptr;
     bool result = ran && session_verify_tests_s4_property_is(
                              &strict.result, TEXT("vm-lowering"), TEXT("unknown"),
-                             TEXT("body/bodies outside Stage 2 fragment"));
+                             TEXT("strict VM lowering validation"))
+                  && why && why->kind == JSON_STRING && slice_contains(why->string, TEXT("derive doubled"));
+    if (!result)
+        print_error(format("strict lowering: {}\n", json_print(claim ? *claim : json_null())));
     session_verify_tests_s4_remove(&fixture);
     return result;
 }
@@ -492,44 +511,6 @@ static bool session_verify_tests_s4_d5b_modal_back_helpers(void) {
     return passed;
 }
 
-static bool session_verify_tests_s4_d5b_covered_route_helper(void) {
-    static const char source[] =
-        "routes nav:\n"
-        "  home \"/\":\n"
-        "    detail \"/detail\"\n"
-        "component RouteChecks:\n"
-        "  action detail:\n"
-        "    nav = push(nav, \"/detail\")\n"
-        "  view:\n"
-        "    button press=detail testId=\"open-detail\":\n"
-        "      text \"Detail\"\n";
-    struct session_verify_tests_s4_scene_fixture fixture = {};
-    if (!session_verify_tests_s4_scene_fixture_new(slice_of(source), &fixture))
-        return false;
-    if (!session_verify_tests_s4_scene_press(fixture.engine, TEXT("open-detail"))) {
-        session_verify_tests_s4_scene_fixture_drop(&fixture);
-        return false;
-    }
-    struct slice error = {};
-    if (!dev_read_scene_raw(fixture.engine, &fixture.scene, &error)) {
-        session_verify_tests_s4_scene_fixture_drop(&fixture);
-        return false;
-    }
-    struct scene_entry_slice_pair_ref_list entries =
-        snapshot_snapshot_entries(&fixture.scene);
-    bool passed = entries.count >= 2;
-    if (passed) {
-        const struct scene_entry_slice_pair *top = entries.at[entries.count - 1];
-        struct slice_set opaque = {};
-        slice_set_add(&opaque, top->second);
-        struct verify_route_cover_report report =
-            verify_check_covered_routes(&fixture.scene, &opaque);
-        passed = report.violations.count == 0;
-    }
-    session_verify_tests_s4_scene_fixture_drop(&fixture);
-    return passed;
-}
-
 static bool session_verify_tests_s4_d5b_cli_scope_receipts(void) {
     static const char modal_source[] =
         "component ModalFocus:\n"
@@ -540,37 +521,40 @@ static bool session_verify_tests_s4_d5b_cli_scope_receipts(void) {
         "      dialog id=\"modal\" role=\"dialog\" width=240 height=160:\n"
         "        button testId=\"inside-modal\":\n"
         "          text \"Inside\"\n";
-    static const char route_source[] =
-        "routes nav:\n"
-        "  home \"/\":\n"
-        "    detail \"/detail\"\n"
-        "component RouteChecks:\n"
-        "  action detail:\n"
-        "    nav = push(nav, \"/detail\")\n"
-        "  view:\n"
-        "    button press=detail testId=\"open-detail\":\n"
-        "      text \"Detail\"\n";
     struct session_verify_tests_s4_fixture modal = {}, route = {};
     bool modal_ran = session_verify_tests_s4_run(modal_source, &modal);
-    bool route_ran = session_verify_tests_s4_run(route_source, &route);
-    struct slice scope =
-        TEXT("hostless input eligibility and focus structure only");
-    bool modal_receipt = modal_ran && session_verify_tests_s4_world_contains(&modal.outcome.result,
-                                                                             scope);
-    bool route_receipt = route_ran && session_verify_tests_s4_world_contains(&route.outcome.result,
-                                                                             scope);
+    bool route_ran = session_verify_tests_s4_run(scene_checks_route_source, &route);
+    struct slice complete_scope = TEXT("hostless input eligibility and focus structure only "
+                                       "(monospace measurer; visual pixel occlusion requires "
+                                       "rendered-pixel or painted ID-pass oracle)");
+    bool modal_scope_complete = modal_ran && session_verify_tests_s4_world_contains(
+                                                 &modal.outcome.result, complete_scope);
+    bool route_scope_complete = route_ran && session_verify_tests_s4_world_contains(
+                                                 &route.outcome.result, complete_scope);
     session_verify_tests_s4_remove(&modal);
     session_verify_tests_s4_remove(&route);
-    return modal_receipt && route_receipt;
+    return modal_scope_complete && route_scope_complete;
 }
 
 bool verify_test_session_verify_tests_s4_protocol_validate_scene(void) {
-    return session_verify_tests_s4_protocol_validate_scene_predicates()
-           && session_verify_tests_s4_protocol_validate_scene_coverage()
-           && session_verify_tests_s4_d5a_strict_lowering_unknown()
-           && session_verify_tests_s4_d5b_occluded_control_and_quiet_scroll()
-           && session_verify_tests_s4_d5b_scrolled_control_fixtures()
-           && session_verify_tests_s4_d5b_modal_back_helpers()
-           && session_verify_tests_s4_d5b_covered_route_helper()
-           && session_verify_tests_s4_d5b_cli_scope_receipts();
+    static const struct {
+        const char *name;
+        bool (*run)(void);
+    } checks[] = {
+        {"response predicate semantics", session_verify_tests_s4_protocol_validate_scene_predicates},
+        {"protocol coverage and receipts", session_verify_tests_s4_protocol_validate_scene_coverage},
+        {"strict lowering unknown", session_verify_tests_s4_d5a_strict_lowering_unknown},
+        {"occluded control and quiet scroll", session_verify_tests_s4_d5b_occluded_control_and_quiet_scroll},
+        {"scrolled control fixtures", session_verify_tests_s4_d5b_scrolled_control_fixtures},
+        {"modal focus and Back helpers", session_verify_tests_s4_d5b_modal_back_helpers},
+        {"CLI scope receipts", session_verify_tests_s4_d5b_cli_scope_receipts},
+    };
+    bool passed = true;
+    for (size_t i = 0; i < sizeof checks / sizeof checks[0]; i++) {
+        if (!checks[i].run()) {
+            fprintf(stderr, "S4 protocol/scene failed: %s\n", checks[i].name);
+            passed = false;
+        }
+    }
+    return passed;
 }

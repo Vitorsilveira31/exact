@@ -93,6 +93,10 @@ static bool ticket_has(const struct u64_list *list, uint64_t ticket) {
     return at < list->count && list->at[at] == ticket;
 }
 
+bool session_state_outstanding(const struct session_state *state, uint64_t ticket) {
+    return ticket_has(&state->outstanding, ticket);
+}
+
 static bool ticket_add(struct u64_list *list, uint64_t ticket) {
     uint32_t at = ticket_lower_bound(list, ticket);
     if (at < list->count && list->at[at] == ticket)
@@ -137,7 +141,7 @@ static void book_insert(struct session_state *state, struct data_capability capa
                         struct capability_info info, struct session_seen seen) {
     uint32_t at = book_lower_bound(&state->held, info.ticket);
     if (at < state->held.count && state->held.at[at].info.ticket == info.ticket) {
-        state->held.at[at] = (struct session_book_entry){capability, info, seen};
+        state->held.at[at] = (struct session_book_entry){.capability = capability, .info = info, .seen = seen};
         return;
     }
     if (state->held.count >= state->held.room)
@@ -145,7 +149,7 @@ static void book_insert(struct session_state *state, struct data_capability capa
                   sizeof *state->held.at);
     memmove(state->held.at + at + 1, state->held.at + at,
             (state->held.count - at) * sizeof *state->held.at);
-    state->held.at[at] = (struct session_book_entry){capability, info, seen};
+    state->held.at[at] = (struct session_book_entry){.capability = capability, .info = info, .seen = seen};
     state->held.count++;
 }
 
@@ -338,6 +342,7 @@ static void books_take(struct session_state *state) {
     }
     struct u64_list cancelled = core_engine_core_engine_take_cancelled(state->engine);
     EACH (ticket, cancelled) {
+        session_state_ticket_remove(&state->withheld_calls, *ticket);
         if (session_state_ticket_remove(&state->outstanding, *ticket))
             ticket_add(&state->retired, *ticket);
         PUSH(&state->cancelled, *ticket);
@@ -457,10 +462,6 @@ static struct json progress_json(struct session_state *state) {
                   {TEXT("position"), position});
 }
 
-bool session_state_book_is_call(const struct session_book_entry *entry) {
-    return slice_is(entry->seen.method, "call");
-}
-
 static struct json seen_list_json(const struct session_seen_list *list) {
     struct json_list out = {};
     EACH (seen, *list)
@@ -472,7 +473,7 @@ static struct session_seen_list outstanding_seen(struct session_state *state) {
     struct session_seen_list out = {};
     EACH (ticket, state->outstanding) {
         struct session_book_entry *entry = session_state_book_find(state, *ticket);
-        if (entry && !session_state_book_is_call(entry))
+        if (entry && (!session_state_book_is_call(entry) || ticket_has(&state->withheld_calls, *ticket)))
             PUSH(&out, entry->seen);
     }
     return out;
@@ -555,9 +556,19 @@ static bool answer_verdict(struct json *answer, enum verdict verdict) {
     return true;
 }
 
+void session_state_take_asked(struct session_state *state, struct session_seen_list *work) {
+    EACH (ticket, state->asked) {
+        struct session_book_entry *entry = session_state_book_find(state, *ticket);
+        if (entry && session_state_outstanding(state, *ticket))
+            PUSH(work, entry->seen);
+    }
+    state->asked.count = 0;
+}
+
 static bool answer_work(struct session_state *state, struct json *answer) {
-    struct session_seen_list work = state->work;
-    state->work = (struct session_seen_list){};
+    struct session_seen_list work = TAKE(&state->work);
+    if (state->factory && state->factory->replay_calls)
+        session_state_take_asked(state, &work);
     *answer = OBJECT({TEXT("work"), seen_list_json(&work)});
     return true;
 }
@@ -584,23 +595,8 @@ static bool same_holder(const struct capability_info *claimed, const struct capa
            && same_kind(claimed->kind, held->kind);
 }
 
-static bool authorize(struct session_state *state, const struct capability_info *claimed,
-                      struct session_book_entry **out) {
-    struct session_book_entry *book = session_state_book_find(state, claimed->ticket);
-    if (book && same_holder(claimed, &book->info)) {
-        if (claimed->generation == book->info.generation) {
-            *out = book;
-            return true;
-        }
-        return false;
-    }
-    *out = book;
-    return false;
-}
-
-static enum verdict authorize_verdict(struct session_state *state,
-                                       const struct capability_info *claimed) {
-    struct session_book_entry *book = session_state_book_find(state, claimed->ticket);
+static enum verdict authorize_verdict(const struct session_book_entry *book,
+                                      const struct capability_info *claimed) {
     if (!book)
         return VERDICT_UNKNOWN_CAPABILITY;
     if (!same_holder(claimed, &book->info))
@@ -625,16 +621,16 @@ static enum verdict land(struct session_state *state, struct session_book_entry 
     struct api_reply saved = reply;
     enum verdict verdict = core_engine_core_engine_deliver(state->engine, &capability, reply);
     session_state_ticket_remove(&state->outstanding, ticket);
+    session_state_ticket_remove(&state->withheld_calls, ticket);
     absorb(state, true, ticket, saved);
     return verdict;
 }
 
-static enum verdict state_answer(struct session_state *state, struct capability_info capability,
-                                 struct api_reply reply) {
-    struct session_book_entry *book = nullptr;
-    if (authorize(state, &capability, &book))
-        return land(state, book, reply);
-    return authorize_verdict(state, &capability);
+enum verdict session_state_answer(struct session_state *state, struct capability_info capability,
+                                  struct api_reply reply) {
+    struct session_book_entry *book = session_state_book_find(state, capability.ticket);
+    enum verdict verdict = authorize_verdict(book, &capability);
+    return verdict == VERDICT_ACCEPTED ? land(state, book, reply) : verdict;
 }
 
 static bool answer_delivery(struct session_state *state, const struct json *body, bool report,
@@ -646,16 +642,13 @@ static bool answer_delivery(struct session_state *state, const struct json *body
     struct capability_info capability = {};
     struct api_reply reply = {};
     struct slice error = {};
-    if (!session_json_capability_read(json_get(body, TEXT("capability")), &capability, &error)) {
-        *answer = OBJECT({TEXT("verdict"), json_text(TEXT("UnknownCapability"))});
-        return true;
-    }
-    if (!session_json_reply_read(json_get(body, TEXT("reply")), &reply, &error)) {
+    if (!session_json_capability_read(json_get(body, TEXT("capability")), &capability, &error)
+        || !session_json_reply_read(json_get(body, TEXT("reply")), &reply, &error)) {
         *answer = OBJECT({TEXT("verdict"), json_text(TEXT("UnknownCapability"))});
         return true;
     }
     uint64_t before = session_state_turns(state);
-    enum verdict verdict = state_answer(state, capability, reply);
+    enum verdict verdict = session_state_answer(state, capability, reply);
     if (!report) {
         return answer_verdict(answer, verdict);
     }
@@ -1347,14 +1340,12 @@ static bool shown_texts(struct session_state *state, struct slice test_id, struc
     return true;
 }
 
-static bool held_waiting_for_calls(const struct session_state *state) {
-    EACH (ticket, state->outstanding)
-        if (ticket_has(&state->outstanding, *ticket)) {
-            struct session_book_entry *entry =
-                (struct session_book_entry *)session_state_book_find((struct session_state *)state, *ticket);
-            if (entry && session_state_book_is_call(entry))
-                return true;
-        }
+static bool held_waiting_for_calls(struct session_state *state) {
+    EACH (ticket, state->outstanding) {
+        struct session_book_entry *entry = session_state_book_find(state, *ticket);
+        if (entry && session_state_book_is_call(entry) && !ticket_has(&state->withheld_calls, *ticket))
+            return true;
+    }
     return false;
 }
 
@@ -1368,13 +1359,8 @@ bool session_state_holds(struct session_state *state, const struct json *until, 
     }
     if (until->kind == JSON_STRING) {
         if (slice_is(until->string, "test_data")) {
-            if (held_waiting_for_calls(state)) {
-                *seen = TEXT("app calls outstanding");
-                *met = false;
-            } else {
-                *seen = TEXT("app calls settled");
-                *met = true;
-            }
+            *met = !held_waiting_for_calls(state);
+            *seen = *met ? TEXT("app calls settled") : TEXT("app calls outstanding");
             return true;
         }
         *seen = format("unknown wait condition `{}`", until->string);
@@ -1481,9 +1467,17 @@ bool session_state_admit_wait(struct session_state *state, const struct json *un
             return false;
         }
 #else
-        (void)state;
         (void)refused;
 #endif
+        // Replay waits only after answering every dispatched call except those waiting for HTTP.
+        // A batch held for failure injection never reaches this wait.
+        if (state->factory && state->factory->replay_calls) {
+            EACH (ticket, state->outstanding) {
+                struct session_book_entry *entry = session_state_book_find(state, *ticket);
+                if (entry && session_state_book_is_call(entry) && !ticket_has(&state->asked, *ticket))
+                    ticket_add(&state->withheld_calls, *ticket);
+            }
+        }
     }
     return true;
 }

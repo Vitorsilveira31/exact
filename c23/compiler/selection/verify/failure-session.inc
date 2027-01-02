@@ -18,93 +18,24 @@ struct verify_failure_session_evidence {
     bool witness_present;
 };
 
+struct verify_replay_hold {
+    uint64_t ticket;
+    const struct json *work;
+};
+
+static bool verify_replay_settle(struct session_client *client, const struct verify_world *world,
+                                 struct verify_replay_hold *hold, struct slice *error);
+static bool verify_replay_session_observe(struct session_client *client, struct verify_app *app,
+                                          struct verify_observed *out, struct slice *error);
+static bool verify_url_replay_send(struct session_client *client,
+                                   const struct verify_input *input, struct slice *error);
+
 static bool failure_session_call(struct session_client *client, struct json op,
                                  struct slice variant, struct json *payload,
                                  struct slice *error) {
     struct json diagnostic = {};
     if (!cli_session_call_variant(client, op, variant, payload, &diagnostic)) {
         *error = format("session {} failed: {}", variant, json_print(diagnostic));
-        return false;
-    }
-    return true;
-}
-
-static bool failure_session_open(struct session_client *client, struct slice url,
-                                 struct slice *error) {
-    struct json opened = {};
-    if (!failure_session_call(client, OBJECT({TEXT("open"), json_text(url)}),
-                              TEXT("opened"), &opened, error))
-        return false;
-    if (!json_get(&opened, TEXT("Ok"))) {
-        *error = format("opening {} was refused: {}", url, json_print(opened));
-        return false;
-    }
-    return true;
-}
-
-static bool failure_session_input(struct session_client *client,
-                                  const struct verify_input *input, struct slice *error) {
-    struct api_event event = {};
-    switch (input->kind) {
-    case VINPUT_PRESS:
-        event.kind = API_EVENT_PRESS;
-        event.press.node = input->node;
-        break;
-    case VINPUT_SCROLL:
-        event.kind = API_EVENT_SCROLL;
-        event.scroll.node = input->node;
-        event.scroll.motion.kind = SCROLL_MOTION_END;
-        break;
-    case VINPUT_BACK:
-        event.kind = API_EVENT_BACK;
-        break;
-    case VINPUT_TIMER:
-        event.kind = API_EVENT_CLOCK;
-        event.clock.by_ms = (struct f64_option){true, input->by_ms};
-        break;
-    case VINPUT_OPEN:
-        *error = TEXT("open was dispatched as an input event");
-        return false;
-    }
-
-    struct json diagnostic = {}, progress = {};
-    if (!cli_session_call_progress(client, &progress, &diagnostic)) {
-        *error = format("session progress failed: {}", json_print(diagnostic));
-        return false;
-    }
-    uint64_t from = 0;
-    if (!cli_session_member_u64(&progress, TEXT("next_turn"), &from)) {
-        *error = TEXT("session progress omitted next_turn");
-        return false;
-    }
-    struct json posted = {};
-    if (!failure_session_call(client,
-                              OBJECT({TEXT("input"), session_json_event(&event)}),
-                              TEXT("verdict"), &posted, error))
-        return false;
-    struct slice verdict_name = posted.kind == JSON_STRING ? posted.string : (struct slice){};
-    enum verdict verdict = VERDICT_ENDED;
-    if (!verdict_name.length || !session_verdict_read(verdict_name, &verdict)) {
-        *error = format("Input returned no recognized verdict: {}", json_print(posted));
-        return false;
-    }
-    if (verdict != VERDICT_ACCEPTED) {
-        *error = format("Input {} was {}", verify_input_text(input),
-                        slice_of(session_verdict_name(verdict)));
-        return false;
-    }
-    struct cli_outcome outcome = {};
-    struct json after = {};
-    if (!cli_session_settle(client, from, false, 0, &outcome, &after, &diagnostic)) {
-        *error = format("settling {} failed: {}", verify_input_text(input),
-                        json_print(diagnostic));
-        return false;
-    }
-    if (!cli_session_wait_test_data(client, &diagnostic)) {
-        const struct json *message = json_get(&diagnostic, TEXT("message"));
-        *error = message && message->kind == JSON_STRING
-                     ? message->string
-                     : json_print(diagnostic);
         return false;
     }
     return true;
@@ -166,25 +97,27 @@ static bool failure_session_work_matches(const struct json *work,
 
 static bool failure_session_take_capability(struct session_client *client,
                                             const struct verify_candidate *candidate,
+                                            const struct verify_replay_hold *hold,
                                             struct capability_info *capability,
                                             bool *mismatch,
                                             struct slice *error) {
     *mismatch = false;
     if (candidate->call) {
-        *error = TEXT("the session client does not expose app-call capabilities for Answer");
-        return false;
-    }
-    struct json payload = {};
-    if (!failure_session_call(client, json_text(TEXT("take_work")), TEXT("work"),
-                              &payload, error))
-        return false;
-    if (payload.kind != JSON_ARRAY) {
-        *error = TEXT("the session did not return its released work");
-        return false;
-    }
-    EACH (work, payload.array)
-        if (failure_session_work_matches(work, candidate, capability))
+        if (hold->work && failure_session_work_matches(hold->work, candidate, capability))
             return true;
+    } else {
+        struct json payload = {};
+        if (!failure_session_call(client, json_text(TEXT("outstanding")), TEXT("work"),
+                                  &payload, error))
+            return false;
+        if (payload.kind != JSON_ARRAY) {
+            *error = TEXT("the session did not return its released work");
+            return false;
+        }
+        EACH (work, payload.array)
+            if (failure_session_work_matches(work, candidate, capability))
+                return true;
+    }
     *error = format("the fresh session did not release the same ticket {} work",
                     candidate->work.ticket);
     *mismatch = true;
@@ -302,7 +235,8 @@ static void failure_session_remove_tree(struct slice path) {
 }
 
 static struct verify_failure_replay_result
-verify_failure_session_replay(struct slice app, const struct verify_candidate *candidate,
+verify_failure_session_replay(struct verify_app *app, const struct verify_world *world,
+                              const struct verify_candidate *candidate,
                               struct slice witness, struct api_reply reply,
                               struct verify_failure_session_evidence *evidence) {
     *evidence = (struct verify_failure_session_evidence){};
@@ -317,7 +251,7 @@ verify_failure_session_replay(struct slice app, const struct verify_candidate *c
             format("could not locate the fresh session directory: {}", error)};
     }
     struct json diagnostic = {};
-    if (!cli_session_start_process(app, dir, TEXT("verify-replay"), &diagnostic)) {
+    if (!cli_session_start_process(app->app, dir, TEXT("verify-replay"), &diagnostic)) {
         failure_session_remove_tree(root);
         return (struct verify_failure_replay_result){
             VERIFY_FAILURE_REPLAY_UNKNOWN,
@@ -334,22 +268,20 @@ verify_failure_session_replay(struct slice app, const struct verify_candidate *c
 
     struct verify_failure_replay_result result = {
         VERIFY_FAILURE_REPLAY_UNKNOWN, TEXT("the fresh session did not complete the candidate replay")};
-    struct json initial = {};
-    if (!failure_session_call(&client, json_text(TEXT("outstanding")), TEXT("work"),
-                              &initial, &error))
-        goto done;
+    struct verify_replay_hold hold = {.ticket = candidate->work.ticket};
     for (uint32_t i = 0; i < candidate->path.count; i++) {
         const struct verify_input *input = &candidate->path.at[i];
-        if (input->kind == VINPUT_OPEN) {
-            if (!failure_session_open(&client, input->url, &error))
-                goto done;
-        } else if (!failure_session_input(&client, input, &error)) {
+        if (!verify_url_replay_send(&client, input, &error)
+            || !verify_replay_settle(&client, world, candidate->call ? &hold : nullptr, &error))
+            goto done;
+        if (hold.work && i + 1 != candidate->path.count) {
+            error = TEXT("the call was released before the triggering input");
             goto done;
         }
     }
     struct capability_info capability = {};
     bool mismatch = false;
-    if (!failure_session_take_capability(&client, candidate, &capability, &mismatch, &error)) {
+    if (!failure_session_take_capability(&client, candidate, &hold, &capability, &mismatch, &error)) {
         if (mismatch)
             result = (struct verify_failure_replay_result){
                 VERIFY_FAILURE_REPLAY_VIOLATION, error};
@@ -380,6 +312,8 @@ verify_failure_session_replay(struct slice app, const struct verify_candidate *c
                    slice_of(session_verdict_name(verdict)))};
         goto done;
     }
+    if (!candidate->call && !verify_replay_settle(&client, world, nullptr, &error))
+        goto done;
     if (!failure_session_screen(&client, &evidence->screen, &error))
         goto done;
     if (!failure_session_witness_present(&client, witness, &evidence->witness_present,
@@ -389,6 +323,15 @@ verify_failure_session_replay(struct slice app, const struct verify_candidate *c
         result = (struct verify_failure_replay_result){
             VERIFY_FAILURE_REPLAY_VIOLATION,
             format("the failure witness {:?} was present after the injected failure", witness)};
+        goto done;
+    }
+    struct verify_observed observed = {};
+    if (!verify_replay_session_observe(&client, app, &observed, &error))
+        goto done;
+    if (observed.key != candidate->key) {
+        result = (struct verify_failure_replay_result){
+            VERIFY_FAILURE_REPLAY_VIOLATION,
+            TEXT("the session reached a different state after failure delivery")};
         goto done;
     }
     if (!failure_session_record(&client, &evidence->record, &error))

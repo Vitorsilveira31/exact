@@ -1,14 +1,11 @@
 // session/verify/tests/cli.rs: isolated app fixtures for the C CLI integration cases.
 #include "session_verify_tests_cli_support.h"
-#define json_member json_envelope_member
 #include "session_verify_tests_support_program.h"
-#undef json_member
 
 #include <errno.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -26,30 +23,16 @@ bool session_verify_tests_cli_write_file(struct slice app, struct slice name,
 }
 
 static bool session_verify_tests_cli_remove_path(struct slice path) {
-    DIR *dir = opendir(slice_c(path));
-    if (!dir)
-        return unlink(slice_c(path)) == 0 || rmdir(slice_c(path)) == 0;
-    bool ok = true;
-    struct dirent *entry;
-    while ((entry = readdir(dir))) {
-        if (slice_is(slice_of(entry->d_name), ".") || slice_is(slice_of(entry->d_name), ".."))
-            continue;
-        struct slice child = path_join(path, slice_of(entry->d_name));
-        struct stat info = {};
-        if (lstat(slice_c(child), &info) != 0) {
-            ok = false;
-        } else if (S_ISDIR(info.st_mode)) {
-            ok = session_verify_tests_cli_remove_path(child) && ok;
-        } else {
-            ok = unlink(slice_c(child)) == 0 && ok;
-        }
-    }
-    ok = closedir(dir) == 0 && ok;
-    return rmdir(slice_c(path)) == 0 && ok;
+    struct file_error error = {};
+    if (directory_remove_all(path, &error))
+        return true;
+    print_error(format("removing CLI fixture {}: {}\n", path, error.text));
+    return false;
 }
 
 bool session_verify_tests_cli_remove(struct slice app) {
-    return session_verify_tests_cli_remove_path(app);
+    bool closed = verify_fixture_close(app);
+    return session_verify_tests_cli_remove_path(app) && closed;
 }
 
 static bool session_verify_tests_cli_copy_path(struct slice from, struct slice to) {
@@ -70,7 +53,7 @@ static bool session_verify_tests_cli_copy_path(struct slice from, struct slice t
         bool ok = true;
         struct dirent *entry;
         while ((entry = readdir(dir))) {
-            if (slice_is(slice_of(entry->d_name), ".") || slice_is(slice_of(entry->d_name), ".."))
+            if (slice_in(slice_of(entry->d_name), ".", "..", ".exact", ".exact3"))
                 continue;
             ok = session_verify_tests_cli_copy_path(path_join(from, slice_of(entry->d_name)),
                                                     path_join(to, slice_of(entry->d_name)))
@@ -106,7 +89,9 @@ static bool session_verify_tests_cli_copy_path(struct slice from, struct slice t
             break;
         }
     }
-    ok = !ferror(input) && fclose(input) == 0 && fclose(output) == 0 && ok;
+    ok = !ferror(input) && ok;
+    ok = fclose(input) == 0 && ok;
+    ok = fclose(output) == 0 && ok;
     return ok;
 }
 
@@ -114,7 +99,7 @@ struct session_verify_tests_cli_app session_verify_tests_cli_app_copy(struct sli
     struct slice root = path_join(slice_of("."), source);
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-cli-copy-XXXXXX", slice_of(tmp));
     char *created = mkdtemp((char *)pattern.at);
     if (!created)
@@ -128,11 +113,34 @@ struct session_verify_tests_cli_app session_verify_tests_cli_app_copy(struct sli
     return (struct session_verify_tests_cli_app){.path = app, .live = true};
 }
 
+struct session_verify_tests_cli_app session_verify_tests_cli_unnamed(bool ios) {
+    struct session_verify_tests_cli_app app =
+        session_verify_tests_cli_app_copy(TEXT("../session/verify/tests/apps/unnamed"));
+    if (!app.live)
+        return app;
+    struct slice source = {};
+    struct file_error io = {};
+    struct slice style = ios ? TEXT("button -exact-press-haptic=\"selection\" press")
+                             : TEXT("button user-select=\"none\" press");
+    struct slice manifest = format(
+        "{{\"app\":{{\"id\":\"org.example.press\",\"name\":\"Press\"}},\"host\":{{\"{}\":{{}}}}}}",
+        ios ? TEXT("ios") : TEXT("macos"));
+    if (!file_read_text(path_join(app.path, TEXT("app.contract")), &source, &io)
+        || !slice_contains(source, TEXT("button press"))
+        || !session_verify_tests_cli_write_file(app.path, TEXT("app.contract"),
+                                                slice_replace(source, TEXT("button press"), style))
+        || !session_verify_tests_cli_write_file(app.path, TEXT("app.json"), manifest)) {
+        session_verify_tests_cli_remove(app.path);
+        return (struct session_verify_tests_cli_app){};
+    }
+    return app;
+}
+
 struct session_verify_tests_cli_app session_verify_tests_cli_app_new(
     struct slice contract, struct slice test_contract, struct slice manifest) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-cli-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -148,73 +156,6 @@ struct session_verify_tests_cli_app session_verify_tests_cli_app_new(
         return (struct session_verify_tests_cli_app){};
     }
     return (struct session_verify_tests_cli_app){.path = app, .live = true};
-}
-
-static const Json *session_verify_tests_cli_envelope_member(const Json *object,
-                                                            const char *key) {
-    if (!object || object->kind != J_OBJECT)
-        return nullptr;
-    for (const Json *item = object->first; item; item = item->next)
-        if (item->key && strcmp(item->key, key) == 0)
-            return item;
-    return nullptr;
-}
-
-static struct json session_verify_tests_cli_import_json(const Json *value) {
-    if (!value)
-        return json_null();
-    switch (value->kind) {
-    case J_NULL:
-        return json_null();
-    case J_STRING:
-        return json_text(slice_of(value->text ? value->text : ""));
-    case J_NUMBER:
-        return json_u64(value->number < 0 ? 0 : (uint64_t)value->number);
-    case J_BOOL:
-        return json_bool(value->number != 0);
-    case J_ARRAY: {
-        struct json_list items = {};
-        for (const Json *item = value->first; item; item = item->next)
-            PUSH(&items, session_verify_tests_cli_import_json(item));
-        return json_array(items);
-    }
-    case J_OBJECT: {
-        struct json object = json_object();
-        for (const Json *item = value->first; item; item = item->next) {
-            if (item->key)
-                json_set(&object, slice_of(item->key), session_verify_tests_cli_import_json(item));
-        }
-        return object;
-    }
-    default:
-        return json_null();
-    }
-}
-
-static struct cli_outcome session_verify_tests_cli_import_envelope(const Json *envelope) {
-    const Json *result = session_verify_tests_cli_envelope_member(envelope, "result");
-    const Json *findings = session_verify_tests_cli_envelope_member(envelope, "findings");
-    const Json *next = session_verify_tests_cli_envelope_member(envelope, "next");
-    struct cli_outcome out = {.result = session_verify_tests_cli_import_json(result)};
-    if (findings && findings->kind == J_ARRAY) {
-        for (const Json *item = findings->first; item; item = item->next)
-            PUSH(&out.findings, session_verify_tests_cli_import_json(item));
-    }
-    if (next && next->kind == J_ARRAY) {
-        for (const Json *item = next->first; item; item = item->next) {
-            const Json *argv_json = session_verify_tests_cli_envelope_member(item, "argv");
-            const Json *why_json = session_verify_tests_cli_envelope_member(item, "why");
-            struct cli_next row = {.why = why_json && why_json->text
-                                               ? slice_of(why_json->text)
-                                               : (struct slice){}};
-            if (argv_json && argv_json->kind == J_ARRAY)
-                for (const Json *word = argv_json->first; word; word = word->next)
-                    if (word->kind == J_STRING)
-                        PUSH(&row.argv, slice_of(word->text));
-            PUSH(&out.next, row);
-        }
-    }
-    return out;
 }
 
 struct cli_outcome session_verify_tests_cli_command(struct slice app, struct slice_list args) {
@@ -234,18 +175,52 @@ struct cli_outcome session_verify_tests_cli_command(struct slice app, struct sli
         .errors = PROCESS_CAPTURED,
     };
     struct process_result output = {};
-    if (!process_run(&process, &output, &error))
+    if (!process_run(&process, &output, &error)) {
+        print_error(format("CLI launch: {}\n", error.text));
         return (struct cli_outcome){};
-    Document document = {};
+    }
+    struct json document = {};
     struct slice status = format("exit {}", output.code);
     struct slice parse_error = {};
-    const Json *envelope = verify_session_verify_tests_support_program_envelope(
+    const struct json *envelope = verify_session_verify_tests_support_program_envelope(
         &document, output.output, status, output.errors, &parse_error);
-    const Json *exit_code =
-        session_verify_tests_cli_envelope_member(envelope, "exit_code");
-    if (!exit_code || exit_code->kind != J_NUMBER || exit_code->number != output.code)
+    if (!envelope) {
+        print_error(format("CLI {}: {}\n", slice_join(args, TEXT(" ")), parse_error));
         return (struct cli_outcome){};
-    return session_verify_tests_cli_import_envelope(envelope);
+    }
+    const struct json *exit_code = json_get(envelope, TEXT("exit_code"));
+    uint64_t parsed_exit_code = 0;
+    if (!exit_code || !json_is_u64(exit_code, &parsed_exit_code)
+        || parsed_exit_code != (uint64_t)output.code) {
+        print_error(format("CLI {}: {} disagrees with the envelope\n", slice_join(args, TEXT(" ")), status));
+        return (struct cli_outcome){};
+    }
+    struct cli_outcome out = {};
+    const struct json *result = json_get(envelope, TEXT("result"));
+    const struct json *findings = json_get(envelope, TEXT("findings"));
+    const struct json *next = json_get(envelope, TEXT("next"));
+    if (result)
+        out.result = json_clone(*result);
+    if (findings && findings->kind == JSON_ARRAY)
+        out.findings = findings->array;
+    if (next && next->kind == JSON_ARRAY) {
+        for (uint32_t i = 0; i < next->array.count; i++) {
+            const struct json *item = &next->array.at[i];
+            const struct json *argv_json = json_get(item, TEXT("argv"));
+            const struct json *why_json = json_get(item, TEXT("why"));
+            struct cli_next row = {};
+            if (why_json)
+                json_is_text(why_json, &row.why);
+            if (argv_json && argv_json->kind == JSON_ARRAY)
+                for (uint32_t j = 0; j < argv_json->array.count; j++) {
+                    struct slice word = {};
+                    if (json_is_text(&argv_json->array.at[j], &word))
+                        PUSH(&row.argv, word);
+                }
+            PUSH(&out.next, row);
+        }
+    }
+    return out;
 }
 
 static struct cli_outcome session_verify_tests_cli_run_command(struct slice app, uint64_t depth,
@@ -285,6 +260,8 @@ struct cli_outcome session_verify_tests_cli_run_handle(struct slice app, uint64_
 
 const struct json *session_verify_tests_cli_claim(const struct cli_outcome *outcome,
                                                   struct slice fact) {
+    if (!outcome)
+        return nullptr;
     const struct slice names[] = {TEXT("properties"), TEXT("claims")};
     for (uint32_t j = 0; j < sizeof names / sizeof names[0]; j++) {
         const struct json *list = json_get(&outcome->result, names[j]);

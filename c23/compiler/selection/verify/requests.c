@@ -41,7 +41,7 @@ static const struct verify_work *verify_release_pending(const struct verify_rele
 static bool verify_same_request(const struct verify_work *a, const struct verify_work *b) {
     if (!slice_equal(a->target, b->target) || !slice_equal(a->method, b->method)
         || !slice_equal(a->url, b->url) || a->forced != b->forced
-        || a->cacheable != b->cacheable || a->body_bytes.count != b->body_bytes.count
+        || a->body_bytes.count != b->body_bytes.count
         || a->headers.count != b->headers.count)
         return false;
     if (a->body_bytes.count

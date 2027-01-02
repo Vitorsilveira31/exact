@@ -155,15 +155,18 @@ verify_failure_candidate_reproduce(struct verify_app *app, struct verify_world *
 
     struct verify_failure_replay_result fixture =
         verify_failure_fixture(app, candidate, engine, witness.value);
-    if (candidate->call || fixture.status != VERIFY_FAILURE_REPLAYED)
+    if (fixture.status != VERIFY_FAILURE_REPLAYED)
         return fixture;
 
     struct verify_failure_session_evidence evidence = {};
     struct verify_failure_replay_result result =
-        verify_failure_session_replay(app->app, candidate, witness.value, reply, &evidence);
+        verify_failure_session_replay(app, world, candidate, witness.value, reply, &evidence);
     if (result.status != VERIFY_FAILURE_REPLAYED)
         return result;
     fixture.screen = evidence.screen;
+    fixture.inputs = evidence.inputs;
+    fixture.record = evidence.record;
+    fixture.checkpoint = evidence.checkpoint;
     return fixture;
 }
 

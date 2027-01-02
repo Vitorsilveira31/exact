@@ -43,7 +43,7 @@ static bool verify_single_sample_value(const struct plan *plan, uint32_t ty, boo
         struct json item = {};
         if (!verify_single_sample_value(plan, row->elem.value, earlier, remaining, &item))
             return false;
-        *out = json_array((struct json_list){&item, 1, 0});
+        *out = json_array_of(&item, 1);
         return true;
     }
     case TYPE_KIND_RECORD: {
@@ -135,8 +135,9 @@ static struct verify_result_fault verify_single_arrive(
                 effects = true;
         if (verdict_delivered(verdict) || effects || after.key != before.key)
             return (struct verify_result_fault){
-                2, format("retired reply changed the state for ticket {} ({})", ticket,
-                          slice_of(session_verdict_name(verdict)))};
+                2, format("{} reply changed the state for ticket {} ({})",
+                          capability.info.ticket == ticket ? TEXT("retired") : TEXT("duplicate"),
+                          ticket, slice_of(session_verdict_name(verdict)))};
         bool retired_verdict = verdict == VERDICT_CANCELLED || verdict == VERDICT_CONSUMED
                                || verdict == VERDICT_UNKNOWN_CAPABILITY
                                || verdict == VERDICT_WRONG_SESSION

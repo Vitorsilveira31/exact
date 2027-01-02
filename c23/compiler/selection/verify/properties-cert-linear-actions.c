@@ -115,20 +115,6 @@ static bool act_proves_finite_numeric(const struct expr *e) {
         return act_proves_finite_numeric(e->unary.operand);
     return false;
 }
-static void copy_terms(struct property_cert_term_list *to,struct property_cert_term_list from){*to=(struct property_cert_term_list){};EACH(x,from)PUSH(to,*x);}
-static struct property_cert_linear_state act_copy(const struct property_cert_linear_state *in) {
-    struct property_cert_linear_state out=*in;
-    out.domains=(struct property_cert_domain_list){};
-    EACH(x,in->domains)PUSH(&out.domains,*x);
-    out.ineqs=(struct property_cert_ineq_list){};
-    EACH(x,in->ineqs){struct property_cert_ineq y=*x;copy_terms(&y.terms,x->terms);PUSH(&out.ineqs,y);}
-    out.bools=(struct property_cert_bool_list){};EACH(x,in->bools)PUSH(&out.bools,*x);
-    out.eqs=(struct property_cert_eq_list){};EACH(x,in->eqs)PUSH(&out.eqs,*x);
-    out.neqs=(struct property_cert_eq_list){};EACH(x,in->neqs)PUSH(&out.neqs,*x);
-    out.safe_checks=(struct property_cert_arith_list){};EACH(x,in->safe_checks)PUSH(&out.safe_checks,*x);
-    out.slots=(struct property_cert_linear_binding_list){};EACH(x,in->slots)PUSH(&out.slots,*x);
-    return out;
-}
 static void act_remove_slot(struct property_cert_linear_binding_list *slots,struct slice name) {
     for(uint32_t i=0;i<slots->count;i++)if(act_eq(slots->at[i].name,name)){REMOVE(slots,i,1);return;}
 }
@@ -136,14 +122,15 @@ static bool act_block(const struct property_cert_linear_state *initial,struct st
                       const struct property_cert_linear_env *old,struct property_cert_linear_budget *budget,
                       property_cert_linear_hook hook,void *context,
                       struct property_cert_linear_state_list *result,struct slice *error) {
-    struct property_cert_linear_state_list states={};PUSH(&states,act_copy(initial));
+    struct property_cert_linear_state_list states = {};
+    PUSH(&states, properties_cert_linear_fork(initial));
     EACH(stmt,stmts) {
         budget->visited++;
         if(!budget->remaining)return act_fail(error,TEXT("step budget exhausted"));
         budget->remaining--;
         struct property_cert_linear_state_list next={};
         EACH(state,states) {
-            struct property_cert_linear_state st=act_copy(state);
+            struct property_cert_linear_state st = properties_cert_linear_fork(state);
             if(stmt->kind==STMT_ASSIGN||stmt->kind==STMT_LET) {
                 struct slice name=stmt->kind==STMT_ASSIGN?stmt->assign.target:stmt->let.name;
                 const struct expr *expr=stmt->kind==STMT_ASSIGN?&stmt->assign.expr:&stmt->let.expr;
@@ -156,7 +143,7 @@ static bool act_block(const struct property_cert_linear_state *initial,struct st
                 PUSH(&next,st);
             } else if(stmt->kind==STMT_IF) {
                 for(unsigned arm=0;arm<2;arm++) {
-                    struct property_cert_linear_state branch=act_copy(&st);
+                    struct property_cert_linear_state branch = properties_cert_linear_fork(&st);
                     if(!properties_cert_linear_assume(&branch,&stmt->if_.cond,old,arm!=0,budget,error))return false;
                     struct property_cert_linear_state_list branch_out={};
                     if(!act_block(&branch,arm?stmt->if_.otherwise:stmt->if_.then,old,budget,hook,context,&branch_out,error))return false;

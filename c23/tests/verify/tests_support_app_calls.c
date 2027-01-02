@@ -1,7 +1,6 @@
 // Source: session/verify/tests/support/app_calls.rs.
 #include "tests_support_app_calls.h"
 
-#include "../../compiler/selection/cli-verify.c"
 #include "tests_apps_call_data_src_lib.h"
 
 #include <dirent.h>
@@ -400,7 +399,7 @@ bool verify_test_tests_support_app_calls(void) {
     struct slice checkout = root_checkout();
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-app-calls-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)

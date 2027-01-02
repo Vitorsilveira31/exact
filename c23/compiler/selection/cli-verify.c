@@ -163,7 +163,6 @@ static const struct slice VERIFY_COVERAGE_NAMES[VERIFY_COVERAGE_SIZE] = {
 
 #include "verify/scene_checks.c"
 #include "verify/walk.inc"
-#include "verify/properties-walk.inc"
 #include "verify/world.c"
 #define json_reader verify_json_text_reader
 #include "verify/replay.c"
@@ -172,6 +171,7 @@ static const struct slice VERIFY_COVERAGE_NAMES[VERIFY_COVERAGE_SIZE] = {
 #include "verify/urls-adapter.inc"
 #include "verify/facts.c"
 #include "verify/facts_replay.inc"
+#include "verify/properties-walk.inc"
 #include "verify/lib.c"
 #include "verify/served.c"
 
