@@ -94,6 +94,7 @@ LIST(session_book_list, struct session_book_entry);
 struct session_engine_factory {
     void *context;
     bool (*create)(void *context, struct core_engine_core_engine **out, struct slice *error);
+    bool replay_calls;
 };
 
 struct session_state {

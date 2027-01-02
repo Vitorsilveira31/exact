@@ -10,8 +10,6 @@
 #include <unistd.h>
 
 // These session helpers are defined by urls-replay.inc, included later in cli-verify.c.
-static bool verify_url_replay_send(struct session_client *client,
-                                   const struct verify_input *input, struct slice *error);
 static bool verify_url_replay_history(struct session_client *client,
                                       const struct verify_input_list *path,
                                       struct slice *checkpoint, struct slice_list *inputs,
@@ -23,9 +21,6 @@ struct verify_replay_result {
     struct verify_drive_result drive;
     struct slice_list inputs;
 };
-
-typedef bool (*verify_replay_read_fn)(struct session_client *, struct verify_app *,
-                                      struct slice *);
 
 static bool verify_replay_session_observe(struct session_client *client, struct verify_app *app,
                                           struct verify_observed *out, struct slice *error) {
@@ -58,16 +53,76 @@ static bool verify_replay_close(struct session_client *client, struct slice *err
     return true;
 }
 
-static bool verify_replay_read_nothing(struct session_client *client, struct verify_app *app,
-                                       struct slice *error) {
-    (void)client;
-    (void)app;
-    (void)error;
+static bool verify_replay_answer(const struct verify_world *world, const struct verify_work *call,
+                                  struct api_reply *reply) {
+    if (verify_world_account_get(world, call->url, reply))
+        return true;
+    const struct verify_world_cache_entry *entry = verify_world_cached(
+        world, call->url, call->body_bytes, call->target, verify_world_reads_target(world));
+    if (!entry || !entry->has_reply)
+        return false;
+    *reply = entry->reply;
     return true;
 }
 
-static bool verify_replay_run(struct verify_app *app, const struct verify_input_list *path,
-                              bool panics, verify_replay_read_fn read,
+static bool verify_replay_settle(struct session_client *client, const struct verify_world *world,
+                                 struct verify_replay_hold *hold, struct slice *error) {
+    for (uint32_t round = 0; round < VERIFY_WORLD_ROUNDS; round++) {
+        struct json work = {};
+        struct replay_observe_data batch = {};
+        if (!replay_observe_call(client, json_text(TEXT("take_work")), TEXT("work"), &work, error)
+            || !replay_observe_work(&batch, &work, error))
+            return false;
+        // Injection holds the whole release batch, including siblings before the chosen call.
+        if (hold) {
+            for (uint32_t i = 0; i < batch.work.count; i++) {
+                const struct verify_work *call = &batch.work.at[i];
+                if (slice_is(call->method, "call") && call->ticket == hold->ticket) {
+                    hold->work = &work.array.at[i];
+                    return true;
+                }
+            }
+        }
+        bool answered = false;
+        for (uint32_t i = 0; i < batch.work.count; i++) {
+            const struct verify_work *call = &batch.work.at[i];
+            if (!slice_is(call->method, "call"))
+                continue;
+            struct api_reply reply = {};
+            if (!world || !verify_replay_answer(world, call, &reply)) {
+                *error = format("the walk kept no answer for app call `{}`", call->url);
+                return false;
+            }
+            const struct json *capability = json_get(&work.array.at[i], TEXT("capability"));
+            struct json delivery = OBJECT({TEXT("capability"), *capability},
+                                          {TEXT("reply"), session_json_reply(&reply)});
+            struct json result = {};
+            if (!replay_observe_call(client, OBJECT({TEXT("answer"), delivery}),
+                                     TEXT("verdict"), &result, error))
+                return false;
+            enum verdict verdict = VERDICT_ENDED;
+            if (result.kind != JSON_STRING || !session_verdict_read(result.string, &verdict)
+                || (!verdict_delivered(verdict) && verdict != VERDICT_CANCELLED)) {
+                *error = format("fresh session refused app call {}: {}", call->ticket,
+                                json_print(result));
+                return false;
+            }
+            answered = true;
+        }
+        if (!answered) {
+            struct json diagnostic = {};
+            if (cli_session_wait_test_data(client, &diagnostic))
+                return true;
+            *error = json_print(diagnostic);
+            return false;
+        }
+    }
+    *error = format("the app's calls did not settle within {} rounds", VERIFY_WORLD_ROUNDS);
+    return false;
+}
+
+static bool verify_replay_run(struct verify_app *app, struct verify_world *world,
+                              const struct verify_input_list *path, bool panics,
                               struct verify_replay_result *out,
                               struct slice *error) {
     *out = (struct verify_replay_result){};
@@ -121,16 +176,8 @@ static bool verify_replay_run(struct verify_app *app, const struct verify_input_
 
     bool ok = true;
     for (uint32_t i = 0; i < prefix.count; i++) {
-        if (!verify_url_replay_send(&client, &prefix.at[i], error)) {
-            ok = false;
-            break;
-        }
-        struct json diagnostic = {};
-        if (!cli_session_wait_test_data(&client, &diagnostic)) {
-            const struct json *message = json_get(&diagnostic, TEXT("message"));
-            *error = message && message->kind == JSON_STRING
-                         ? message->string
-                         : json_print(diagnostic);
+        if (!verify_url_replay_send(&client, &prefix.at[i], error)
+            || !verify_replay_settle(&client, world, nullptr, error)) {
             ok = false;
             break;
         }
@@ -138,12 +185,8 @@ static bool verify_replay_run(struct verify_app *app, const struct verify_input_
     if (ok)
         ok = verify_url_replay_history(&client, &prefix, &out->drive.checkpoint,
                                        &out->inputs, error);
-    if (ok) {
-        if (!verify_replay_session_observe(&client, app, &out->drive.observed, error))
-            ok = false;
-        if (ok && !panics && !read(&client, app, error))
-            ok = false;
-    }
+    if (ok)
+        ok = verify_replay_session_observe(&client, app, &out->drive.observed, error);
 
     bool ended = false;
     if (ok && panics) {
@@ -195,24 +238,6 @@ static bool verify_replay_run(struct verify_app *app, const struct verify_input_
     verify_url_replay_remove_root(root);
     verify_child_journal_close(&journal);
     return ok;
-}
-
-static bool verify_replay_observe(struct verify_app *app, struct verify_world *world,
-                                  struct slice_list *unanswered,
-                                  const struct verify_input_list *path,
-                                  struct verify_replay_result *out, struct slice *error) {
-    (void)world;
-    (void)unanswered;
-    return verify_replay_run(app, path, false, verify_replay_read_nothing, out, error);
-}
-
-static bool verify_replay_panicking(struct verify_app *app, struct verify_world *world,
-                                    struct slice_list *unanswered,
-                                    const struct verify_input_list *path,
-                                    struct verify_replay_result *out, struct slice *error) {
-    (void)world;
-    (void)unanswered;
-    return verify_replay_run(app, path, true, verify_replay_read_nothing, out, error);
 }
 
 static struct slice verify_replay_quote(struct slice text) {

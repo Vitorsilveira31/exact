@@ -329,8 +329,10 @@ static int serve(struct slice app, struct slice dir, bool deferred, bool replay)
     app = canonical_app;
     struct session_engine_factory *factory = NEW(struct session_engine_factory);
     *factory = session_startup_factory(app);
-    if (replay)
+    if (replay) {
         factory->create = session_replay_create;
+        factory->replay_calls = true;
+    }
     struct core_engine_core_engine *engine = nullptr;
     if (!deferred && !factory->create(factory->context, &engine, &error)) {
         print(format("refused: {}\n", error));

@@ -558,6 +558,14 @@ static bool answer_verdict(struct json *answer, enum verdict verdict) {
 static bool answer_work(struct session_state *state, struct json *answer) {
     struct session_seen_list work = state->work;
     state->work = (struct session_seen_list){};
+    if (state->factory && state->factory->replay_calls) {
+        EACH (ticket, state->asked) {
+            struct session_book_entry *entry = session_state_book_find(state, *ticket);
+            if (entry && ticket_has(&state->outstanding, *ticket))
+                PUSH(&work, entry->seen);
+        }
+        state->asked.count = 0;
+    }
     *answer = OBJECT({TEXT("work"), seen_list_json(&work)});
     return true;
 }

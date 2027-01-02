@@ -316,57 +316,83 @@ static bool session_verify_tests_footprints_and_certify_e2e(void) {
     struct slice app = slice_of(root);
     struct slice app_path = path_join(app, TEXT("app.contract"));
     struct slice sidecar_path = path_join(app, TEXT("app.test.contract"));
-    static const char source[] =
-        "component App:\n"
+    static const char counter[] =
+        "component StepCounter:\n"
         "  state count: number = 0\n"
-        "  state nowMs: number = 0\n"
-        "  always \"count bounded\":\n"
+        "  always \"count stays in [0, 10]\":\n"
         "    expect count >= 0 && count <= 10\n"
         "  action inc:\n"
         "    if count < 10:\n"
         "      count = count + 1\n"
-        "  action tick:\n"
-        "    nowMs = nowMs + 1\n"
+        "  action dec:\n"
+        "    if count > 0:\n"
+        "      count = count - 1\n"
         "  view:\n"
         "    column:\n"
         "      button press=inc testId=\"inc\"\n"
         "        text \"Inc\"\n"
-        "      button press=tick testId=\"tick\"\n"
+        "      button press=dec testId=\"dec\"\n"
+        "        text \"Dec\"\n"
+        "      text `${count}`\n";
+    static const char frames[] =
+        "component SidecarDemo:\n"
+        "  state count: number = 0\n"
+        "  state nowMs: number = 0\n"
+        "  action noop:\n"
+        "    let _ = count\n"
+        "  action tick:\n"
+        "    nowMs = nowMs + 1\n"
+        "  view:\n"
+        "    column:\n"
+        "      button press=noop\n"
+        "        text \"Noop\"\n"
+        "      button press=tick\n"
         "        text \"Tick\"\n";
     static const char sidecar[] =
+        "after \"noop\" \"noop writes only none\":\n"
+        "  writes none\n"
         "after \"tick\" \"tick writes only nowMs\":\n"
         "  only writes nowMs\n";
-    bool ok = session_verify_tests_footprints_and_certify_write(app_path, slice_of(source))
-              && session_verify_tests_footprints_and_certify_write(sidecar_path,
-                                                                    slice_of(sidecar));
     struct cli_session_params params = {
         .cwd = app,
         .args = OBJECT({TEXT("depth"), json_u64(2)}, {TEXT("states"), json_u64(32)}),
     };
-    struct cli_outcome outcome = {};
-    if (ok)
-        outcome = verify_fixture_run(&params);
-    struct json properties = json_member(&outcome.result, TEXT("properties"));
-    bool checked_linear = false, checked_frame = false;
-    if (properties.kind == JSON_ARRAY) {
+    bool ok = true;
+    for (unsigned i = 0; i < 2; i++) {
+        if (!session_verify_tests_footprints_and_certify_write(app_path, slice_of(i ? frames : counter))
+            || (i && !session_verify_tests_footprints_and_certify_write(sidecar_path, slice_of(sidecar)))) {
+            ok = false;
+            break;
+        }
+        struct cli_outcome outcome = verify_fixture_run(&params);
+        struct json properties = json_member(&outcome.result, TEXT("properties"));
+        if (outcome.findings.count || properties.kind != JSON_ARRAY) {
+            print_error(format("certification findings: {}\n", json_print(json_array(outcome.findings))));
+            ok = false;
+            continue;
+        }
+        bool checked_counter = false, checked_tick = false, checked_noop = false;
         EACH (property, properties.array) {
             struct json fact = json_member(property, TEXT("fact"));
             struct json verdict = json_member(property, TEXT("verdict"));
             struct json evidence = json_member(property, TEXT("evidence"));
             struct json walk = json_member(&evidence, TEXT("walk"));
             struct json validator = json_member(&walk, TEXT("validator"));
-            if (fact.kind != JSON_STRING || verdict.kind != JSON_STRING
+            if (fact.kind != JSON_STRING || verdict.kind != JSON_STRING || validator.kind != JSON_STRING
+                || !slice_is(cli_session_member_text(&evidence, TEXT("kind")), "checked")
                 || !slice_is(verdict.string, "held"))
                 continue;
-            checked_linear |= slice_contains(fact.string, TEXT("count bounded"))
-                              && slice_is(validator.string, "contract-certify-validator");
-            checked_frame |= slice_contains(fact.string, TEXT("tick writes only nowMs"))
-                             && slice_is(validator.string, "contract-effect-footprint-frame");
+            checked_counter |= slice_is(fact.string, "count stays in [0, 10]")
+                               && slice_is(validator.string, "contract-certify-validator");
+            if (slice_is(validator.string, "contract-effect-footprint-frame")) {
+                checked_noop |= slice_is(fact.string, "noop writes only none");
+                checked_tick |= slice_is(fact.string, "tick writes only nowMs");
+            }
         }
+        ok &= i ? checked_tick && checked_noop : checked_counter;
     }
-    bool cleaned = unlink(slice_c(sidecar_path)) == 0 && unlink(slice_c(app_path)) == 0
-                   && rmdir(slice_c(app)) == 0;
-    return ok && !outcome.findings.count && checked_linear && checked_frame && cleaned;
+    struct file_error error = {};
+    return directory_remove_all(app, &error) && ok;
 }
 
 static bool session_verify_tests_footprints_and_certify_e2e_false_replay(void) {

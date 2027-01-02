@@ -26,6 +26,7 @@ struct property_cert_linear_state {
     struct property_cert_linear_binding_list slots;
 };
 struct property_cert_linear_env { struct property_cert_linear_binding_list values; };
+struct property_cert_linear_state properties_cert_linear_fork(const struct property_cert_linear_state *);
 struct property_cert_linear_value_result { bool ok; struct property_cert_linear_value value; struct slice error; };
 
 bool properties_cert_linear_supported(const struct expr *, uint64_t *visited, struct slice *error);

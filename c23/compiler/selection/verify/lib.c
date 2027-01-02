@@ -184,8 +184,7 @@ static struct verify_fact_panic verify_lib_panic_fact(struct verify_app *app,
     if (verify_child_replay_cached(&journal, named, true, &cached)) {
         struct verify_replay_result replay = {};
         struct slice replay_error = {};
-        if (verify_replay_panicking(app, walk->world, &walk->unanswered,
-                                    &first->path, &replay, &replay_error)
+        if (verify_replay_run(app, walk->world, &first->path, true, &replay, &replay_error)
             && replay.drive.ok && replay.drive.observed.key == panic.before_key
             && replay.inputs.count && replay.drive.checkpoint.length) {
             panic.replay = (struct verify_fact_replay){

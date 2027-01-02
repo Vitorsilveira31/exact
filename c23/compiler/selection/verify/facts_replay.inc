@@ -13,10 +13,8 @@ static struct verify_fact_replay verify_facts_replay_state(
         return fact;
     }
 
-    struct verify_input_list path = state->path;
     struct verify_replay_result replay = {};
-    struct slice_list unanswered = walk->unanswered;
-    if (!verify_replay_observe(app, walk->world, &unanswered, &path, &replay, reason)) {
+    if (!verify_replay_run(app, walk->world, &state->path, false, &replay, reason)) {
         fact.reason = reason->length ? *reason : TEXT("the fresh engine refused the UI replay");
         return fact;
     }

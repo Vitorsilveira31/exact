@@ -1,6 +1,21 @@
 // contract/certify/src/vc.rs; caller owns all values in its session arena.
 #include "properties-cert-linear-state.h"
 
+// A certificate keeps the premises of its own branch. Each new goal appends its
+// negation to private lists; arithmetic builds fresh terms for each expression.
+struct property_cert_linear_state properties_cert_linear_fork(
+    const struct property_cert_linear_state *state) {
+    struct property_cert_linear_state fork = {};
+    EXTEND(&fork.domains, state->domains);
+    EXTEND(&fork.ineqs, state->ineqs);
+    EXTEND(&fork.bools, state->bools);
+    EXTEND(&fork.eqs, state->eqs);
+    EXTEND(&fork.neqs, state->neqs);
+    EXTEND(&fork.safe_checks, state->safe_checks);
+    EXTEND(&fork.slots, state->slots);
+    return fork;
+}
+
 static bool linear_eq(struct slice a, struct slice b) { return slice_equal(a,b); }
 static bool linear_fail(struct slice *error, struct slice text) {
     if (error) *error=text;
@@ -413,7 +428,7 @@ bool properties_cert_linear_prove(const struct property_cert_linear_state *state
                                   struct slice ir_digest,struct slice claim_digest,uint64_t step_limit,
                                   uint32_t checker_version,struct property_cert_linear_budget *budget,
                                   struct property_certificate *out,struct slice *error) {
-    struct property_cert_linear_state refuted=*state;
+    struct property_cert_linear_state refuted = properties_cert_linear_fork(state);
     if(!linear_assume(&refuted,goal,old,true,budget,error)) return false;
     struct property_cert_node leaf={};
     bool found=false;
