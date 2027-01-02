@@ -498,6 +498,24 @@ static bool authored_http_streams(void) {
         bool removed = session_verify_src_authored_tests_remove(fixture.root);
         if (!removed || !ok)
             return false;
+        if (i == 0) {
+            struct slice unknown;
+            if (!authored_rust_fixture(body, tests, &unknown))
+                return false;
+            struct slice checks = format("{}\ntest \"unused next schedule\":\n  clock +1\n"
+                                         "  answer events \"message\" with []\n", unknown);
+            if (!authored_stream_fixture(app, manifest, checks, &fixture))
+                return false;
+            struct contract_test_result row = {};
+            ok = session_verify_src_authored_tests_run(&fixture, 0, &row)
+                 && !row.unknown.length && !row.assertions.count && row.failures.count == 1
+                 && slice_contains(row.failures.at[0].second, TEXT("No stream resource named \"typo\""))
+                 && slice_list_has(row.inputs, TEXT("clock +1"))
+                 && session_verify_src_authored_tests_run(&fixture, 1, &row)
+                 && !row.unknown.length && !row.failures.count && !row.assertions.count;
+            if (!session_verify_src_authored_tests_remove(fixture.root) || !ok)
+                return false;
+        }
     }
     return true;
 }

@@ -378,7 +378,8 @@ static bool run_step(struct contract_test *t, const struct test_steps_step *step
     case TEST_STEPS_STEP_RELEASE_CALL:
         return contract_test_call_step(t, step, error);
     case TEST_STEPS_STEP_ANSWER_EVENTS:
-        return contract_test_stream_arm(t, step, error);
+        contract_test_stream_arm(t, step);
+        return true;
     case TEST_STEPS_STEP_ANSWER_FETCH:
     case TEST_STEPS_STEP_FAIL_FETCH:
     case TEST_STEPS_STEP_DEFER_FETCH:
@@ -621,7 +622,6 @@ static bool run_steps(struct contract_test *t, struct test_boot *boot, struct te
         }
         TRY(pump(t, error));
     }
-    TRY(contract_test_stream_finish(t, error));
     return contract_test_fetch_finish(t, error);
 }
 

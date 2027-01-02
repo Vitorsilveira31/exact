@@ -63,7 +63,7 @@ bool contract_test_local_stream(const struct plan *plan, struct slice source) {
            && slice_starts(plan_str(plan, module->package), TEXT("local/"));
 }
 
-static bool start_allowed(struct contract_test *t, struct slice target, struct slice *error) {
+static bool start_allowed(struct contract_test *t, struct slice target) {
     struct contract_test_streams *streams = t->streams;
     if (streams->started_at != t->now) {
         streams->started_at = t->now;
@@ -71,8 +71,9 @@ static bool start_allowed(struct contract_test *t, struct slice target, struct s
     }
     if (++streams->starts <= 1000)
         return true;
-    *error = format("Streams started more than 1000 times without the clock moving, the last one for {:?}. "
-                    "A stream opens itself again, or two streams open each other.", target);
+    struct slice why = format("Streams started more than 1000 times without the clock moving, the last one for {:?}. "
+                              "A stream opens itself again, or two streams open each other.", target);
+    PUSH(&t->result->failures, {*t->active, why});
     return false;
 }
 
@@ -113,7 +114,9 @@ bool contract_test_stream_module_call(struct contract_test *t, const struct api_
     if (!t->streams)
         t->streams = NEW(struct contract_test_streams);
     struct contract_test_streams *streams = t->streams;
-    TRY(start_allowed(t, call->target, error));
+    slice_u32_map_put(&streams->counts, call->source, contract_test_stream_subscription_count(t, call->source) + 1);
+    if (!start_allowed(t, call->target))
+        return true;
     struct subscription sub = {
         .id = call->capability.info.ticket,
         .start = t->now,
@@ -125,18 +128,19 @@ bool contract_test_stream_module_call(struct contract_test *t, const struct api_
     };
     TRY(js_value_shape_from_plan(t->plan, row->ty, &sub.shape, error));
     update_readers(t, &sub, true);
-    slice_u32_map_put(&streams->counts, call->source, contract_test_stream_subscription_count(t, call->source) + 1);
     PUSH(&streams->active, sub);
     return true;
 }
 
-bool contract_test_stream_arm(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
+void contract_test_stream_arm(struct contract_test *t, const struct test_steps_step *step) {
     struct slice resource = step->answer_events.resource;
     if (!events_live_spec(&t->engine->calls.live, t->plan, resource).some) {
         const struct resources_row *row = find_resource(t->plan, resource);
         if (!row || !contract_test_local_stream(t->plan, plan_str(t->plan, row->source))) {
-            *error = format("No stream resource named {:?}. Use a resource declared in event_streams or backed by a local module stream.", resource);
-            return false;
+            struct slice why = format("No stream resource named {:?}. Use a resource declared in event_streams "
+                                      "or backed by a local module stream.", resource);
+            PUSH(&t->result->failures, {*t->active, why});
+            return;
         }
     }
     if (!t->streams)
@@ -145,11 +149,10 @@ bool contract_test_stream_arm(struct contract_test *t, const struct test_steps_s
     EACH (item, t->streams->fixtures) {
         if (slice_equal((*item)->resource, resource)) {
             *item = schedule;
-            return true;
+            return;
         }
     }
     PUSH(&t->streams->fixtures, schedule);
-    return true;
 }
 
 static bool commands(struct contract_test *t, bool *changed, struct slice *error) {
@@ -179,7 +182,10 @@ static bool commands(struct contract_test *t, bool *changed, struct slice *error
         const struct connection *connection = u64_connection_map_get(t->engine->calls.live.open, id);
         if (!connection)
             continue;
-        TRY(start_allowed(t, connection->work.target, error));
+        if (!start_allowed(t, connection->work.target)) {
+            contract_test_fetch_stream(t, connection->work);
+            continue;
+        }
         PUSH(&streams->active, {
             .id = id, .start = t->now + command->start.wait_ms,
             .capability = data_capability_clone(&connection->work.capability),
@@ -394,8 +400,6 @@ bool contract_test_stream_turn(struct contract_test *t, bool *changed, struct sl
     if (!sub->opened) {
         contract_test_fetch_stream(t, connection->work);
         sub->schedule = fixture(t->streams, sub->target);
-        if (sub->schedule)
-            sub->schedule->used = true;
         sub->opened = true;
         sub->next = 0;
         if (!connection->spec.on_open.some)
@@ -413,15 +417,4 @@ void contract_test_stream_reload(struct contract_test *t) {
     t->streams->active.count = 0;
     t->streams->counts = (struct slice_u32_map){};
     t->streams->starts = 0;
-}
-
-bool contract_test_stream_finish(const struct contract_test *t, struct slice *error) {
-    if (t->streams)
-        EACH (item, t->streams->fixtures) {
-            if (!(*item)->used) {
-                *error = format("No subscription took the schedule for {:?}", (*item)->resource);
-                return false;
-            }
-        }
-    return true;
 }
