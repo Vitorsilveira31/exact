@@ -39,7 +39,7 @@ struct verify_failure_replay_result {
 };
 
 static struct verify_failure_replay_result
-verify_failure_candidate_reproduce(struct verify_app *app,
+verify_failure_candidate_reproduce(struct verify_app *app, struct verify_world *world,
                                    const struct verify_candidate *candidate);
 
 #endif

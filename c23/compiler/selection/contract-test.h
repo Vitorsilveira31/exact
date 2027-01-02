@@ -55,6 +55,7 @@ struct contract_test_result {
     uint32_t carrier_asks;
     struct slice checkpoint;
     bool report;
+    bool withhold_http;
     struct slice unknown;
 };
 

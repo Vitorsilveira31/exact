@@ -1,22 +1,75 @@
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #if TARGET_OS_OSX
+#define wide mac_types_wide
 #include <JavaScriptCore/JavaScript.h>
+#undef wide
 #include <dlfcn.h>
 #endif
 #endif
 
 #include "script-js.h"
+#include "../base/outside.h"
 
 #if defined(__APPLE__) && TARGET_OS_OSX
 
 typedef void (*set_limit_fn)(JSContextGroupRef, double, bool (*)(JSContextRef, void *), void *);
 
+struct kept_text {
+    struct slice name, literal, escaped;
+};
+LIST(kept_text_list, struct kept_text);
+
 struct script_js {
     JSContextGroupRef group;
     JSGlobalContextRef context;
     JSObjectRef invoke;
+    const struct script_grants *grants;
+    struct kept_text_list kept;
+    bool active, one_shot, withheld;
 };
+
+static void remember_text(struct script_js *self, struct slice name, struct slice text) {
+    if (slice_characters(text) < 8)
+        return;
+    struct slice quoted = json_print(json_text(text));
+    PUSH(&self->kept, {name, text, slice_range(quoted, 1, quoted.length - 1)});
+}
+
+static void remember_leaves(struct script_js *self, struct slice name, const struct json *value) {
+    if (value->kind == JSON_STRING)
+        remember_text(self, name, value->string);
+    else if (value->kind == JSON_ARRAY) {
+        EACH (item, value->array)
+            remember_leaves(self, name, item);
+    } else if (value->kind == JSON_OBJECT) {
+        EACH (field, value->object) {
+            remember_text(self, name, field->key);
+            remember_leaves(self, name, &field->value);
+        }
+    }
+}
+
+static struct slice disclosed(const struct script_js *self, const struct json *value) {
+    if (value->kind == JSON_STRING) {
+        EACH (item, self->kept)
+            if (slice_contains(value->string, item->literal) || slice_contains(value->string, item->escaped))
+                return item->name;
+    } else if (value->kind == JSON_ARRAY) {
+        EACH (item, value->array) {
+            struct slice found = disclosed(self, item);
+            if (found.length)
+                return found;
+        }
+    } else if (value->kind == JSON_OBJECT) {
+        EACH (field, value->object) {
+            struct slice found = disclosed(self, &field->value);
+            if (found.length)
+                return found;
+        }
+    }
+    return (struct slice){};
+}
 
 static bool stop_execution(JSContextRef, void *) {
     return true;
@@ -47,7 +100,102 @@ void script_js_close(struct script_js *self) {
     JSContextGroupRelease(self->group);
 }
 
-bool script_js_open(struct slice program, struct script_js **out, struct slice *error) {
+static JSValueRef refusal(JSContextRef context, struct slice message, struct slice code,
+                          struct slice cap, struct slice reason) {
+    struct json fields = OBJECT({TEXT("message"), json_text(message)});
+    if (code.length)
+        json_set(&fields, TEXT("code"), json_text(code));
+    if (cap.length) {
+        json_set(&fields, TEXT("cap"), json_text(cap));
+        json_set(&fields, TEXT("reason"), json_text(reason));
+    }
+    JSStringRef text = js_string(json_print(fields));
+    JSValueRef result = JSValueMakeFromJSONString(context, text);
+    JSStringRelease(text);
+    return result;
+}
+
+static JSValueRef capability_denied(JSContextRef context, struct slice cap, struct slice reason) {
+    return refusal(context, TEXT("capability denied"), TEXT("CAP_DENIED"), cap, reason);
+}
+
+static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRef,
+                          size_t count, const JSValueRef args[], JSValueRef *) {
+    struct script_js *self = JSObjectGetPrivate(function);
+    struct slice outside = TEXT("outside_grant");
+    if (!self || count < 2)
+        return JSValueMakeBoolean(context, false);
+    struct slice operation = value_text(context, args[0]);
+    struct slice target = value_text(context, args[1]);
+    if (slice_is(operation, "fetch")) {
+        if (!self->active || !self->one_shot)
+            return capability_denied(context, TEXT("net.fetch"), outside);
+        if (count == 2)
+            return JSValueMakeBoolean(context, true);
+        struct grants_origin origin;
+        struct slice error = {}, verb = value_text(context, args[2]);
+        struct http_method_option method = http_method_parse(verb);
+        if (!method.some)
+            return refusal(context, format("unsupported HTTP method `{}`", verb), TEXT(""), TEXT(""), TEXT(""));
+        if (count == 4) {
+            struct slice path = value_text(context, args[3]);
+            struct grants_operation read = {.kind = GRANTS_OPERATION_FS_READ, .fs_read = {path}};
+            struct slice_option invalid = app_file_app_path_refusal(TEXT("exactBodyFrom"), path);
+            if (invalid.some)
+                return refusal(context, invalid.value, TEXT(""), TEXT(""), TEXT(""));
+            if (!grant_set_permits(&self->grants->allowed, &read))
+                return capability_denied(context, TEXT("fs.read"), outside);
+        }
+        struct web_url url = {};
+        if (!web_url_parse(target, &url, &error))
+            return refusal(context, format("bad URL: {}", error), TEXT(""), TEXT(""), TEXT(""));
+        if (url.username.length || url.password.some)
+            return refusal(context, TEXT("URL must not contain userinfo"), TEXT(""), TEXT(""), TEXT(""));
+        if (!grants_origin_of(target, &origin, &error))
+            return refusal(context, format("bad URL: {}", error), TEXT(""), TEXT(""), TEXT(""));
+        if (!slice_in(origin.scheme, "http", "https"))
+            return refusal(context, TEXT("HTTP fetch requires http or https URL"), TEXT(""), TEXT(""), TEXT(""));
+        struct grants_operation request = {
+            .kind = GRANTS_OPERATION_FETCH_METHOD, .fetch_method = {origin, method.value},
+        };
+        if (!grant_set_permits(&self->grants->allowed, &request)) {
+            EACH (candidate, HTTP_METHOD_ALL) {
+                request.fetch_method.method = *candidate;
+                if (grant_set_permits(&self->grants->allowed, &request))
+                    return capability_denied(context, TEXT("net.fetch"), TEXT("method_denied"));
+            }
+            return capability_denied(context, TEXT("net.fetch"), outside);
+        }
+        self->withheld = true;
+        return JSValueMakeBoolean(context, true);
+    }
+    struct grants_operation keep = {.kind = GRANTS_OPERATION_SECRET_KEEP, .secret_keep = {target}};
+    if (!self->active || !grant_set_permits(&self->grants->allowed, &keep))
+        return capability_denied(context, TEXT("secret.keep"), outside);
+    const struct slice *policy = slice_slice_map_get(self->grants->presence, target);
+    if (policy && policy->length)
+        return refusal(context, format("`{}` needs a person's action and a prompt, which this host cannot show",
+                                       target), TEXT("PresenceRequired"), TEXT(""), TEXT(""));
+    if (!self->one_shot && !slice_is(operation, "read"))
+        return capability_denied(context, TEXT("secret.keep"), outside);
+    if (slice_is(operation, "write")) {
+        struct slice text = value_text(context, args[2]);
+        if (text.length > 65536)
+            return refusal(context, format("`{}` takes at most 65536 UTF-8 bytes, not {}", target, text.length),
+                           TEXT("TooLarge"), TEXT(""), TEXT(""));
+        struct json value;
+        struct slice why;
+        if (json_parse(text, &value, &why)
+            && (value.kind == JSON_STRING || value.kind == JSON_ARRAY || value.kind == JSON_OBJECT))
+            remember_leaves(self, target, &value);
+        else
+            remember_text(self, target, text);
+    }
+    return JSValueMakeBoolean(context, true);
+}
+
+bool script_js_open(struct slice program, const struct script_grants *grants, struct script_js **out,
+                    struct slice *error) {
     *out = nullptr;
     set_limit_fn limit = (set_limit_fn)dlsym(RTLD_DEFAULT, "JSContextGroupSetExecutionTimeLimit");
     if (!limit) {
@@ -55,33 +203,122 @@ bool script_js_open(struct slice program, struct script_js **out, struct slice *
         return false;
     }
     struct script_js *self = NEW(struct script_js);
+    *self = (struct script_js){.grants = grants};
     self->group = JSContextGroupCreate();
     self->context = JSGlobalContextCreateInGroup(self->group, nullptr);
     limit(self->group, 1.0, stop_execution, nullptr);
     struct builder script = {};
-    put(&script, TEXT("(() => {\n"));
-    put(&script, program);
     put(&script, TEXT(
-        "\nreturn (name, args) => {\n"
+        "((load) => (check) => {\n"
+        "const secrets = new Map();\n"
+        "const stringify = JSON.stringify;\n"
+        "const {entries, freeze} = Object;\n"
+        "function admit(...args) {\n"
+        "  const failure = check(...args);\n"
+        "  if (failure === true) return;\n"
+        "  const error = new TypeError(failure.message);\n"
+        "  if (failure.code) error.code = failure.code;\n"
+        "  if (failure.cap) {\n"
+        "    error.reason = failure.reason;\n"
+        "    error.cap = failure.cap;\n"
+        "    freeze(error);\n"
+        "  }\n"
+        "  throw error;\n"
+        "}\n"
+        "const transport = new Set(['connection','content-length','expect','host','keep-alive',\n"
+        "                           'te','trailer','transfer-encoding','upgrade']);\n"
+        "const __exact_http = Object.freeze({ fetch(url, request, text) {\n"
+        "  if (typeof url !== 'string') throw new TypeError('http.fetch(url, method?) requires a URL');\n"
+        "  const options = request !== null && typeof request === 'object' ? request : {\n"
+        "    method: typeof request === 'string' ? request : 'GET',\n"
+        "    body: typeof text === 'string' ? text : ''\n"
+        "  };\n"
+        "  const {method = 'GET', exactBodyFrom: file} = options;\n"
+        "  if (typeof method !== 'string') throw new TypeError('fetch: method must be a string');\n"
+        "  let path = file;\n"
+        "  if (file !== undefined) {\n"
+        "    if (/^(get|head)$/i.test(method)) throw new TypeError('fetch: a GET or HEAD request cannot have a body');\n"
+        "    if (file !== null && typeof file === 'object') {\n"
+        "      path = file.path;\n"
+        "      const {start = 0, end} = file;\n"
+        "      if (!Number.isSafeInteger(start) || start < 0) throw new TypeError('exactBodyFrom: invalid start');\n"
+        "      if (end !== undefined && (!Number.isSafeInteger(end) || end < start))\n"
+        "        throw new TypeError('exactBodyFrom: invalid end');\n"
+        "    }\n"
+        "    if (typeof path !== 'string') throw new TypeError('exactBodyFrom must be an app:/ path or { path, start, end }');\n"
+        "  }\n"
+        "  const body = options.body;\n"
+        "  if (file !== undefined && body !== undefined)\n"
+        "    throw new TypeError('fetch: a request has one body: body or exactBodyFrom');\n"
+        "  if (options.exactBodyTo !== undefined) throw new Error('Unsupported HTTP file transfer');\n"
+        "  if (body !== undefined && typeof body !== 'string' && !(body instanceof ArrayBuffer)\n"
+        "      && !ArrayBuffer.isView(body)) throw new TypeError('fetch: invalid request body');\n"
+        "  const {headers = {}} = options;\n"
+        "  if (!headers || typeof headers !== 'object') throw new TypeError('fetch: headers must be an object');\n"
+        "  const pairs = entries(headers);\n"
+        "  for (const [,value] of pairs) if (typeof value !== 'string')\n"
+        "      throw new TypeError('fetch: each header value must be a string');\n"
+        "  admit('fetch', url);\n"
+        "  for (const [name,value] of pairs) {\n"
+        "    if (!name || /[^a-zA-Z0-9!#$%&'*+.^_`|~-]/.test(name) || /[\\x00-\\x08\\x0a-\\x1f\\x7f]/.test(value))\n"
+        "      throw new TypeError('invalid request header ' + stringify(name));\n"
+        "    const lower = name.toLowerCase();\n"
+        "    if (transport.has(lower)) throw new TypeError('the transport sets the `' + lower + '` header');\n"
+        "  }\n"
+        "  if (file === undefined) admit('fetch', url, method);\n"
+        "  else admit('fetch', url, method, path);\n"
+        "  return new Promise(() => {});\n"
+        "}});\n"
+        "const __exact_secrets = Object.freeze({\n"
+        "  async read(name) {\n"
+        "    if (typeof name !== 'string') throw new TypeError('secrets.read requires a string name');\n"
+        "    admit('read', name);\n"
+        "    return secrets.get(name) ?? null;\n"
+        "  },\n"
+        "  async write(name, value) {\n"
+        "    if (typeof name !== 'string') throw new TypeError('secrets.write requires a string name');\n"
+        "    if (typeof value !== 'string') throw new TypeError('secrets.write(name, value) requires a string value');\n"
+        "    admit('write', name, value);\n"
+        "    secrets.set(name, value);\n"
+        "  },\n"
+        "  async remove(name) {\n"
+        "    if (typeof name !== 'string') throw new TypeError('secrets.remove requires a string name');\n"
+        "    admit('remove', name);\n"
+        "    secrets.delete(name);\n"
+        "  }\n"
+        "});\n"
+        "const ExactApp = load(__exact_http, __exact_secrets);\n"
+        "return (name, args) => {\n"
         "  if (!Object.hasOwn(ExactApp, name) || typeof ExactApp[name] !== 'function')\n"
         "    throw new Error('Missing app.ts export: ' + name);\n"
         "  let result;\n"
         "  (async () => {\n"
         "    try {\n"
         "      const value = await (0, ExactApp[name])(...args);\n"
-        "      result = JSON.stringify({ok:true, value});\n"
+        "      result = stringify({ok:true, value});\n"
         "    } catch (e) {\n"
         "      let code;\n"
         "      try { if (typeof e?.code === 'string') code = e.code; } catch {}\n"
-        "      result = JSON.stringify({ok:false, message:String(e), code});\n"
+        "      result = stringify({ok:false, message:String(e), code});\n"
         "    }\n"
         "  })();\n"
         "  return () => result;\n"
-        "};\n})()"));
+        "};\n})((__exact_http, __exact_secrets) => {\n"));
+    put(&script, program);
+    put(&script, TEXT("\nreturn ExactApp;\n})"));
     JSStringRef source = js_string(built(&script));
     JSValueRef exception = nullptr;
     JSValueRef value = JSEvaluateScript(self->context, source, nullptr, nullptr, 1, &exception);
     JSStringRelease(source);
+    if (!exception && value && JSValueIsObject(self->context, value)) {
+        JSClassDefinition definition = kJSClassDefinitionEmpty;
+        definition.callAsFunction = permits;
+        JSClassRef cls = JSClassCreate(&definition);
+        JSValueRef check = JSObjectMake(self->context, cls, self);
+        JSClassRelease(cls);
+        JSObjectRef load = JSValueToObject(self->context, value, nullptr);
+        value = JSObjectCallAsFunction(self->context, load, nullptr, 1, &check, &exception);
+    }
     if (exception || !value || !JSValueIsObject(self->context, value)) {
         *error = exception ? value_text(self->context, exception) : TEXT("Could not load app.ts");
         script_js_close(self);
@@ -93,8 +330,8 @@ bool script_js_open(struct slice program, struct script_js **out, struct slice *
     return true;
 }
 
-bool script_js_call(struct script_js *self, struct slice source, const struct json *arguments,
-                    struct json *result, struct slice *error) {
+bool script_js_call(struct script_js *self, struct slice source, bool one_shot,
+                    const struct json *arguments, struct json *result, struct slice *error) {
     JSContextRef context = self->context;
     JSStringRef name = js_string(source);
     JSStringRef encoded = js_string(json_print(*arguments));
@@ -106,7 +343,14 @@ bool script_js_call(struct script_js *self, struct slice source, const struct js
         return false;
     }
     JSValueRef exception = nullptr;
+    self->one_shot = one_shot;
+    self->active = true;
     JSValueRef read = JSObjectCallAsFunction(context, self->invoke, nullptr, 2, args, &exception);
+    self->active = false;
+    if (self->withheld) {
+        *result = OBJECT({TEXT("withheld"), json_bool(true)});
+        return true;
+    }
     if (exception || !read || !JSValueIsObject(context, read)) {
         *error = exception ? value_text(context, exception) : TEXT("app.ts did not return a result");
         return false;
@@ -118,16 +362,28 @@ bool script_js_call(struct script_js *self, struct slice source, const struct js
         *error = format("app.ts export {} did not settle without host I/O", source);
         return false;
     }
-    return json_parse(value_text(context, answer), result, error);
+    TRY(json_parse(value_text(context, answer), result, error));
+    if (self->kept.count) {
+        struct slice name = disclosed(self, result);
+        if (name.length) {
+            struct json ok = json_member(result, TEXT("ok"));
+            struct slice boundary = ok.kind == JSON_BOOL && ok.boolean
+                                        ? TEXT("the answer") : TEXT("a failure detail");
+            struct slice detail = format("{} holds part of the kept secret `{}`, so it was not delivered",
+                                         boundary, name);
+            *result = OBJECT({TEXT("ok"), json_bool(false)}, {TEXT("message"), json_text(detail)});
+        }
+    }
+    return true;
 }
 #else
-bool script_js_open(struct slice, struct script_js **out, struct slice *error) {
+bool script_js_open(struct slice, const struct script_grants *, struct script_js **out, struct slice *error) {
     *out = nullptr;
     *error = TEXT("Hostless app.ts execution requires JavaScriptCore on macOS");
     return false;
 }
 
-bool script_js_call(struct script_js *, struct slice, const struct json *, struct json *,
+bool script_js_call(struct script_js *, struct slice, bool, const struct json *, struct json *,
                     struct slice *error) {
     *error = TEXT("Hostless app.ts execution requires JavaScriptCore on macOS");
     return false;
