@@ -1,0 +1,8 @@
+#ifndef EXACT_C23_VERIFY_SESSION_VERIFY_TESTS_FOOTPRINTS_AND_CERTIFY_H
+#define EXACT_C23_VERIFY_SESSION_VERIFY_TESTS_FOOTPRINTS_AND_CERTIFY_H
+#include <stdbool.h>
+
+bool verify_test_session_verify_tests_footprints_and_certify(void);
+bool verify_test_session_verify_tests_footprints_and_certify_q7_measurement(void);
+
+#endif

@@ -1,0 +1,8 @@
+#ifndef EXACT_C23_TESTS_VERIFY_SESSION_VERIFY_TESTS_S4_PROTOCOL_VALIDATE_SCENE_H
+#define EXACT_C23_TESTS_VERIFY_SESSION_VERIFY_TESTS_S4_PROTOCOL_VALIDATE_SCENE_H
+
+#include <stdbool.h>
+
+bool verify_test_session_verify_tests_s4_protocol_validate_scene(void);
+
+#endif

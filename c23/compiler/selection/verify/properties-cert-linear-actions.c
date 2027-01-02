@@ -25,6 +25,60 @@ static bool act_const_int(const struct expr *e,__int128 *out) {
     }
     return false;
 }
+static bool act_preserves_integer_state_expr(const struct expr *e,struct slice name) {
+    __int128 constant;
+    if(act_const_int(e,&constant)) return true;
+    if(e->kind==EXPR_IDENT) return act_eq(e->ident.name,name);
+    if(e->kind==EXPR_UNARY&&e->unary.op==UN_OP_NEG)
+        return act_preserves_integer_state_expr(e->unary.operand,name);
+    if(e->kind!=EXPR_BINARY) return false;
+    const struct expr *left=e->binary.left,*right=e->binary.right;
+    bool left_state=act_preserves_integer_state_expr(left,name);
+    bool right_state=act_preserves_integer_state_expr(right,name);
+    __int128 left_value=0,right_value=0;
+    bool left_constant=act_const_int(left,&left_value);
+    bool right_constant=act_const_int(right,&right_value);
+    if(e->binary.op==BIN_OP_ADD)
+        return (left_state&&right_constant)||(left_constant&&right_state);
+    if(e->binary.op==BIN_OP_SUB)
+        return (left_state&&right_constant)||(left_constant&&right_state);
+    if(e->binary.op==BIN_OP_MUL)
+        return (left_state&&right_constant&&right_value>=-1&&right_value<=1)
+            ||(left_constant&&right_state&&left_value>=-1&&left_value<=1);
+    return false;
+}
+static bool act_preserves_integer_state_stmts(struct stmt_list stmts,struct slice name) {
+    EACH(stmt,stmts) switch(stmt->kind) {
+    case STMT_ASSIGN:
+        if(act_eq(stmt->assign.target,name)
+           &&!act_preserves_integer_state_expr(&stmt->assign.expr,name)) return false;
+        break;
+    case STMT_IF:
+        if(!act_preserves_integer_state_stmts(stmt->if_.then,name)
+           ||!act_preserves_integer_state_stmts(stmt->if_.otherwise,name)) return false;
+        break;
+    case STMT_MATCH:
+        if(!act_preserves_integer_state_stmts(stmt->match.some.second,name)
+           ||!act_preserves_integer_state_stmts(stmt->match.none,name)) return false;
+        break;
+    case STMT_MATCH_ARMS:
+        EACH(arm,stmt->match_arms.arms)
+            if(!act_preserves_integer_state_stmts(arm->body,name)) return false;
+        break;
+    case STMT_CALL:
+        if(!act_preserves_integer_state_stmts(stmt->call.body,name)) return false;
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+static bool act_preserves_integer_state(const struct ast_component *component,struct slice name) {
+    // The initializer proves a domain only when every component writer preserves it.
+    EACH(action,component->actions)
+        if(!act_preserves_integer_state_stmts(action->body,name)) return false;
+    return true;
+}
 static void copy_terms(struct property_cert_term_list *to,struct property_cert_term_list from){*to=(struct property_cert_term_list){};EACH(x,from)PUSH(to,*x);}
 static struct property_cert_linear_state act_copy(const struct property_cert_linear_state *in) {
     struct property_cert_linear_state out=*in;
@@ -110,7 +164,8 @@ bool properties_cert_linear_pre_state(const struct ast_component *component,cons
                 .boolean={.variable=name,.polarity=true}};
         else {
             __int128 literal;
-            if(act_const_int(&binding->expr,&literal)) {
+            if(act_const_int(&binding->expr,&literal)
+               &&act_preserves_integer_state(component,binding->name)) {
                 struct property_cert_term_list terms={};PUSH(&terms,((struct property_cert_term){name,1}));
                 PUSH(&state->domains,((struct property_cert_domain){name,true,true,false,0,0}));
                 value=(struct property_cert_linear_value){.kind=PROPERTY_CERT_LINEAR_INT,.integer={terms,0}};

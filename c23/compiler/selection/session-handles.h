@@ -19,7 +19,7 @@ bool session_handles_wait(struct session_handles *handles, struct slice handle,
                           bool *pending, struct json *answer, struct session_refused *refused,
                           struct slice *checkpoint);
 int64_t session_handles_deadline(const struct session_handles *handles);
-void session_handles_poll(struct session_handles *handles);
+bool session_handles_poll(struct session_handles *handles);
 void session_handles_expire_at(struct session_handles *handles, int64_t now_ns,
                                struct slice checkpoint);
 void session_handles_close(struct session_handles *handles);

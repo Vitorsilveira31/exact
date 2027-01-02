@@ -135,6 +135,11 @@ struct verify_api_claim verify_api_authored(struct slice name,
                                             struct slice detail);
 struct verify_api_claim verify_api_assuming(struct verify_api_claim claim,
                                             struct slice_list assumptions);
+bool verify_api_counterexample_replayed(const struct slice_list *inputs, uint64_t walk,
+                                        uint64_t session, struct slice checkpoint,
+                                        struct slice_list recorded,
+                                        struct verify_api_replayed *out,
+                                        struct slice *error);
 bool verify_api_replayed_observed(const struct slice_list *first_inputs,
                                   struct slice first_observation,
                                   struct slice_list again_inputs,

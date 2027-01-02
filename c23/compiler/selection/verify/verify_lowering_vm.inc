@@ -441,7 +441,9 @@ static bool cv_structurally_equal(const struct cv_arena *arena, const struct cv_
     return true;
 }
 
-enum cv_verdict_kind { CV_VERDICT_VALIDATED, CV_VERDICT_MISMATCH, CV_VERDICT_UNKNOWN };
+enum cv_verdict_kind {
+    CV_VERDICT_VALIDATED, CV_VERDICT_MISMATCH, CV_VERDICT_UNKNOWN, CV_VERDICT_SKIPPED
+};
 
 struct cv_verdict {
     enum cv_verdict_kind kind;
@@ -466,7 +468,7 @@ static struct cv_verdict cv_check_derive(const struct cv_plan_idx *px, const str
     const struct plan *plan = px->plan;
     uint32_t did;
     if (!cv_lookup_derives(plan, binding->name, &did)) {
-        return (struct cv_verdict){CV_VERDICT_VALIDATED, {}, {}};
+        return (struct cv_verdict){CV_VERDICT_SKIPPED, {}, {}};
     }
     struct cv_arena arena = {};
     struct cv_ctx ctx = {.px = px};
@@ -493,7 +495,7 @@ static struct cv_verdict cv_check_action(const struct cv_plan_idx *px, const str
             break;
         }
     if (!row)
-        return (struct cv_verdict){CV_VERDICT_VALIDATED, {}, {}};
+        return (struct cv_verdict){CV_VERDICT_SKIPPED, {}, {}};
     struct cv_slot_map declared = {};
     for (uint32_t i = 0; i < row->writes.len; i++)
         cv_slot_put(&declared, plan_write(plan, row->writes.start + i)->slot, 0);
@@ -532,8 +534,9 @@ struct verify_lowering_report verify_lowering_validate(const struct ast_file *fi
             report.validated++;
         } else if (verdict.kind == CV_VERDICT_MISMATCH) {
             PUSH(&report.mismatches, format("mismatch `{}`: {}", verdict.body, verdict.detail));
-        } else {
+        } else if (verdict.kind == CV_VERDICT_UNKNOWN) {
             report.unknown++;
+            PUSH(&report.unknowns, format("unknown `{}`: {}", verdict.body, verdict.detail));
         }
     }
     EACH (action, expanded->root.actions) {
@@ -542,8 +545,9 @@ struct verify_lowering_report verify_lowering_validate(const struct ast_file *fi
             report.validated++;
         } else if (verdict.kind == CV_VERDICT_MISMATCH) {
             PUSH(&report.mismatches, format("mismatch `{}`: {}", verdict.body, verdict.detail));
-        } else {
+        } else if (verdict.kind == CV_VERDICT_UNKNOWN) {
             report.unknown++;
+            PUSH(&report.unknowns, format("unknown `{}`: {}", verdict.body, verdict.detail));
         }
     }
     return report;

@@ -157,6 +157,24 @@ static bool verify_api_slices_equal(const struct slice_list *left,
     return true;
 }
 
+bool verify_api_counterexample_replayed(const struct slice_list *inputs, uint64_t walk,
+                                        uint64_t session, struct slice checkpoint,
+                                        struct slice_list recorded,
+                                        struct verify_api_replayed *out,
+                                        struct slice *error) {
+    if (walk != session) {
+        if (error)
+            *error = format("the counterexample `{}` does not replay: a fresh session reaches state {:016x}, the walk {:016x}",
+                            slice_join(*inputs, TEXT("; ")), session, walk);
+        return false;
+    }
+    *out = (struct verify_api_replayed){
+        .inputs = recorded,
+        .checkpoint = checkpoint,
+    };
+    return true;
+}
+
 bool verify_api_replayed_observed(const struct slice_list *first_inputs,
                                   struct slice first_observation,
                                   struct slice_list again_inputs,

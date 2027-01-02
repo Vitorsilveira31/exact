@@ -14,7 +14,40 @@ static struct slice verify_failure_app_call_word(int kind) {
     return (struct slice){};
 }
 
+static struct slice_option
+verify_failure_app_call_observed_test_id(struct core_engine_core_engine *engine,
+                                         const struct verify_input *input,
+                                         uint32_t *next_turn) {
+    struct api_turn_list turns = core_engine_core_engine_turns(engine, 0);
+    for (uint32_t i = *next_turn; i < turns.count; i++) {
+        const struct api_turn *turn = &turns.at[i];
+        if (turn->cause.kind != API_CAUSE_EVENT)
+            continue;
+        const struct api_event *event = &turn->cause.event;
+        bool matches = input->kind == VINPUT_PRESS
+                           ? event->kind == API_EVENT_PRESS
+                                 && event->press.node == input->node
+                       : input->kind == VINPUT_SCROLL
+                           ? event->kind == API_EVENT_SCROLL
+                                 && event->scroll.node == input->node
+                           : false;
+        if (!matches)
+            continue;
+        *next_turn = i + 1;
+        if (!engine->inspect.dev)
+            return (struct slice_option){};
+        const struct development_detail *detail =
+            u64_development_detail_map_get(engine->inspect.dev->details, turn->index);
+        return detail && detail->target.some && detail->target.value.length
+                   ? detail->target
+                   : (struct slice_option){};
+    }
+    return (struct slice_option){};
+}
+
 static struct slice verify_failure_app_call_input_line(const struct verify_input *input,
+                                                       struct core_engine_core_engine *engine,
+                                                       uint32_t *next_turn,
                                                        struct slice *error) {
     switch (input->kind) {
     case VINPUT_OPEN:
@@ -28,19 +61,25 @@ static struct slice verify_failure_app_call_input_line(const struct verify_input
         }
         return format("clock +{}", json_print(json_f64(input->by_ms)));
     case VINPUT_PRESS:
-        *error = format("Contract needs a named test step for `press node {}`",
-                        (uint64_t)input->node);
-        return (struct slice){};
-    case VINPUT_SCROLL:
-        *error = format("Contract needs a named test step for `scroll node {} to its end`",
-                        (uint64_t)input->node);
-        return (struct slice){};
+    case VINPUT_SCROLL: {
+        struct slice_option test_id =
+            verify_failure_app_call_observed_test_id(engine, input, next_turn);
+        if (!test_id.some) {
+            *error = format("the replay did not observe a testId for walk node {}",
+                            (uint64_t)input->node);
+            return (struct slice){};
+        }
+        return input->kind == VINPUT_PRESS
+                   ? format("tap {}", json_print(json_text(test_id.value)))
+                   : format("scroll {}", json_print(json_text(test_id.value)));
+    }
     }
     *error = TEXT("the failure fixture cannot represent this walk input");
     return (struct slice){};
 }
 
 static struct slice verify_failure_app_call_source(const struct verify_candidate *candidate,
+                                                   struct core_engine_core_engine *engine,
                                                    struct slice witness, struct slice *error) {
     if (!candidate->path.count) {
         *error = TEXT("the failure candidate has no triggering input");
@@ -57,8 +96,9 @@ static struct slice verify_failure_app_call_source(const struct verify_candidate
     }
 
     struct slice_list steps = {};
+    uint32_t next_turn = 0;
     EACH (input, candidate->path) {
-        struct slice line = verify_failure_app_call_input_line(input, error);
+        struct slice line = verify_failure_app_call_input_line(input, engine, &next_turn, error);
         if (!line.length)
             return (struct slice){};
         PUSH(&steps, line);
@@ -71,10 +111,8 @@ static struct slice verify_failure_app_call_source(const struct verify_candidate
     EACH (step, steps)
         put_format(&source, "  {}\n", *step);
 
-    if (steps.count == 1) {
-        *error = TEXT("the C hostless test runner does not implement the Rust `clock settle` step");
-        return (struct slice){};
-    }
+    if (steps.count == 1)
+        put(&source, TEXT("  clock settle\n"));
 
     put_format(&source, "  fail call {} as {} times 1\n  {}\n",
                json_print(json_text(candidate->work.url)), fail_word, trigger);
@@ -112,9 +150,10 @@ static bool verify_failure_app_call_injection_matches(const struct json *injecte
 static struct verify_failure_replay_result
 verify_failure_app_call_fixture(struct verify_app *app,
                                 const struct verify_candidate *candidate,
+                                struct core_engine_core_engine *engine,
                                 struct slice witness) {
     struct slice error = {};
-    struct slice source = verify_failure_app_call_source(candidate, witness, &error);
+    struct slice source = verify_failure_app_call_source(candidate, engine, witness, &error);
     if (!source.length)
         return verify_failure_app_call_unknown(error);
 

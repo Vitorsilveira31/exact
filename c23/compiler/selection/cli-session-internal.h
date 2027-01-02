@@ -25,6 +25,7 @@ struct json cli_session_not_running_diag(void);
 struct cli_outcome cli_session_refused_one(struct json diagnostic);
 bool cli_session_call_variant(struct session_client *client, struct json op, struct slice variant,
                               struct json *payload, struct json *diagnostic);
+bool cli_session_wait_test_data(struct session_client *client, struct json *diagnostic);
 bool cli_session_call_progress(struct session_client *client, struct json *progress,
                                struct json *diagnostic);
 const struct json *cli_session_variant_payload(const struct json *answer, struct slice key);

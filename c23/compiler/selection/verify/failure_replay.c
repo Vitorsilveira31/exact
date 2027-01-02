@@ -161,7 +161,7 @@ verify_failure_candidate_reproduce(struct verify_app *app,
             TEXT("the fresh engine did not reproduce the saved post-failure state")};
 
     if (candidate->call)
-        return verify_failure_app_call_fixture(app, candidate, witness.value);
+        return verify_failure_app_call_fixture(app, candidate, engine, witness.value);
 
     struct verify_failure_session_evidence evidence = {};
     struct verify_failure_replay_result result =

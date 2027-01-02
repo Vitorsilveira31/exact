@@ -5,6 +5,11 @@
 #include "canonical.h"
 #include "../cli-verify-collection.h"
 
+struct verify_app;
+typedef bool (*verify_walk_engine_factory)(
+    void *context, struct verify_app *app, struct core_engine_core_engine **engine,
+    struct verify_collection_engine **collection, struct slice *error);
+
 struct verify_app {
     struct slice app;
     struct slice canonical;
@@ -18,6 +23,8 @@ struct verify_app {
     void *token;
     bool offline_images;
     bool exact_state;
+    verify_walk_engine_factory engine_factory;
+    void *engine_factory_context;
 };
 
 static void verify_ios_collection_findings(struct verify_app *self, struct slice entry,
@@ -135,7 +142,7 @@ static bool prepare_verify_links(const struct plan *plan, const struct source_ma
 
 #include "../cli-verify-collection.inc"
 
-static bool verify_make_engine(struct verify_app *self,
+static bool verify_make_engine_default(struct verify_app *self,
                                struct core_engine_core_engine **out,
                                struct verify_collection_engine **collection_out,
                                struct slice *error) {
@@ -178,6 +185,16 @@ static bool verify_make_engine(struct verify_app *self,
         return false;
     *out = engine;
     return true;
+}
+
+static bool verify_make_engine(struct verify_app *self,
+                               struct core_engine_core_engine **out,
+                               struct verify_collection_engine **collection_out,
+                               struct slice *error) {
+    if (self->engine_factory)
+        return self->engine_factory(self->engine_factory_context, self, out, collection_out,
+                                    error);
+    return verify_make_engine_default(self, out, collection_out, error);
 }
 
 static bool verify_prepare(struct slice app, void *token, bool offline_images,
@@ -820,6 +837,8 @@ struct verify_walk {
     struct verify_result_checks results;
     bool cancelled;
     bool exact_falsified;
+    void (*offer_seed)(void *context, struct verify_input_list *offered);
+    void *offer_seed_context;
 };
 
 // Rust properties::eval_over_walk builds this table from Expanded.instances,

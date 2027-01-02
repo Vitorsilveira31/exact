@@ -163,6 +163,7 @@ static struct verify_fact_result verify_facts_reachability(
     struct slice_list assumptions) {
     const struct verify_route *first_unreached = nullptr;
     struct builder how = {};
+    struct builder missing = {};
     put(&how, TEXT("every declared route is reached: "));
     bool first = true;
     EACH (route, walk->routes) {
@@ -175,6 +176,9 @@ static struct verify_fact_result verify_facts_reachability(
         if (!reached) {
             if (!first_unreached)
                 first_unreached = route;
+            else
+                put(&missing, TEXT(", "));
+            put(&missing, route->name);
             continue;
         }
         if (!first)
@@ -196,8 +200,9 @@ static struct verify_fact_result verify_facts_reachability(
         return verify_fact_observed(TEXT("reachability"), evidence, built(&how), assumptions);
     }
 
-    struct slice detail = format("not reached from its URL or from launch within the bound: {}",
-                                 first_unreached->name);
+    struct slice detail = format("not reached from its URL or from launch within the bound: {}{}",
+                                 first_unreached->name,
+                                 missing.length ? format(", {}", built(&missing)) : TEXT(""));
     const struct verify_state *landed = nullptr;
     EACH (state, walk->states)
         if (verify_facts_root_open(state, first_unreached->url)) {

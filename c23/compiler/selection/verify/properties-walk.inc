@@ -100,7 +100,8 @@ bool verify_property_replay_state(struct verify_app *app, const struct verify_wa
                                   const struct verify_state *recorded, struct verify_state *out,
                                   struct slice *checkpoint, struct slice *error) {
     struct verify_drive_result replay = {};
-    if (!verify_drive(app, walk->world, &walk->unanswered, &recorded->path, &replay, error))
+    struct slice_list unanswered = walk->unanswered;
+    if (!verify_drive(app, walk->world, &unanswered, &recorded->path, &replay, error))
         return false;
     if (!replay.ok) {
         if (error && !error->length)

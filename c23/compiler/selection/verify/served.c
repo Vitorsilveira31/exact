@@ -101,7 +101,7 @@ bool verify_run_hostless_cancellable_with_options(
     if (verify_cancelled(&cancellation))
         return true;
 
-    *out = verify_lib_run(app, args, token, options);
+    *out = verify_lib_run_with_prepared(app, args, token, options, nullptr);
     if (verify_cancelled(&cancellation)) {
         *out = (struct cli_outcome){};
         return true;

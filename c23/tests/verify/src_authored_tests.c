@@ -1,0 +1,838 @@
+// session/verify/src/authored_tests.rs
+// Include after cli-verify.c for its private verify_app and verify_prepare.
+#include "../../compiler/selection/verify/authored.h"
+#include "../../compiler/selection/contract-test-request.h"
+#include "../../compiler/base/file.h"
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+struct session_verify_src_authored_tests_fixture {
+    struct verify_app prepared;
+    struct ast_file file;
+    struct slice root;
+    struct slice streams;
+    bool present;
+};
+
+static bool session_verify_src_authored_tests_write(struct slice path, struct slice text) {
+    FILE *file = fopen(slice_c(path), "wb");
+    if (!file)
+        return false;
+    bool wrote = fwrite(text.at, 1, text.length, file) == text.length;
+    return fclose(file) == 0 && wrote;
+}
+
+static struct slice session_verify_src_authored_tests_temp(void) {
+    const char *temporary = getenv("TMPDIR");
+    if (!temporary || !temporary[0])
+        temporary = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+    struct slice pattern =
+        format("{}/exact-authored-tests-XXXXXX", slice_of(temporary));
+    char *root = mkdtemp((char *)pattern.at);
+    return root ? slice_of(root) : (struct slice){};
+}
+
+static bool session_verify_src_authored_tests_copy(struct slice source, struct slice target) {
+    struct stat info = {};
+    if (stat(slice_c(source), &info) != 0)
+        return false;
+    if (!S_ISDIR(info.st_mode)) {
+        struct slice text = {};
+        struct file_error error = {};
+        return file_read_text(source, &text, &error)
+               && session_verify_src_authored_tests_write(target, text);
+    }
+    if (mkdir(slice_c(target), 0700) != 0)
+        return false;
+    DIR *directory = opendir(slice_c(source));
+    if (!directory)
+        return false;
+    bool ok = true;
+    struct dirent *entry;
+    while ((entry = readdir(directory))) {
+        struct slice name = slice_of(entry->d_name);
+        if (slice_is(name, ".") || slice_is(name, ".."))
+            continue;
+        ok = session_verify_src_authored_tests_copy(
+                 path_join(source, name), path_join(target, name))
+             && ok;
+    }
+    return closedir(directory) == 0 && ok;
+}
+
+static bool session_verify_src_authored_tests_copy_contents(struct slice source,
+                                                            struct slice target) {
+    DIR *directory = opendir(slice_c(source));
+    if (!directory)
+        return false;
+    bool ok = true;
+    struct dirent *entry;
+    while ((entry = readdir(directory))) {
+        struct slice name = slice_of(entry->d_name);
+        if (slice_is(name, ".") || slice_is(name, ".."))
+            continue;
+        ok = session_verify_src_authored_tests_copy(
+                 path_join(source, name), path_join(target, name))
+             && ok;
+    }
+    return closedir(directory) == 0 && ok;
+}
+
+static bool session_verify_src_authored_tests_remove(struct slice path) {
+    DIR *directory = opendir(slice_c(path));
+    if (!directory)
+        return unlink(slice_c(path)) == 0 || rmdir(slice_c(path)) == 0;
+    bool ok = true;
+    struct dirent *entry;
+    while ((entry = readdir(directory))) {
+        struct slice name = slice_of(entry->d_name);
+        if (slice_is(name, ".") || slice_is(name, ".."))
+            continue;
+        ok = session_verify_src_authored_tests_remove(path_join(path, name)) && ok;
+    }
+    ok = closedir(directory) == 0 && ok;
+    return rmdir(slice_c(path)) == 0 && ok;
+}
+
+static bool session_verify_src_authored_tests_load(
+    struct session_verify_src_authored_tests_fixture *fixture) {
+    struct slice error = {};
+    if (!verify_prepare(fixture->root, nullptr, false, &fixture->prepared, &error))
+        return false;
+    return verify_authored_read(fixture->prepared.app, fixture->prepared.plan,
+                                fixture->prepared.map, &fixture->file,
+                                &fixture->streams, &fixture->present, &error)
+           && fixture->present;
+}
+
+static bool session_verify_src_authored_tests_fixture(
+    struct slice app_source, struct slice test_source,
+    struct session_verify_src_authored_tests_fixture *fixture) {
+    fixture->root = session_verify_src_authored_tests_temp();
+    if (!fixture->root.length)
+        return false;
+    if (!session_verify_src_authored_tests_write(
+            path_join(fixture->root, TEXT("app.contract")), app_source)
+        || !session_verify_src_authored_tests_write(
+            path_join(fixture->root, TEXT("app.test.contract")), test_source))
+        goto failed;
+    if (!session_verify_src_authored_tests_load(fixture))
+        goto failed;
+    return true;
+
+failed:
+    session_verify_src_authored_tests_remove(fixture->root);
+    return false;
+}
+
+static bool session_verify_src_authored_tests_fixture_copy(
+    struct slice source, struct session_verify_src_authored_tests_fixture *fixture) {
+    fixture->root = session_verify_src_authored_tests_temp();
+    if (!fixture->root.length)
+        return false;
+    if (session_verify_src_authored_tests_copy_contents(source, fixture->root)
+        && session_verify_src_authored_tests_load(fixture))
+        return true;
+    session_verify_src_authored_tests_remove(fixture->root);
+    return false;
+}
+
+static bool session_verify_src_authored_tests_fixture_copy_with_tests(
+    struct slice source, struct slice test_source,
+    struct session_verify_src_authored_tests_fixture *fixture) {
+    fixture->root = session_verify_src_authored_tests_temp();
+    if (!fixture->root.length)
+        return false;
+    if (session_verify_src_authored_tests_copy_contents(source, fixture->root)
+        && session_verify_src_authored_tests_write(
+            path_join(fixture->root, TEXT("app.test.contract")), test_source)
+        && session_verify_src_authored_tests_load(fixture))
+        return true;
+    session_verify_src_authored_tests_remove(fixture->root);
+    return false;
+}
+static struct json session_verify_src_authored_tests_claim(
+    struct session_verify_src_authored_tests_fixture *fixture, uint32_t index) {
+    if (index >= fixture->file.tests.count)
+        return json_null();
+    return verify_authored_check(&fixture->file.tests.at[index], false,
+                                 fixture->prepared.plan, fixture->prepared.map,
+                                 fixture->prepared.collection, fixture->streams,
+                                  &fixture->file);
+}
+
+static bool session_verify_src_authored_tests_run(
+    struct session_verify_src_authored_tests_fixture *fixture, uint32_t index,
+    struct contract_test_result *result) {
+    if (index >= fixture->file.tests.count)
+        return false;
+    struct syntax_span span = {};
+    struct slice error = {};
+    *result = (struct contract_test_result){.report = true};
+    return contract_test_run(
+        fixture->prepared.plan, fixture->prepared.map, fixture->prepared.collection,
+        fixture->streams, &fixture->file, &fixture->file.tests.at[index],
+        result, &span, &error);
+}
+
+static void session_verify_src_authored_tests_fixture_drop(
+    const struct session_verify_src_authored_tests_fixture *fixture) {
+    session_verify_src_authored_tests_remove(fixture->root);
+}
+
+static bool session_verify_src_authored_tests_burst_key_needs_handler(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(
+            TEXT("component App:\n"
+                 "  view:\n"
+                 "    text \"List\" testId=\"list\"\n"),
+            TEXT("test \"key without handler\":\n"
+                 "  type \"list\" key \"j\"\n"
+                 "  expect no requests\n"),
+            &fixture))
+        return false;
+    struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
+    struct json obligation = json_member(claim, TEXT("obligation"));
+    bool ok = slice_is(json_member(claim, TEXT("verdict")).string, "unknown")
+              && obligation.kind == JSON_STRING
+              && slice_contains(obligation.string, TEXT("key list"))
+              && slice_contains(obligation.string, TEXT("did not run its input handler"));
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_burst_replays_stale_focus(void) {
+    struct slice source =
+        path_join(root_checkout(), TEXT("session/tests/fixtures/burst"));
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    fixture.root = session_verify_src_authored_tests_temp();
+    if (!fixture.root.length)
+        return false;
+    bool loaded = session_verify_src_authored_tests_copy_contents(source, fixture.root);
+    struct slice app_path = path_join(fixture.root, TEXT("app.contract"));
+    struct slice app = {};
+    struct file_error file_error = {};
+    loaded = loaded && file_read_text(app_path, &app, &file_error);
+    struct slice rewritten = slice_replace_first(app, TEXT("&& current"), TEXT("&& copied"));
+    static const struct slice test_source = TEXT(
+        "test \"stale\":\n"
+        "  burst\n"
+        "    type \"search\" key \"Escape\"\n"
+        "    type \"list\" key \"j\"\n"
+        "  expect no requests\n"
+        "  expect state copied == true\n"
+        "  expect state selected == 1\n");
+    loaded = loaded && slice_contains(app, TEXT("&& current"))
+             && session_verify_src_authored_tests_write(app_path, rewritten)
+             && session_verify_src_authored_tests_write(
+                 path_join(fixture.root, TEXT("app.ts")),
+                 TEXT("export function leave(): boolean { return true; }\n"))
+             && session_verify_src_authored_tests_write(
+                 path_join(fixture.root, TEXT("app.test.contract")), test_source)
+             && session_verify_src_authored_tests_load(&fixture);
+    struct contract_test_result observed = {};
+    bool ran = loaded && session_verify_src_authored_tests_run(&fixture, 0, &observed);
+    struct json claim = loaded ? session_verify_src_authored_tests_claim(&fixture, 0) : json_null();
+    bool ok = ran && fixture.file.tests.count == 1 && observed.assertions.count == 1
+              && slice_contains(observed.assertions.at[0].second, TEXT("selected"))
+              && slice_is(json_member(claim, TEXT("verdict")).string, "false");
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_emit_from_original_fixture(void) {
+    struct slice source =
+        path_join(root_checkout(), TEXT("session/tests/fixtures/handwriting"));
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    fixture.root = session_verify_src_authored_tests_temp();
+    if (!fixture.root.length)
+        return false;
+    bool copied = session_verify_src_authored_tests_copy_contents(source, fixture.root);
+    struct slice app_path = path_join(fixture.root, TEXT("app.contract"));
+    struct slice app = {};
+    struct file_error file_error = {};
+    copied = copied && file_read_text(app_path, &app, &file_error);
+    struct slice rewritten =
+        slice_replace_first(app, TEXT("testId=\"pad\""), TEXT("testId=`pad-${request}`"));
+    static const struct slice test_source =
+        TEXT("test \"computed view ID\":\n"
+             "  emit \"pad\" strokes with 3\n"
+             "  expect no requests\n");
+    copied = copied && slice_contains(app, TEXT("testId=\"pad\""))
+             && session_verify_src_authored_tests_write(app_path, rewritten)
+             && session_verify_src_authored_tests_write(
+                 path_join(fixture.root, TEXT("app.test.contract")), test_source)
+             && session_verify_src_authored_tests_load(&fixture);
+    struct contract_test_result observed = {};
+    bool ran = copied && session_verify_src_authored_tests_run(&fixture, 0, &observed);
+    struct json claim = copied ? session_verify_src_authored_tests_claim(&fixture, 0) : json_null();
+    bool ok = ran && fixture.file.tests.count == 1 && observed.assertions.count == 1
+              && slice_contains(observed.assertions.at[0].second, TEXT("no view"))
+              && slice_is(json_member(claim, TEXT("verdict")).string, "false");
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_deferred_emit_fixture(void) {
+    struct slice source =
+        path_join(root_checkout(), TEXT("session/tests/fixtures/handwriting"));
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture_copy(source, &fixture))
+        return false;
+    bool ok = fixture.file.tests.count == 2;
+    for (uint32_t i = 0; ok && i < fixture.file.tests.count; i++) {
+        struct contract_test_result observed = {};
+        ok = session_verify_src_authored_tests_run(&fixture, i, &observed)
+             && observed.assertions.count == 0;
+    }
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_deferred_emit_reload(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    struct slice source =
+        path_join(root_checkout(), TEXT("session/tests/fixtures/handwriting"));
+    static const struct slice test_source =
+        TEXT("test \"reload invalidates the held mount\":\n"
+             "  defer emit \"pad\" recognized with { \"request\": 1, \"text\": \"A\" } as stale\n"
+             "  reload\n"
+             "  release emit stale expect refusal\n"
+             "  emit \"pad\" recognized with { \"request\": 1, \"text\": \"A\" }\n"
+             "  expect state answers == 1\n"
+             "  expect no failures\n");
+    if (!session_verify_src_authored_tests_fixture_copy_with_tests(
+            source, test_source, &fixture))
+        return false;
+    struct contract_test_result observed = {};
+    bool ok = fixture.file.tests.count == 1
+              && session_verify_src_authored_tests_run(&fixture, 0, &observed)
+              && observed.assertions.count == 0;
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_unavailable_targets_are_false(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(
+            TEXT("component App:\n"
+                 "  state visible = true\n"
+                 "  action hide(e: PointerEvent):\n"
+                 "    visible = false\n"
+                 "  view:\n"
+                 "    column:\n"
+                 "      view testId=\"disabled\" disabled=true pointerdown=hide\n"
+                 "      text \"Hidden\" testId=\"hidden\" display=\"none\"\n"
+                 "      if visible:\n"
+                 "        view testId=\"retired\" pointerdown=hide\n"),
+            TEXT("test \"disabled\":\n"
+                 "  tap \"disabled\" drag 0 -80\n"
+                 "test \"retired\":\n"
+                 "  tap \"retired\" drag 0 -80\n"
+                 "test \"hidden\":\n"
+                 "  scroll \"hidden\"\n"
+                 "test \"missing\":\n"
+                 "  scroll \"missing\"\n"),
+            &fixture))
+        return false;
+    bool ok = fixture.file.tests.count == 4;
+    for (uint32_t i = 0; ok && i < fixture.file.tests.count; i++) {
+        struct json claim = session_verify_src_authored_tests_claim(&fixture, i);
+        ok = slice_is(json_member(claim, TEXT("verdict")).string, "false");
+    }
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_wired_control_refusals(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(
+            TEXT("component App:\n"
+                 "  state level = 40\n"
+                 "  state color = \"red\"\n"
+                 "  action adjust(value: number):\n"
+                 "    level = value\n"
+                 "  action choose(value: string):\n"
+                 "    color = value\n"
+                 "  view:\n"
+                 "    column:\n"
+                 "      input type=\"range\" value=level step=5 input=adjust "
+                 "aria-label=\"Volume\" testId=\"volume\"\n"
+                 "      input type=\"radio\" value=\"red\" checked=(color == \"red\") "
+                 "change=choose aria-label=\"Red\" testId=\"red\"\n"
+                 "      input type=\"range\" value=level aria-label=\"Unwired\" testId=\"unwired\"\n"
+                 "      input aria-label=\"Title\" testId=\"title\"\n"),
+            TEXT("test \"unchanged\":\n"
+                 "  type \"volume\" \"42\"\n"
+                 "  tap \"red\"\n"
+                 "  type \"volume\" \"loud\" expect refusal\n"
+                 "  expect no requests\n"
+                 "test \"unwired\":\n"
+                 "  type \"unwired\" \"loud\" expect refusal\n"
+                 "  expect no requests\n"
+                 "test \"focus only\":\n"
+                 "  tap \"title\"\n"
+                 "  expect no requests\n"),
+            &fixture))
+        return false;
+    bool ok = fixture.file.tests.count == 3;
+    struct json repeated = session_verify_src_authored_tests_claim(&fixture, 0);
+    struct json unwired = session_verify_src_authored_tests_claim(&fixture, 1);
+    struct json focus = session_verify_src_authored_tests_claim(&fixture, 2);
+    ok = ok && slice_is(json_member(repeated, TEXT("verdict")).string, "held")
+         && slice_is(json_member(unwired, TEXT("verdict")).string, "unknown")
+         && slice_is(json_member(focus, TEXT("verdict")).string, "unknown")
+         && slice_contains(json_member(focus, TEXT("obligation")).string,
+                           TEXT("press title did not run its input handler"));
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_touch_reads_character(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(
+            TEXT("component App:\n"
+                 "  state start = 0\n"
+                 "  action inspect(e: PointerEvent):\n"
+                 "    if e.isPrimary:\n"
+                 "      start = e.characterRange?.start ?? -1\n"
+                 "  view:\n"
+                 "    text \"生\" testId=\"word\" pointerdown=inspect\n"),
+            TEXT("test \"touch\":\n"
+                 "  tap \"word\" drag 0 -80\n"
+                 "  expect state start == -1\n"),
+            &fixture))
+        return false;
+    struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
+    bool ok = slice_is(json_member(claim, TEXT("verdict")).string, "held");
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_request_from_notes_tap(void) {
+    static const char test_source[] =
+        "test \"exact request\":\n"
+        "  at \"/notes/1\"\n"
+        "  before data\n"
+        "  type \"title\" \"quoted \\\"value\\\"\"\n"
+        "  tap \"save\"\n"
+        "  expect request PATCH \"https://notes.example/notes/1\" "
+        "{\"title\":\"quoted \\\"value\\\"\",\"id\":\"1\"}\n"
+        "test \"wrong method\":\n"
+        "  at \"/notes/1\"\n"
+        "  before data\n"
+        "  type \"title\" \"quoted \\\"value\\\"\"\n"
+        "  tap \"save\"\n"
+        "  expect request POST \"https://notes.example/notes/1\" "
+        "{\"id\":\"1\",\"title\":\"quoted \\\"value\\\"\"}\n"
+        "test \"wrong URL\":\n"
+        "  at \"/notes/1\"\n"
+        "  before data\n"
+        "  type \"title\" \"quoted \\\"value\\\"\"\n"
+        "  tap \"save\"\n"
+        "  expect request PATCH \"https://notes.example/notes/2\" "
+        "{\"id\":\"1\",\"title\":\"quoted \\\"value\\\"\"}\n"
+        "test \"wrong body\":\n"
+        "  at \"/notes/1\"\n"
+        "  before data\n"
+        "  type \"title\" \"quoted \\\"value\\\"\"\n"
+        "  tap \"save\"\n"
+        "  expect request PATCH \"https://notes.example/notes/1\" "
+        "{\"id\":\"1\",\"title\":\"wrong\"}\n"
+        "test \"request count\":\n"
+        "  at \"/notes/1\"\n"
+        "  before data\n"
+        "  type \"title\" \"quoted \\\"value\\\"\"\n"
+        "  tap \"save\"\n"
+        "  expect no requests\n";
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    struct slice app = path_join(root_checkout(), TEXT("apps/notes"));
+    if (!session_verify_src_authored_tests_fixture_copy_with_tests(
+            app, slice_of(test_source), &fixture))
+        return false;
+    bool ok = fixture.file.tests.count == 5;
+    static const char *const verdicts[] = {"held", "false", "false", "false", "false"};
+    for (uint32_t i = 0; ok && i < sizeof verdicts / sizeof verdicts[0]; i++) {
+        struct contract_test_result observed = {};
+        ok = session_verify_src_authored_tests_run(&fixture, i, &observed)
+             && observed.inputs.count >= 3;
+        if (!ok)
+            break;
+        struct json claim = session_verify_src_authored_tests_claim(&fixture, i);
+        ok = slice_is(json_member(claim, TEXT("verdict")).string, verdicts[i]);
+        ok = ok && (i == 0 ? observed.assertions.count == 0
+                           : observed.assertions.count > 0);
+    }
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_request_body_from_engine(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(
+            TEXT("type Payload = { n: number, title: string }\n"
+                 "source save(n: number, title: string) -> Payload:\n"
+                 "  url \"https://api.example/save\"\n"
+                 "  method \"PATCH\"\n"
+                 "  body json\n"
+                 "component App:\n"
+                 "  mutation saved as shape Payload\n"
+                 "  action save:\n"
+                 "    send saved = save(1, \"quoted \\\"value\\\"\")\n"
+                 "  view:\n"
+                 "    button(\"Save\", press=save, testId=\"save\")\n"),
+            TEXT("test \"decimal equivalent\":\n"
+                 "  tap \"save\"\n"
+                 "  expect request PATCH \"https://api.example/save\" "
+                 "{\"title\":\"quoted \\\"value\\\"\",\"n\":1.000000000000000000000}\n"
+                 "test \"decimal differs\":\n"
+                 "  tap \"save\"\n"
+                 "  expect request PATCH \"https://api.example/save\" "
+                 "{\"title\":\"quoted \\\"value\\\"\",\"n\":1.00000000000000000001}\n"),
+            &fixture))
+        return false;
+    struct contract_test_result observed = {};
+    bool ran = session_verify_src_authored_tests_run(&fixture, 0, &observed);
+    struct json equivalent = session_verify_src_authored_tests_claim(&fixture, 0);
+    struct json different = session_verify_src_authored_tests_claim(&fixture, 1);
+    bool ok = ran && observed.assertions.count == 0 && fixture.file.tests.count == 2
+              && slice_is(json_member(equivalent, TEXT("verdict")).string, "held")
+              && slice_is(json_member(different, TEXT("verdict")).string, "false");
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_request_count_from_engine(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(
+            TEXT("type Payload = { n: number, title: string }\n"
+                 "source save(n: number, title: string) -> Payload:\n"
+                 "  url \"https://api.example/save\"\n"
+                 "  method \"PATCH\"\n"
+                 "  body json\n"
+                 "component App:\n"
+                 "  mutation first as shape Payload\n"
+                 "  mutation second as shape Payload\n"
+                 "  action save:\n"
+                 "    send first = save(1, \"first\")\n"
+                 "    send second = save(2, \"second\")\n"
+                 "  view:\n"
+                 "    button(\"Save\", press=save, testId=\"save\")\n"),
+            TEXT("test \"two requests\":\n"
+                 "  tap \"save\"\n"
+                 "  expect request PATCH \"https://api.example/save\" "
+                 "{\"n\":1,\"title\":\"first\"}\n"),
+            &fixture))
+        return false;
+    struct contract_test_result observed = {};
+    bool ran = session_verify_src_authored_tests_run(&fixture, 0, &observed);
+    struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
+    bool ok = ran && observed.assertions.count == 1
+              && slice_is(json_member(claim, TEXT("verdict")).string, "false");
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_launch_get_body_forms(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(
+            TEXT("type Item = { title: string }\n"
+                 "source load() -> Item:\n"
+                 "  url \"https://api.example/items\"\n"
+                 "component App:\n"
+                 "  resource item = load() as shape Item else empty(title=\"\")\n"
+                 "  view:\n"
+                 "    text item.title testId=\"title\"\n"),
+            TEXT("test \"bodiless\":\n"
+                 "  expect request GET \"https://api.example/items\"\n"
+                 "test \"null\":\n"
+                 "  expect request GET \"https://api.example/items\" null\n"),
+            &fixture))
+        return false;
+    struct contract_test_result launch = {};
+    bool ran = session_verify_src_authored_tests_run(&fixture, 0, &launch);
+    struct json bodiless = session_verify_src_authored_tests_claim(&fixture, 0);
+    struct json null = session_verify_src_authored_tests_claim(&fixture, 1);
+    bool ok = ran && launch.assertions.count == 0 && fixture.file.tests.count == 2
+              && slice_is(json_member(bodiless, TEXT("verdict")).string, "held")
+              && slice_is(json_member(null, TEXT("verdict")).string, "held");
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_voice_fixture_records_mapped_tap(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    struct slice source = path_join(root_checkout(), TEXT("session/tests/fixtures/voice"));
+    if (!session_verify_src_authored_tests_fixture_copy(source, &fixture))
+        return false;
+    struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
+    bool ok = fixture.file.tests.count > 0
+              && slice_is(json_member(claim, TEXT("verdict")).string, "held");
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_deferred_reply_fixtures(void) {
+    struct slice root = path_join(root_checkout(), TEXT("session/tests/fixtures"));
+    static const struct slice cases[] = {TEXT("late-replies"), TEXT("held-calls")};
+    for (uint32_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        struct session_verify_src_authored_tests_fixture fixture = {};
+        if (!session_verify_src_authored_tests_fixture_copy(
+                path_join(root, cases[i]), &fixture))
+            return false;
+        bool ok = fixture.file.tests.count > 0;
+        for (uint32_t j = 0; ok && j < fixture.file.tests.count; j++) {
+            struct slice name = fixture.file.tests.at[j].name;
+            struct json claim = session_verify_src_authored_tests_claim(&fixture, j);
+            struct slice expected =
+                slice_starts(name, TEXT("fails at "))
+                    ? (slice_starts(name, i == 0 ? TEXT("fails at 28:")
+                                                  : TEXT("fails at 17:"))
+                           ? TEXT("false")
+                           : TEXT("unknown"))
+                    : TEXT("held");
+            ok = slice_is(json_member(claim, TEXT("verdict")).string, expected);
+        }
+        session_verify_src_authored_tests_fixture_drop(&fixture);
+        if (!ok)
+            return false;
+    }
+    return true;
+}
+
+static bool session_verify_src_authored_tests_timer_native_edit_is_unknown(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(
+            TEXT("component App:\n"
+                 "  action replace:\n"
+                 "    setRangeText(\"draft\", \"New\")\n"
+                 "  task change when true:\n"
+                 "    after(20, replace)\n"
+                 "  view:\n"
+                 "    input aria-label=\"Draft\" id=\"draft\" testId=\"draft\"\n"),
+            TEXT("test \"replace\"\n"
+                 "  clock +20\n"
+                 "  expect tree has \"draft\"\n"),
+            &fixture))
+        return false;
+    struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
+    struct json obligation = json_member(claim, TEXT("obligation"));
+    bool ok = slice_is(json_member(claim, TEXT("verdict")).string, "unknown")
+              && obligation.kind == JSON_STRING
+              && slice_contains(obligation.string, TEXT("line 2"))
+              && slice_contains(obligation.string, TEXT("setRangeText"));
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_later_unmodeled_input_keeps_failure(void) {
+    struct session_verify_src_authored_tests_fixture fixture = {};
+    if (!session_verify_src_authored_tests_fixture(
+            TEXT("component App:\n"
+                 "  view:\n"
+                 "    text \"Open\" testId=\"status\"\n"),
+            TEXT("test \"closed\":\n"
+                 "  fail fetch \"https://a.test/more\" as timeout times 1\n"
+                 "  expect text \"status\" == \"Closed\"\n"
+                 "  tap \"status\" drag 0 50\n"
+                 "test \"open\":\n"
+                 "  fail fetch \"https://a.test/more\" as timeout times 1\n"
+                 "  expect text \"status\" == \"Open\"\n"
+                 "  tap \"status\" drag 0 50\n"),
+            &fixture))
+        return false;
+    if (fixture.file.tests.count != 2) {
+        session_verify_src_authored_tests_fixture_drop(&fixture);
+        return false;
+    }
+    struct json closed = session_verify_src_authored_tests_claim(&fixture, 0);
+    struct json open = session_verify_src_authored_tests_claim(&fixture, 1);
+    struct slice closed_text = json_print(closed);
+    struct json open_obligation = json_member(open, TEXT("obligation"));
+    bool ok = slice_is(json_member(closed, TEXT("verdict")).string, "false")
+              && slice_contains(closed_text, TEXT("Closed"))
+              && slice_contains(closed_text, TEXT("drag"))
+              && slice_is(json_member(open, TEXT("verdict")).string, "unknown")
+              && open_obligation.kind == JSON_STRING
+              && slice_contains(open_obligation.string, TEXT("drag"));
+    session_verify_src_authored_tests_fixture_drop(&fixture);
+    return ok;
+}
+
+static bool session_verify_src_authored_tests_parse(struct slice source,
+                                                    struct ast_file *file,
+                                                    struct syntax_error *error) {
+    *file = (struct ast_file){};
+    *error = (struct syntax_error){};
+    return parser_parse(source, file, error);
+}
+
+static bool session_verify_src_authored_tests_request_assertions(void) {
+    static const char source[] =
+        "test \"request\"\n"
+        "  before data\n"
+        "  tap \"send\"\n"
+        "  expect request PATCH \"/1\" "
+        "{\"n\":9007199254740993,\"d\":1.00000000000000000001,\"s\":\"quoted \\\"value\\\"\"}\n";
+    struct ast_file file;
+    struct syntax_error error;
+    if (!session_verify_src_authored_tests_parse(slice_of(source), &file, &error)
+        || file.tests.count != 1 || file.tests.at[0].steps.count != 3)
+        return false;
+
+    const struct test_steps_step *step = &file.tests.at[0].steps.at[2];
+    return step->kind == TEST_STEPS_STEP_EXPECT_REQUEST
+           && slice_is(step->expect_request.method, "PATCH")
+           && slice_is(step->expect_request.url, "/1")
+           && step->expect_request.body.some
+           && slice_is(step->expect_request.body.value,
+                       "{\"n\":9007199254740993,\"d\":1.00000000000000000001,"
+                       "\"s\":\"quoted \\\"value\\\"\"}");
+}
+
+static bool session_verify_src_authored_tests_request_body_semantics(void) {
+    struct json expected = {};
+    struct json equivalent = {};
+    struct json different = {};
+    struct slice error = {};
+    bool unsupported = false;
+    if (!contract_test_request_body(
+            TEXT("{\"id\":1,\"title\":\"\",\"n\":9007199254740993,"
+                 "\"d\":1.00000000000000000001}"),
+            &expected, &unsupported, &error))
+        return false;
+    unsupported = false;
+    if (!contract_test_request_body(
+            TEXT("{\"d\":100000000000000000001e-20,\"n\":9007199254740993.0,"
+                 "\"title\":\"\",\"id\":1}"),
+            &equivalent, &unsupported, &error)
+        || !json_equal(expected, equivalent))
+        return false;
+    unsupported = false;
+    if (!contract_test_request_body(
+            TEXT("{\"id\":1,\"title\":\"\",\"n\":9007199254740992,"
+                 "\"d\":1.00000000000000000001}"),
+            &different, &unsupported, &error)
+        || json_equal(expected, different))
+        return false;
+    unsupported = false;
+    error = (struct slice){};
+    return !contract_test_request_body(
+               TEXT("{\"title\":\"wrong\",\"\\u0074itle\":\"\"}"),
+               &different, &unsupported, &error)
+           && slice_contains(error, TEXT("duplicate JSON member"));
+}
+
+static bool session_verify_src_authored_tests_enter_key_forms(void) {
+    static const char *const suffixes[] = {"", " down", " up", " for 20"};
+    for (uint32_t i = 0; i < sizeof suffixes / sizeof suffixes[0]; i++) {
+        struct slice source = format(
+            "test \"submit\":\n"
+            "  before data\n"
+            "  type \"search title\" key \"Enter\"{}\n"
+            "  expect no requests\n",
+            slice_of(suffixes[i]));
+        struct ast_file file;
+        struct syntax_error error;
+        if (!session_verify_src_authored_tests_parse(source, &file, &error)
+            || file.tests.count != 1 || file.tests.at[0].steps.count != 3)
+            return false;
+        const struct test_steps_step *key = &file.tests.at[0].steps.at[1];
+        if (key->kind != TEST_STEPS_STEP_KEY
+            || !slice_is(key->key.target, "search title")
+            || !slice_is(key->key.key, "Enter")
+            || (key->key.phase.some || key->key.duration.some) != (i != 0)
+            || (contract_test_host_requirement(&file.tests.at[0],
+                                               &(struct syntax_span){})
+                .length == 0)
+                   != (i == 0))
+            return false;
+    }
+    return true;
+}
+
+static bool session_verify_src_authored_tests_bodiless_and_null(void) {
+    static const char source[] =
+        "test \"empty\"\n"
+        "  expect request GET \"https://api.example/items\"\n"
+        "test \"null\"\n"
+        "  expect request GET \"https://api.example/items\" null\n";
+    struct ast_file file;
+    struct syntax_error error;
+    if (!session_verify_src_authored_tests_parse(slice_of(source), &file, &error)
+        || file.tests.count != 2 || file.tests.at[0].steps.count != 1
+        || file.tests.at[1].steps.count != 1)
+        return false;
+    const struct test_steps_step *empty = &file.tests.at[0].steps.at[0];
+    const struct test_steps_step *null = &file.tests.at[1].steps.at[0];
+    struct json parsed_null = {};
+    struct slice error_text = {};
+    bool unsupported = false;
+    bool null_parsed = contract_test_request_body(null->expect_request.body.value,
+                                                  &parsed_null, &unsupported, &error_text);
+    return empty->kind == TEST_STEPS_STEP_EXPECT_REQUEST
+           && !empty->expect_request.body.some
+           && null->kind == TEST_STEPS_STEP_EXPECT_REQUEST
+           && null->expect_request.body.some
+           && slice_is(null->expect_request.body.value, "null")
+           && null_parsed && parsed_null.kind == JSON_NULL;
+}
+
+static bool session_verify_src_authored_tests_missing_method_is_refused(void) {
+    for (uint32_t i = 0; i < 2; i++) {
+        struct slice source = i == 0
+                                  ? TEXT("test \"missing\"\n  request\n")
+                                  : TEXT("test \"missing\"\n  expect request 1\n");
+        struct ast_file file;
+        struct syntax_error error;
+        if (session_verify_src_authored_tests_parse(source, &file, &error)
+            || !slice_is(error.id, "syntax-expected-step")
+            || !slice_contains(error.message,
+                               TEXT("GET, POST, PUT, PATCH or DELETE")))
+            return false;
+    }
+    return true;
+}
+
+static bool session_verify_src_authored_tests_supplied_answers_are_unknown(void) {
+    static const char source[] = "test \"answer\"";
+    struct ast_file file;
+    struct syntax_error error;
+    if (!session_verify_src_authored_tests_parse(slice_of(source), &file, &error)
+        || file.tests.count != 1)
+        return false;
+    struct json claim =
+        verify_authored_check(&file.tests.at[0], true, nullptr, nullptr, nullptr,
+                              (struct slice){}, &file);
+    return slice_is(json_member(claim, TEXT("verdict")).string, "unknown")
+           && slice_is(json_member(claim, TEXT("obligation")).string,
+                       "the walk's supplied app answers cannot start a fresh test session");
+}
+
+bool verify_test_session_verify_src_authored_tests(void) {
+    return session_verify_src_authored_tests_timer_native_edit_is_unknown()
+           && session_verify_src_authored_tests_enter_key_forms()
+           && session_verify_src_authored_tests_request_assertions()
+           && session_verify_src_authored_tests_request_body_semantics()
+           && session_verify_src_authored_tests_bodiless_and_null()
+           && session_verify_src_authored_tests_missing_method_is_refused()
+           && session_verify_src_authored_tests_burst_key_needs_handler()
+           && session_verify_src_authored_tests_burst_replays_stale_focus()
+           && session_verify_src_authored_tests_emit_from_original_fixture()
+           && session_verify_src_authored_tests_deferred_emit_fixture()
+           && session_verify_src_authored_tests_deferred_emit_reload()
+           && session_verify_src_authored_tests_unavailable_targets_are_false()
+           && session_verify_src_authored_tests_wired_control_refusals()
+           && session_verify_src_authored_tests_touch_reads_character()
+           && session_verify_src_authored_tests_request_from_notes_tap()
+           && session_verify_src_authored_tests_request_body_from_engine()
+           && session_verify_src_authored_tests_request_count_from_engine()
+           && session_verify_src_authored_tests_launch_get_body_forms()
+           && session_verify_src_authored_tests_voice_fixture_records_mapped_tap()
+           && session_verify_src_authored_tests_deferred_reply_fixtures()
+           && session_verify_src_authored_tests_later_unmodeled_input_keeps_failure()
+           && session_verify_src_authored_tests_supplied_answers_are_unknown();
+}

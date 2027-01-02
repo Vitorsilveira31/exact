@@ -366,7 +366,8 @@ int64_t session_handles_deadline(const struct session_handles *handles) {
     return soonest;
 }
 
-void session_handles_poll(struct session_handles *handles) {
+bool session_handles_poll(struct session_handles *handles) {
+    bool completed = false;
     for (uint32_t i = 0; i < handles->jobs_owned.count; i++) {
         struct verify_job *job = handles->jobs_owned.at[i];
         if (job->consumed || !atomic_load_explicit(&job->ready, memory_order_acquire))
@@ -378,6 +379,7 @@ void session_handles_poll(struct session_handles *handles) {
             job->json = nullptr;
             continue;
         }
+        completed = true;
         struct slice parse_error = {};
         if (job->allocation_failed) {
             struct cli_outcome failed =
@@ -399,6 +401,7 @@ void session_handles_poll(struct session_handles *handles) {
         uint64_t now = handles_now_ms();
         work->stage_elapsed_ms = now >= work->started_ms ? now - work->started_ms : 0;
     }
+    return completed;
 }
 
 void session_handles_expire_at(struct session_handles *handles, int64_t now_ns,

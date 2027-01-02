@@ -69,6 +69,14 @@ static struct slice current_checkpoint(struct session_state *state) {
     return session_state_checkpoint(state);
 }
 
+static void expire_handles_if_needed(struct session_handles *handles, struct session_state *state,
+                                     bool completed) {
+    int64_t deadline = session_handles_deadline(handles);
+    int64_t now = monotonic_ns();
+    if (deadline >= 0 && (completed || deadline <= now))
+        session_handles_expire_at(handles, now, current_checkpoint(state));
+}
+
 static void check_waiting(struct session_waiting_list *waiting, struct session_state *state,
                           struct session_hosts *hosts) {
     int64_t now = monotonic_ns();
@@ -111,7 +119,12 @@ static void check_waiting(struct session_waiting_list *waiting, struct session_s
             waiting->at[i] = waiting->at[--waiting->count];
             continue;
         }
-        entry->next_ns = entry->by_ns;
+        // replay::settle uses Wait(TestData), and the Rust server rechecks that condition
+        // whenever the session becomes quiet. Keep polling it while calls are outstanding;
+        // sleeping until the deadline would miss an earlier answer and report a false timeout.
+        bool test_data = !entry->host.length && entry->until.kind == JSON_STRING
+                         && slice_is(entry->until.string, "test_data");
+        entry->next_ns = test_data ? now + VERIFY_POLL_NS : entry->by_ns;
         i++;
     }
 }
@@ -356,19 +369,24 @@ int session_serve_main(struct slice app, struct slice dir, bool deferred) {
     bool closed = false;
     bool engine_used = !deferred;
     while (!closed) {
-        session_handles_poll(handles);
-        session_handles_expire_at(handles, monotonic_ns(), current_checkpoint(state));
+        bool handle_completed = session_handles_poll(handles);
+        expire_handles_if_needed(handles, state, handle_completed);
         int64_t soonest = soonest_waiting(&waiting);
         int64_t handle_soonest = session_handles_deadline(handles);
         if (handle_soonest >= 0 && (soonest < 0 || handle_soonest < soonest))
             soonest = handle_soonest;
         int64_t now = monotonic_ns();
-        int64_t poll_at = now + VERIFY_POLL_NS;
-        if (soonest < 0 || poll_at < soonest)
-            soonest = poll_at;
-        int64_t timeout_ns = soonest > now ? soonest - now : 0;
         struct session_message message = {};
-        enum channel_answer got = channel_receive_for(inbox, &message, timeout_ns);
+        bool pending_wait = waiting.count != 0 || handle_soonest >= 0;
+        if (pending_wait) {
+            int64_t poll_at = now + VERIFY_POLL_NS;
+            if (soonest < 0 || poll_at < soonest)
+                soonest = poll_at;
+        }
+        int64_t timeout_ns = soonest > now ? soonest - now : 0;
+        enum channel_answer got =
+            soonest < 0 ? channel_receive(inbox, &message)
+                        : channel_receive_for(inbox, &message, timeout_ns);
         uint64_t host_sent_before = hosts->sent;
         if (got == CHANNEL_OK) {
             if (message.kind == SESSION_MSG_CLOSE) {
@@ -566,8 +584,8 @@ int session_serve_main(struct slice app, struct slice dir, bool deferred) {
         }
     after_reply:
         {
-        session_handles_poll(handles);
-        session_handles_expire_at(handles, monotonic_ns(), current_checkpoint(state));
+        bool handle_completed = session_handles_poll(handles);
+        expire_handles_if_needed(handles, state, handle_completed);
         if (hosts->sent != host_sent_before) {
             int64_t recheck = monotonic_ns();
             for (uint32_t i = 0; i < waiting.count; i++)

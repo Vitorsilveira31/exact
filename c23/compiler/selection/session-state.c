@@ -5,6 +5,7 @@
 #include "../core-engine/development-scene.h"
 #include "../core-engine/development-views.h"
 #include "../core-engine/development-state.h"
+#include "../core-engine/development-viewport.h"
 #include "../core-engine/verify-engine-image-nodes.h"
 #include "../model/verdict.h"
 #include "../plan/plan.h"
@@ -1471,9 +1472,19 @@ bool session_state_holds(struct session_state *state, const struct json *until, 
 
 bool session_state_admit_wait(struct session_state *state, const struct json *until,
                               struct session_refused *refused) {
-    (void)state;
-    (void)until;
-    (void)refused;
+    if (until && until->kind == JSON_STRING && slice_is(until->string, "test_data")) {
+#if EXACT_ENGINE_DEVELOPMENT
+        struct slice_option command = dev_unpresented_command(state->engine);
+        if (command.some) {
+            session_state_refuse(refused, TEXT("engine"),
+                                 format("{} needs a native presenter", command.value));
+            return false;
+        }
+#else
+        (void)state;
+        (void)refused;
+#endif
+    }
     return true;
 }
 

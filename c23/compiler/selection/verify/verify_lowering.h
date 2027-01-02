@@ -8,6 +8,7 @@ struct verify_lowering_report {
     uint32_t validated;
     uint32_t unknown;
     struct slice_list mismatches;
+    struct slice_list unknowns;
 };
 
 struct verify_lowering_report verify_lowering_validate(const struct ast_file *file,

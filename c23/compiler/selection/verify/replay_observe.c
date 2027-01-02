@@ -501,7 +501,7 @@ static void replay_observe_project(const struct plan *plan, struct replay_observ
         }
         struct scene_role_option role = snapshot_snapshot_role(scene, node);
         bool image = verify_key_image_node(&data->images, node);
-        struct slice role_text = verify_key_role_text(role, image);
+        struct slice role_text = verify_key_role_text(role, item->node.kind, image);
         const struct scene_label_slice_pair *label =
             u64_scene_label_slice_pair_map_get(scene->sides.labels, node);
         const struct scene_text_slice_pair *shows =

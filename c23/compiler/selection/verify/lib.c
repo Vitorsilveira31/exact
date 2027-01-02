@@ -176,9 +176,9 @@ static struct verify_fact_panic verify_lib_panic_fact(struct verify_app *app,
 // This is the C counterpart of lib.rs::verify followed by walked. It owns
 // one prepared program, one World, one URL adapter and one walk for the whole
 // receipt; all replays use those same session-scoped objects.
-static struct cli_outcome verify_lib_run(
+static struct cli_outcome verify_lib_run_with_prepared(
     struct slice app, const struct json *args, void *token,
-    const struct verify_run_options *options) {
+    const struct verify_run_options *options, const struct verify_app *prepared_override) {
     struct verify_walk walk = {
         .fixed = verify_fixed_base(),
         .varied = verify_varied_base(),
@@ -191,7 +191,9 @@ static struct cli_outcome verify_lib_run(
         return verify_lib_refusal(TEXT("the walk was cancelled"));
 
     struct verify_app prepared = {};
-    if (!verify_prepare(app, token, offline_images, &prepared, &error)) {
+    if (prepared_override) {
+        prepared = *prepared_override;
+    } else if (!verify_prepare(app, token, offline_images, &prepared, &error)) {
         if (verify_cancelled(&(struct verify_app){.token = token}))
             return verify_lib_refusal(TEXT("the walk was cancelled"));
         return verify_lib_refusal(error);
@@ -316,9 +318,7 @@ static struct cli_outcome verify_lib_run(
     } else if (lowering.unknown && options && options->strict_lowering) {
         PUSH(&properties.array,
              verify_claim_unknown(
-                 TEXT("vm-lowering"),
-                 format("{} body/bodies outside Stage 2 fragment",
-                        (uint64_t)lowering.unknown),
+                 TEXT("vm-lowering"), verify_join_slices(&lowering.unknowns, TEXT("; ")),
                  TEXT("strict VM lowering validation requires every body in the validated fragment")));
     } else if (lowering.unknown) {
         PUSH(&world_lines,
@@ -341,4 +341,11 @@ static struct cli_outcome verify_lib_run(
     struct cli_outcome outcome = cli_outcome_new(bridge.json, text);
     verify_world_drop(world);
     return outcome;
+}
+
+// Internal test seam: reuse the prepared plan while the source on disk changes.
+static struct cli_outcome verify_lib_run_prepared(
+    const struct verify_app *prepared, const struct json *args,
+    const struct verify_run_options *options) {
+    return verify_lib_run_with_prepared(prepared->app, args, prepared->token, options, prepared);
 }

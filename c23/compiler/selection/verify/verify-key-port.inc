@@ -1,9 +1,15 @@
 // Port of session/verify/src/key.rs and canonical.rs (LLP 1196 D1a).
 // Include after verify_observed is declared.
 
-static struct slice verify_key_role_text(struct scene_role_option role, bool image) {
-    // Rust Schema::Images assigns the default role only to IDs in image_nodes().
-    // A role authored as "none" is still present and must not get this default.
+static struct slice verify_key_role_text(struct scene_role_option role, uint8_t kind, bool image) {
+    if (!role.some || role.value == SCENE_ROLE_NONE) {
+        switch (kind) {
+        case SCENE_KIND_DATE: return TEXT("date");
+        case SCENE_KIND_TIME: return TEXT("time");
+        case SCENE_KIND_DATE_TIME_LOCAL: return TEXT("datetimelocal");
+        default: break;
+        }
+    }
     return !role.some && image ? TEXT("image") : verify_role_text(role);
 }
 

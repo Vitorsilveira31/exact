@@ -430,6 +430,8 @@ static bool verify_walk_run(struct verify_app *app, const struct expanded *expan
                 by_ms = 0;
             PUSH(&offered, ((struct verify_input){.kind = VINPUT_TIMER, .by_ms = by_ms}));
         }
+        if (walk->offer_seed)
+            walk->offer_seed(walk->offer_seed_context, &offered);
         for (uint32_t i = 0; i < offered.count; i++) {
             if (verify_cancelled(app)) {
                 walk->cancelled = true;

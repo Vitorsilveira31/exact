@@ -23,7 +23,9 @@ static bool authored_same_run(const struct contract_test_result *first,
         || first->inputs.count != again->inputs.count
         || first->handler_actions.count != again->handler_actions.count
         || first->skipped_actions.count != again->skipped_actions.count
-        || first->failures.count != again->failures.count)
+        || first->failures.count != again->failures.count
+        || first->assertions.count != again->assertions.count
+        || !slice_equal(first->unknown, again->unknown))
         return false;
     for (uint32_t i = 0; i < first->inputs.count; i++)
         if (!slice_equal(first->inputs.at[i], again->inputs.at[i])
@@ -32,6 +34,9 @@ static bool authored_same_run(const struct contract_test_result *first,
             return false;
     for (uint32_t i = 0; i < first->failures.count; i++)
         if (!slice_equal(first->failures.at[i].second, again->failures.at[i].second))
+            return false;
+    for (uint32_t i = 0; i < first->assertions.count; i++)
+        if (!slice_equal(first->assertions.at[i].second, again->assertions.at[i].second))
             return false;
     return true;
 }

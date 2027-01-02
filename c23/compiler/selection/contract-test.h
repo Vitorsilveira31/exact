@@ -1,9 +1,17 @@
 #ifndef EXACT_SELECTION_CONTRACT_TEST_H
 #define EXACT_SELECTION_CONTRACT_TEST_H
 #include "../core-engine/core-engine.h"
+#include "../core-engine/data/events.h"
 #include "../syntax/syntax.h"
 
 struct compiled_collection;
+
+struct contract_test_held_emit {
+    struct slice name;
+    struct api_event event;
+    bool active;
+};
+LIST(contract_test_held_emits, struct contract_test_held_emit);
 
 struct contract_test {
     struct test_collection *collection;
@@ -17,6 +25,7 @@ struct contract_test {
     struct contract_test_viewport *viewport;
     struct test_record *record;
     struct test_calls *calls;
+    struct contract_test_held_emits held_emits;
     struct contract_test_result *result;
     const struct syntax_span *active;
     bool report;

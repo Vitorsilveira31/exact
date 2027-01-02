@@ -11,6 +11,7 @@ struct verify_app;
 static struct verify_failure_replay_result
 verify_failure_app_call_fixture(struct verify_app *app,
                                 const struct verify_candidate *candidate,
+                                struct core_engine_core_engine *engine,
                                 struct slice witness);
 
 #endif

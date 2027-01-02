@@ -2,6 +2,7 @@
 // The independent server record is checked before the verifier's key is accepted.
 #include "../cli-session-internal.h"
 #include "../session-wire.h"
+#include "record-input.h"
 #include "urls-observation.h"
 #include "../../base/file.h"
 #include <errno.h>
@@ -214,7 +215,13 @@ static bool verify_url_replay_cause_matches(const struct json *turn,
 
 static bool verify_url_replay_history(struct session_client *client,
                                       const struct verify_input_list *path,
-                                      struct slice *checkpoint, struct slice *error) {
+                                      struct slice *checkpoint, struct slice_list *inputs,
+                                      struct slice *error) {
+    struct slice reached = client->checkpoint;
+    if (!reached.length) {
+        *error = TEXT("fresh session returned no checkpoint before its replay record");
+        return false;
+    }
     struct json record = {};
     struct json range = OBJECT({TEXT("Since"), json_null()});
     if (!verify_url_replay_call(client, OBJECT({TEXT("record"), range}), TEXT("record"),
@@ -227,15 +234,22 @@ static bool verify_url_replay_history(struct session_client *client,
     uint32_t at = 0;
     for (uint32_t i = 0; i < record.array.count; i++) {
         const struct json *turn = &record.array.at[i];
-        const struct json *cause = json_get(turn, TEXT("cause"));
-        if (cause && json_get(cause, TEXT("Deliver")))
+        const struct json *recorded = json_get(turn, TEXT("input"));
+        struct slice text = {};
+        if (!verify_record_input_text(recorded, &text)) {
+            *error = TEXT("fresh session record omitted a displayable Recorded.input");
+            return false;
+        }
+        if (slice_starts(text, TEXT("deliver")))
             continue;
         if (at >= path->count) {
             *error = TEXT("fresh session record contains an extra non-delivery input");
             return false;
         }
-        if (!verify_url_replay_cause_matches(turn, &path->at[at++], error))
+        if (!verify_url_replay_cause_matches(turn, &path->at[at], error))
             return false;
+        PUSH(inputs, text);
+        at++;
     }
     if (at != path->count) {
         *error = format("fresh session recorded {} replay inputs for {} requested inputs",
@@ -246,7 +260,7 @@ static bool verify_url_replay_history(struct session_client *client,
         *error = TEXT("fresh session returned no checkpoint after the replay record");
         return false;
     }
-    *checkpoint = client->checkpoint;
+    *checkpoint = reached;
     return true;
 }
 
@@ -301,8 +315,9 @@ static bool verify_url_replay_fresh_session(struct verify_app *app,
             break;
         }
     }
+    struct slice_list recorded_inputs = {};
     if (ok)
-        ok = verify_url_replay_history(&client, path, checkpoint, error);
+        ok = verify_url_replay_history(&client, path, checkpoint, &recorded_inputs, error);
     if (ok) {
         struct verify_url_session_observation observed = {};
         ok = verify_url_session_observe(&client, app, &observed, error);
