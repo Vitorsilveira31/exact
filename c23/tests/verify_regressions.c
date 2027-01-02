@@ -315,7 +315,7 @@ int main(int argc, char **argv) {
         {"verify", verify_test_session_verify_tests_verify_answers, "hostless Verify answers regression failed"},
         {"verify", verify_test_session_verify_tests_verify_termination_entries, "Verify termination-entry regressions failed"},
         {"verify", verify_test_session_verify_tests_verify_packages, "Verify package regressions failed"},
-        {"verify", verify_test_session_verify_tests_verify_caltrain, "Caltrain partial-double regression failed"},
+        {"verify", verify_test_session_verify_tests_verify_caltrain, "Caltrain provider regression failed"},
         {"requests", verify_test_src_requests_tests, "request failure regressions failed"},
         {"source", verify_test_src_key_tests, "source-key regression failed"},
         {"session", verify_test_session_verify_src_key, "session source-key regression failed"},

@@ -60,12 +60,13 @@ bool verify_test_session_verify_tests_verify_answers(void) {
         "type Item = {\n"
         "  title: string,\n"
         "}\n"
-        "source load(id: string) -> Item:\n"
-        "  url \"https://fixture.example/{id}\"\n"
         "component App:\n"
         "  resource item = load(\"first\") as shape Item else empty()\n"
         "  view:\n"
-        "    text item.title\n");
+        "    column:\n"
+        "      text item.title\n"
+        "      if failed(item):\n"
+        "        text \"Load failed\" testId=\"failure\"\n");
     struct slice app = slice_of(root);
     struct slice path = path_join(app, TEXT("app.contract"));
     FILE *file = fopen(slice_c(path), "wb");
@@ -97,7 +98,8 @@ bool verify_test_session_verify_tests_verify_answers(void) {
     bool removed = unlink(slice_c(path)) == 0 && rmdir(root) == 0;
     bool shortcut = session_verify_tests_verify_answers_strict_shortcut();
     if (!found)
-        fputs("verify answers: answered-call claim mismatch\n", stderr);
+        print_error(format("verify answers: {} / {}\n", json_print(claims),
+                           json_print(json_array(out.findings))));
     if (!shortcut)
         fputs("verify answers: strict shortcut case failed\n", stderr);
     return found && removed && shortcut;

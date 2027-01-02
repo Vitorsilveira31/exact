@@ -76,10 +76,10 @@ static bool session_verify_tests_verify_fixtures_run(struct slice source,
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
         return false;
-    struct slice fixture = slice_of(root);
+    struct slice fixture = path_join(slice_of(root), TEXT("app"));
     bool copied = session_verify_tests_verify_fixtures_copy(source, fixture);
     bool ran = copied && verify_run_hostless(fixture, args, out);
-    return session_verify_tests_verify_fixtures_remove(fixture) && ran;
+    return session_verify_tests_verify_fixtures_remove(slice_of(root)) && ran;
 }
 
 static bool session_verify_tests_verify_fixtures_claim(struct cli_outcome *out,
@@ -100,8 +100,10 @@ static bool session_verify_tests_verify_fixtures_claim(struct cli_outcome *out,
         struct json actual = json_member(claim, TEXT("verdict"));
         struct slice rendered = json_print(*claim);
         if (actual.kind != JSON_STRING || !slice_equal(actual.string, verdict)
-            || (expected.length && !slice_contains(rendered, expected)))
+            || (expected.length && !slice_contains(rendered, expected))) {
+            print_error(format("expected {} {} containing {:?}: {}\n", fact, verdict, expected, rendered));
             return false;
+        }
     }
     return found;
 }
@@ -211,8 +213,24 @@ static bool session_verify_tests_verify_fixtures_receipt(void) {
     if (!session_verify_tests_verify_fixtures_run(
             TEXT("session/verify/tests/apps/unnamed"), &defaults, &out)
         || !session_verify_tests_verify_fixtures_claim(
-            &out, TEXT("controls"), TEXT("held"), TEXT("evidence"))
-        || !session_verify_tests_verify_fixtures_run(
+            &out, TEXT("controls"), TEXT("false"), TEXT("press clear")))
+        return false;
+    struct json claims = json_member(&out.result, TEXT("claims"));
+    if (!json_equal(json_member(&out.result, TEXT("scope")), json_text(TEXT("hostless")))
+        || claims.kind != JSON_ARRAY || claims.array.count != 7)
+        return false;
+    struct json controls = json_member(&claims.array.at[4], TEXT("evidence"));
+    struct json termination = json_member(&claims.array.at[1], TEXT("evidence"));
+    struct json validation = json_member(&termination, TEXT("walk"));
+    if (!json_equal(json_member(&claims.array.at[0], TEXT("verdict")), json_text(TEXT("held")))
+        || !json_equal(json_member(&claims.array.at[4], TEXT("fact")), json_text(TEXT("controls")))
+        || !json_equal(json_member(&controls, TEXT("kind")), json_text(TEXT("tested")))
+        || !json_equal(json_member(&claims.array.at[1], TEXT("fact")), json_text(TEXT("termination")))
+        || !json_equal(json_member(&claims.array.at[1], TEXT("verdict")), json_text(TEXT("held")))
+        || !json_equal(json_member(&termination, TEXT("kind")), json_text(TEXT("checked")))
+        || !json_equal(json_member(&validation, TEXT("validator")), json_text(TEXT("contract-termination"))))
+        return false;
+    if (!session_verify_tests_verify_fixtures_run(
             TEXT("session/verify/tests/apps/catchall"), &defaults, &out))
         return false;
     return session_verify_tests_verify_fixtures_claim(

@@ -401,6 +401,7 @@ compare-verify-cli:
 		$(if $(VERIFY_CASE),--case "$(VERIFY_CASE)")
 
 VERIFY_REGRESSION_FLAGS = -ffp-contract=off -Ibuild/ported -Ivendor/brotli/include \
+	-DEXACT_RUST_SOURCES=1 -DEXACT_CALTRAIN=1 \
 	-DEXACT_NATIVE=1 -DEXACT_COLLECTED=1 -DCONTRACT_TS_IMPORTS=1 \
 	-DEXACT_IOS=1 -DCORE_ENGINE_DEVELOPMENT=1 -DCORE_ENGINE_EVENT_STREAMS=1 \
 	-DCORE_ENGINE_APP_MODULES=1 -DCORE_PLAN_APP_MODULES=1 -DCORE_REGIONS_APP_MODULES=1 \
@@ -426,9 +427,13 @@ build/verify-regressions.o: tests/verify_regressions.c Makefile | build $(VERIFY
 	$(CC_LAUNCHER) $(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) -MMD -MP \
 		-c $< -o $@
 
--include build/verify-regressions.d
+VERIFY_PROVIDER_OBJECTS = build/verify-caltrain.o build/verify-source.o
+$(VERIFY_PROVIDER_OBJECTS): build/verify-%.o: compiler/apps/%.c Makefile | build
+	$(CC_LAUNCHER) $(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) -MMD -MP -c $< -o $@
 
-build/verify-regressions: build/verify-regressions.o $(VERIFY_CLI) \
+-include build/verify-regressions.d $(VERIFY_PROVIDER_OBJECTS:.o=.d)
+
+build/verify-regressions: build/verify-regressions.o $(VERIFY_PROVIDER_OBJECTS) $(VERIFY_CLI) \
 	../apps/notes/app.contract ../apps/web-fixture/routes/app.contract \
 	../apps/hello/app.contract ../apps/caltrain/app.contract \
 	../apps/navigation-forms/app.contract \
@@ -443,7 +448,7 @@ build/verify-regressions: build/verify-regressions.o $(VERIFY_CLI) \
 	../contract/cli/tests/fixtures/termination/widget.txt \
 	../contract/cli/tests/fixtures/termination/widget.json \
 	../contract/cli/tests/fixtures/termination/activity.txt | build
-	$(HOSTCC) $(CFLAGS) build/verify-regressions.o build/ported/compiler/libexact.a \
+	$(HOSTCC) $(CFLAGS) build/verify-regressions.o $(VERIFY_PROVIDER_OBJECTS) build/ported/compiler/libexact.a \
 		$(VERIFY_REGRESSION_LIBS) -o $@
 
 test-corpus: build/contract oracle.h test-sends.h test-clock.h
