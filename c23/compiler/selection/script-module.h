@@ -7,7 +7,7 @@ struct script_module {
     const struct plan *plan;
     struct slice program;
     struct slice_list sources;
-    struct grant_set grants;
+    struct script_grants grants;
 };
 
 bool script_module_compile(struct script_module *module, struct slice app, const struct plan *plan,

@@ -1,4 +1,5 @@
-#include "../../compiler/selection/cli-verify.h"
+#include "../../compiler/selection/verify/served.h"
+#include "../../compiler/base/file.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +14,7 @@ static bool tests_script_secrets_write(struct slice path, struct slice contents)
     return wrote && closed;
 }
 
-static bool tests_script_secrets_property(const struct json *receipt) {
+static bool tests_script_secrets_property(const struct json *receipt, struct slice name) {
     struct json properties = json_member(receipt, TEXT("properties"));
     if (properties.kind != JSON_ARRAY || properties.array.count == 0)
         return false;
@@ -21,21 +22,12 @@ static bool tests_script_secrets_property(const struct json *receipt) {
     struct json fact = json_member(&property, TEXT("fact"));
     struct json verdict = json_member(&property, TEXT("verdict"));
     return fact.kind == JSON_STRING
-           && slice_is(fact.string, "nothing is read as empty")
+           && slice_equal(fact.string, name)
            && verdict.kind == JSON_STRING && slice_is(verdict.string, "false");
 }
 
-bool verify_test_tests_script_secrets(void) {
-    static const char script[] =
-        "import { read, write } from \"exact:secrets\";\n"
-        "export const grants = \"secret.keep totp.entries\";\n"
-        "async function add() {\n"
-        "  const kept = await read(\"totp.entries\");\n"
-        "  await write(\"totp.entries\", \"[]\");\n"
-        "  return kept === null ? \"empty\" : \"kept\";\n"
-        "}\n"
-        "export { add };\n";
-    static const char app[] =
+static bool tests_script_secrets_case(const char *script, struct slice name, struct slice result) {
+    struct slice app = format(
         "component App:\n"
         "  state shown = \"\"\n"
         "  mutation reply as shape string then land\n"
@@ -48,8 +40,8 @@ bool verify_test_tests_script_secrets(void) {
         "      button \"Add\" press=start testId=\"add\"\n"
         "      if failed(reply):\n"
         "        text \"Could not keep\" testId=\"failed\"\n"
-        "  always \"nothing is read as empty\":\n"
-        "    expect shown != \"empty\"\n";
+        "  always \"{}\":\n"
+        "    expect shown != \"{}\"\n", name, result);
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
         tmp = "/tmp";
@@ -57,24 +49,43 @@ bool verify_test_tests_script_secrets(void) {
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
         return false;
-
     struct slice dir = slice_of(root);
     struct slice contract_path = path_join(dir, TEXT("app.contract"));
     struct slice script_path = path_join(dir, TEXT("app.ts"));
-    bool wrote = tests_script_secrets_write(contract_path, slice_of(app))
+    bool wrote = tests_script_secrets_write(contract_path, app)
                  && tests_script_secrets_write(script_path, slice_of(script));
-    bool passed = false;
-    if (wrote) {
-        struct cli_session_params params = {
-            .cwd = dir,
-            .args = OBJECT({TEXT("depth"), json_u64(2)}),
-        };
-        struct cli_outcome outcome = cli_verify_run(&params);
-        passed = tests_script_secrets_property(&outcome.result);
-    }
+    struct json args = OBJECT({TEXT("depth"), json_u64(2)});
+    struct cli_outcome outcome = {};
+    bool passed = wrote && verify_run_hostless(dir, &args, &outcome)
+                  && tests_script_secrets_property(&outcome.result, name);
+    if (!passed)
+        print_error(format("script secrets: {} / {}\n", json_print(json_member(&outcome.result, TEXT("properties"))),
+                           json_print(json_array(outcome.findings))));
+    struct file_error error = {};
+    return directory_remove_all(dir, &error) && passed;
+}
 
-    unlink(slice_c(script_path));
-    unlink(slice_c(contract_path));
-    rmdir(slice_c(dir));
-    return passed;
+bool verify_test_tests_script_secrets(void) {
+    static const char script[] =
+        "import { read, write } from \"exact:secrets\";\n"
+        "export const grants = \"secret.keep totp.entries\";\n"
+        "async function add() {\n"
+        "  const kept = await read(\"totp.entries\");\n"
+        "  await write(\"totp.entries\", \"[]\");\n"
+        "  return kept === null ? \"empty\" : \"kept\";\n"
+        "}\n"
+        "export { add };\n";
+    static const char protected_calls[] =
+        "import { read, write, remove } from \"exact:secrets\";\n"
+        "export const grants = \"secret.keep totp.entries user-presence\";\n"
+        "export async function add() {\n"
+        "  for (const operation of [read, write, remove]) {\n"
+        "    try { await operation('totp.entries', '[]'); return 'unguarded'; }\n"
+        "    catch (e) { if (e.code !== 'PresenceRequired') return 'wrong error'; }\n"
+        "  }\n"
+        "  return 'protected';\n"
+        "}\n";
+    return tests_script_secrets_case(script, TEXT("nothing is read as empty"), TEXT("empty"))
+           && tests_script_secrets_case(protected_calls, TEXT("no operation needs presence"),
+                                        TEXT("protected"));
 }

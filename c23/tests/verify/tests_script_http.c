@@ -1,10 +1,5 @@
-// session/verify/tests/script_http.rs
-//
-// These cases require a C Verify CLI build that executes app.ts. Keep them out of the
-// default test set until that runtime is present; a missing runtime is not a passing result.
-#if defined(EXACT_C_VERIFY_APP_TS_RUNTIME)
-
-#include "../../compiler/selection/cli-verify.h"
+#include "../../compiler/selection/verify/served.h"
+#include "../../compiler/base/file.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,12 +56,12 @@ static bool tests_script_http_requests(const char *script, struct slice views,
                    slice_of(script)));
     bool cli_ok = false;
     if (fixture_ok) {
-        struct cli_session_params params = {
-            .cwd = slice_of(root),
-            .args = OBJECT({TEXT("depth"), json_u64(2)}),
-        };
-        struct cli_outcome outcome = cli_verify_run(&params);
+        struct json args = OBJECT({TEXT("depth"), json_u64(2)});
+        struct cli_outcome outcome = {};
+        verify_run_hostless(slice_of(root), &args, &outcome);
         const struct json *claims = json_get(&outcome.result, TEXT("claims"));
+        if (!claims)
+            print_error(format("script HTTP: {}\n", json_print(json_array(outcome.findings))));
         if (claims && claims->kind == JSON_ARRAY) {
             for (uint32_t i = 0; i < claims->array.count; i++) {
                 const struct json *fact = json_get(&claims->array.at[i], TEXT("fact"));
@@ -79,12 +74,8 @@ static bool tests_script_http_requests(const char *script, struct slice views,
         }
     }
 
-    struct slice contract_path = format("{}/app.contract", slice_of(root));
-    struct slice script_path = format("{}/app.ts", slice_of(root));
-    bool removed_contract = unlink(slice_c(contract_path)) == 0;
-    bool removed_script = unlink(slice_c(script_path)) == 0;
-    bool removed_root = rmdir(root) == 0;
-    return fixture_ok && cli_ok && removed_contract && removed_script && removed_root;
+    struct file_error error = {};
+    return directory_remove_all(slice_of(root), &error) && fixture_ok && cli_ok;
 }
 
 static bool tests_script_http_a_waiting_send_needs_failure_view(void) {
@@ -129,11 +120,18 @@ static bool tests_script_http_a_waiting_send_needs_failure_view(void) {
         "  catch { return \"caught\"; }\n"
         "}\n"
         "export { load };\n";
-    struct json missing_upload = {};
-    return tests_script_http_requests(upload, saved, &missing_upload)
-           && (missing_verdict = json_get(&missing_upload, TEXT("verdict")))
-           && missing_verdict->kind == JSON_STRING
-           && slice_is(missing_verdict->string, "unknown");
+    const struct slice files[] = {
+        TEXT("\"app:/tmp/a\""),
+        TEXT("{path:\"app:/tmp/a\", start:2, end:7}"),
+    };
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        struct slice script = slice_replace(slice_of(upload), TEXT("\"app:/tmp/a\""), files[i]);
+        struct json missing_upload = {};
+        if (!tests_script_http_requests(slice_c(script), saved, &missing_upload)
+            || !json_equal(json_member(&missing_upload, TEXT("verdict")), json_text(TEXT("unknown"))))
+            return false;
+    }
+    return true;
 }
 
 static bool tests_script_http_a_hidden_failure_replays(void) {
@@ -164,5 +162,3 @@ bool verify_test_tests_script_http(void) {
     return tests_script_http_a_waiting_send_needs_failure_view()
            && tests_script_http_a_hidden_failure_replays();
 }
-
-#endif

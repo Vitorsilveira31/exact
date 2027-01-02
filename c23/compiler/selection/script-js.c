@@ -23,7 +23,7 @@ struct script_js {
     JSContextGroupRef group;
     JSGlobalContextRef context;
     JSObjectRef invoke;
-    const struct grant_set *grants;
+    const struct script_grants *grants;
     struct kept_text_list kept;
     bool active, one_shot, withheld;
 };
@@ -99,8 +99,26 @@ void script_js_close(struct script_js *self) {
     JSContextGroupRelease(self->group);
 }
 
+static JSValueRef secret_failure(JSContextRef context, JSValueRef *exception,
+                                 struct slice code, struct slice detail) {
+    JSStringRef text = js_string(detail);
+    JSValueRef message = JSValueMakeString(context, text);
+    JSStringRelease(text);
+    JSObjectRef error = JSObjectMakeError(context, 1, &message, exception);
+    if (error) {
+        JSStringRef key = js_string(TEXT("code"));
+        JSStringRef value = js_string(code);
+        JSObjectSetProperty(context, error, key, JSValueMakeString(context, value),
+                            kJSPropertyAttributeNone, exception);
+        JSStringRelease(value);
+        JSStringRelease(key);
+        *exception = error;
+    }
+    return JSValueMakeUndefined(context);
+}
+
 static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRef,
-                          size_t count, const JSValueRef args[], JSValueRef *) {
+                          size_t count, const JSValueRef args[], JSValueRef *exception) {
     struct script_js *self = JSObjectGetPrivate(function);
     JSValueRef denied = JSValueMakeBoolean(context, false);
     if (!self || !self->active || count < 2)
@@ -121,29 +139,38 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
         struct grants_operation request = {
             .kind = GRANTS_OPERATION_FETCH_METHOD, .fetch_method = {origin, method.value},
         };
-        if (!grant_set_permits(self->grants, &request))
+        if (!grant_set_permits(&self->grants->allowed, &request))
             return denied;
         if (count == 4) {
             struct slice path = value_text(context, args[3]);
             struct grants_operation read = {.kind = GRANTS_OPERATION_FS_READ, .fs_read = {path}};
             if (method.value == HTTP_METHOD_GET || method.value == HTTP_METHOD_HEAD
-                || !grant_set_permits(self->grants, &read))
+                || app_file_app_path_refusal(TEXT("exactBodyFrom"), path).some
+                || !grant_set_permits(&self->grants->allowed, &read))
                 return denied;
         }
         self->withheld = true;
         return JSValueMakeBoolean(context, true);
     }
-    if (!slice_is(operation, "read") && !(self->one_shot && slice_in(operation, "write", "remove")))
+    if (!slice_in(operation, "read", "write", "remove"))
         return denied;
     struct grants_operation keep = {.kind = GRANTS_OPERATION_SECRET_KEEP, .secret_keep = {target}};
-    if (!grant_set_permits(self->grants, &keep))
+    if (!grant_set_permits(&self->grants->allowed, &keep))
+        return denied;
+    const struct slice *policy = slice_slice_map_get(self->grants->presence, target);
+    if (policy && policy->length)
+        return secret_failure(context, exception, TEXT("PresenceRequired"),
+                              format("`{}` needs a person's action and a prompt, which this host cannot show",
+                                     target));
+    if (!self->one_shot && !slice_is(operation, "read"))
         return denied;
     if (slice_is(operation, "write")) {
         if (count != 3)
             return denied;
         struct slice text = value_text(context, args[2]);
         if (text.length > 65536)
-            return denied;
+            return secret_failure(context, exception, TEXT("TooLarge"),
+                                  format("`{}` takes at most 65536 UTF-8 bytes, not {}", target, text.length));
         struct json value;
         struct slice why;
         if (json_parse(text, &value, &why)
@@ -155,7 +182,7 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
     return JSValueMakeBoolean(context, true);
 }
 
-bool script_js_open(struct slice program, const struct grant_set *grants, struct script_js **out,
+bool script_js_open(struct slice program, const struct script_grants *grants, struct script_js **out,
                     struct slice *error) {
     *out = nullptr;
     set_limit_fn limit = (set_limit_fn)dlsym(RTLD_DEFAULT, "JSContextGroupSetExecutionTimeLimit");
@@ -179,10 +206,24 @@ bool script_js_open(struct slice program, const struct grant_set *grants, struct
         "    method: typeof request === 'string' ? request : 'GET',\n"
         "    body: typeof text === 'string' ? text : ''\n"
         "  };\n"
-        "  const {method = 'GET', exactBodyFrom: file, body} = options;\n"
+        "  const {method = 'GET', exactBodyFrom: file} = options;\n"
         "  if (typeof method !== 'string') throw new TypeError('fetch: method must be a string');\n"
-        "  if (options.exactBodyTo !== undefined || (file !== undefined && body !== undefined))\n"
-        "    throw new Error('Unsupported HTTP file transfer');\n"
+        "  let path = file;\n"
+        "  if (file !== undefined) {\n"
+        "    if (/^(get|head)$/i.test(method)) throw new TypeError('fetch: a GET or HEAD request cannot have a body');\n"
+        "    if (file !== null && typeof file === 'object') {\n"
+        "      path = file.path;\n"
+        "      const {start = 0, end} = file;\n"
+        "      if (!Number.isSafeInteger(start) || start < 0) throw new TypeError('exactBodyFrom: invalid start');\n"
+        "      if (end !== undefined && (!Number.isSafeInteger(end) || end < start))\n"
+        "        throw new TypeError('exactBodyFrom: invalid end');\n"
+        "    }\n"
+        "    if (typeof path !== 'string') throw new TypeError('exactBodyFrom must be an app:/ path or { path, start, end }');\n"
+        "  }\n"
+        "  const body = options.body;\n"
+        "  if (file !== undefined && body !== undefined)\n"
+        "    throw new TypeError('fetch: a request has one body: body or exactBodyFrom');\n"
+        "  if (options.exactBodyTo !== undefined) throw new Error('Unsupported HTTP file transfer');\n"
         "  if (body !== undefined && typeof body !== 'string' && !(body instanceof ArrayBuffer)\n"
         "      && !ArrayBuffer.isView(body)) throw new TypeError('fetch: invalid request body');\n"
         "  const headers = options.headers;\n"
@@ -191,7 +232,7 @@ bool script_js_open(struct slice program, const struct grant_set *grants, struct
         "    for (const value of Object.values(headers)) if (typeof value !== 'string')\n"
         "      throw new TypeError('fetch: each header value must be a string');\n"
         "  }\n"
-        "  if (!(file === undefined ? permits('fetch', url, method) : permits('fetch', url, method, file)))\n"
+        "  if (!(file === undefined ? permits('fetch', url, method) : permits('fetch', url, method, path)))\n"
         "    throw new Error('HTTP request refused');\n"
         "  return new Promise(() => {});\n"
         "}});\n"
@@ -299,7 +340,7 @@ bool script_js_call(struct script_js *self, struct slice source, bool one_shot,
     return true;
 }
 #else
-bool script_js_open(struct slice, const struct grant_set *, struct script_js **out, struct slice *error) {
+bool script_js_open(struct slice, const struct script_grants *, struct script_js **out, struct slice *error) {
     *out = nullptr;
     *error = TEXT("Hostless app.ts execution requires JavaScriptCore on macOS");
     return false;

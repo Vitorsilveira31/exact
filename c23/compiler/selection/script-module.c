@@ -134,6 +134,7 @@ bool script_module_compile(struct script_module *module, struct slice app, const
         return false;
     }
     struct slice_list lines = {};
+    struct script_grants grants = {.allowed = grant_set_none()};
     struct syntax_span span;
     struct slice literal = {};
     bool fetch = false;
@@ -154,6 +155,9 @@ bool script_module_compile(struct script_module *module, struct slice app, const
                 PUSH(&lines, line);
             } else if (uses_secrets && slice_is(family, "secret.keep")) {
                 PUSH(&lines, line);
+                if (words.count >= 2)
+                    slice_slice_map_put(&grants.presence, words.at[1],
+                                        words.count > 2 ? words.at[2] : (struct slice){});
             } else if (slice_in(family, "timers", "sqlite.open", "secret.hold")) {
                 *error = format("Unsupported grant in hostless app.ts: {}", family);
                 return false;
@@ -164,9 +168,8 @@ bool script_module_compile(struct script_module *module, struct slice app, const
         *error = TEXT("app.ts needs valid `net.fetch` grants for `exact:http`.");
         return false;
     }
-    struct grant_set grants = grant_set_none();
     if (lines.count)
-        TRY(grant_set_parse(slice_join(lines, TEXT("\n")), &grants, error));
+        TRY(grant_set_parse(slice_join(lines, TEXT("\n")), &grants.allowed, error));
     *module = (struct script_module){
         .plan = plan, .program = output.output, .sources = queries_app_source_names(plan),
         .grants = grants,

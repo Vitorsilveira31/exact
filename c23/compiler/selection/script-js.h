@@ -6,7 +6,12 @@
 
 struct script_js;
 
-bool script_js_open(struct slice program, const struct grant_set *grants, struct script_js **out,
+struct script_grants {
+    struct grant_set allowed;
+    struct slice_slice_map presence;
+};
+
+bool script_js_open(struct slice program, const struct script_grants *grants, struct script_js **out,
                     struct slice *error);
 bool script_js_call(struct script_js *self, struct slice source, bool one_shot,
                     const struct json *arguments, struct json *result, struct slice *error);
