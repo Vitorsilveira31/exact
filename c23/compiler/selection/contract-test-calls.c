@@ -302,19 +302,17 @@ bool contract_test_call_step(struct contract_test *t, const struct test_steps_st
 }
 
 static bool inject(struct contract_test *t, struct test_send_reply answer, struct slice *error) {
+    if (!core_engine_core_engine_accepts_reply(t->engine, &answer.work.capability))
+        return true;
     struct call_deferral *rule = call_deferrals_get(t->calls->deferred, answer.work.url);
-    if (!rule)
-        return contract_test_send_reply(t, answer, false, error);
-    rule->unmet = (struct syntax_span){};
-    // A deferral accepts the fixture now. Only the delivery turn waits for release.
-    if (answer.injected) {
-        if (t->result->injected_work)
-            *t->result->injected_work = answer.work;
-        contract_test_called(t, t->engine->log.turns.count, answer.work.capability.info.ticket,
-                             &answer.reply, answer.failure, true);
-        answer.injected = false;
+    if (rule) {
+        rule->unmet = (struct syntax_span){};
+        PUSH(&rule->held, answer);
+    } else {
+        TRY(contract_test_send_reply(t, answer, false, error));
     }
-    PUSH(&rule->held, answer);
+    if (answer.injected)
+        contract_test_record_hit(t, &answer.work, &answer.reply);
     return true;
 }
 

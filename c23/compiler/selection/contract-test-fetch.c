@@ -176,8 +176,11 @@ static bool respond(struct contract_test *t, struct test_response response, bool
     const struct data_capability *cap = &request->capability;
     if (!accepts(t, &response))
         return true;
-    if (!releasing && hold_response(t->fetch, response))
+    if (!releasing && hold_response(t->fetch, response)) {
+        if (!response.script && !response.served)
+            contract_test_record_hit(t, request, &response.reply);
         return true;
+    }
     if (response.script)
         return contract_test_script_release(t, cap, &response.reply, error);
     struct slice failure = response.reply.kind == API_REPLY_FAILED
@@ -185,16 +188,19 @@ static bool respond(struct contract_test *t, struct test_response response, bool
     if (response.served) {
         uint32_t first = t->engine->log.turns.count;
         TRY(contract_test_served_deliver(t, cap->info.ticket, &response.reply, error));
-        if (t->result->injected_work)
-            *t->result->injected_work = *request;
-        contract_test_injected(t, first, cap->info.ticket, &response.reply, failure);
+        contract_test_record_hit(t, request, &response.reply);
+        contract_test_response(t, first, cap->info.ticket, &response.reply, failure);
         return true;
     }
     bool arranged = response.reply.kind == API_REPLY_FAILED
                     || (response.reply.kind == API_REPLY_RESPONSE
                         && (response.reply.response.status < 200 || response.reply.response.status >= 300));
-    struct test_send_reply ready = {*request, response.reply, failure, arranged, true};
-    return contract_test_send_reply(t, ready, releasing, error);
+    struct test_send_reply ready = {.work = *request, .reply = response.reply,
+                                    .failure = failure, .arranged = arranged};
+    TRY(contract_test_send_reply(t, ready, releasing, error));
+    if (!releasing)
+        contract_test_record_hit(t, request, &response.reply);
+    return true;
 }
 
 static bool defer(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
@@ -316,7 +322,7 @@ void contract_test_script_fetch(struct contract_test *t, struct api_work_data_ca
         PUSH(&t->result->failures, {*t->active, why});
     }
     *matched = true;
-    contract_test_record_hit(t, work.capability.info.ticket, reply);
+    contract_test_record_hit(t, &work, reply);
     struct test_response response = {.request = f->issued.count - 1, .reply = *reply, .script = true};
     if (t->before_data) {
         PUSH(&f->opening, response);

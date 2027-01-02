@@ -43,13 +43,17 @@ struct slice contract_test_failure_debug(const struct api_reply *reply, struct s
                   kind, failure.message, code);
 }
 
-void contract_test_record_hit(struct contract_test *t, uint64_t ticket, const struct api_reply *reply) {
+void contract_test_record_hit(struct contract_test *t, const struct api_work_data_capability *work,
+                               const struct api_reply *reply) {
+    if (t->result->injected_work)
+        *t->result->injected_work = *work;
     if (t->report)
         PUSH(&record(t)->injected,
-             OBJECT({TEXT("ticket"), json_u64(ticket)}, {TEXT("reply"), session_json_reply(reply)}));
+             OBJECT({TEXT("ticket"), json_u64(work->capability.info.ticket)},
+                    {TEXT("reply"), session_json_reply(reply)}));
 }
 
-void contract_test_injected(struct contract_test *t, uint32_t first, uint64_t ticket,
+void contract_test_response(struct contract_test *t, uint32_t first, uint64_t ticket,
                             const struct api_reply *reply, struct slice failure) {
     if (!t->report)
         return;
@@ -74,12 +78,11 @@ void contract_test_injected(struct contract_test *t, uint32_t first, uint64_t ti
         label = format("failed {} {:?}", failure, reply->failed.message);
         debug = contract_test_failure_debug(reply, failure);
     }
-    contract_test_record_hit(t, ticket, reply);
     contract_test_delivery(t, first, label, format("Deliver({}, Some({}))", ticket, debug));
 }
 
 void contract_test_called(struct contract_test *t, uint32_t first, uint64_t ticket, const struct api_reply *reply,
-                          struct slice kind, bool injected) {
+                          struct slice kind) {
     if (!t->report)
         return;
     struct slice label, debug;
@@ -97,8 +100,6 @@ void contract_test_called(struct contract_test *t, uint32_t first, uint64_t tick
         label = format("failed {} {:?}", kind, failure.message);
         debug = contract_test_failure_debug(reply, kind);
     }
-    if (injected)
-        contract_test_record_hit(t, ticket, reply);
     contract_test_delivery(t, first, label, format("Deliver({}, Some({}))", ticket, debug));
 }
 

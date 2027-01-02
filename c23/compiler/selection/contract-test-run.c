@@ -274,12 +274,10 @@ bool contract_test_send_reply(struct contract_test *t, struct test_send_reply an
                            : format("the door refused the test reply: {}", session_verdict_debug(result));
         return false;
     }
-    if (answer.injected && t->result->injected_work)
-        *t->result->injected_work = *work;
     if (answer.reply.kind == API_REPLY_CALLED)
-        contract_test_called(t, first, ticket, &answer.reply, answer.failure, answer.injected);
+        contract_test_called(t, first, ticket, &answer.reply, answer.failure);
     else
-        contract_test_injected(t, first, ticket, &answer.reply, answer.failure);
+        contract_test_response(t, first, ticket, &answer.reply, answer.failure);
     return true;
 }
 

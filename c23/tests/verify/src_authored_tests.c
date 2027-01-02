@@ -544,7 +544,10 @@ static bool authored_send_order(void) {
         PUSH(&inputs, TEXT("deliver 2 called"));
         bool ok = session_verify_src_authored_tests_run(&fixture, 0, &row)
                   && !row.unknown.length && !row.failures.count && !row.assertions.count
-                  && json_equal(row.held_sends, counts) && slice_list_equal(row.inputs, inputs);
+                  && json_equal(row.held_sends, counts) && slice_list_equal(row.inputs, inputs)
+                  && row.injected.count == 2
+                  && json_equal(json_member(&row.injected.at[0], TEXT("ticket")), json_u64(1))
+                  && json_equal(json_member(&row.injected.at[1], TEXT("ticket")), json_u64(2));
         if (!session_verify_src_authored_tests_remove(fixture.root) || !ok)
             return false;
     }
@@ -808,6 +811,14 @@ static bool session_verify_src_authored_tests_deferred_reply_fixtures(void) {
                 path_join(root, cases[i]), &fixture))
             return false;
         bool ok = fixture.file.tests.count > 0;
+        if (slice_is(cases[i], "late-replies")) {
+            struct contract_test_result row = {};
+            ok = session_verify_src_authored_tests_run(&fixture, 0, &row)
+                 && !row.unknown.length && !row.failures.count && !row.assertions.count
+                 && row.injected.count == 3;
+            for (uint32_t j = 0; ok && j < row.injected.count; j++)
+                ok = json_equal(json_member(&row.injected.at[j], TEXT("ticket")), json_u64(j + 1));
+        }
         for (uint32_t j = 0; ok && j < fixture.file.tests.count; j++) {
             struct slice name = fixture.file.tests.at[j].name;
             struct json claim = session_verify_src_authored_tests_claim(&fixture, j);
