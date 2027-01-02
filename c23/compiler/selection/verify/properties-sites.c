@@ -24,20 +24,6 @@ static struct property_sites_instance_set sites_instances_for(
     }
     return out;
 }
-struct slice properties_sites_instance_id(uint32_t instance_index) {
-    return format("component-instance:{}",(uint64_t)instance_index);
-}
-bool properties_sites_action_origin(const struct expanded *expanded, uint32_t action_index,
-                                    struct property_arrival_action *out) {
-    if(action_index>=expanded->root.actions.count||action_index>=expanded->action_instances.count) return false;
-    uint32_t owner=expanded->action_instances.at[action_index];
-    if(owner>=expanded->instances.count) return false;
-    *out=(struct property_arrival_action){
-        .action_key=expanded->root.actions.at[action_index].name,
-        .instance_id=properties_sites_instance_id(owner),
-    };
-    return true;
-}
 static struct slice sites_state_name(const struct ast_component *component,
                                      struct slice expanded_name) {
     struct slice logical=expanded_name;
@@ -88,7 +74,7 @@ static bool sites_component_slots(const struct ast_component *component,
 static void sites_after_keys(const struct ast_component *component, const struct expanded *expanded,
                              uint32_t instance_index, struct slice action,
                              struct slice_list *eligible) {
-    if(expanded->root.actions.count==0||expanded->root.actions.count!=expanded->action_instances.count) return;
+    if(expanded->root.actions.count!=expanded->action_instances.count) return;
     for(uint32_t i=0;i<expanded->root.actions.count;i++) {
         if(expanded->action_instances.at[i]!=instance_index) continue;
         struct slice key=expanded->root.actions.at[i].name;
@@ -106,7 +92,6 @@ static void sites_one(const struct expanded *expanded, const struct property_dec
     site->matching_instances=instances.count;
     if(instances.count!=1) return;
     uint32_t owner=instances.indices.at[0];
-    site->instance_id=properties_sites_instance_id(owner);
     site->slot_scope_complete=sites_component_slots(declaration->component,expanded,owner,site);
     if(declaration->property->kind.kind==PROPERTY_KIND_AFTER)
         sites_after_keys(declaration->component,expanded,owner,declaration->property->kind.after,
