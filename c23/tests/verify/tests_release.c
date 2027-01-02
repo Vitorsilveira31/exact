@@ -2,12 +2,37 @@
 #include "tests_release.h"
 #include "session_verify_tests_support_program.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+static void tests_release_kill(pid_t pid) {
+    (void)kill(pid, SIGKILL);
+    while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
+    }
+}
+
+static bool tests_release_wait(pid_t pid, int64_t deadline) {
+    while (clock_monotonic() < deadline) {
+        int raw;
+        pid_t waited = waitpid(pid, &raw, WNOHANG);
+        if (waited == pid)
+            return WIFEXITED(raw) && WEXITSTATUS(raw) == 0 && clock_monotonic() < deadline;
+        if (waited < 0 && errno != EINTR)
+            return false;
+        nanosleep(&(struct timespec){.tv_nsec = 10000000}, nullptr);
+    }
+    tests_release_kill(pid);
+    return false;
+}
 
 static const char tests_release_long_app[] =
     "component App:\n"
@@ -64,7 +89,7 @@ static bool tests_release_start(struct slice binary, struct slice app, struct sl
     FILE *ready = fdopen(ready_pipe[0], "r");
     if (!ready) {
         close(ready_pipe[0]);
-        (void)waitpid(pid, nullptr, 0);
+        tests_release_kill(pid);
         return false;
     }
     *process = (struct verify_child_process){.pid = (int32_t)pid, .ready = ready};
@@ -85,39 +110,44 @@ static bool tests_release_close_during_walk(struct slice binary) {
     struct verify_child_client client = {.fd = -1};
     struct slice error = {};
     if (ok)
-        ok = tests_release_start(binary, app_file, session_dir, &process);
+        ok = tests_release_start(binary, root, session_dir, &process);
     struct slice ready = {};
-    if (ok)
-        ok = verify_child_process_ready(&process, &ready, &error);
+    if (ok) {
+        struct pollfd pipe = {.fd = fileno(process.ready), .events = POLLIN};
+        ok = poll(&pipe, 1, 10000) > 0 && verify_child_process_ready(&process, &ready, &error);
+        fclose(process.ready);
+        process.ready = nullptr;
+    }
     if (ok)
         ok = verify_child_client_connect(session_dir, &client, &error);
+    if (ok) {
+        struct timeval timeout = {.tv_sec = 10};
+        ok = setsockopt(client.fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0;
+    }
     struct slice handle = {};
     struct json request = json_object();
     if (ok)
         ok = verify_child_client_start(&client, &request, &handle, &error);
 
-    int64_t closing_started = 0;
     if (ok) {
         struct verify_child_wait_result early =
             verify_child_client_wait(&client, handle, 1000);
         ok = early.kind == VERIFY_CHILD_WAIT_MISSED;
-        closing_started = clock_monotonic();
     }
+    int64_t deadline = clock_monotonic() + INT64_C(10000000000);
+    bool close_sent = false;
     if (client.fd >= 0) {
-        struct slice close_error = {};
-        bool closed = verify_child_client_close(&client, &close_error);
-        ok = ok && closed;
+        if (ok)
+            close_sent = verify_child_client_close(&client, &error);
         verify_child_client_disconnect(&client);
     }
-    if (process.pid >= 0) {
-        int32_t status = -1;
-        bool waited = verify_child_process_wait(&process, &status, &error);
-        ok = ok && waited && status == 0
-             && clock_monotonic() - closing_started < INT64_C(10000000000);
-    }
+    if (close_sent)
+        ok = tests_release_wait(process.pid, deadline);
+    else if (process.pid > 0)
+        tests_release_kill(process.pid);
     struct file_error ignored = {};
     directory_remove_all(root, &ignored);
-    return ok;
+    return ok && close_sent;
 }
 
 static bool tests_release_declared_binary_precedes_session_override(struct slice release_binary) {
