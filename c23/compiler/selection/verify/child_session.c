@@ -293,9 +293,11 @@ bool verify_child_client_start(struct verify_child_client *client, const struct 
     struct json op = OBJECT({TEXT("start_verify"), request ? json_clone(*request) : json_object()});
     if (!child_client_call(client, op, &answer, &code, error))
         return false;
-    const struct json *field = json_get(&answer, TEXT("handle"));
-    const struct json *kind = json_get(&answer, TEXT("kind"));
-    if (!field || field->kind != JSON_STRING || !kind || kind->kind != JSON_STRING
+    struct json task = json_member(&answer, TEXT("handle"));
+    const struct json *field = json_get(&task, TEXT("handle"));
+    const struct json *kind = json_get(&task, TEXT("kind"));
+    if (!field || field->kind != JSON_STRING || !field->string.length
+        || !kind || kind->kind != JSON_STRING
         || !slice_is(kind->string, "verify")) {
         *error = TEXT("the child session answered start_verify with no verify handle");
         return false;
