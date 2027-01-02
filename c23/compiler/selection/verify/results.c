@@ -43,7 +43,7 @@ static bool verify_single_sample_value(const struct plan *plan, uint32_t ty, boo
         struct json item = {};
         if (!verify_single_sample_value(plan, row->elem.value, earlier, remaining, &item))
             return false;
-        *out = json_array((struct json_list){&item, 1, 0});
+        *out = json_array_of(&item, 1);
         return true;
     }
     case TYPE_KIND_RECORD: {
