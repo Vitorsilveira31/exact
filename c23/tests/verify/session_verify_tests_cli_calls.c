@@ -220,8 +220,8 @@ static bool session_verify_tests_cli_calls_independent_copies_have_distinct_sess
     bool ok = ca.kind == JSON_STRING && cb.kind == JSON_STRING
               && ca.string.length && cb.string.length
               && !slice_equal(first.path, second.path);
-    return session_verify_tests_cli_calls_drop(first, ok)
-           && session_verify_tests_cli_calls_drop(second, true);
+    bool removed = session_verify_tests_cli_calls_drop(first, ok);
+    return session_verify_tests_cli_calls_drop(second, removed);
 }
 
 static bool session_verify_tests_cli_calls_typescript_runtime_refuses_loudly(void) {
@@ -247,15 +247,16 @@ static bool session_verify_tests_cli_calls_typescript_runtime_refuses_loudly(voi
 }
 
 bool verify_test_session_verify_tests_cli_calls(void) {
-    return session_verify_tests_cli_calls_false_claim_has_replay_commands()
-           && session_verify_tests_cli_calls_source_is_unchanged()
-           && session_verify_tests_cli_calls_failure_witness_has_replay_script()
-           && session_verify_tests_cli_calls_fact_order_is_stable()
-           && session_verify_tests_cli_calls_zero_depth_is_incomplete()
-           && session_verify_tests_cli_calls_handle_is_returned()
-           && session_verify_tests_cli_calls_nonportable_counterexample_has_only_explanation()
-           && session_verify_tests_cli_calls_result_keeps_verdict_and_execution()
-           && session_verify_tests_cli_calls_unknown_fact_has_obligation()
-           && session_verify_tests_cli_calls_independent_copies_have_distinct_sessions()
-           && session_verify_tests_cli_calls_typescript_runtime_refuses_loudly();
+    bool ok = VERIFY_CLI_CASE(calls, false_claim_has_replay_commands);
+    ok &= VERIFY_CLI_CASE(calls, source_is_unchanged);
+    ok &= VERIFY_CLI_CASE(calls, failure_witness_has_replay_script);
+    ok &= VERIFY_CLI_CASE(calls, fact_order_is_stable);
+    ok &= VERIFY_CLI_CASE(calls, zero_depth_is_incomplete);
+    ok &= VERIFY_CLI_CASE(calls, handle_is_returned);
+    ok &= VERIFY_CLI_CASE(calls, nonportable_counterexample_has_only_explanation);
+    ok &= VERIFY_CLI_CASE(calls, result_keeps_verdict_and_execution);
+    ok &= VERIFY_CLI_CASE(calls, unknown_fact_has_obligation);
+    ok &= VERIFY_CLI_CASE(calls, independent_copies_have_distinct_sessions);
+    ok &= VERIFY_CLI_CASE(calls, typescript_runtime_refuses_loudly);
+    return ok;
 }

@@ -253,12 +253,13 @@ static bool session_verify_tests_cli_http_fetch_counts_keep_fixture_edits_separa
 }
 
 bool verify_test_session_verify_tests_cli_http(void) {
-    return session_verify_tests_cli_http_failure_view()
-           && session_verify_tests_cli_http_outcome_fixture()
-           && session_verify_tests_cli_http_post_body_survives_answer()
-           && session_verify_tests_cli_http_results_once_and_stale_restore()
-           && session_verify_tests_cli_http_answered_get_replays_mismatch()
-           && session_verify_tests_cli_http_headers_are_request_scoped()
-           && session_verify_tests_cli_http_option_like_text_is_replayed()
-           && session_verify_tests_cli_http_fetch_counts_keep_fixture_edits_separate();
+    bool ok = VERIFY_CLI_CASE(http, failure_view);
+    ok &= VERIFY_CLI_CASE(http, outcome_fixture);
+    ok &= VERIFY_CLI_CASE(http, post_body_survives_answer);
+    ok &= VERIFY_CLI_CASE(http, results_once_and_stale_restore);
+    ok &= VERIFY_CLI_CASE(http, answered_get_replays_mismatch);
+    ok &= VERIFY_CLI_CASE(http, headers_are_request_scoped);
+    ok &= VERIFY_CLI_CASE(http, option_like_text_is_replayed);
+    ok &= VERIFY_CLI_CASE(http, fetch_counts_keep_fixture_edits_separate);
+    return ok;
 }

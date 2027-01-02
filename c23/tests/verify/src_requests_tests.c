@@ -22,7 +22,7 @@ static bool src_requests_tests_write(struct slice path, struct slice source) {
 static struct slice src_requests_tests_temp(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-requests-XXXXXX", slice_of(tmp));
     char *path = mkdtemp((char *)pattern.at);
     return path ? slice_of(path) : (struct slice){};

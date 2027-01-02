@@ -36,7 +36,7 @@ static const struct json *session_verify_tests_support_outlet_fact(const struct 
 bool verify_test_session_verify_tests_support_outlet(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-outlet-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)

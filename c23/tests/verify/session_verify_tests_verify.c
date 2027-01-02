@@ -47,7 +47,7 @@ static bool session_verify_tests_verify_write(struct slice path, struct slice co
 static bool session_verify_tests_verify_all_facts(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-suite-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)

@@ -30,15 +30,18 @@ static bool session_verify_tests_verify_packages_claim_is(const struct cli_outco
     const struct json *claims = json_get(&out->result, TEXT("claims"));
     if (!claims || claims->kind != JSON_ARRAY)
         return false;
+    const struct json *found = nullptr;
     for (uint32_t i = 0; i < claims->array.count; i++) {
         const struct json *claim = &claims->array.at[i];
         const struct json *name = json_get(claim, TEXT("fact"));
-        const struct json *actual = json_get(claim, TEXT("verdict"));
-        if (name && name->kind == JSON_STRING && slice_equal(name->string, fact))
-            return actual && actual->kind == JSON_STRING
-                   && slice_equal(actual->string, verdict);
+        if (name && name->kind == JSON_STRING && slice_equal(name->string, fact)) {
+            if (found)
+                return false;
+            found = claim;
+        }
     }
-    return false;
+    const struct json *actual = found ? json_get(found, TEXT("verdict")) : nullptr;
+    return actual && actual->kind == JSON_STRING && slice_equal(actual->string, verdict);
 }
 
 static bool session_verify_tests_verify_packages_cleanup(struct slice root) {
@@ -67,7 +70,7 @@ static bool session_verify_tests_verify_packages_cleanup(struct slice root) {
 static bool session_verify_tests_verify_packages_open(struct slice *app) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-package-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -227,7 +230,14 @@ static bool session_verify_tests_verify_packages_component_scope(void) {
 }
 
 bool verify_test_session_verify_tests_verify_packages(void) {
-    return session_verify_tests_verify_packages_no_result_call()
-           && session_verify_tests_verify_packages_schema_scope()
-           && session_verify_tests_verify_packages_component_scope();
+    bool no_result = session_verify_tests_verify_packages_no_result_call();
+    bool schema = session_verify_tests_verify_packages_schema_scope();
+    bool component = session_verify_tests_verify_packages_component_scope();
+    if (!no_result)
+        fputs("verify packages: no-result call case failed\n", stderr);
+    if (!schema)
+        fputs("verify packages: schema scope case failed\n", stderr);
+    if (!component)
+        fputs("verify packages: component scope case failed\n", stderr);
+    return no_result && schema && component;
 }

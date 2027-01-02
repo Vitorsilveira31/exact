@@ -12,7 +12,7 @@
 
 static bool session_verify_tests_verify_fixtures_copy(struct slice from, struct slice to) {
     struct stat info = {};
-    if (stat(slice_c(from), &info) != 0)
+    if (lstat(slice_c(from), &info) != 0 || S_ISLNK(info.st_mode))
         return false;
     if (S_ISDIR(info.st_mode)) {
         if (mkdir(slice_c(to), 0700) != 0)
@@ -23,7 +23,7 @@ static bool session_verify_tests_verify_fixtures_copy(struct slice from, struct 
         bool ok = true;
         struct dirent *entry;
         while ((entry = readdir(directory))) {
-            if (slice_is(slice_of(entry->d_name), ".") || slice_is(slice_of(entry->d_name), ".."))
+            if (slice_in(slice_of(entry->d_name), ".", "..", ".exact", ".exact3"))
                 continue;
             ok = session_verify_tests_verify_fixtures_copy(
                      path_join(from, slice_of(entry->d_name)),
@@ -71,7 +71,7 @@ static bool session_verify_tests_verify_fixtures_run(struct slice source,
                                                       struct cli_outcome *out) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-fixture-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -89,16 +89,21 @@ static bool session_verify_tests_verify_fixtures_claim(struct cli_outcome *out,
     struct json claims = json_member(&out->result, TEXT("claims"));
     if (claims.kind != JSON_ARRAY)
         return false;
+    bool found = false;
     EACH (claim, claims.array) {
         struct json name = json_member(claim, TEXT("fact"));
         if (name.kind != JSON_STRING || !slice_equal(name.string, fact))
             continue;
+        if (found)
+            return false;
+        found = true;
         struct json actual = json_member(claim, TEXT("verdict"));
         struct slice rendered = json_print(*claim);
-        return actual.kind == JSON_STRING && slice_equal(actual.string, verdict)
-               && (!expected.length || slice_contains(rendered, expected));
+        if (actual.kind != JSON_STRING || !slice_equal(actual.string, verdict)
+            || (expected.length && !slice_contains(rendered, expected)))
+            return false;
     }
-    return false;
+    return found;
 }
 
 static const struct json *session_verify_tests_verify_fixtures_find(
@@ -106,12 +111,16 @@ static const struct json *session_verify_tests_verify_fixtures_find(
     const struct json *claims = json_get(&out->result, TEXT("claims"));
     if (!claims || claims->kind != JSON_ARRAY)
         return nullptr;
+    const struct json *found = nullptr;
     for (uint32_t i = 0; i < claims->array.count; i++) {
         const struct json *name = json_get(&claims->array.at[i], TEXT("fact"));
-        if (name && name->kind == JSON_STRING && slice_equal(name->string, fact))
-            return &claims->array.at[i];
+        if (name && name->kind == JSON_STRING && slice_equal(name->string, fact)) {
+            if (found)
+                return nullptr;
+            found = &claims->array.at[i];
+        }
     }
-    return nullptr;
+    return found;
 }
 
 static bool session_verify_tests_verify_fixtures_walk_cases(void) {
@@ -211,8 +220,22 @@ static bool session_verify_tests_verify_fixtures_receipt(void) {
 }
 
 bool verify_test_session_verify_tests_verify_fixtures(void) {
-    return session_verify_tests_verify_fixtures_walk_cases()
-           && session_verify_tests_verify_fixtures_scene_cases()
-           && session_verify_tests_verify_fixtures_termination()
-           && session_verify_tests_verify_fixtures_receipt();
+    bool ok = true;
+    if (!session_verify_tests_verify_fixtures_walk_cases()) {
+        fputs("verify fixtures: walk cases failed\n", stderr);
+        ok = false;
+    }
+    if (!session_verify_tests_verify_fixtures_scene_cases()) {
+        fputs("verify fixtures: scene cases failed\n", stderr);
+        ok = false;
+    }
+    if (!session_verify_tests_verify_fixtures_termination()) {
+        fputs("verify fixtures: termination case failed\n", stderr);
+        ok = false;
+    }
+    if (!session_verify_tests_verify_fixtures_receipt()) {
+        fputs("verify fixtures: receipt cases failed\n", stderr);
+        ok = false;
+    }
+    return ok;
 }

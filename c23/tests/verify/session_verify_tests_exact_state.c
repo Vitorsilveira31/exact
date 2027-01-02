@@ -54,7 +54,7 @@ static bool session_verify_tests_exact_state_open(
     const char *source, struct session_verify_tests_exact_state_app *app) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-exact-state-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)

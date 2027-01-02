@@ -16,9 +16,7 @@ static bool session_verify_src_requests_write(struct slice path, struct slice so
 }
 
 bool verify_test_session_verify_src_requests(void) {
-    char pattern[] =
-        "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode/"
-        "verify-requests-XXXXXX";
+    char pattern[] = "/tmp/verify-requests-XXXXXX";
     char *root = mkdtemp(pattern);
     if (!root)
         return false;

@@ -26,7 +26,7 @@ static bool session_verify_tests_verify_termination_case(const char *kind,
                                                           struct slice second_to) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        tmp = "/tmp";
     struct slice pattern = format(
         "{}/exact-verify-entry-{}-XXXXXX", slice_of(tmp), slice_of(kind));
     char *root = mkdtemp((char *)pattern.at);
@@ -42,15 +42,19 @@ static bool session_verify_tests_verify_termination_case(const char *kind,
     bool ran = prepared && verify_run_hostless(app, &args, &observed);
     struct json original_claims = json_member(&observed.result, TEXT("claims"));
     struct json original = json_null();
+    uint32_t original_count = 0;
     if (original_claims.kind == JSON_ARRAY)
         EACH (claim, original_claims.array) {
             struct json fact = json_member(claim, TEXT("fact"));
-            if (fact.kind == JSON_STRING && slice_is(fact.string, "termination"))
+            if (fact.kind == JSON_STRING && slice_is(fact.string, "termination")) {
                 original = *claim;
+                original_count++;
+            }
         }
     struct json verdict = json_member(&original, TEXT("verdict"));
     struct json obligation = json_member(&original, TEXT("obligation"));
-    bool open = verdict.kind == JSON_STRING && slice_is(verdict.string, "unknown")
+    bool open = original_count == 1 && verdict.kind == JSON_STRING
+                && slice_is(verdict.string, "unknown")
                 && obligation.kind == JSON_STRING
                 && slice_contains(obligation.string, slice_of(kind))
                 && slice_contains(obligation.string, input)
@@ -64,20 +68,27 @@ static bool session_verify_tests_verify_termination_case(const char *kind,
     bool repaired_run = mutated && verify_run_hostless(app, &args, &repaired);
     struct json claims = json_member(&repaired.result, TEXT("claims"));
     struct json fixed = json_null();
+    uint32_t fixed_count = 0;
     if (claims.kind == JSON_ARRAY)
         EACH (claim, claims.array) {
             struct json fact = json_member(claim, TEXT("fact"));
-            if (fact.kind == JSON_STRING && slice_is(fact.string, "termination"))
+            if (fact.kind == JSON_STRING && slice_is(fact.string, "termination")) {
                 fixed = *claim;
+                fixed_count++;
+            }
         }
     struct json fixed_verdict = json_member(&fixed, TEXT("verdict"));
     struct json detail = json_member(&fixed, TEXT("detail"));
-    bool closed = fixed_verdict.kind == JSON_STRING && slice_is(fixed_verdict.string, "held")
+    bool closed = fixed_count == 1 && fixed_verdict.kind == JSON_STRING
+                  && slice_is(fixed_verdict.string, "held")
                   && detail.kind == JSON_STRING && slice_contains(detail.string, slice_of(kind));
 
     bool removed = unlink(slice_c(contract)) == 0 && unlink(slice_c(app_json)) == 0
                    && rmdir(root) == 0;
-    return ran && open && repaired_run && closed && removed;
+    bool ok = ran && open && repaired_run && closed && removed;
+    if (!ok)
+        fprintf(stderr, "verify termination entry %s failed\n", kind);
+    return ok;
 }
 
 bool verify_test_session_verify_tests_verify_termination_entries(void) {
@@ -95,13 +106,12 @@ bool verify_test_session_verify_tests_verify_termination_entries(void) {
         "{\"app\":{\"id\":\"example.bounds\",\"name\":\"Bounds\"},"
         "\"live_activities\":[{\"kind\":\"bounds\",\"component\":\"Activity\","
         "\"state\":\"State\",\"preview\":{\"items\":[1,2]},\"push\":true}]}");
-    return session_verify_tests_verify_termination_case(
-               "widget", text_of_bytes(widget_source), text_of_bytes(widget_manifest),
-               TEXT("snapshot_configuration"), TEXT("range(65535)"),
-               TEXT("range(min(65535, 1))"), TEXT("mode.split"),
-               TEXT("mode.slice(0, 1).split"))
-           && session_verify_tests_verify_termination_case(
-               "activity", text_of_bytes(activity_source), activity_manifest,
-               TEXT("snapshot_state"), TEXT("items.join"),
-               TEXT("items.slice(0, 1).join"), (struct slice){}, (struct slice){});
+    bool widget = session_verify_tests_verify_termination_case(
+        "widget", text_of_bytes(widget_source), text_of_bytes(widget_manifest),
+        TEXT("snapshot_configuration"), TEXT("range(65535)"), TEXT("range(min(65535, 1))"),
+        TEXT("mode.split"), TEXT("mode.slice(0, 1).split"));
+    bool activity = session_verify_tests_verify_termination_case(
+        "activity", text_of_bytes(activity_source), activity_manifest, TEXT("snapshot_state"),
+        TEXT("items.join"), TEXT("items.slice(0, 1).join"), (struct slice){}, (struct slice){});
+    return widget && activity;
 }

@@ -57,9 +57,7 @@ static const struct json *src_results_claim(const struct json *receipt, const ch
 
 static bool src_results_run(struct slice source, uint32_t depth, bool answers_enabled,
                             struct src_results_answers *answers, struct json *claim) {
-    char pattern[] =
-        "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode/"
-        "verify-results-XXXXXX";
+    char pattern[] = "/tmp/verify-results-XXXXXX";
     char *root = mkdtemp(pattern);
     if (!root)
         return false;
@@ -207,9 +205,7 @@ static bool src_results_retired_capability_is_refused(void) {
         "  resource item = load(route) as shape Item else empty()\n"
         "  view:\n"
         "    text item.title\n");
-    char pattern[] =
-        "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode/"
-        "verify-results-stale-XXXXXX";
+    char pattern[] = "/tmp/verify-results-stale-XXXXXX";
     char *root = mkdtemp(pattern);
     if (!root)
         return false;
@@ -284,9 +280,7 @@ static void src_results_count_seeded_arrival(struct src_results_seeded_arrivals 
 }
 
 static bool src_results_seed_extra_request_arrival(uint32_t requests) {
-    char pattern[] =
-        "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode/"
-        "verify-results-extra-http-XXXXXX";
+    char pattern[] = "/tmp/verify-results-extra-http-XXXXXX";
     char *root = mkdtemp(pattern);
     if (!root)
         return false;
@@ -354,9 +348,7 @@ static bool src_results_seed_extra_request_arrival(uint32_t requests) {
 }
 
 static bool src_results_seed_extra_app_call_arrival(uint32_t calls) {
-    char pattern[] =
-        "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode/"
-        "verify-results-extra-call-XXXXXX";
+    char pattern[] = "/tmp/verify-results-extra-call-XXXXXX";
     char *root = mkdtemp(pattern);
     if (!root)
         return false;

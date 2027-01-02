@@ -400,21 +400,22 @@ static bool session_verify_tests_cli_state_no_runtime_error_is_checked(void) {
 }
 
 bool verify_test_session_verify_tests_cli_state(void) {
-    return session_verify_tests_cli_state_url_context_lost()
-           && session_verify_tests_cli_state_url_round_trip()
-           && session_verify_tests_cli_state_verify_does_not_move_routed_session()
-           && session_verify_tests_cli_state_termination_within_budget()
-           && session_verify_tests_cli_state_termination_meter_names_limit()
-           && session_verify_tests_cli_state_timers_keep_deadline_order()
-           && session_verify_tests_cli_state_image_routes_and_unread_scene()
-           && session_verify_tests_cli_state_timer_and_sequence_unknown_locations()
-           && session_verify_tests_cli_state_stored_draft_round_trip()
-           && session_verify_tests_cli_state_notes_authored_facts_are_preserved()
-           && session_verify_tests_cli_state_notes_authored_failure_replays()
-           && session_verify_tests_cli_state_lost_clear_is_counterexample()
-           && session_verify_tests_cli_state_enter_submits_save()
-           && session_verify_tests_cli_state_request_failures_are_independent()
-           && session_verify_tests_cli_state_termination_is_independent_of_state_count()
-           && session_verify_tests_cli_state_unread_scene_keeps_unknown_assumptions()
-           && session_verify_tests_cli_state_no_runtime_error_is_checked();
+    bool ok = VERIFY_CLI_CASE(state, url_context_lost);
+    ok &= VERIFY_CLI_CASE(state, url_round_trip);
+    ok &= VERIFY_CLI_CASE(state, verify_does_not_move_routed_session);
+    ok &= VERIFY_CLI_CASE(state, termination_within_budget);
+    ok &= VERIFY_CLI_CASE(state, termination_meter_names_limit);
+    ok &= VERIFY_CLI_CASE(state, timers_keep_deadline_order);
+    ok &= VERIFY_CLI_CASE(state, image_routes_and_unread_scene);
+    ok &= VERIFY_CLI_CASE(state, timer_and_sequence_unknown_locations);
+    ok &= VERIFY_CLI_CASE(state, stored_draft_round_trip);
+    ok &= VERIFY_CLI_CASE(state, notes_authored_facts_are_preserved);
+    ok &= VERIFY_CLI_CASE(state, notes_authored_failure_replays);
+    ok &= VERIFY_CLI_CASE(state, lost_clear_is_counterexample);
+    ok &= VERIFY_CLI_CASE(state, enter_submits_save);
+    ok &= VERIFY_CLI_CASE(state, request_failures_are_independent);
+    ok &= VERIFY_CLI_CASE(state, termination_is_independent_of_state_count);
+    ok &= VERIFY_CLI_CASE(state, unread_scene_keeps_unknown_assumptions);
+    ok &= VERIFY_CLI_CASE(state, no_runtime_error_is_checked);
+    return ok;
 }

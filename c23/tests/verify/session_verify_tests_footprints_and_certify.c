@@ -314,7 +314,7 @@ static bool session_verify_tests_footprints_and_certify_write(
 static bool session_verify_tests_footprints_and_certify_e2e(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-footprint-certify-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -378,7 +378,7 @@ static bool session_verify_tests_footprints_and_certify_e2e(void) {
 static bool session_verify_tests_footprints_and_certify_e2e_false_replay(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-joint-certify-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -429,7 +429,7 @@ static bool session_verify_tests_footprints_and_certify_e2e_false_replay(void) {
 static bool session_verify_tests_footprints_and_certify_typecheck_refusal(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-certify-typecheck-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)

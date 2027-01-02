@@ -329,7 +329,7 @@ int main(int argc, char **argv) {
         {"source", verify_test_src_urls_tests, "source URL regression failed"},
         {"symmetry", verify_test_symmetry, "symmetry regression failed"},
 #if !defined(_WIN32)
-        {"session-cli", verify_regressions_session_cli, "session CLI no-app regression failed"},
+        {"session-cli", verify_regressions_session_cli, "session CLI regressions failed"},
 #endif
         {"scripts", verify_test_tests_script_http, "script HTTP regression failed"},
         {"scripts", verify_test_tests_script_secrets, "script secrets regression failed"},

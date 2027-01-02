@@ -157,7 +157,7 @@ static bool session_verify_tests_cli_basic_video_controls_walk(void) {
 static bool session_verify_tests_cli_basic_no_app_is_refused_by_name(void) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-cli-no-app-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -168,15 +168,16 @@ static bool session_verify_tests_cli_basic_no_app_is_refused_by_name(void) {
                          : json_null();
     bool refused = outcome.findings.count == 1
                    && id.kind == JSON_STRING && slice_is(id.string, "session.no-app");
-    return rmdir(root) == 0 && refused;
+    return session_verify_tests_cli_remove(slice_of(root)) && refused;
 }
 
 bool verify_test_session_verify_tests_cli_basic(void) {
-    return session_verify_tests_cli_basic_hello_receipt()
-           && session_verify_tests_cli_basic_selection_walk()
-           && session_verify_tests_cli_basic_unknown_style()
-           && session_verify_tests_cli_basic_host_requirement()
-           && session_verify_tests_cli_basic_false_control()
-           && session_verify_tests_cli_basic_video_controls_walk()
-           && session_verify_tests_cli_basic_no_app_is_refused_by_name();
+    bool ok = VERIFY_CLI_CASE(basic, hello_receipt);
+    ok &= VERIFY_CLI_CASE(basic, selection_walk);
+    ok &= VERIFY_CLI_CASE(basic, unknown_style);
+    ok &= VERIFY_CLI_CASE(basic, host_requirement);
+    ok &= VERIFY_CLI_CASE(basic, false_control);
+    ok &= VERIFY_CLI_CASE(basic, video_controls_walk);
+    ok &= VERIFY_CLI_CASE(basic, no_app_is_refused_by_name);
+    return ok;
 }

@@ -26,7 +26,7 @@ static bool session_verify_tests_s4_scene_fixture_new(
     struct slice source, struct session_verify_tests_s4_scene_fixture *fixture) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-scene-s4-XXXXXX", slice_of(tmp));
     char *root = mkdtemp((char *)pattern.at);
     if (!root)
@@ -135,7 +135,7 @@ static bool session_verify_tests_s4_run(const char *source,
                                         struct session_verify_tests_s4_fixture *fixture) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T";
+        tmp = "/tmp";
     int length = snprintf(fixture->directory, sizeof fixture->directory,
                           "%s/exact-verify-s4-XXXXXX", tmp);
     if (length < 0 || (size_t)length >= sizeof fixture->directory

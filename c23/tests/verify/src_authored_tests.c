@@ -28,7 +28,7 @@ static bool session_verify_src_authored_tests_write(struct slice path, struct sl
 static struct slice session_verify_src_authored_tests_temp(void) {
     const char *temporary = getenv("TMPDIR");
     if (!temporary || !temporary[0])
-        temporary = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        temporary = "/tmp";
     struct slice pattern =
         format("{}/exact-authored-tests-XXXXXX", slice_of(temporary));
     char *root = mkdtemp((char *)pattern.at);

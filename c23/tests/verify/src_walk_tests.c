@@ -18,7 +18,7 @@ struct src_walk_fixture {
 static bool src_walk_fixture_make(struct src_walk_fixture *fixture, struct slice source) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
-        tmp = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
+        tmp = "/tmp";
     struct slice pattern = format("{}/exact-verify-walk-tests-XXXXXX", slice_of(tmp));
     fixture->root = mkdtemp((char *)pattern.at);
     if (!fixture->root)
