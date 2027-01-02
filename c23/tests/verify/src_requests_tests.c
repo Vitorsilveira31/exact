@@ -389,7 +389,7 @@ static bool src_requests_tests_missing_clipboard_grant_is_refused(void) {
     return !prepared_ok && slice_contains(error, TEXT("clipboard.write")) && removed;
 }
 
-static bool src_requests_tests_http_release_fixture(uint32_t count, struct slice *app,
+static bool src_requests_tests_http_release_fixture(uint32_t count, bool hidden, struct slice *app,
                                                     struct verify_app *prepared) {
     struct builder source = {};
     put(&source,
@@ -402,17 +402,23 @@ static bool src_requests_tests_http_release_fixture(uint32_t count, struct slice
                    "  resource item{} = load(\"{}\") as shape Item else empty()\n",
                    (uint64_t)n, (uint64_t)n);
     put(&source, TEXT("  view:\n    column:\n"));
-    for (uint32_t n = 0; n < count; n++)
-        put_format(&source,
-                   "      if failed(item{}):\n        text \"Failed\" testId=\"failure{}\"\n",
-                   (uint64_t)n, (uint64_t)n);
+    for (uint32_t n = 0; n < count; n++) {
+        if (hidden)
+            put_format(&source,
+                       "      if item{}.title == \"Loaded\":\n"
+                       "        if failed(item{}):\n"
+                       "          text \"Failed\" testId=\"failure{}\"\n",
+                       (uint64_t)n, (uint64_t)n, (uint64_t)n);
+        else
+            put_format(&source, "      text `${{failed(item{})}}`\n", (uint64_t)n);
+    }
     return src_requests_tests_prepare(built(&source), app, prepared);
 }
 
-static bool src_requests_tests_http_probe_law_and_seeded_duplicate(uint32_t count) {
+static bool src_requests_tests_http_probe_law_and_seeded_duplicate(uint32_t count, bool hidden) {
     struct slice app = {};
     struct verify_app prepared = {};
-    if (!src_requests_tests_http_release_fixture(count, &app, &prepared))
+    if (!src_requests_tests_http_release_fixture(count, hidden, &app, &prepared))
         return false;
     struct verify_world *world = verify_world_new(nullptr);
     struct core_engine_core_engine *engine = nullptr;
@@ -439,7 +445,8 @@ static bool src_requests_tests_http_probe_law_and_seeded_duplicate(uint32_t coun
     verify_requests_check(&prepared, &walk, &path, &driven.observed, &original);
     bool baseline = walk.requests.requests == count
                     && walk.requests.outcomes == 5 * (uint64_t)count
-                    && walk.requests.candidates.count == 5 * count;
+                    && !walk.requests.fail_gap.length && !walk.requests.gaps.count
+                    && walk.requests.candidates.count == (hidden ? 5 * count : 0);
     bool all_replayed = baseline;
     EACH (candidate, walk.requests.candidates)
         all_replayed = all_replayed && candidate->replayed;
@@ -455,6 +462,11 @@ static bool src_requests_tests_http_probe_law_and_seeded_duplicate(uint32_t coun
     verify_requests_check(&prepared, &mutated, &path, &driven.observed, &seeded);
     bool mutation_refused = mutated.requests.requests == count + 1
                             && mutated.requests.outcomes == 5 * (uint64_t)(count + 1);
+    if (!baseline || !all_replayed || !mutation_refused)
+        print_error(format("HTTP probes (hidden={}): {} releases, {} outcomes, {} candidates; {}; {}\n",
+                           (uint64_t)hidden, walk.requests.requests, walk.requests.outcomes,
+                           (uint64_t)walk.requests.candidates.count, walk.requests.fail_gap,
+                           walk.requests.gaps.count ? walk.requests.gaps.at[0].why : TEXT("")));
 
     verify_world_drop(world);
     bool removed = src_requests_tests_remove(app, false, false);
@@ -711,15 +723,18 @@ static bool src_requests_tests_authored_stream_delivery_depth(void) {
         "  expect state history == \"Hi!\"\n");
     bool wrote = src_requests_tests_write(manifest, manifest_text)
                  && src_requests_tests_write(tests, test_text);
-    struct cli_session_params params = {
-        .cwd = app,
-        .args = OBJECT({TEXT("depth"), json_u64(0)}),
-    };
+    struct json args = OBJECT({TEXT("depth"), json_u64(0)});
     struct cli_outcome outcome = {};
     if (wrote)
-        outcome = verify_fixture_run(&params);
+        outcome = verify_lib_run_with_prepared(app, &args, nullptr, nullptr, nullptr);
+    const struct json *world = json_get(&outcome.result, TEXT("world"));
     const struct json *properties = json_get(&outcome.result, TEXT("properties"));
-    bool held_both = false, false_too_soon = false;
+    bool omits_stream_events = false, held_both = false, false_too_soon = false;
+    if (world && world->kind == JSON_ARRAY)
+        for (uint32_t i = 0; i < world->array.count; i++)
+            if (world->array.at[i].kind == JSON_STRING
+                && slice_contains(world->array.at[i].string, TEXT("omits stream events")))
+                omits_stream_events = true;
     if (properties && properties->kind == JSON_ARRAY)
         for (uint32_t i = 0; i < properties->array.count; i++) {
             const struct json *fact = json_get(&properties->array.at[i], TEXT("fact"));
@@ -735,7 +750,8 @@ static bool src_requests_tests_authored_stream_delivery_depth(void) {
                                  && slice_is(verdict->string, "false"));
         }
     bool removed = src_requests_tests_remove(app, true, true);
-    return wrote && outcome.findings.count == 0 && held_both && false_too_soon && removed;
+    return wrote && outcome.findings.count == 0 && omits_stream_events && held_both
+           && false_too_soon && removed;
 }
 
 static bool src_requests_tests_report(const char *name, bool passed) {
@@ -745,44 +761,62 @@ static bool src_requests_tests_report(const char *name, bool passed) {
 }
 
 bool verify_test_src_requests_tests(void) {
-    return src_requests_tests_report(
-               "target mapping and guard kind",
-               src_requests_tests_target_mapping_and_guard_kind())
-           && src_requests_tests_report(
-               "candidate target validation",
-               src_requests_tests_candidate_target_validation())
-           && src_requests_tests_report("tail witness", src_requests_tests_tail_witness())
-           && src_requests_tests_report("shared view witness",
-                                        src_requests_tests_shared_view_witness())
-           && src_requests_tests_report("shared view argument guard",
-                                        src_requests_tests_shared_view_argument_guard())
-           && src_requests_tests_report("verification expansion",
-                                        src_requests_tests_verification_expansion())
-           && src_requests_tests_report("candidate snapshot",
-                                        src_requests_tests_candidate_is_a_snapshot())
-           && src_requests_tests_report("app-call failure laws",
-                                        src_requests_tests_app_call_failure_laws())
-           && src_requests_tests_report(
-               "HTTP probe and seeded duplicate (1)",
-               src_requests_tests_http_probe_law_and_seeded_duplicate(1))
-           && src_requests_tests_report(
-               "HTTP probe and seeded duplicate (8)",
-               src_requests_tests_http_probe_law_and_seeded_duplicate(8))
-           && src_requests_tests_report(
-               "app-call seeded duplicate and cancelled boundary",
-               src_requests_tests_app_call_seeded_duplicate_and_cancelled_boundary())
-           && src_requests_tests_report(
-               "spent-delivery refusals",
-               src_requests_tests_spent_delivery_refusals_do_not_abort_probes())
-           && src_requests_tests_report(
-               "missing clipboard grant",
-               src_requests_tests_missing_clipboard_grant_is_refused())
-           && src_requests_tests_report("provider refusals",
-                                        src_requests_tests_provider_refusals_are_distinct())
-           && src_requests_tests_report(
-               "ephemeral collection engine",
-               src_requests_tests_collection_engine_stays_ephemeral())
-           && src_requests_tests_report(
-               "authored stream delivery depth",
-               src_requests_tests_authored_stream_delivery_depth());
+    bool passed = true;
+    passed = src_requests_tests_report(
+                 "target mapping and guard kind",
+                 src_requests_tests_target_mapping_and_guard_kind())
+             && passed;
+    passed = src_requests_tests_report(
+                 "candidate target validation",
+                 src_requests_tests_candidate_target_validation())
+             && passed;
+    passed = src_requests_tests_report("tail witness", src_requests_tests_tail_witness())
+             && passed;
+    passed = src_requests_tests_report("shared view witness",
+                                       src_requests_tests_shared_view_witness())
+             && passed;
+    passed = src_requests_tests_report("shared view argument guard",
+                                       src_requests_tests_shared_view_argument_guard())
+             && passed;
+    passed = src_requests_tests_report("verification expansion",
+                                       src_requests_tests_verification_expansion())
+             && passed;
+    passed = src_requests_tests_report("candidate snapshot",
+                                       src_requests_tests_candidate_is_a_snapshot())
+             && passed;
+    passed = src_requests_tests_report("app-call failure laws",
+                                       src_requests_tests_app_call_failure_laws())
+             && passed;
+    for (uint32_t size = 1; size <= 8; size *= 8) {
+        passed = src_requests_tests_report("HTTP probe and seeded duplicate",
+                                           src_requests_tests_http_probe_law_and_seeded_duplicate(size, false))
+                 && passed;
+        passed = src_requests_tests_report("hidden HTTP failure replay",
+                                           src_requests_tests_http_probe_law_and_seeded_duplicate(size, true))
+                 && passed;
+    }
+    passed = src_requests_tests_report(
+                 "app-call seeded duplicate and cancelled boundary",
+                 src_requests_tests_app_call_seeded_duplicate_and_cancelled_boundary())
+             && passed;
+    passed = src_requests_tests_report(
+                 "spent-delivery refusals",
+                 src_requests_tests_spent_delivery_refusals_do_not_abort_probes())
+             && passed;
+    passed = src_requests_tests_report(
+                 "missing clipboard grant",
+                 src_requests_tests_missing_clipboard_grant_is_refused())
+             && passed;
+    passed = src_requests_tests_report("provider refusals",
+                                       src_requests_tests_provider_refusals_are_distinct())
+             && passed;
+    passed = src_requests_tests_report(
+                 "ephemeral collection engine",
+                 src_requests_tests_collection_engine_stays_ephemeral())
+             && passed;
+    passed = src_requests_tests_report(
+                 "authored stream delivery depth",
+                 src_requests_tests_authored_stream_delivery_depth())
+             && passed;
+    return passed;
 }

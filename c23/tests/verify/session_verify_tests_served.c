@@ -77,7 +77,7 @@ static bool served_test_checkpoint(struct verify_child_client *client, struct sl
 static bool served_test_turn_count(struct verify_child_client *client, uint32_t *count) {
     struct json answer = {};
     struct slice ignored = {};
-    if (!served_test_call(client, json_text(TEXT("turns")), &answer, &ignored))
+    if (!served_test_call(client, OBJECT({TEXT("turns"), json_u64(0)}), &answer, &ignored))
         return false;
     const struct json *turns = json_get(&answer, TEXT("turns"));
     if (!turns || turns->kind != JSON_ARRAY)
@@ -102,7 +102,8 @@ static bool served_test_prepare_session(struct served_fixture *fixture, const ch
         return false;
     struct slice error = {};
     struct json settings = json_object();
-    if (!verify_child_process_start(fixture->app, fixture->dir, (struct slice){}, &settings,
+    struct slice journal = path_join(fixture->root, TEXT("journal"));
+    if (!verify_child_process_start(fixture->app, fixture->dir, journal, &settings,
                                     &fixture->process, &error))
         return false;
     struct slice ready = {};
@@ -135,26 +136,24 @@ static bool served_test_press_increment(struct verify_child_client *client) {
     if (!node || !json_is_u64(node, &node_id) || node_id > UINT32_MAX)
         return false;
     struct json event = OBJECT({TEXT("Press"), OBJECT({TEXT("node"), json_u64(node_id)})});
-    return served_test_call(client, OBJECT({TEXT("input"), event}), &answer, &checkpoint)
-           && json_get(&answer, TEXT("verdict")) != nullptr;
+    if (!served_test_call(client, OBJECT({TEXT("input"), event}), &answer, &checkpoint))
+        return false;
+    struct json verdict = json_member(&answer, TEXT("verdict"));
+    return verdict.kind == JSON_STRING && slice_is(verdict.string, "Accepted");
 }
 
-static void served_test_finish_session(struct served_fixture *fixture) {
+static bool served_test_finish_session(struct served_fixture *fixture) {
     struct slice ignored = {};
     if (fixture->client.fd < 0 && fixture->process.pid >= 0)
         (void)verify_child_client_connect(fixture->dir, &fixture->client, &ignored);
-    if (fixture->client.fd >= 0)
-        (void)verify_child_client_close(&fixture->client, &ignored);
+    bool closed = fixture->client.fd >= 0 && verify_child_client_close(&fixture->client, &ignored);
     verify_child_client_disconnect(&fixture->client);
     int32_t status = -1;
-    if (fixture->process.pid >= 0)
-        (void)verify_child_process_wait(&fixture->process, &status, &ignored);
-    if (fixture->process.stderr_path.length)
-        (void)unlink(slice_c(fixture->process.stderr_path));
-    if (fixture->dir.length)
-        (void)rmdir(slice_c(fixture->dir));
-    if (fixture->root.length)
-        (void)rmdir(slice_c(fixture->root));
+    bool exited = fixture->process.pid >= 0
+                  && verify_child_process_wait(&fixture->process, &status, &ignored) && status == 0;
+    struct file_error error = {};
+    bool removed = !fixture->root.length || directory_remove_all(fixture->root, &error);
+    return closed && exited && removed;
 }
 
 static bool served_test_receipt(struct verify_child_client *client) {
@@ -170,13 +169,16 @@ static bool served_test_receipt(struct verify_child_client *client) {
     const struct json *coverage = json_get(&outcome.result, TEXT("coverage"));
     const struct json *claims = json_get(&outcome.result, TEXT("claims"));
     const struct json *properties = json_get(&outcome.result, TEXT("properties"));
-    return coverage && coverage->kind == JSON_STRING
+    bool ok = coverage && coverage->kind == JSON_STRING
            && slice_equal(coverage->string, TEXT("incomplete"))
            && claims && claims->kind == JSON_ARRAY
            && properties && properties->kind == JSON_ARRAY
            && slice_starts(
                outcome.text,
                TEXT("verify routes: incomplete (hostless): 6 held, 0 false, 1 unknown"));
+    if (!ok)
+        print_error(format("served receipt: {} / {}\n", outcome.text, json_print(json_array(outcome.findings))));
+    return ok;
 }
 
 struct served_test_callback {
@@ -259,8 +261,7 @@ bool verify_test_session_verify_tests_served(void) {
                      && served_test_checkpoint(&real.client, &after)
                      && served_test_turn_count(&real.client, &turns_after)
                      && slice_equal(before, after) && turns_before == turns_after;
-    served_test_finish_session(&real);
-    if (!unchanged)
+    if (!served_test_finish_session(&real) || !unchanged)
         return false;
 
     struct served_fixture seeded = {.process.pid = -1, .client.fd = -1};
@@ -269,6 +270,5 @@ bool verify_test_session_verify_tests_served(void) {
         return false;
     }
     bool refused = served_test_mutation_is_refused(&seeded);
-    served_test_finish_session(&seeded);
-    return refused;
+    return served_test_finish_session(&seeded) && refused;
 }

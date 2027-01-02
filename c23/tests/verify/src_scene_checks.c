@@ -14,6 +14,8 @@ struct scene_checks_fixture {
     struct snapshot_snapshot scene;
 };
 
+static void scene_checks_fixture_drop(struct scene_checks_fixture *fixture);
+
 static bool scene_checks_fixture_new(struct slice source, struct scene_checks_fixture *fixture) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !tmp[0])
@@ -28,47 +30,59 @@ static bool scene_checks_fixture_new(struct slice source, struct scene_checks_fi
     struct slice app_file = path_join(fixture->app_dir, TEXT("app.contract"));
     FILE *file = fopen(slice_c(app_file), "wb");
     if (!file) {
-        rmdir(slice_c(fixture->root));
+        scene_checks_fixture_drop(fixture);
         return false;
     }
     bool wrote = fwrite(source.at, 1, source.length, file) == source.length;
     bool closed = fclose(file) == 0;
     if (!wrote || !closed) {
-        unlink(slice_c(app_file));
-        rmdir(slice_c(fixture->root));
+        scene_checks_fixture_drop(fixture);
         return false;
     }
 
     struct verify_app app = {};
     struct slice error = {};
     struct verify_collection_engine *collection = nullptr;
-    if (!verify_prepare(fixture->app_dir, nullptr, false, &app, &error)
-        || !verify_make_engine(&app, &fixture->engine, &collection, &error)
-        || collection) {
-        unlink(slice_c(app_file));
-        rmdir(slice_c(fixture->root));
+    if (!verify_prepare(fixture->app_dir, nullptr, false, &app, &error)) {
+        fprintf(stderr, "scene-check: verify_prepare refused: %.*s\n", (int)error.length,
+                error.at ? error.at : "");
+        scene_checks_fixture_drop(fixture);
+        return false;
+    }
+    if (!verify_make_engine(&app, &fixture->engine, &collection, &error) || collection) {
+        fprintf(stderr, "scene-check: engine creation refused or returned collection: %.*s\n",
+                (int)error.length, error.at ? error.at : "");
+        scene_checks_fixture_drop(fixture);
         return false;
     }
     struct slice opened = {};
     struct model_refusal refusal = {};
     if (!core_engine_core_engine_open(fixture->engine, TEXT("/"), &opened, &refusal)) {
-        unlink(slice_c(app_file));
-        rmdir(slice_c(fixture->root));
+        fprintf(stderr, "scene-check: open / refused\n");
+        scene_checks_fixture_drop(fixture);
         return false;
     }
     (void)core_engine_core_engine_resize(
         fixture->engine, (struct api_viewport){320.f, 240.f, 16.f});
     if (!dev_read_scene_raw(fixture->engine, &fixture->scene, &error)) {
-        unlink(slice_c(app_file));
-        rmdir(slice_c(fixture->root));
+        fprintf(stderr, "scene-check: initial scene read failed: %.*s\n", (int)error.length,
+                error.at ? error.at : "");
+        scene_checks_fixture_drop(fixture);
         return false;
     }
     return true;
 }
 
 static void scene_checks_fixture_drop(struct scene_checks_fixture *fixture) {
+    if (fixture->engine) {
+        core_engine_core_engine_drop(fixture->engine);
+        fixture->engine = nullptr;
+    }
+    if (!fixture->root.length)
+        return;
     unlink(slice_c(path_join(fixture->root, TEXT("app.contract"))));
     rmdir(slice_c(fixture->root));
+    fixture->root = (struct slice){};
 }
 
 static bool scene_checks_find_node(struct core_engine_core_engine *engine, struct slice test_id,
@@ -251,16 +265,20 @@ static bool scene_checks_modal_focus(void) {
     if (!scene_checks_fixture_new(slice_of(source), &fixture))
         return false;
     if (!scene_checks_press(fixture.engine, TEXT("open-modal"))) {
+        fprintf(stderr, "scene-check: could not press open-modal control\n");
         scene_checks_fixture_drop(&fixture);
         return false;
     }
     struct slice error = {};
     if (!dev_read_scene_raw(fixture.engine, &fixture.scene, &error)) {
+        fprintf(stderr, "scene-check: modal scene read failed: %.*s\n", (int)error.length,
+                error.at ? error.at : "");
         scene_checks_fixture_drop(&fixture);
         return false;
     }
     uint32_t modal = 0, inside = 0, outside = 0;
     if (!scene_checks_modal_nodes(&fixture.scene, &modal, &inside, &outside)) {
+        fprintf(stderr, "scene-check: could not find active modal and inside/outside nodes\n");
         scene_checks_fixture_drop(&fixture);
         return false;
     }
@@ -278,12 +296,24 @@ static bool scene_checks_modal_focus(void) {
         escape_reported |= slice_contains(escaped.violations.at[i], TEXT("modal focus escape"));
     bool ok = contained.violations.count == 0 && escape_reported
               && missing_restore.violations.count == 1;
+    if (contained.violations.count)
+        fprintf(stderr, "scene-check: contained modal focus produced %u violation(s); first: %.*s\n",
+                contained.violations.count, (int)contained.violations.at[0].length,
+                contained.violations.at[0].at);
+    else if (!escape_reported)
+        fprintf(stderr, "scene-check: outside focus did not report modal focus escape (%u violation(s))\n",
+                escaped.violations.count);
+    else if (missing_restore.violations.count != 1)
+        fprintf(stderr, "scene-check: missing Back restoration produced %u violation(s), expected 1\n",
+                missing_restore.violations.count);
+    else if (!slice_contains(missing_restore.violations.at[0], TEXT("Back focus restoration")))
+        fprintf(stderr, "scene-check: missing Back restoration had unexpected first violation: %.*s\n",
+                (int)missing_restore.violations.at[0].length, missing_restore.violations.at[0].at);
     scene_checks_fixture_drop(&fixture);
     return ok;
 }
 
-static bool scene_checks_covered_routes(void) {
-    static const char source[] =
+static const char scene_checks_route_source[] =
         "routes nav:\n"
         "  home \"/\":\n"
         "    detail \"/detail\"\n"
@@ -291,17 +321,27 @@ static bool scene_checks_covered_routes(void) {
         "  action detail:\n"
         "    nav = push(nav, \"/detail\")\n"
         "  view:\n"
-        "    button press=detail testId=\"open-detail\":\n"
-        "      text \"Detail\"\n";
+        "    main navigationBack=\"back\" width=\"100%\" height=\"100%\":\n"
+        "      for entry in stack(nav) key=entry.id:\n"
+        "        column navigationKey=`${entry.id}` position=\"absolute\" inset=0:\n"
+        "          if entry.name == \"home\":\n"
+        "            button \"Detail\" press=detail testId=\"open-detail\"\n"
+        "          if entry.name == \"detail\":\n"
+        "            text \"Detail\"\n";
+
+static bool scene_checks_covered_routes(void) {
     struct scene_checks_fixture fixture = {};
-    if (!scene_checks_fixture_new(slice_of(source), &fixture))
+    if (!scene_checks_fixture_new(slice_of(scene_checks_route_source), &fixture))
         return false;
     if (!scene_checks_press(fixture.engine, TEXT("open-detail"))) {
+        fprintf(stderr, "scene-check: could not press open-detail control\n");
         scene_checks_fixture_drop(&fixture);
         return false;
     }
     struct slice error = {};
     if (!dev_read_scene_raw(fixture.engine, &fixture.scene, &error)) {
+        fprintf(stderr, "scene-check: route scene read failed: %.*s\n", (int)error.length,
+                error.at ? error.at : "");
         scene_checks_fixture_drop(&fixture);
         return false;
     }
@@ -315,6 +355,12 @@ static bool scene_checks_covered_routes(void) {
         struct verify_route_cover_report report =
             verify_check_covered_routes(&fixture.scene, &opaque);
         valid = report.violations.count == 0;
+        if (!valid)
+            fprintf(stderr, "scene-check: covered-route policy reported %u violation(s); first: %.*s\n",
+                    report.violations.count, report.violations.count ? (int)report.violations.at[0].length : 0,
+                    report.violations.count ? report.violations.at[0].at : "");
+    } else {
+        fprintf(stderr, "scene-check: route fixture has %u entries, expected at least 2\n", entries.count);
     }
     scene_checks_fixture_drop(&fixture);
     return valid;

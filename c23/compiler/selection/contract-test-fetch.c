@@ -341,8 +341,7 @@ void contract_test_fetch_reload(struct contract_test *t) {
     if (!t->fetch)
         return;
     t->fetch->opening.count = 0;
-    EACH (entry, t->fetch->deferrals)
-        entry->pending.count = 0;
+    t->fetch->deferrals.count = 0;
     contract_test_fetch_input(t);
 }
 

@@ -84,13 +84,10 @@ static bool session_verify_tests_exact_state_write(struct slice path, const char
 static struct cli_outcome session_verify_tests_exact_state_run(
     const struct session_verify_tests_exact_state_app *app, uint64_t depth, uint64_t budget,
     struct slice merge) {
-    struct cli_session_params params = {
-        .cwd = app->directory,
-        .args = OBJECT({TEXT("depth"), json_u64(depth)},
-                       {TEXT("budget"), json_u64(budget)},
-                       {TEXT("merge"), json_text(merge)}),
-    };
-    return verify_fixture_run(&params);
+    struct json args = OBJECT({TEXT("depth"), json_u64(depth)},
+                              {TEXT("states"), json_u64(budget)},
+                              {TEXT("merge"), json_text(merge)});
+    return verify_lib_run_with_prepared(app->directory, &args, nullptr, nullptr, nullptr);
 }
 
 static const struct json *session_verify_tests_exact_state_claim(
@@ -138,6 +135,7 @@ static bool session_verify_tests_exact_state_walk_is(
 #if EXACT_NATIVE
     return status && status->kind == JSON_STRING && slice_is(status->string, "DEGRADED")
            && opaque && opaque->kind == JSON_ARRAY && opaque->array.count == 1
+           && opaque->array.at[0].kind == JSON_STRING
            && slice_is(opaque->array.at[0].string, "CoreEngine.native");
 #else
     return status && status->kind == JSON_STRING && slice_is(status->string, "COMPLETE")
@@ -930,24 +928,31 @@ static bool session_verify_tests_exact_state_queued_boundary(void) {
 }
 
 bool verify_test_session_verify_tests_exact_state(void) {
-    return session_verify_tests_exact_state_provider_bytes()
-           && session_verify_tests_exact_state_collision_index()
-           && session_verify_tests_exact_state_signed_zero()
-           && session_verify_tests_exact_state_replay()
-           && session_verify_tests_exact_state_toggle_cycle_and_cut()
-           && session_verify_tests_exact_state_after_properties()
-           && session_verify_tests_exact_state_radio_actions()
-           && session_verify_tests_exact_state_timer_reaches_after()
-           && session_verify_tests_exact_state_refused_timer_is_not_after_clock()
-           && session_verify_tests_exact_state_budget_keeps_destination()
-           && session_verify_tests_exact_state_nested_list_scroll()
-           && session_verify_tests_exact_state_wide_color()
-           && session_verify_tests_exact_state_refused_merge_name()
-           && session_verify_tests_exact_state_existing_apps()
-           && session_verify_tests_exact_state_linear_work()
-           && session_verify_tests_exact_state_unrelated_walk_replay()
-           && session_verify_tests_exact_state_hidden_resource()
-           && session_verify_tests_exact_state_absolute_clock()
-           && session_verify_tests_exact_state_queued_boundary()
-           && verify_test_session_verify_src_canonical();
+    bool ok = true;
+#define EXACT_STATE_CASE(name) \
+    if (!session_verify_tests_exact_state_##name()) { \
+        fprintf(stderr, "exact-state failed: %s\n", #name); \
+        ok = false; \
+    }
+    EXACT_STATE_CASE(provider_bytes)
+    EXACT_STATE_CASE(collision_index)
+    EXACT_STATE_CASE(signed_zero)
+    EXACT_STATE_CASE(replay)
+    EXACT_STATE_CASE(toggle_cycle_and_cut)
+    EXACT_STATE_CASE(after_properties)
+    EXACT_STATE_CASE(radio_actions)
+    EXACT_STATE_CASE(timer_reaches_after)
+    EXACT_STATE_CASE(refused_timer_is_not_after_clock)
+    EXACT_STATE_CASE(budget_keeps_destination)
+    EXACT_STATE_CASE(nested_list_scroll)
+    EXACT_STATE_CASE(wide_color)
+    EXACT_STATE_CASE(refused_merge_name)
+    EXACT_STATE_CASE(existing_apps)
+    EXACT_STATE_CASE(linear_work)
+    EXACT_STATE_CASE(unrelated_walk_replay)
+    EXACT_STATE_CASE(hidden_resource)
+    EXACT_STATE_CASE(absolute_clock)
+    EXACT_STATE_CASE(queued_boundary)
+#undef EXACT_STATE_CASE
+    return verify_test_session_verify_src_canonical() && ok;
 }

@@ -14,14 +14,19 @@ static bool session_verify_tests_footprints_and_certify_frames(void) {
         "component Probe:\n"
         "  state probeSlot = 0\n"
         "  state userSlot = 0\n"
+        "  task poll mount:\n"
+        "    every(1000, tick)\n"
         "  action helper:\n"
         "    probeSlot = probeSlot + 1\n"
         "  action tick:\n"
         "    helper()\n"
+        "  action userTap:\n"
+        "    userSlot = userSlot + 1\n"
         "  after clock \"probe only writes probeSlot\":\n"
         "    only writes probeSlot\n"
         "  view:\n"
-        "    text \"probe\"\n";
+        "    button press=userTap testId=\"tap\":\n"
+        "      text `${probeSlot}`\n";
     struct ast_file file = {};
     struct expanded expanded = {};
     struct syntax_error syntax = {};
@@ -41,22 +46,11 @@ static bool session_verify_tests_footprints_and_certify_frames(void) {
         || !slice_is(clean.writes.at[0], "probeSlot") || !clean.visited)
         return false;
 
-    static const char seeded[] =
-        "component Probe:\n"
-        "  state probeSlot = 0\n"
-        "  state userSlot = 0\n"
-        "  action helper:\n"
-        "    probeSlot = probeSlot + 1\n"
-        "    userSlot = 99\n"
-        "  action tick:\n"
-        "    helper()\n"
-        "  after clock \"probe only writes probeSlot\":\n"
-        "    only writes probeSlot\n"
-        "  view:\n"
-        "    text \"probe\"\n";
+    struct slice seeded = slice_replace(slice_of(source), TEXT("  action helper:\n"),
+                                        TEXT("  action helper:\n    userSlot = 99\n"));
     struct ast_file bad_file = {};
     struct expanded bad_expanded = {};
-    if (!parser_parse_source(slice_of(seeded), 0, &bad_file, &syntax)
+    if (!parser_parse_source(seeded, 0, &bad_file, &syntax)
         || !inline_expand(&bad_file, &bad_expanded, &syntax)
         || !properties_cert_compute_footprints(&bad_file, &bad_expanded, &footprints))
         return false;
@@ -347,7 +341,7 @@ static bool session_verify_tests_footprints_and_certify_e2e(void) {
                                                                     slice_of(sidecar));
     struct cli_session_params params = {
         .cwd = app,
-        .args = OBJECT({TEXT("depth"), json_u64(2)}, {TEXT("budget"), json_u64(32)}),
+        .args = OBJECT({TEXT("depth"), json_u64(2)}, {TEXT("states"), json_u64(32)}),
     };
     struct cli_outcome outcome = {};
     if (ok)
@@ -401,7 +395,7 @@ static bool session_verify_tests_footprints_and_certify_e2e_false_replay(void) {
     bool ok = session_verify_tests_footprints_and_certify_write(app_path, slice_of(source));
     struct cli_session_params params = {
         .cwd = app,
-        .args = OBJECT({TEXT("depth"), json_u64(1)}, {TEXT("budget"), json_u64(32)}),
+        .args = OBJECT({TEXT("depth"), json_u64(1)}, {TEXT("states"), json_u64(32)}),
     };
     struct cli_outcome outcome = {};
     if (ok)
@@ -1029,7 +1023,6 @@ bool verify_test_session_verify_tests_footprints_and_certify(void) {
         if (!checks[i].run()) {
             fprintf(stderr, "footprints-and-certify failed: %s\n", checks[i].name);
             ok = false;
-            break;
         }
     }
     arena_end(arena);
