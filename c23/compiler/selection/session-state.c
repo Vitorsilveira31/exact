@@ -338,6 +338,7 @@ static void books_take(struct session_state *state) {
     }
     struct u64_list cancelled = core_engine_core_engine_take_cancelled(state->engine);
     EACH (ticket, cancelled) {
+        session_state_ticket_remove(&state->withheld_calls, *ticket);
         if (session_state_ticket_remove(&state->outstanding, *ticket))
             ticket_add(&state->retired, *ticket);
         PUSH(&state->cancelled, *ticket);
@@ -457,10 +458,6 @@ static struct json progress_json(struct session_state *state) {
                   {TEXT("position"), position});
 }
 
-bool session_state_book_is_call(const struct session_book_entry *entry) {
-    return slice_is(entry->seen.method, "call");
-}
-
 static struct json seen_list_json(const struct session_seen_list *list) {
     struct json_list out = {};
     EACH (seen, *list)
@@ -472,7 +469,7 @@ static struct session_seen_list outstanding_seen(struct session_state *state) {
     struct session_seen_list out = {};
     EACH (ticket, state->outstanding) {
         struct session_book_entry *entry = session_state_book_find(state, *ticket);
-        if (entry && !session_state_book_is_call(entry))
+        if (entry && (!session_state_book_is_call(entry) || ticket_has(&state->withheld_calls, *ticket)))
             PUSH(&out, entry->seen);
     }
     return out;
@@ -633,6 +630,7 @@ static enum verdict land(struct session_state *state, struct session_book_entry 
     struct api_reply saved = reply;
     enum verdict verdict = core_engine_core_engine_deliver(state->engine, &capability, reply);
     session_state_ticket_remove(&state->outstanding, ticket);
+    session_state_ticket_remove(&state->withheld_calls, ticket);
     absorb(state, true, ticket, saved);
     return verdict;
 }
@@ -1355,14 +1353,12 @@ static bool shown_texts(struct session_state *state, struct slice test_id, struc
     return true;
 }
 
-static bool held_waiting_for_calls(const struct session_state *state) {
-    EACH (ticket, state->outstanding)
-        if (ticket_has(&state->outstanding, *ticket)) {
-            struct session_book_entry *entry =
-                (struct session_book_entry *)session_state_book_find((struct session_state *)state, *ticket);
-            if (entry && session_state_book_is_call(entry))
-                return true;
-        }
+static bool held_waiting_for_calls(struct session_state *state) {
+    EACH (ticket, state->outstanding) {
+        struct session_book_entry *entry = session_state_book_find(state, *ticket);
+        if (entry && session_state_book_is_call(entry) && !ticket_has(&state->withheld_calls, *ticket))
+            return true;
+    }
     return false;
 }
 
@@ -1376,13 +1372,8 @@ bool session_state_holds(struct session_state *state, const struct json *until, 
     }
     if (until->kind == JSON_STRING) {
         if (slice_is(until->string, "test_data")) {
-            if (held_waiting_for_calls(state)) {
-                *seen = TEXT("app calls outstanding");
-                *met = false;
-            } else {
-                *seen = TEXT("app calls settled");
-                *met = true;
-            }
+            *met = !held_waiting_for_calls(state);
+            *seen = *met ? TEXT("app calls settled") : TEXT("app calls outstanding");
             return true;
         }
         *seen = format("unknown wait condition `{}`", until->string);
@@ -1489,9 +1480,17 @@ bool session_state_admit_wait(struct session_state *state, const struct json *un
             return false;
         }
 #else
-        (void)state;
         (void)refused;
 #endif
+        // Replay waits only after answering every dispatched call except those waiting for HTTP.
+        // A batch held for failure injection never reaches this wait.
+        if (state->factory && state->factory->replay_calls) {
+            EACH (ticket, state->outstanding) {
+                struct session_book_entry *entry = session_state_book_find(state, *ticket);
+                if (entry && session_state_book_is_call(entry) && !ticket_has(&state->asked, *ticket))
+                    ticket_add(&state->withheld_calls, *ticket);
+            }
+        }
     }
     return true;
 }

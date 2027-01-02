@@ -23,7 +23,9 @@ void session_state_step_between(uint64_t *count, uint64_t *digest,
                                 const struct session_between *entry);
 struct session_book_entry *session_state_book_find(struct session_state *state, uint64_t ticket);
 bool session_state_ticket_remove(struct u64_list *list, uint64_t ticket);
-bool session_state_book_is_call(const struct session_book_entry *entry);
+static inline bool session_state_book_is_call(const struct session_book_entry *entry) {
+    return slice_is(entry->seen.method, "call");
+}
 bool session_state_select_query(struct session_state *state, const struct json *query,
                                 struct json *selection, struct slice *error);
 bool session_state_reopen(struct session_state *state, struct slice id, struct json *answer,

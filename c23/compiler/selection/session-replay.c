@@ -257,7 +257,7 @@ bool session_state_reopen(struct session_state *state, struct slice id, struct j
     state->outstanding = fresh->outstanding;
     state->retired = fresh->retired;
     state->asked = fresh->asked;
-    state->dispatched_calls = fresh->dispatched_calls;
+    state->withheld_calls = fresh->withheld_calls;
     state->cancelled = (struct u64_list){};
     state->work = reissued;
     state->seen_engine = fresh->seen_engine;

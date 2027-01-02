@@ -112,7 +112,7 @@ struct session_state {
     struct u64_list outstanding;
     struct u64_list retired;
     struct u64_list asked;
-    struct u64_list dispatched_calls;
+    struct u64_list withheld_calls;
     struct u64_list cancelled;
     struct session_seen_list work;
     uint64_t seen_engine, seen_presented;

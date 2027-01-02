@@ -54,14 +54,17 @@ static bool verify_replay_close(struct session_client *client, struct slice *err
 }
 
 static bool verify_replay_answer(const struct verify_world *world, const struct verify_work *call,
-                                  struct api_reply *reply) {
+                                  struct api_reply *reply, bool *withheld) {
+    *withheld = false;
     if (verify_world_account_get(world, call->url, reply))
         return true;
     const struct verify_world_cache_entry *entry = verify_world_cached(
         world, call->url, call->body_bytes, call->target, verify_world_reads_target(world));
-    if (!entry || !entry->has_reply)
+    if (!entry)
         return false;
-    *reply = entry->reply;
+    *withheld = !entry->has_reply;
+    if (entry->has_reply)
+        *reply = entry->reply;
     return true;
 }
 
@@ -89,10 +92,13 @@ static bool verify_replay_settle(struct session_client *client, const struct ver
             if (!slice_is(call->method, "call"))
                 continue;
             struct api_reply reply = {};
-            if (!world || !verify_replay_answer(world, call, &reply)) {
+            bool withheld = false;
+            if (!world || !verify_replay_answer(world, call, &reply, &withheld)) {
                 *error = format("the walk kept no answer for app call `{}`", call->url);
                 return false;
             }
+            if (withheld)
+                continue;
             const struct json *capability = json_get(&work.array.at[i], TEXT("capability"));
             struct json delivery = OBJECT({TEXT("capability"), *capability},
                                           {TEXT("reply"), session_json_reply(&reply)});
