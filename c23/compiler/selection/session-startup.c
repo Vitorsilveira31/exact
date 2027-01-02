@@ -1,5 +1,6 @@
 // session/src/startup.rs and session/src/lib.rs engine creation
 #include "session-startup.h"
+#include "contract-test.h"
 #include "manifest.h"
 #include "../driver/driver.h"
 #include "../driver/forma-params.h"
@@ -9,8 +10,6 @@
 #include "../core-engine/development-scene.h"
 #include "../core-engine/development-state.h"
 #include "../model/verdict.h"
-
-struct scene_metrics contract_test_measure(void *, const struct text_measure_request *request);
 
 uint64_t session_startup_identity(struct slice app) {
     return (session_digest(0, app) >> 1) | 1;
@@ -71,8 +70,10 @@ static bool compile_app(void *context, struct compile_cx *cx, struct port_compil
     return true;
 }
 
-static bool prepare_links(const struct plan *plan, const struct source_map *map,
-                          struct core_plan_links *links, struct slice *error) {
+bool session_model_links(const struct plan *plan, const struct source_map *map,
+                         bool verify, bool offline_images, struct core_plan_links *links,
+                         bool *unsupported, struct slice *error) {
+    *unsupported = false;
     struct json manifest = map->sources && map->sources->manifest.some
                                ? map->sources->manifest.value.json
                                : json_object();
@@ -81,18 +82,43 @@ static bool prepare_links(const struct plan *plan, const struct source_map *map,
         *error = format("the app refused: {}", *error);
         return false;
     }
-    struct core_plan_links built = development_dynamic_window(METRICS_COLUMN_WEB, false);
-    built.property_mask = (built.property_mask & ~TABS) | panels_tabs(plan) | IMAGES | IMAGE_ERRORS;
-    built = core_plan_links_with_clipboard_writer(built, slice_is(writer, "1"));
-    built = core_plan_links_with_wakelock(built, true);
-    built = core_plan_links_with_orientationlock(built, true);
-    built.native = &NATIVE_TABLES_PREVIEW;
-    *links = built;
-    return true;
+    struct slice reasons[2] = {};
+    for (unsigned ios = 0; ios <= (unsigned)verify; ios++) {
+        enum metrics_column column = ios ? METRICS_COLUMN_IOS : METRICS_COLUMN_WEB;
+        struct core_plan_links built = development_dynamic_window(column, verify && !offline_images);
+        built.theme = (struct theme_link_option){true, development_dynamic_theme((struct theme_link){
+            .colour = theme_any_token, .open = session_theme_open_true,
+            .themed = theme_themed_full, .contextual = true})};
+        built.property_mask = (built.property_mask & ~TABS) | panels_tabs(plan);
+        if (!offline_images)
+            built.property_mask |= IMAGES | IMAGE_ERRORS;
+        built = core_plan_links_with_clipboard_writer(built, slice_is(writer, "1"));
+        built = core_plan_links_with_wakelock(built, true);
+        built = core_plan_links_with_orientationlock(built, true);
+        if (ios) {
+            built.native = &NATIVE_TABLES_UIKIT_TEST;
+        } else {
+            struct native_tables *portable = BOX(NATIVE_TABLES_PREVIEW);
+            portable->host = (struct admission_host_option){true, ADMISSION_HOST_PORTABLE};
+            portable->unpainted = verify;
+            built.native = portable;
+        }
+        if (session_model_admit(plan, map, built, &reasons[ios])) {
+            *links = built;
+            return true;
+        }
+    }
+    *unsupported = true;
+    *error = verify
+        ? format("The app cannot run without a host.\nWith the web's rules: A test cannot run {}\nWith iOS's rules: A test cannot run {}\nTest it in a browser with `exact test web`.",
+                 reasons[0], reasons[1])
+        : format("The app cannot run without a host. A session cannot run {} Open it in a browser with `exact open web /`.",
+                 reasons[0]);
+    return false;
 }
 
-bool session_startup_create(void *context, struct core_engine_core_engine **out,
-                            struct slice *error) {
+static bool create_engine(void *context, bool replay, struct core_engine_core_engine **out,
+                          struct slice *error) {
     struct slice app = *(const struct slice *)context;
     struct compile_session session = compile_session_for_target((struct slice_option){});
     struct port_compiled compiled = {};
@@ -111,7 +137,8 @@ bool session_startup_create(void *context, struct core_engine_core_engine **out,
     struct source_map *map = NEW(struct source_map);
     *map = compiled.ordinary.second;
     struct core_plan_links links = {};
-    TRY(prepare_links(plan, map, &links, error));
+    bool unsupported;
+    TRY(session_model_links(plan, map, replay, false, &links, &unsupported, error));
     struct api_viewport viewport = {390, 844, 17};
     struct styled_platform platform = {
         .measure = contract_test_measure,
@@ -136,6 +163,16 @@ bool session_startup_create(void *context, struct core_engine_core_engine **out,
     TRY(dev_install_state(engine, &dev, false, (struct unlaid_list){}, error));
     *out = engine;
     return true;
+}
+
+bool session_startup_create(void *context, struct core_engine_core_engine **out,
+                            struct slice *error) {
+    return create_engine(context, false, out, error);
+}
+
+bool session_replay_create(void *context, struct core_engine_core_engine **out,
+                           struct slice *error) {
+    return create_engine(context, true, out, error);
 }
 
 struct session_engine_factory session_startup_factory(struct slice app) {

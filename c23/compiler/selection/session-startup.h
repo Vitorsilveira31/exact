@@ -6,6 +6,11 @@
 // Compile the app's app.contract into a hostless development engine.
 bool session_startup_create(void *context, struct core_engine_core_engine **out,
                             struct slice *error);
+bool session_replay_create(void *context, struct core_engine_core_engine **out,
+                           struct slice *error);
+bool session_model_links(const struct plan *plan, const struct source_map *map,
+                         bool verify, bool offline_images, struct core_plan_links *links,
+                         bool *unsupported, struct slice *error);
 // Factory over the canonical app directory `app`.
 struct session_engine_factory session_startup_factory(struct slice app);
 // The session identity derived from the app path.

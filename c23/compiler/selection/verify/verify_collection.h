@@ -15,7 +15,7 @@ struct verify_collection_engine {
 };
 
 bool verify_collection_engine_new(const struct compiled_collection *source, struct slice app,
-                                  bool offline_images, struct verify_collection_engine **out,
+                                  struct core_plan_links links, struct verify_collection_engine **out,
                                   struct slice *error);
 bool verify_collection_engine_open(struct verify_collection_engine *self, struct slice url,
                                    struct slice *error);

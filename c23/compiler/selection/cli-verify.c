@@ -100,14 +100,15 @@ static bool verify_replay_argv(struct slice input, struct slice_list *argv) {
     return false;
 }
 
+static const struct slice VERIFY_UIKIT_MODEL =
+    TEXT("hostless UIKit model at 390 x 844 with monospace text. The walk omits text selection. The portable preview refused this plan");
+
 static bool verify_replay_is_uikit(const struct json *result) {
     const struct json *world = json_get(result, TEXT("world"));
     if (!world || world->kind != JSON_ARRAY)
         return false;
     EACH (model, world->array)
-        if (model->kind == JSON_STRING
-            && slice_is(model->string,
-                        "hostless UIKit model at 390 x 844 with monospace text. The walk omits text selection. The portable preview refused this plan"))
+        if (model->kind == JSON_STRING && slice_equal(model->string, VERIFY_UIKIT_MODEL))
             return true;
     return false;
 }

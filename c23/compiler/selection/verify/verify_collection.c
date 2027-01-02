@@ -3,10 +3,8 @@
 #include "../../core-engine/development-state.h"
 #include "../../core-plan/admit.h"
 
-// Included in the verifier translation unit after prepare_verify_links and
-// contract_test_measure. The in-memory fixture is isolated to this replay.
 bool verify_collection_engine_new(const struct compiled_collection *source, struct slice app,
-                                  bool offline_images, struct verify_collection_engine **out,
+                                  struct core_plan_links links, struct verify_collection_engine **out,
                                   struct slice *error) {
     if (!source || !out || !error) {
         if (error)
@@ -33,8 +31,6 @@ bool verify_collection_engine_new(const struct compiled_collection *source, stru
         .map = map,
     };
 
-    struct core_plan_links links = {};
-    TRY(prepare_verify_links(plan, map, offline_images, &links, error));
     if (source->plan.account.some && links.data) {
         struct source_links *account_links = NEW(struct source_links);
         *account_links = source_links_with_accounts(links.data);

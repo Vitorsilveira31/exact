@@ -9678,6 +9678,8 @@ struct session_theme_option session_theme_of(const struct core_plan_links *links
 struct session_theme session_theme_open(const struct plan *p);
 // Rows of one name keep their order, so the first still answers for it.
 struct session_theme session_theme_open_true(const struct plan *p);
+struct plan_value theme_themed_full(const struct plan *p, struct u32_list order,
+                                    struct properties_field field, struct plan_value v);
 struct plan_value session_theme_themed(const struct session_theme *self, const struct plan *p, struct properties_field field, struct plan_value v);
 struct plan_value_option session_theme_resolve(const struct session_theme *self, const struct plan *p, struct properties_field field, const struct plan_value *v);
 struct str_id_option theme_accent_name(const struct core_plan_links *links, const struct plan *p);

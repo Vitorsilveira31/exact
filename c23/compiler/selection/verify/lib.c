@@ -247,6 +247,19 @@ static struct cli_outcome verify_lib_run_with_prepared(
 
     if (!verify_walk_run(&prepared, prepared.expanded, &walk, &error) || walk.cancelled) {
         verify_world_drop(world);
+        if (prepared.unsupported && !walk.cancelled) {
+            struct json finding = cli_diagnostic_new(
+                &VERIFY_INCOMPLETE,
+                TEXT("Neither the portable preview nor the hostless UIKit model can run this app."));
+            json_set(&finding, TEXT("actual"), json_text(error));
+            json_set(&finding, TEXT("lost"), json_text(TEXT("Nothing ran.")));
+            cli_diagnostic_add_fix(&finding, cli_fix_command(
+                TEXT("Locate unsupported preview features"), APPLICABILITY_NONE,
+                TEXTS(TEXT("exact"), TEXT("check"), TEXT("--strict"))));
+            struct json_list findings = {};
+            PUSH(&findings, finding);
+            return cli_outcome_refused(findings);
+        }
         return verify_lib_refusal(walk.cancelled ? TEXT("the walk was cancelled") : error);
     }
     walk.elapsed_ms = (clock_monotonic() - walk.started_ns) / 1000000;
@@ -310,8 +323,9 @@ static struct cli_outcome verify_lib_run_with_prepared(
     struct json claims =
         verify_v4_claims_from_facts(&prepared, &walk, &report, &fixed, &varied, &fact_inputs);
     struct slice_list world_lines = {};
-    PUSH(&world_lines,
-         TEXT("the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace"));
+    PUSH(&world_lines, prepared.model && prepared.model->native == &NATIVE_TABLES_UIKIT_TEST
+                           ? VERIFY_UIKIT_MODEL
+                           : TEXT("the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace"));
     PUSH(&world_lines,
          TEXT("HTTP is withheld in the main walk; separate worlds inject failures and late, duplicate and newer-first HTTP replies"));
     PUSH(&world_lines, prepared.plan->timers.count

@@ -295,7 +295,7 @@ static bool verify_url_replay_fresh_session(struct verify_app *app,
         return false;
     }
     struct json diagnostic = {};
-    if (!cli_session_start_process(app->app, dir, TEXT("verify"), &diagnostic)) {
+    if (!cli_session_start_process(app->app, dir, TEXT("verify-replay"), &diagnostic)) {
         *error = format("cannot start independent URL replay session: {}", json_print(diagnostic));
         verify_url_replay_remove_root(root);
         return false;

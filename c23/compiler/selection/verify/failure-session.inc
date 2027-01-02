@@ -317,7 +317,7 @@ verify_failure_session_replay(struct slice app, const struct verify_candidate *c
             format("could not locate the fresh session directory: {}", error)};
     }
     struct json diagnostic = {};
-    if (!cli_session_start_process(app, dir, TEXT("verify"), &diagnostic)) {
+    if (!cli_session_start_process(app, dir, TEXT("verify-replay"), &diagnostic)) {
         failure_session_remove_tree(root);
         return (struct verify_failure_replay_result){
             VERIFY_FAILURE_REPLAY_UNKNOWN,

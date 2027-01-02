@@ -105,7 +105,7 @@ static bool verify_replay_run(struct verify_app *app, const struct verify_input_
         return false;
     }
     struct json diagnostic = {};
-    if (!cli_session_start_process(app->app, dir, TEXT("verify"), &diagnostic)) {
+    if (!cli_session_start_process(app->app, dir, TEXT("verify-replay"), &diagnostic)) {
         *error = format("cannot start an independent replay session: {}", json_print(diagnostic));
         verify_url_replay_remove_root(root);
         verify_child_journal_close(&journal);
