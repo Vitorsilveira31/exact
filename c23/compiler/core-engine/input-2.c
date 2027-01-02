@@ -289,6 +289,9 @@ struct event_kind_option core_engine_core_engine_edit_kind(struct core_engine_co
 // input.rs:585-587
 bool core_engine_core_engine_hostless_input(struct core_engine_core_engine *self) {
 #if EXACT_NATIVE
+    const struct native_tables *tables = self->admitted.links.native;
+    if (tables && tables->preview)
+        return true;
     return core_engine_core_engine_authored_test(self);
 #else
     (void)self;
