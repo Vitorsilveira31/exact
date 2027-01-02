@@ -184,7 +184,7 @@ verify_failure_fixture(struct verify_app *app,
         return verify_failure_app_call_unknown(
             TEXT("the private fixture adapter does not reconstruct the app's selected event streams"));
 
-    struct contract_test_result outcome = {.report = true};
+    struct contract_test_result outcome = {.report = true, .withhold_http = true};
     struct syntax_span span = {};
     if (!contract_test_run(app->plan, app->map, app->collection, (struct slice){}, &file, test,
                            &outcome, &span, &error))

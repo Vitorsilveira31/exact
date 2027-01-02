@@ -373,6 +373,8 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
             TRY(script_module_call(t->script, call->source, one_shot, call->args,
                                    &answer.reply, &answered, error));
             if (!answered) {
+                if (t->result->withhold_http)
+                    return true;
                 *error = format("The call to `{}` is waiting for an HTTP reply", call->source);
                 return false;
             }
