@@ -99,78 +99,82 @@ void script_js_close(struct script_js *self) {
     JSContextGroupRelease(self->group);
 }
 
-static JSValueRef secret_failure(JSContextRef context, JSValueRef *exception,
-                                 struct slice code, struct slice detail) {
-    JSStringRef text = js_string(detail);
-    JSValueRef message = JSValueMakeString(context, text);
-    JSStringRelease(text);
-    JSObjectRef error = JSObjectMakeError(context, 1, &message, exception);
-    if (error) {
-        JSStringRef key = js_string(TEXT("code"));
-        JSStringRef value = js_string(code);
-        JSObjectSetProperty(context, error, key, JSValueMakeString(context, value),
-                            kJSPropertyAttributeNone, exception);
-        JSStringRelease(value);
-        JSStringRelease(key);
-        *exception = error;
+static JSValueRef refusal(JSContextRef context, struct slice message, struct slice code,
+                          struct slice cap, struct slice reason) {
+    struct json fields = OBJECT({TEXT("message"), json_text(message)});
+    if (code.length)
+        json_set(&fields, TEXT("code"), json_text(code));
+    if (cap.length) {
+        json_set(&fields, TEXT("cap"), json_text(cap));
+        json_set(&fields, TEXT("reason"), json_text(reason));
     }
-    return JSValueMakeUndefined(context);
+    JSStringRef text = js_string(json_print(fields));
+    JSValueRef result = JSValueMakeFromJSONString(context, text);
+    JSStringRelease(text);
+    return result;
+}
+
+static JSValueRef capability_denied(JSContextRef context, struct slice cap, struct slice reason) {
+    return refusal(context, TEXT("capability denied"), TEXT("CAP_DENIED"), cap, reason);
 }
 
 static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRef,
-                          size_t count, const JSValueRef args[], JSValueRef *exception) {
+                          size_t count, const JSValueRef args[], JSValueRef *) {
     struct script_js *self = JSObjectGetPrivate(function);
-    JSValueRef denied = JSValueMakeBoolean(context, false);
-    if (!self || !self->active || count < 2)
-        return denied;
-    for (size_t i = 0; i < count; i++)
-        if (!JSValueIsString(context, args[i]))
-            return denied;
+    struct slice outside = TEXT("outside_grant");
+    if (!self || count < 2)
+        return JSValueMakeBoolean(context, false);
     struct slice operation = value_text(context, args[0]);
     struct slice target = value_text(context, args[1]);
     if (slice_is(operation, "fetch")) {
-        if (!self->one_shot || (count != 3 && count != 4))
-            return denied;
+        if (!self->active || !self->one_shot)
+            return capability_denied(context, TEXT("net.fetch"), outside);
+        if (count == 2)
+            return JSValueMakeBoolean(context, true);
         struct grants_origin origin;
-        struct slice error;
-        struct http_method_option method = http_method_parse(value_text(context, args[2]));
-        if (!method.some || !grants_origin_of(target, &origin, &error))
-            return denied;
-        struct grants_operation request = {
-            .kind = GRANTS_OPERATION_FETCH_METHOD, .fetch_method = {origin, method.value},
-        };
-        if (!grant_set_permits(&self->grants->allowed, &request))
-            return denied;
+        struct slice error = {}, verb = value_text(context, args[2]);
+        struct http_method_option method = http_method_parse(verb);
+        if (!method.some)
+            return refusal(context, format("unsupported HTTP method `{}`", verb), TEXT(""), TEXT(""), TEXT(""));
         if (count == 4) {
             struct slice path = value_text(context, args[3]);
             struct grants_operation read = {.kind = GRANTS_OPERATION_FS_READ, .fs_read = {path}};
-            if (method.value == HTTP_METHOD_GET || method.value == HTTP_METHOD_HEAD
-                || app_file_app_path_refusal(TEXT("exactBodyFrom"), path).some
-                || !grant_set_permits(&self->grants->allowed, &read))
-                return denied;
+            struct slice_option invalid = app_file_app_path_refusal(TEXT("exactBodyFrom"), path);
+            if (invalid.some)
+                return refusal(context, invalid.value, TEXT(""), TEXT(""), TEXT(""));
+            if (!grant_set_permits(&self->grants->allowed, &read))
+                return capability_denied(context, TEXT("fs.read"), outside);
+        }
+        if (!grants_origin_of(target, &origin, &error))
+            return refusal(context, error, TEXT(""), TEXT(""), TEXT(""));
+        struct grants_operation request = {
+            .kind = GRANTS_OPERATION_FETCH_METHOD, .fetch_method = {origin, method.value},
+        };
+        if (!grant_set_permits(&self->grants->allowed, &request)) {
+            EACH (candidate, HTTP_METHOD_ALL) {
+                request.fetch_method.method = *candidate;
+                if (grant_set_permits(&self->grants->allowed, &request))
+                    return capability_denied(context, TEXT("net.fetch"), TEXT("method_denied"));
+            }
+            return capability_denied(context, TEXT("net.fetch"), outside);
         }
         self->withheld = true;
         return JSValueMakeBoolean(context, true);
     }
-    if (!slice_in(operation, "read", "write", "remove"))
-        return denied;
     struct grants_operation keep = {.kind = GRANTS_OPERATION_SECRET_KEEP, .secret_keep = {target}};
-    if (!grant_set_permits(&self->grants->allowed, &keep))
-        return denied;
+    if (!self->active || !grant_set_permits(&self->grants->allowed, &keep))
+        return capability_denied(context, TEXT("secret.keep"), outside);
     const struct slice *policy = slice_slice_map_get(self->grants->presence, target);
     if (policy && policy->length)
-        return secret_failure(context, exception, TEXT("PresenceRequired"),
-                              format("`{}` needs a person's action and a prompt, which this host cannot show",
-                                     target));
+        return refusal(context, format("`{}` needs a person's action and a prompt, which this host cannot show",
+                                       target), TEXT("PresenceRequired"), TEXT(""), TEXT(""));
     if (!self->one_shot && !slice_is(operation, "read"))
-        return denied;
+        return capability_denied(context, TEXT("secret.keep"), outside);
     if (slice_is(operation, "write")) {
-        if (count != 3)
-            return denied;
         struct slice text = value_text(context, args[2]);
         if (text.length > 65536)
-            return secret_failure(context, exception, TEXT("TooLarge"),
-                                  format("`{}` takes at most 65536 UTF-8 bytes, not {}", target, text.length));
+            return refusal(context, format("`{}` takes at most 65536 UTF-8 bytes, not {}", target, text.length),
+                           TEXT("TooLarge"), TEXT(""), TEXT(""));
         struct json value;
         struct slice why;
         if (json_parse(text, &value, &why)
@@ -197,9 +201,24 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
     limit(self->group, 1.0, stop_execution, nullptr);
     struct builder script = {};
     put(&script, TEXT(
-        "((load) => (permits) => {\n"
+        "((load) => (check) => {\n"
         "const secrets = new Map();\n"
         "const stringify = JSON.stringify;\n"
+        "const {entries, freeze} = Object;\n"
+        "function admit(...args) {\n"
+        "  const failure = check(...args);\n"
+        "  if (failure === true) return;\n"
+        "  const error = new TypeError(failure.message);\n"
+        "  if (failure.code) error.code = failure.code;\n"
+        "  if (failure.cap) {\n"
+        "    error.reason = failure.reason;\n"
+        "    error.cap = failure.cap;\n"
+        "    freeze(error);\n"
+        "  }\n"
+        "  throw error;\n"
+        "}\n"
+        "const transport = new Set(['connection','content-length','expect','host','keep-alive',\n"
+        "                           'te','trailer','transfer-encoding','upgrade']);\n"
         "const __exact_http = Object.freeze({ fetch(url, request, text) {\n"
         "  if (typeof url !== 'string') throw new TypeError('http.fetch(url, method?) requires a URL');\n"
         "  const options = request !== null && typeof request === 'object' ? request : {\n"
@@ -226,27 +245,37 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "  if (options.exactBodyTo !== undefined) throw new Error('Unsupported HTTP file transfer');\n"
         "  if (body !== undefined && typeof body !== 'string' && !(body instanceof ArrayBuffer)\n"
         "      && !ArrayBuffer.isView(body)) throw new TypeError('fetch: invalid request body');\n"
-        "  const headers = options.headers;\n"
-        "  if (headers !== undefined) {\n"
-        "    if (!headers || typeof headers !== 'object') throw new TypeError('fetch: headers must be an object');\n"
-        "    for (const value of Object.values(headers)) if (typeof value !== 'string')\n"
+        "  const {headers = {}} = options;\n"
+        "  if (!headers || typeof headers !== 'object') throw new TypeError('fetch: headers must be an object');\n"
+        "  const pairs = entries(headers);\n"
+        "  for (const [,value] of pairs) if (typeof value !== 'string')\n"
         "      throw new TypeError('fetch: each header value must be a string');\n"
+        "  admit('fetch', url);\n"
+        "  for (const [name,value] of pairs) {\n"
+        "    if (!name || /[^a-zA-Z0-9!#$%&'*+.^_`|~-]/.test(name) || /[\\x00-\\x08\\x0a-\\x1f\\x7f]/.test(value))\n"
+        "      throw new TypeError('invalid request header ' + stringify(name));\n"
+        "    const lower = name.toLowerCase();\n"
+        "    if (transport.has(lower)) throw new TypeError('the transport sets the `' + lower + '` header');\n"
         "  }\n"
-        "  if (!(file === undefined ? permits('fetch', url, method) : permits('fetch', url, method, path)))\n"
-        "    throw new Error('HTTP request refused');\n"
+        "  if (file === undefined) admit('fetch', url, method);\n"
+        "  else admit('fetch', url, method, path);\n"
         "  return new Promise(() => {});\n"
         "}});\n"
         "const __exact_secrets = Object.freeze({\n"
         "  async read(name) {\n"
-        "    if (!permits('read', name)) throw new Error('Secret read refused');\n"
+        "    if (typeof name !== 'string') throw new TypeError('secrets.read requires a string name');\n"
+        "    admit('read', name);\n"
         "    return secrets.get(name) ?? null;\n"
         "  },\n"
         "  async write(name, value) {\n"
-        "    if (!permits('write', name, value)) throw new Error('Secret write refused');\n"
+        "    if (typeof name !== 'string') throw new TypeError('secrets.write requires a string name');\n"
+        "    if (typeof value !== 'string') throw new TypeError('secrets.write(name, value) requires a string value');\n"
+        "    admit('write', name, value);\n"
         "    secrets.set(name, value);\n"
         "  },\n"
         "  async remove(name) {\n"
-        "    if (!permits('remove', name)) throw new Error('Secret removal refused');\n"
+        "    if (typeof name !== 'string') throw new TypeError('secrets.remove requires a string name');\n"
+        "    admit('remove', name);\n"
         "    secrets.delete(name);\n"
         "  }\n"
         "});\n"

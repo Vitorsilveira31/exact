@@ -85,7 +85,27 @@ bool verify_test_tests_script_secrets(void) {
         "  }\n"
         "  return 'protected';\n"
         "}\n";
+    static const char denials[] =
+        "import { read } from \"exact:secrets\";\n"
+        "import { fetch } from \"exact:http\";\n"
+        "export const grants = \"secret.keep totp.entries\\nnet.fetch https://api.example.test\";\n"
+        "export async function add() {\n"
+        "  function denied(e, cap) {\n"
+        "    return e instanceof TypeError && Object.isFrozen(e) && e.code === 'CAP_DENIED'\n"
+        "        && e.reason === 'outside_grant' && e.cap === cap;\n"
+        "  }\n"
+        "  try { await read('other'); return 'allowed'; }\n"
+        "  catch (e) { if (!denied(e, 'secret.keep')) return 'wrong secret denial'; }\n"
+        "  try { fetch('https://other.example.test/'); return 'allowed'; }\n"
+        "  catch (e) { if (!denied(e, 'net.fetch')) return 'wrong network denial'; }\n"
+        "  for (const headers of [{hOsT:'a'}, {'bad name':'v'}, {x:'a\\rb'}]) {\n"
+        "    try { fetch('https://api.example.test/', {headers}); return 'allowed'; }\n"
+        "    catch (e) { if (!(e instanceof TypeError) || e.code) return 'wrong header error'; }\n"
+        "  }\n"
+        "  return 'refused';\n"
+        "}\n";
     return tests_script_secrets_case(script, TEXT("nothing is read as empty"), TEXT("empty"))
            && tests_script_secrets_case(protected_calls, TEXT("no operation needs presence"),
-                                        TEXT("protected"));
+                                        TEXT("protected"))
+           && tests_script_secrets_case(denials, TEXT("no typed refusal"), TEXT("refused"));
 }
