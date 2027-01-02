@@ -9,12 +9,30 @@
 #include "../../compiler/selection/verify/served.h"
 #include "../../compiler/syntax/syntax.h"
 
-#include <fcntl.h>
+#include "../../compiler/base/file.h"
+
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
+
+static const struct json *typed_failures_field(const struct json *value, const char *key) {
+    return value ? json_get(value, slice_of(key)) : nullptr;
+}
+
+static const struct json *typed_failures_item(const struct json *value, size_t index) {
+    return value ? json_at(value, index) : nullptr;
+}
+
+static uint32_t typed_failures_count(const struct json *value) {
+    return value && value->kind == JSON_ARRAY ? value->array.count : 0;
+}
+
+static bool typed_failures_is_number(const struct json *value, uint64_t expected) {
+    return value && value->kind == JSON_UNSIGNED && value->whole == expected;
+}
+
+static bool typed_failures_is_string(const struct json *value, struct slice expected) {
+    return value && value->kind == JSON_STRING && slice_equal(value->string, expected);
+}
 
 static bool typed_failures_parse(struct slice source, struct test_steps_step *step) {
     struct ast_file file = {};
@@ -125,117 +143,71 @@ static bool typed_failures_write(struct slice path, struct slice source) {
 static bool typed_failures_process(struct slice binary, struct slice app,
                                    struct slice command, struct slice argument,
                                    struct slice argument2,
-                                   struct slice seed, Document *document,
-                                   const Json **envelope, int *exit_code) {
-    int output[2] = {-1, -1};
-    if (pipe(output) != 0)
-        return false;
-    pid_t child = fork();
-    if (child < 0) {
-        close(output[0]);
-        close(output[1]);
-        return false;
+                                   struct slice seed, struct json *document,
+                                   const struct json **envelope, int *exit_code) {
+    struct process process = {
+        .directory = app, .output = PROCESS_CAPTURED, .errors = PROCESS_CAPTURED,
+    };
+    if (seed.length) {
+        PUSH(&process.words, TEXT("env"));
+        PUSH(&process.words, format("EXACT_VERIFY_SEED={}", seed));
     }
-    if (child == 0) {
-        close(output[0]);
-        int nullfd = open("/dev/null", O_WRONLY);
-        if (nullfd >= 0) {
-            (void)dup2(nullfd, STDERR_FILENO);
-            if (nullfd != STDERR_FILENO)
-                close(nullfd);
-        }
-        (void)dup2(output[1], STDOUT_FILENO);
-        close(output[1]);
-        if (chdir(slice_c(app)) != 0)
-            _exit(126);
-        if (seed.length)
-            (void)setenv("EXACT_VERIFY_SEED", slice_c(seed), 1);
-        char *exe = slice_c(binary);
-        char *verb = slice_c(command);
-        char *arg = slice_c(argument);
-        char *arg2 = slice_c(argument2);
-        char *const with_two_args[] = {
-            exe, verb, arg, arg2, (char *)"--json", nullptr};
-        char *const with_arg[] = {exe, verb, arg, (char *)"--json", nullptr};
-        char *const without_arg[] = {exe, verb, (char *)"--json", nullptr};
-        execv(exe, argument2.length ? with_two_args
-                                    : argument.length ? with_arg : without_arg);
-        _exit(127);
-    }
-
-    close(output[1]);
-    char bytes[JSON_BYTES];
-    size_t count = 0;
-    bool fits = true;
-    for (;;) {
-        char chunk[2048];
-        ssize_t got = read(output[0], chunk, sizeof chunk);
-        if (got == 0)
-            break;
-        if (got < 0) {
-            fits = false;
-            break;
-        }
-        size_t available = sizeof bytes - 1 - count;
-        size_t copy = (size_t)got < available ? (size_t)got : available;
-        if (copy)
-            memcpy(bytes + count, chunk, copy);
-        count += copy;
-        if (copy != (size_t)got)
-            fits = false;
-    }
-    close(output[0]);
-    int status = 0;
-    if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || !fits)
+    PUSH(&process.words, binary);
+    PUSH(&process.words, command);
+    if (argument.length)
+        PUSH(&process.words, argument);
+    if (argument2.length)
+        PUSH(&process.words, argument2);
+    PUSH(&process.words, TEXT("--json"));
+    struct process_result output = {};
+    struct file_error launch_error = {};
+    if (!process_run(&process, &output, &launch_error) || output.code < 0)
         return false;
-    bytes[count] = '\0';
-    *exit_code = WEXITSTATUS(status);
-    struct slice stdout_text = {(const char *)bytes, (uint32_t)count};
+    *exit_code = output.code;
     struct slice status_text = format("{}", *exit_code);
     struct slice error = {};
     *envelope = verify_session_verify_tests_support_program_envelope(
-        document, stdout_text, status_text, (struct slice){}, &error);
-    const Json *reported = json_member(*envelope, "exit_code");
-    return reported && reported->kind == J_NUMBER
-           && reported->number == *exit_code;
+        document, output.output, status_text, output.errors, &error);
+    const struct json *reported = typed_failures_field(*envelope, "exit_code");
+    return reported && reported->kind == JSON_UNSIGNED
+           && reported->whole == (uint64_t)*exit_code;
 }
 
-static bool typed_failures_json_inputs(const Json *value, struct slice_list *out) {
-    if (!value || value->kind != J_ARRAY)
+static bool typed_failures_json_inputs(const struct json *value, struct slice_list *out) {
+    if (!value || value->kind != JSON_ARRAY)
         return false;
-    for (const Json *item = value->first; item; item = item->next) {
-        if (item->kind != J_STRING)
+    for (uint32_t i = 0; i < value->array.count; i++) {
+        const struct json *item = &value->array.at[i];
+        if (item->kind != JSON_STRING)
             return false;
-        PUSH(out, slice_of(item->text));
+        PUSH(out, item->string);
     }
     return true;
 }
 
-static bool typed_failures_json_string(const Json *value, struct slice *out) {
-    if (!value || value->kind != J_STRING)
+static bool typed_failures_json_string(const struct json *value, struct slice *out) {
+    if (!value || value->kind != JSON_STRING)
         return false;
-    *out = slice_of(value->text);
+    *out = value->string;
     return true;
 }
 
-static bool typed_failures_json_arrays_equal(const Json *left, const Json *right) {
-    if (!left || !right || left->kind != J_ARRAY || right->kind != J_ARRAY
-        || left->count != right->count)
+static bool typed_failures_json_arrays_equal(const struct json *left,
+                                             const struct json *right) {
+    if (!left || !right || left->kind != JSON_ARRAY || right->kind != JSON_ARRAY
+        || left->array.count != right->array.count)
         return false;
-    const Json *a = left->first;
-    const Json *b = right->first;
-    while (a && b) {
-        if (a->kind != J_STRING || b->kind != J_STRING
-            || !equal(a->text, b->text))
+    for (uint32_t i = 0; i < left->array.count; i++) {
+        const struct json *a = &left->array.at[i];
+        const struct json *b = &right->array.at[i];
+        if (a->kind != JSON_STRING || b->kind != JSON_STRING
+            || !slice_equal(a->string, b->string))
             return false;
-        a = a->next;
-        b = b->next;
     }
-    return !a && !b;
+    return true;
 }
 
-static bool typed_failures_counterexample(struct slice binary,
-                                          struct session_verify_tests_cli_app *app,
+static bool typed_failures_counterexample(struct session_verify_tests_cli_app *app,
                                           struct slice family, struct slice kind,
                                           struct slice name, struct slice word,
                                           const struct verify_world_carrier *answers) {
@@ -273,8 +245,8 @@ static bool typed_failures_counterexample(struct slice binary,
     if (!program_path(&current, &file_error)
         || !verify_session_verify_tests_support_program_exact(current, &executable))
         return false;
-    Document document = {};
-    const Json *tested = nullptr;
+    struct json document = {};
+    const struct json *tested = nullptr;
     int exit_code = -1;
     if (!typed_failures_process(executable, app->path, TEXT("test"),
                                 TEXT("failure.test.contract"), (struct slice){},
@@ -283,27 +255,29 @@ static bool typed_failures_counterexample(struct slice binary,
         return false;
     if (exit_code != 1)
         return false;
-    const Json *result = json_member(tested, "result");
-    const Json *tests = json_member(result, "tests");
-    const Json *row = json_item(tests, 0);
-    const Json *failures = json_member(row, "failures");
-    const Json *injected = json_member(row, "injected");
-    if (!row || json_count(failures) != 1
-        || !equal(json_text(json_item(failures, 0)), "expected tree to have \"failure\"")
-        || json_count(injected) != 1)
+    const struct json *result = typed_failures_field(tested, "result");
+    const struct json *tests = typed_failures_field(result, "tests");
+    const struct json *row = typed_failures_item(tests, 0);
+    const struct json *failures = typed_failures_field(row, "failures");
+    const struct json *injected = typed_failures_field(row, "injected");
+    if (!row || typed_failures_count(failures) != 1
+        || !typed_failures_is_string(typed_failures_item(failures, 0),
+                                     TEXT("expected tree to have \"failure\""))
+        || typed_failures_count(injected) != 1)
         return false;
     struct slice_list expected_inputs = {};
     struct slice expected_checkpoint = {};
-    if (!typed_failures_json_inputs(json_member(counterexample, "inputs"),
+    if (!typed_failures_json_inputs(typed_failures_field(counterexample, "inputs"),
                                     &expected_inputs)
-        || !typed_failures_json_string(json_member(counterexample, "checkpoint"),
+        || !typed_failures_json_string(typed_failures_field(counterexample, "checkpoint"),
                                        &expected_checkpoint))
         return false;
     struct slice_list replay_inputs = {};
-    if (!typed_failures_json_inputs(json_member(row, "inputs"), &replay_inputs))
+    if (!typed_failures_json_inputs(typed_failures_field(row, "inputs"), &replay_inputs))
         return false;
     struct slice replay_checkpoint = {};
-    if (!typed_failures_json_string(json_member(row, "checkpoint"), &replay_checkpoint))
+    if (!typed_failures_json_string(typed_failures_field(row, "checkpoint"),
+                                    &replay_checkpoint))
         return false;
     struct verify_api_replayed replayed = {
         .inputs = expected_inputs,
@@ -313,16 +287,18 @@ static bool typed_failures_counterexample(struct slice binary,
     if (!verify_api_replayed_with_test(&replayed, script->string, replay_inputs,
                                        replay_checkpoint, &replay_error))
         return false;
-    const Json *reply = json_member(json_item(injected, 0), "reply");
-    const Json *typed = nullptr;
+    const struct json *reply =
+        typed_failures_field(typed_failures_item(injected, 0), "reply");
+    const struct json *typed = nullptr;
     if (slice_is(family, "call")) {
-        typed = json_member(json_member(json_member(reply, "Called"), "Err"), "kind");
-        if (json_num(json_member(row, "carrier_asks")) != 0)
+        typed = typed_failures_field(
+            typed_failures_field(typed_failures_field(reply, "Called"), "Err"), "kind");
+        if (!typed_failures_is_number(typed_failures_field(row, "carrier_asks"), 0))
             return false;
     } else {
-        typed = json_member(json_member(reply, "Failed"), "kind");
+        typed = typed_failures_field(typed_failures_field(reply, "Failed"), "kind");
     }
-    return typed && equal(json_text(typed), slice_c(kind));
+    return typed_failures_is_string(typed, kind);
 }
 
 static bool typed_failures_source_validation_and_carrier(struct slice binary,
@@ -351,19 +327,20 @@ static bool typed_failures_source_validation_and_carrier(struct slice binary,
         "  fail call \"loa\" as unavailable times 1\n";
     bool ok = typed_failures_write(path_join(app.path, TEXT("failure.test.contract")),
                                    slice_of(undeclared));
-    Document rejected_document = {};
-    const Json *rejected = nullptr;
+    struct json rejected_document = {};
+    const struct json *rejected = nullptr;
     int rejected_status = -1;
     if (ok)
         ok = typed_failures_process(binary, app.path, TEXT("test"),
                                     TEXT("failure.test.contract"), (struct slice){},
                                     (struct slice){}, &rejected_document, &rejected,
                                     &rejected_status);
-    const Json *findings = json_member(rejected, "findings");
-    const Json *finding = json_item(findings, 0);
-    const Json *message = json_member(finding, "message");
-    ok = ok && json_member(rejected, "result") == nullptr
-         && slice_contains(slice_of(json_text(message)),
+    const struct json *findings = typed_failures_field(rejected, "findings");
+    const struct json *finding = typed_failures_item(findings, 0);
+    const struct json *message = typed_failures_field(finding, "message");
+    ok = ok && typed_failures_field(rejected, "result") == nullptr
+         && message && message->kind == JSON_STRING
+         && slice_contains(message->string,
                            TEXT("fail call names undeclared app source \"loa\""));
 
     static const char answered[] =
@@ -373,18 +350,20 @@ static bool typed_failures_source_validation_and_carrier(struct slice binary,
     if (ok)
         ok = typed_failures_write(path_join(app.path, TEXT("failure.test.contract")),
                                   slice_of(answered));
-    Document answered_document = {};
-    const Json *tested = nullptr;
+    struct json answered_document = {};
+    const struct json *tested = nullptr;
     int tested_status = -1;
     if (ok)
         ok = typed_failures_process(binary, app.path, TEXT("test"),
                                     TEXT("failure.test.contract"), (struct slice){},
                                     (struct slice){}, &answered_document, &tested,
                                     &tested_status);
-    const Json *tests = json_member(json_member(tested, "result"), "tests");
-    const Json *row = json_item(tests, 0);
-    ok = ok && tested_status == 0 && json_num(json_member(row, "carrier_asks")) == 1
-         && json_count(json_member(row, "injected")) == 0;
+    const struct json *tests =
+        typed_failures_field(typed_failures_field(tested, "result"), "tests");
+    const struct json *row = typed_failures_item(tests, 0);
+    ok = ok && tested_status == 0
+         && typed_failures_is_number(typed_failures_field(row, "carrier_asks"), 1)
+         && typed_failures_count(typed_failures_field(row, "injected")) == 0;
     bool removed = session_verify_tests_cli_remove(app.path);
     return ok && removed;
 }
@@ -419,25 +398,28 @@ static bool typed_failures_different_failure_word_is_unknown(struct slice binary
                                          (struct slice){}, (struct slice){});
     if (!app.live)
         return false;
-    Document document = {};
-    const Json *receipt = nullptr;
+    struct json document = {};
+    const struct json *receipt = nullptr;
     int exit_code = -1;
     bool ok = typed_failures_process(binary, app.path, TEXT("verify"),
                                       TEXT("--depth"), TEXT("0"),
                                       TEXT("request-wrong-failure-word"), &document,
                                       &receipt, &exit_code);
-    const Json *properties = json_member(json_member(receipt, "result"), "properties");
-    const Json *claim = nullptr;
-    for (int i = 0; i < json_count(properties); i++) {
-        const Json *candidate = json_item(properties, i);
-        if (equal(json_text(json_member(candidate, "fact")), "requests"))
+    const struct json *properties =
+        typed_failures_field(typed_failures_field(receipt, "result"), "properties");
+    const struct json *claim = nullptr;
+    for (uint32_t i = 0; i < typed_failures_count(properties); i++) {
+        const struct json *candidate = typed_failures_item(properties, i);
+        if (typed_failures_is_string(typed_failures_field(candidate, "fact"),
+                                     TEXT("requests")))
             claim = candidate;
     }
-    const Json *counterexample = json_member(claim, "counterexample");
-    ok = ok && session_verify_tests_cli_is(json_member(claim, "verdict"), TEXT("unknown"))
+    const struct json *counterexample = typed_failures_field(claim, "counterexample");
+    ok = ok && session_verify_tests_cli_is(typed_failures_field(claim, "verdict"),
+                                           TEXT("unknown"))
          && session_verify_tests_cli_contains(
-             json_member(claim, "obligation"),
-             TEXT("wrong failure: Failed { kind: Network"))
+              typed_failures_field(claim, "obligation"),
+              TEXT("wrong failure: Failed { kind: Network"))
          && counterexample == nullptr;
     bool removed = session_verify_tests_cli_remove(app.path);
     return ok && removed;
@@ -494,53 +476,64 @@ static bool typed_failures_thrown_and_injected_call_match(struct slice binary) {
     if (ok)
         ok = typed_failures_write(path_join(app.path, TEXT("app.test.contract")), suite);
 
-    Document test_document = {};
-    const Json *tested = nullptr;
+    struct json test_document = {};
+    const struct json *tested = nullptr;
     int test_status = -1;
     if (ok)
         ok = typed_failures_process(binary, app.path, TEXT("test"), (struct slice){},
                                     (struct slice){}, (struct slice){}, &test_document,
                                     &tested, &test_status);
-    const Json *rows = json_member(json_member(tested, "result"), "tests");
-    const Json *thrown = json_item(rows, 0);
-    const Json *injected = json_item(rows, 1);
-    const Json *retry = json_item(rows, 2);
-    const Json *injected_list = json_member(injected, "injected");
-    const Json *reply = json_member(json_item(injected_list, 0), "reply");
-    const Json *err = json_member(json_member(reply, "Called"), "Err");
-    const Json *source_code = json_member(err, "source_code");
-    ok = ok && test_status == 0 && json_count(rows) == 3
-         && json_num(json_member(thrown, "carrier_asks")) == 1
-         && json_num(json_member(injected, "carrier_asks")) == 0
-         && json_num(json_member(retry, "carrier_asks")) == 1
-         && equal(json_text(source_code), "card_declined");
+    const struct json *rows =
+        typed_failures_field(typed_failures_field(tested, "result"), "tests");
+    const struct json *thrown = typed_failures_item(rows, 0);
+    const struct json *injected = typed_failures_item(rows, 1);
+    const struct json *retry = typed_failures_item(rows, 2);
+    const struct json *injected_list = typed_failures_field(injected, "injected");
+    const struct json *reply =
+        typed_failures_field(typed_failures_item(injected_list, 0), "reply");
+    const struct json *err =
+        typed_failures_field(typed_failures_field(reply, "Called"), "Err");
+    const struct json *source_code = typed_failures_field(err, "source_code");
+    ok = ok && test_status == 0 && typed_failures_count(rows) == 3
+         && typed_failures_is_number(typed_failures_field(thrown, "carrier_asks"), 1)
+         && typed_failures_is_number(typed_failures_field(injected, "carrier_asks"), 0)
+         && typed_failures_is_number(typed_failures_field(retry, "carrier_asks"), 1)
+         && typed_failures_is_string(source_code, TEXT("card_declined"));
 
     struct slice_list first_inputs = {}, second_inputs = {};
     struct slice first_checkpoint = {}, second_checkpoint = {};
-    ok = ok && typed_failures_json_inputs(json_member(thrown, "inputs"), &first_inputs)
-         && typed_failures_json_inputs(json_member(injected, "inputs"), &second_inputs)
-         && typed_failures_json_string(json_member(thrown, "checkpoint"), &first_checkpoint)
-         && typed_failures_json_string(json_member(injected, "checkpoint"), &second_checkpoint);
+    ok = ok && typed_failures_json_inputs(typed_failures_field(thrown, "inputs"),
+                                          &first_inputs)
+         && typed_failures_json_inputs(typed_failures_field(injected, "inputs"),
+                                       &second_inputs)
+         && typed_failures_json_string(typed_failures_field(thrown, "checkpoint"),
+                                       &first_checkpoint)
+         && typed_failures_json_string(typed_failures_field(injected, "checkpoint"),
+                                       &second_checkpoint);
     struct verify_api_replayed replayed = {};
     struct slice replay_error = {};
     ok = ok && verify_api_replayed_observed(&first_inputs, first_checkpoint,
                                             second_inputs, second_checkpoint,
                                             second_checkpoint, &replayed, &replay_error);
-    Document verify_document = {};
-    const Json *verified = nullptr;
+    struct json verify_document = {};
+    const struct json *verified = nullptr;
     int verify_status = -1;
     if (ok)
         ok = typed_failures_process(binary, app.path, TEXT("verify"), TEXT("--depth"),
                                     TEXT("0"), (struct slice){}, &verify_document,
                                     &verified, &verify_status);
-    const Json *properties = json_member(json_member(verified, "result"), "properties");
-    ok = ok && verify_status == 0 && json_count(properties) >= 3;
+    const struct json *properties =
+        typed_failures_field(typed_failures_field(verified, "result"), "properties");
+    ok = ok && verify_status == 0 && typed_failures_count(properties) >= 3;
     for (int i = 0; ok && i < 3; i++) {
-        const Json *property = json_item(properties, i);
-        const Json *walk = json_member(json_member(property, "evidence"), "walk");
-        ok = equal(json_text(json_member(property, "verdict")), "held")
-             && typed_failures_json_arrays_equal(json_member(walk, "fixed"),
-                                                 json_member(json_item(rows, i), "inputs"));
+        const struct json *property = typed_failures_item(properties, i);
+        const struct json *walk =
+            typed_failures_field(typed_failures_field(property, "evidence"), "walk");
+        ok = typed_failures_is_string(typed_failures_field(property, "verdict"),
+                                      TEXT("held"))
+             && typed_failures_json_arrays_equal(
+                 typed_failures_field(walk, "fixed"),
+                 typed_failures_field(typed_failures_item(rows, i), "inputs"));
     }
     bool removed = session_verify_tests_cli_remove(app.path);
     return ok && removed;
@@ -607,7 +600,7 @@ static bool typed_failures_full_typed_counterexamples(void) {
                              slice_c(path_join(app.path, TEXT("data")))) == 0;
         bool ok = linked
             && typed_failures_counterexample(
-                binary, &app, family,
+                &app, family,
                 kind, slice_of(cases[i].name), word,
                 slice_is(family, "call") ? &answers : nullptr);
         bool removed = session_verify_tests_cli_remove(app.path);

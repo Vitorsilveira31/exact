@@ -416,8 +416,8 @@ static bool session_verify_tests_id_and_enum_save_guards(void) {
     return ok;
 }
 
-static const Json *session_verify_tests_id_and_enum_envelope(
-    Document *document, const struct process_result *process, struct slice *error) {
+static const struct json *session_verify_tests_id_and_enum_envelope(
+    struct json *document, const struct process_result *process, struct slice *error) {
     return verify_session_verify_tests_support_program_envelope(
         document, process->output, format("exit {}", process->code), process->errors, error);
 }
@@ -439,14 +439,18 @@ static bool session_verify_tests_id_and_enum_run(
     return process_run(&process, out, &error);
 }
 
-static const Json *session_verify_tests_id_and_enum_finding(const Json *envelope,
-                                                            struct slice id) {
-    const Json *findings = json_member(envelope, "findings");
-    if (!findings || findings->kind != J_ARRAY)
+static const struct json *session_verify_tests_id_and_enum_finding(
+    const struct json *envelope, struct slice id) {
+    if (!envelope)
         return nullptr;
-    for (const Json *finding = findings->first; finding; finding = finding->next) {
-        const Json *found_id = json_member(finding, "id");
-        if (found_id && found_id->kind == J_STRING && slice_equal(slice_of(found_id->text), id))
+    const struct json *findings = json_get(envelope, TEXT("findings"));
+    if (!findings || findings->kind != JSON_ARRAY)
+        return nullptr;
+    for (uint32_t i = 0; i < findings->array.count; i++) {
+        const struct json *finding = &findings->array.at[i];
+        const struct json *found_id = json_get(finding, TEXT("id"));
+        struct slice spelling = {};
+        if (found_id && json_is_text(found_id, &spelling) && slice_equal(spelling, id))
             return finding;
     }
     return nullptr;
@@ -463,17 +467,20 @@ static bool session_verify_tests_id_and_enum_compile_case(
     if (!session_verify_tests_id_and_enum_run(binary, root, args, 4, &process) || process.code == 0)
         return false;
 
-    Document document = {};
+    struct json document = {};
     struct slice error = {};
-    const Json *envelope =
+    const struct json *envelope =
         session_verify_tests_id_and_enum_envelope(&document, &process, &error);
-    const Json *finding = session_verify_tests_id_and_enum_finding(envelope, expected_id);
-    const Json *message = finding ? json_member(finding, "message") : nullptr;
-    return message && message->kind == J_STRING
+    if (!envelope)
+        return false;
+    const struct json *finding = session_verify_tests_id_and_enum_finding(envelope, expected_id);
+    const struct json *message = finding ? json_get(finding, TEXT("message")) : nullptr;
+    struct slice message_text = {};
+    return message && json_is_text(message, &message_text)
            && (!expected_message.length
-               || slice_contains(slice_of(message->text), expected_message))
+               || slice_contains(message_text, expected_message))
            && (!second_message.length
-               || slice_contains(slice_of(message->text), second_message));
+               || slice_contains(message_text, second_message));
 }
 
 static bool session_verify_tests_id_and_enum_compile_diagnostics(struct slice binary) {
@@ -598,13 +605,17 @@ static bool session_verify_tests_id_and_enum_verify_notes(struct slice binary) {
     if (!session_verify_tests_id_and_enum_run(binary, app, compile_args, 4, &compile)
         || compile.code != 0)
         return false;
-    Document compile_document = {};
+    struct json compile_document = {};
     struct slice compile_error = {};
-    const Json *compile_envelope =
+    const struct json *compile_envelope =
         session_verify_tests_id_and_enum_envelope(&compile_document, &compile, &compile_error);
-    const Json *compile_result = json_member(compile_envelope, "result");
-    const Json *compile_ok = json_member(compile_result, "ok");
-    if (!compile_ok || compile_ok->kind != J_BOOL || compile_ok->number != 1)
+    if (!compile_envelope)
+        return false;
+    const struct json *compile_result = json_get(compile_envelope, TEXT("result"));
+    const struct json *compile_ok =
+        compile_result ? json_get(compile_result, TEXT("ok")) : nullptr;
+    bool is_compile_ok = false;
+    if (!compile_ok || !json_is_bool(compile_ok, &is_compile_ok) || !is_compile_ok)
         return false;
 
     const struct slice args[] = {TEXT("verify"), TEXT("--json"),
@@ -614,31 +625,38 @@ static bool session_verify_tests_id_and_enum_verify_notes(struct slice binary) {
         || process.code != 0)
         return false;
 
-    Document document = {};
+    struct json document = {};
     struct slice error = {};
-    const Json *envelope =
+    const struct json *envelope =
         session_verify_tests_id_and_enum_envelope(&document, &process, &error);
-    const Json *result = json_member(envelope, "result");
-    const Json *claims = json_member(result, "claims");
-    if (!claims || claims->kind != J_ARRAY)
+    if (!envelope)
         return false;
-    for (const Json *claim = claims->first; claim; claim = claim->next) {
-        const Json *fact = json_member(claim, "fact");
-        if (!fact || fact->kind != J_STRING
-            || !slice_is(slice_of(fact->text), "no-runtime-error"))
+    const struct json *result = json_get(envelope, TEXT("result"));
+    const struct json *claims = result ? json_get(result, TEXT("claims")) : nullptr;
+    if (!claims || claims->kind != JSON_ARRAY)
+        return false;
+    for (uint32_t i = 0; i < claims->array.count; i++) {
+        const struct json *claim = &claims->array.at[i];
+        const struct json *fact = json_get(claim, TEXT("fact"));
+        struct slice fact_text = {};
+        if (!fact || !json_is_text(fact, &fact_text)
+            || !slice_is(fact_text, "no-runtime-error"))
             continue;
-        const Json *verdict = json_member(claim, "verdict");
-        const Json *evidence = json_member(claim, "evidence");
-        const Json *kind = json_member(evidence, "kind");
-        const Json *walk = json_member(evidence, "walk");
-        const Json *cut = json_member(walk, "cut");
-        const Json *degraded = json_member(walk, "exact_degraded");
-        return verdict && verdict->kind == J_STRING
-               && slice_is(slice_of(verdict->text), "held")
-               && kind && kind->kind == J_STRING
-               && slice_is(slice_of(kind->text), "exhaustive")
-               && cut && cut->kind == J_NUMBER && cut->number == 0
-               && (!degraded || degraded->kind == J_ARRAY && degraded->count == 0);
+        const struct json *verdict = json_get(claim, TEXT("verdict"));
+        const struct json *evidence = json_get(claim, TEXT("evidence"));
+        const struct json *kind = evidence ? json_get(evidence, TEXT("kind")) : nullptr;
+        const struct json *walk = evidence ? json_get(evidence, TEXT("walk")) : nullptr;
+        const struct json *cut = walk ? json_get(walk, TEXT("cut")) : nullptr;
+        const struct json *degraded = walk ? json_get(walk, TEXT("exact_degraded")) : nullptr;
+        struct slice verdict_text = {}, kind_text = {};
+        uint64_t cut_value = 0;
+        return verdict && json_is_text(verdict, &verdict_text)
+               && slice_is(verdict_text, "held")
+               && kind && json_is_text(kind, &kind_text)
+               && slice_is(kind_text, "exhaustive")
+               && cut && json_is_u64(cut, &cut_value) && cut_value == 0
+               && (!degraded || (degraded->kind == JSON_ARRAY
+                                 && degraded->array.count == 0));
     }
     return false;
 }

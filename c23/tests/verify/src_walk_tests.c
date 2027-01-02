@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -337,7 +338,7 @@ static bool src_walk_cancelled_walk_builds_no_fourth_engine(void) {
     struct src_walk_fixture fixture = {};
     if (!src_walk_fixture_make(&fixture, source))
         return false;
-    struct atomic_bool cancelled = ATOMIC_VAR_INIT(false);
+    atomic_bool cancelled = false;
     struct src_walk_engine_counter counter = {.cancelled = &cancelled};
     struct src_walk_run run = {};
     struct slice error = {};

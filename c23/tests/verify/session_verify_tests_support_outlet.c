@@ -1,7 +1,5 @@
 #include "session_verify_tests_support_outlet.h"
 
-#include "../../compiler/selection/cli-verify.c"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,7 +84,7 @@ bool verify_test_session_verify_tests_support_outlet(void) {
         "      a \"Home\" href=\"/\"\n";
 
     bool ok = session_verify_tests_support_outlet_write(
-        app_file, (struct slice){(uint8_t *)initial, sizeof initial - 1});
+        app_file, (struct slice){initial, sizeof initial - 1});
     struct cli_outcome first = ok ? session_verify_tests_support_outlet_run(app_dir)
                                   : (struct cli_outcome){};
     const struct json *claim = session_verify_tests_support_outlet_fact(&first.result);
@@ -103,7 +101,7 @@ bool verify_test_session_verify_tests_support_outlet(void) {
 
     if (ok)
         ok = session_verify_tests_support_outlet_write(
-            app_file, (struct slice){(uint8_t *)unbounded, sizeof unbounded - 1});
+            app_file, (struct slice){unbounded, sizeof unbounded - 1});
     struct cli_outcome second = ok ? session_verify_tests_support_outlet_run(app_dir)
                                    : (struct cli_outcome){};
     claim = session_verify_tests_support_outlet_fact(&second.result);

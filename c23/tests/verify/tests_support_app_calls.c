@@ -1,7 +1,6 @@
 // Source: session/verify/tests/support/app_calls.rs.
 #include "tests_support_app_calls.h"
 
-#include "../../compiler/selection/cli-verify.c"
 #include "tests_apps_call_data_src_lib.h"
 
 #include <dirent.h>

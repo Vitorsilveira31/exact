@@ -1,11 +1,16 @@
 #include "verify_regressions.h"
 #include "../compiler/base/flags.h"
+#include "../compiler/selection/cli-verify.c"
 #include "verify/session_verify_tests_exact_state.h"
 #include "verify/session_verify_tests_support_outlet.h"
+#include "verify/tests_support_app_calls.h"
 #include "verify/tests_support_enum_properties.h"
 
 #include "verify/tests_apps_call_data_src_lib.c"
 #include "verify/tests_support_app_calls.c"
+#include "verify/tests_support_enum_properties.c"
+#include "verify/session_verify_tests_support_outlet.c"
+#include "verify/session_verify_tests_exact_state.c"
 #include "verify/tests_readings.c"
 #include "verify/typed_failures.c"
 #if EXACT_APPLE

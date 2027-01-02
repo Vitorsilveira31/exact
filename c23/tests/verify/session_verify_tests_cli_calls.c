@@ -31,20 +31,13 @@ static bool session_verify_tests_cli_calls_false_claim_has_replay_commands(void)
         claim = *found;
     struct json witness = json_member(&claim, TEXT("counterexample"));
     struct json inputs = json_member(&witness, TEXT("inputs"));
-    struct json next = json_get(&receipt.result, TEXT("next"));
     bool replay = inputs.kind == JSON_ARRAY && inputs.array.count == 2
                   && slice_is(inputs.array.at[0].string, "open /")
                   && slice_is(inputs.array.at[1].string, "press clear");
-    bool explain = false;
-    if (next && next->kind == JSON_ARRAY) {
-        for (uint32_t i = 0; i < next->array.count; i++) {
-            struct json argv = json_member(&next->array.at[i], TEXT("argv"));
-            if (argv.kind == JSON_ARRAY && argv.array.count >= 3
-                && slice_is(argv.array.at[1].string, "explain")
-                && slice_is(argv.array.at[2].string, "verify.false"))
-                explain = true;
-        }
-    }
+    bool explain = receipt.next.count == 1 && receipt.next.at[0].argv.count == 3
+                   && slice_is(receipt.next.at[0].argv.at[0], "exact")
+                   && slice_is(receipt.next.at[0].argv.at[1], "explain")
+                   && slice_is(receipt.next.at[0].argv.at[2], "verify.false");
     return session_verify_tests_cli_calls_drop(app, replay && explain);
 }
 

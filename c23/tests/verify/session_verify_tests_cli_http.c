@@ -203,17 +203,11 @@ static bool session_verify_tests_cli_http_option_like_text_is_replayed(void) {
                                          : (struct cli_outcome){};
     const struct json *claim = session_verify_tests_cli_claim(&receipt, TEXT("observe the write"));
     struct json verdict = claim ? json_member(claim, TEXT("verdict")) : json_null();
-    struct json next = json_get(&receipt.result, TEXT("next"));
-    bool found_value = false;
-    if (next && next->kind == JSON_ARRAY) {
-        for (uint32_t i = 0; i < next->array.count; i++) {
-            struct json argv = json_member(&next->array.at[i], TEXT("argv"));
-            for (uint32_t j = 0; argv.kind == JSON_ARRAY && j < argv.array.count; j++)
-                found_value = found_value
-                              || (argv.array.at[j].kind == JSON_STRING
-                                  && slice_is(argv.array.at[j].string, "--text=--text"));
-        }
-    }
+    bool found_value = receipt.next.count > 1 && receipt.next.at[1].argv.count == 4
+                       && slice_is(receipt.next.at[1].argv.at[0], "exact")
+                       && slice_is(receipt.next.at[1].argv.at[1], "type")
+                       && slice_is(receipt.next.at[1].argv.at[2], "title")
+                       && slice_is(receipt.next.at[1].argv.at[3], "--text=--text");
     return session_verify_tests_cli_http_drop(
         app, session_verify_tests_cli_is(&verdict, TEXT("false")) && found_value);
 }

@@ -51,8 +51,9 @@ bool verify_test_src_child(void) {
         return false;
 
     root = nullptr;
-    error = {};
-    if (!src_child_journal("fork\topen /\ndone\nreached\topen /; back\t7\t1.ab\topen /\x1fback\n",
+    error = (struct slice){};
+    if (!src_child_journal("fork\topen /\ndone\nreached\topen /; back\t7\t1.ab\topen /\x1f"
+                           "back\n",
                            &path, &root))
         return false;
     journal = (struct verify_child_journal){.path = path, .append_file = -1};
@@ -60,7 +61,8 @@ bool verify_test_src_child(void) {
     ok = verify_child_note_exit(&journal, TEXT(""), &noted, &error) && noted;
     text = (struct slice){};
     ok = ok && file_read_text(path, &text, &read_error)
-         && slice_ends(text, TEXT("ended\topen /; back\t7\t1.ab\topen /\x1fback\n"));
+         && slice_ends(text, TEXT("ended\topen /; back\t7\t1.ab\topen /\x1f"
+                                  "back\n"));
     unlink(slice_c(path));
     rmdir(root);
     if (!ok)

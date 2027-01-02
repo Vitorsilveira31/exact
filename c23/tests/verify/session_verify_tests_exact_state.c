@@ -1,6 +1,5 @@
 // session/verify/tests/exact_state.rs (LLP 1196 D1a).
 #include "session_verify_tests_exact_state.h"
-#include "../../compiler/selection/cli-verify.c"
 #include "../../compiler/selection/cli-verify-exact-state.h"
 #include "../../compiler/selection/verify/canonical.h"
 #include "src_canonical.h"
@@ -125,10 +124,10 @@ static bool session_verify_tests_exact_state_walk_is(
     const struct json *kind = evidence ? json_get(evidence, TEXT("kind")) : nullptr;
     bool matches = !outcome->findings.count && actual_merge && actual_merge->kind == JSON_STRING
                    && slice_equal(actual_merge->string, merge)
-                   && actual_states && actual_states->kind == JSON_NUMBER
-                   && actual_states->number == (double)states
-                   && actual_cut && actual_cut->kind == JSON_NUMBER
-                   && actual_cut->number == (double)cut && kind && kind->kind == JSON_STRING
+                   && actual_states && actual_states->kind == JSON_UNSIGNED
+                   && actual_states->whole == states
+                   && actual_cut && actual_cut->kind == JSON_UNSIGNED
+                   && actual_cut->whole == cut && kind && kind->kind == JSON_STRING
                    && slice_equal(kind->string, evidence_kind);
     if (!matches || !slice_equal(merge, TEXT("exact-state")))
         return matches;
@@ -195,7 +194,7 @@ static bool session_verify_tests_exact_state_collision_index(void) {
 }
 
 static bool session_verify_tests_exact_state_engine(
-    const struct verify_app *prepared, struct core_engine_core_engine **engine) {
+    struct verify_app *prepared, struct core_engine_core_engine **engine) {
     struct verify_collection_engine *collection = nullptr;
     struct slice error = {};
     if (!verify_make_engine(prepared, engine, &collection, &error) || collection)
@@ -336,8 +335,8 @@ static bool session_verify_tests_exact_state_toggle_cycle_and_cut(void) {
     const struct json *cut_walk =
         session_verify_tests_exact_state_walk(&cut, TEXT("controls"));
     const struct json *cut_count = cut_walk ? json_get(cut_walk, TEXT("cut")) : nullptr;
-    ok = ok && !cut.findings.count && cut_count && cut_count->kind == JSON_NUMBER
-         && cut_count->number == 1;
+    ok = ok && !cut.findings.count && cut_count && cut_count->kind == JSON_UNSIGNED
+         && cut_count->whole == 1;
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }
 
@@ -494,8 +493,8 @@ static bool session_verify_tests_exact_state_budget_keeps_destination(void) {
         session_verify_tests_exact_state_walk(&cut, TEXT("controls"));
     const struct json *cut_count = cut_walk ? json_get(cut_walk, TEXT("cut")) : nullptr;
     const struct json *cut_properties = json_get(&cut.result, TEXT("properties"));
-    bool ok = !cut.findings.count && cut_count && cut_count->kind == JSON_NUMBER
-              && cut_count->number == 1 && cut_properties && cut_properties->kind == JSON_ARRAY
+    bool ok = !cut.findings.count && cut_count && cut_count->kind == JSON_UNSIGNED
+              && cut_count->whole == 1 && cut_properties && cut_properties->kind == JSON_ARRAY
               && cut_properties->array.count == 1;
     if (ok) {
         const struct json *verdict = json_get(&cut_properties->array.at[0], TEXT("verdict"));
@@ -583,7 +582,7 @@ static struct slice session_verify_tests_exact_state_repo_root(void) {
         struct stat info = {};
         if (!stat(slice_c(probe), &info) && S_ISDIR(info.st_mode))
             return root;
-        if (slice_is(root, TEXT("/")))
+        if (slice_is(root, "/"))
             return (struct slice){};
         uint32_t end = root.length;
         while (end > 1 && root.at[end - 1] != '/')
@@ -607,8 +606,8 @@ static bool session_verify_tests_exact_state_existing_app(struct slice app_path)
     const struct json *status = projection ? json_get(projection, TEXT("status")) : nullptr;
     const struct json *opaque = projection ? json_get(projection, TEXT("opaque")) : nullptr;
     bool base = !result.findings.count && merge && merge->kind == JSON_STRING
-                && slice_is(merge->string, "exact-state") && cut && cut->kind == JSON_NUMBER
-                && cut->number == 0 && kind && kind->kind == JSON_STRING
+                && slice_is(merge->string, "exact-state") && cut && cut->kind == JSON_UNSIGNED
+                && cut->whole == 0 && kind && kind->kind == JSON_STRING
                 && slice_equal(kind->string, SESSION_VERIFY_EXACT_STATE_EVIDENCE);
 #if EXACT_NATIVE
     return base && status && status->kind == JSON_STRING && slice_is(status->string, "DEGRADED")

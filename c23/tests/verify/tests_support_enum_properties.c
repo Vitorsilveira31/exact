@@ -1,6 +1,5 @@
 // Source: session/verify/tests/support/enum_properties.rs.
 #include "tests_support_enum_properties.h"
-#include "../../compiler/selection/cli-verify.c"
 #include "../../compiler/selection/session-serve.h"
 
 #include <stdio.h>

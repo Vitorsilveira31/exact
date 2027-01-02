@@ -84,9 +84,9 @@ static bool session_verify_tests_verify_all_facts(void) {
     ok = ok && verdict.kind == JSON_STRING
          && slice_contains(verdict.string, TEXT("(hostless):"));
     struct slice serialized = json_print(outcome.result);
-    Document document = {};
+    struct json document = {};
     struct slice parse_error = {};
-    const Json *parsed = verify_session_verify_tests_support_program_envelope(
+    const struct json *parsed = verify_session_verify_tests_support_program_envelope(
         &document, serialized, TEXT("0"), (struct slice){}, &parse_error);
     ok = ok && parsed != nullptr;
     return session_verify_tests_verify_remove_tree(app) && ok;

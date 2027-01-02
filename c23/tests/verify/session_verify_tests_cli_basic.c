@@ -33,7 +33,7 @@ static bool session_verify_tests_cli_basic_selection_walk(void) {
     struct json walk = json_member(&evidence, TEXT("walk"));
     struct json states = json_member(&walk, TEXT("states"));
     bool ok = session_verify_tests_cli_is(&verdict, TEXT("held"))
-              && states.kind == JSON_NUMBER && states.number == 2;
+              && states.kind == JSON_UNSIGNED && states.whole == 2;
     return session_verify_tests_cli_basic_drop(app, ok);
 }
 
@@ -50,7 +50,7 @@ static bool session_verify_tests_cli_basic_unknown_style(void) {
         return false;
     struct cli_outcome receipt = session_verify_tests_cli_run(app.path, 1);
     struct json id = receipt.findings.count
-                         ? json_member(receipt.findings.at[0], TEXT("id"))
+                         ? json_member(&receipt.findings.at[0], TEXT("id"))
                          : json_null();
     struct json result_claims = json_member(&receipt.result, TEXT("claims"));
     bool ok = receipt.findings.count && slice_is(id.string, "verify.incomplete")
@@ -150,7 +150,7 @@ static bool session_verify_tests_cli_basic_video_controls_walk(void) {
     struct json walk = json_member(&evidence, TEXT("walk"));
     struct json states = json_member(&walk, TEXT("states"));
     bool ok = session_verify_tests_cli_is(&verdict, TEXT("held"))
-              && states.kind == JSON_NUMBER && states.number == 2;
+              && states.kind == JSON_UNSIGNED && states.whole == 2;
     return session_verify_tests_cli_basic_drop(app, ok);
 }
 
@@ -164,7 +164,7 @@ static bool session_verify_tests_cli_basic_no_app_is_refused_by_name(void) {
         return false;
     struct cli_outcome outcome = session_verify_tests_cli_run(slice_of(root), 0);
     struct json id = outcome.findings.count
-                         ? json_member(outcome.findings.at[0], TEXT("id"))
+                         ? json_member(&outcome.findings.at[0], TEXT("id"))
                          : json_null();
     bool refused = outcome.findings.count == 1
                    && id.kind == JSON_STRING && slice_is(id.string, "session.no-app");

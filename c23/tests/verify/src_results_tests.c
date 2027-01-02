@@ -83,7 +83,7 @@ static bool src_results_run(struct slice source, uint32_t depth, bool answers_en
         if (!found)
             ok = false;
         else
-            *claim = json_clone(found);
+            *claim = json_clone(*found);
     }
     unlink(slice_c(path));
     rmdir(root);

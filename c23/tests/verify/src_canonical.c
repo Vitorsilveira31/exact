@@ -316,7 +316,7 @@ static struct slice session_verify_src_canonical_root(void) {
         struct stat info = {};
         if (!stat(slice_c(probe), &info) && S_ISDIR(info.st_mode))
             return root;
-        if (slice_is(root, TEXT("/")))
+        if (slice_is(root, "/"))
             return (struct slice){};
         uint32_t end = root.length;
         while (end > 1 && root.at[end - 1] != '/')

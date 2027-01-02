@@ -339,7 +339,8 @@ static bool src_requests_tests_app_call_failure_law_one(bool dependent, uint32_t
         return false;
     struct verify_world_carrier carrier = tests_apps_call_data_src_lib_carrier();
     struct verify_run_options options = {.answers = &carrier};
-    struct json args = OBJECT({TEXT("depth"), json_u64(0), TEXT("states"), json_u64(1)});
+    struct json args =
+        OBJECT({TEXT("depth"), json_u64(0)}, {TEXT("states"), json_u64(1)});
     struct cli_outcome outcome = {};
     bool ran = verify_run_hostless_cancellable_with_options(app, &args, &options, &outcome,
                                                             nullptr);
@@ -566,7 +567,8 @@ static bool src_requests_tests_spent_delivery_refusals_do_not_abort_probes(void)
     struct verify_walk walk = {.world = world};
     if (ready)
         verify_requests_check(&prepared, &walk, &path, &driven.observed, &released);
-    bool completed = ready && walk.requests.outcomes == 5 && !walk.requests.gap.length;
+    bool completed = ready && walk.requests.outcomes == 5
+                     && !walk.requests.fail_gap.length;
     if (world)
         verify_world_drop(world);
     bool removed = src_requests_tests_remove(app, false, false);

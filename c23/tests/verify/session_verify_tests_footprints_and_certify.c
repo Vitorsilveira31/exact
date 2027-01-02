@@ -38,7 +38,7 @@ static bool session_verify_tests_footprints_and_certify_frames(void) {
         &footprints, (struct property_kind){.kind = PROPERTY_KIND_CLOCK}, (struct slice){},
         allowed);
     if (!clean.checked || clean.writes.count != 1
-        || !slice_is(clean.writes.at[0], TEXT("probeSlot")) || !clean.visited)
+        || !slice_is(clean.writes.at[0], "probeSlot") || !clean.visited)
         return false;
 
     static const char seeded[] =
@@ -63,7 +63,7 @@ static bool session_verify_tests_footprints_and_certify_frames(void) {
     struct property_only_writes_result bad = properties_cert_check_only_writes(
         &footprints, (struct property_kind){.kind = PROPERTY_KIND_CLOCK}, (struct slice){},
         allowed);
-    return !bad.checked && slice_is(bad.offending_slot, TEXT("userSlot"))
+    return !bad.checked && slice_is(bad.offending_slot, "userSlot")
            && slice_contains(bad.reason, TEXT("helper"));
 }
 
@@ -247,7 +247,7 @@ static bool session_verify_tests_footprints_and_certify_locality(void) {
                                     &file.components.at[0].properties.at[0].lines.at[0].form.expr,
                                     &local_reads);
     struct property_locality local = properties_cert_check_locality(&footprints, local_reads);
-    if (local.kind != PROPERTY_LOCALITY_COMPONENT || !slice_is(local.component, TEXT("CounterA")))
+    if (local.kind != PROPERTY_LOCALITY_COMPONENT || !slice_is(local.component, "CounterA"))
         return false;
     struct slice_list joint_reads = {};
     PUSH(&joint_reads, TEXT("a"));
@@ -279,14 +279,14 @@ static bool session_verify_tests_footprints_and_certify_legacy_forms(void) {
         return false;
     const struct property_decl *properties = file.components.at[0].properties.at;
     if (properties[0].lines.at[0].form.kind != PROPERTY_FORM_HOLD
-        || properties[0].lines.at[0].form.hold.second.kind != PROPERTY_TEST_STAYS
+        || properties[0].lines.at[0].form.hold.test.kind != PROPERTY_TEST_STAYS
         || properties[1].lines.at[0].form.kind != PROPERTY_FORM_HOLD
-        || properties[1].lines.at[0].form.hold.second.kind != PROPERTY_TEST_STAYS
-        || properties[1].lines.at[0].form.hold.second.stays.kind != PROPERTY_VALUE_NUMBER
-        || properties[1].lines.at[0].form.hold.second.stays.number != 0.0
-        || signbit(properties[1].lines.at[0].form.hold.second.stays.number)
+        || properties[1].lines.at[0].form.hold.test.kind != PROPERTY_TEST_STAYS
+        || properties[1].lines.at[0].form.hold.test.stays.kind != PROPERTY_VALUE_NUMBER
+        || properties[1].lines.at[0].form.hold.test.stays.number != 0.0
+        || signbit(properties[1].lines.at[0].form.hold.test.stays.number)
         || properties[2].lines.at[0].form.kind != PROPERTY_FORM_HOLD
-        || properties[2].lines.at[0].form.hold.second.kind != PROPERTY_TEST_IN
+        || properties[2].lines.at[0].form.hold.test.kind != PROPERTY_TEST_IN
         || properties[3].lines.at[0].form.kind != PROPERTY_FORM_EXPR)
         return false;
 
@@ -347,7 +347,7 @@ static bool session_verify_tests_footprints_and_certify_e2e(void) {
                                                                     slice_of(sidecar));
     struct cli_session_params params = {
         .cwd = app,
-        .args = OBJECT({TEXT("depth"), json_u64(2), TEXT("budget"), json_u64(32)}),
+        .args = OBJECT({TEXT("depth"), json_u64(2)}, {TEXT("budget"), json_u64(32)}),
     };
     struct cli_outcome outcome = {};
     if (ok)
@@ -401,7 +401,7 @@ static bool session_verify_tests_footprints_and_certify_e2e_false_replay(void) {
     bool ok = session_verify_tests_footprints_and_certify_write(app_path, slice_of(source));
     struct cli_session_params params = {
         .cwd = app,
-        .args = OBJECT({TEXT("depth"), json_u64(1), TEXT("budget"), json_u64(32)}),
+        .args = OBJECT({TEXT("depth"), json_u64(1)}, {TEXT("budget"), json_u64(32)}),
     };
     struct cli_outcome outcome = {};
     if (ok)

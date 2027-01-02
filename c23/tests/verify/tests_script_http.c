@@ -1,9 +1,3 @@
-// session/verify/tests/script_http.rs
-//
-// These cases require a C Verify CLI build that executes app.ts. Keep them out of the
-// default test set until that runtime is present; a missing runtime is not a passing result.
-#if defined(EXACT_C_VERIFY_APP_TS_RUNTIME)
-
 #include "../../compiler/selection/cli-verify.h"
 
 #include <stdio.h>
@@ -150,5 +144,3 @@ bool verify_test_tests_script_http(void) {
     return tests_script_http_a_waiting_send_needs_failure_view()
            && tests_script_http_a_hidden_failure_replays();
 }
-
-#endif

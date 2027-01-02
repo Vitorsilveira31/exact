@@ -256,13 +256,14 @@ static bool session_verify_tests_cli_state_lost_clear_is_counterexample(void) {
     bool read = file_read_text(path, &source, &error);
     uint32_t at = read ? slice_find(source, slice_of(guard), 0) : NONE;
     bool unique = at != NONE && slice_find(source, slice_of(guard), at + sizeof guard - 1) == NONE;
-    struct slice revised = unique
-                               ? format("{}{}{}",
-                                        (struct slice){source.at, at},
-                                        slice_of(changed),
-                                        (struct slice){source.at + at + sizeof guard - 1,
-                                                       source.length - at - sizeof guard + 1})
-                               : (struct slice){};
+    struct slice revised = {};
+    if (unique) {
+        struct slice prefix = {source.at, at};
+        struct slice replacement = slice_of(changed);
+        struct slice suffix = {source.at + at + sizeof guard - 1,
+                               source.length - at - sizeof guard + 1};
+        revised = format("{}{}{}", prefix, replacement, suffix);
+    }
     bool wrote = unique && session_verify_tests_cli_write_file(app.path, TEXT("app.contract"),
                                                                revised);
     struct cli_outcome receipt = wrote ? session_verify_tests_cli_run(app.path, 3)
@@ -348,8 +349,8 @@ static bool session_verify_tests_cli_state_termination_is_independent_of_state_c
     struct json evidence = walked ? json_member(walked, TEXT("evidence")) : json_null();
     struct json walk = json_member(&evidence, TEXT("walk"));
     struct json reached = json_member(&walk, TEXT("states"));
-    bool ok = at.length && slice_equal(at, bt) && reached.kind == JSON_NUMBER
-              && reached.number == 1;
+    bool ok = at.length && slice_equal(at, bt) && reached.kind == JSON_UNSIGNED
+              && reached.whole == 1;
     return session_verify_tests_cli_state_drop(app, ok);
 }
 

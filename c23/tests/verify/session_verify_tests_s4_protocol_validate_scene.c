@@ -247,12 +247,12 @@ static bool session_verify_tests_s4_protocol_validate_scene_predicates(void) {
 static bool session_verify_tests_s4_protocol_validate_scene_coverage(void) {
     struct slice_list reached = {};
     PUSH(&reached, TEXT("local/demo"));
-    struct verify_protocol_model_list modeled = {};
-    PUSH(&modeled, ((struct verify_protocol_model){
+    struct verify_protocol_model model = {
         .package_id = TEXT("local/demo"),
         .version = TEXT("1.0.0"),
         .binding = VERIFY_PROTOCOL_DOUBLE,
-    }));
+    };
+    struct verify_protocol_model_list modeled = {.at = &model, .count = 1, .capacity = 1};
 
     struct verify_protocol_coverage complete = verify_protocol_evaluate(&reached, &modeled);
     if (!complete.coverage_complete || complete.unmodeled_packages.count
