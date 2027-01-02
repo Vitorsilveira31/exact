@@ -609,6 +609,11 @@ static bool session_verify_src_authored_tests_deferred_reply_fixtures(void) {
                     : TEXT("held");
             struct json verdict = json_member(&claim, TEXT("verdict"));
             ok = verdict.kind == JSON_STRING && slice_equal(verdict.string, expected);
+            if (slice_is(name, "fails at 138: a deferral held nothing before a reload")) {
+                struct json why = json_member(&claim, TEXT("obligation"));
+                ok = ok && why.kind == JSON_STRING && slice_contains(why.string, TEXT("line 138:"))
+                     && slice_contains(why.string, TEXT("held no reply"));
+            }
             if (!ok)
                 fprintf(stderr, "deferred reply fixture %s test %s: expected %s, got %s\n",
                         slice_c(cases[i]), slice_c(name), slice_c(expected),

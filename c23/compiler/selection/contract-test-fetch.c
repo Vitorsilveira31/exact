@@ -28,7 +28,7 @@ LIST(test_responses, struct test_response);
 struct fetch_deferral {
     struct fetch_selector selector;
     struct test_responses pending;
-    uint32_t unmet_line;
+    struct syntax_span unmet;
 };
 LIST(fetch_deferrals, struct fetch_deferral);
 
@@ -68,13 +68,13 @@ static bool fixture_met(const struct fetch_fixture *rule, struct slice *error) {
     return false;
 }
 
-static bool deferral_met(const struct fetch_deferral *rule, struct slice *error) {
-    if (!rule->unmet_line)
-        return true;
-    *error = format("line {}: `defer {}` held no reply. Check its prefix and method, and put it before "
-                    "the request. For a request made at launch, start the test with `before data`.",
-                    rule->unmet_line, selector_word(rule->selector));
-    return false;
+static void idle_fetch(struct contract_test *t, const struct fetch_deferral *rule) {
+    if (!rule->unmet.line)
+        return;
+    struct slice why = format("line {}: `defer {}` held no reply. Check its prefix and method, and put it before "
+                              "the request. For a request made at launch, start the test with `before data`.",
+                              rule->unmet.line, selector_word(rule->selector));
+    PUSH(&t->result->failures, {rule->unmet, why});
 }
 
 bool contract_test_fetch_finish(struct contract_test *t, struct slice *error) {
@@ -82,7 +82,7 @@ bool contract_test_fetch_finish(struct contract_test *t, struct slice *error) {
         EACH (rule, t->fetch->fixtures)
             TRY(fixture_met(rule, error));
         EACH (rule, t->fetch->deferrals)
-            TRY(deferral_met(rule, error));
+            idle_fetch(t, rule);
     }
     return true;
 }
@@ -168,7 +168,7 @@ static bool respond(struct contract_test *t, struct test_response response, bool
             if (matches(d->selector, request) && (!best || better(d->selector, best->selector)))
                 best = d;
         if (best) {
-            best->unmet_line = 0;
+            best->unmet = (struct syntax_span){};
             PUSH(&best->pending, response);
             return true;
         }
@@ -215,7 +215,7 @@ static bool defer(struct contract_test *t, const struct test_steps_step *step, s
         if (times.some) {
             REMOVE(&d->pending, 0, count);
         } else {
-            TRY(deferral_met(d, error));
+            idle_fetch(t, d);
             REMOVE(&f->deferrals, i, 1);
         }
         return true;
@@ -224,7 +224,7 @@ static bool defer(struct contract_test *t, const struct test_steps_step *step, s
         *error = format("No deferral for `{}`. Use `defer {}` first.", word, word);
         return false;
     }
-    PUSH(&f->deferrals, {.selector = s, .unmet_line = step->defer_fetch.span.line});
+    PUSH(&f->deferrals, {.selector = s, .unmet = step->defer_fetch.span});
     return true;
 }
 
@@ -341,6 +341,8 @@ void contract_test_fetch_reload(struct contract_test *t) {
     if (!t->fetch)
         return;
     t->fetch->opening.count = 0;
+    EACH (rule, t->fetch->deferrals)
+        idle_fetch(t, rule);
     t->fetch->deferrals.count = 0;
     contract_test_fetch_input(t);
 }
