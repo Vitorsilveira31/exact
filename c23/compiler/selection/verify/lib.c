@@ -231,7 +231,8 @@ static struct cli_outcome verify_lib_run_with_prepared(
         verify_world_drop(world);
         return verify_lib_refusal(error);
     }
-    bool supplied_answers = provider_kind == VERIFY_WORLD_PROVIDER_ANSWERS;
+    bool calls = queries_has_app_sources(prepared.plan);
+    bool supplied_answers = calls && provider_kind == VERIFY_WORLD_PROVIDER_ANSWERS;
     struct verify_url_adapter url_adapter = {
         .app = &prepared,
         .world = world,
@@ -240,7 +241,6 @@ static struct cli_outcome verify_lib_run_with_prepared(
     walk.world = world;
     walk.url_context = &url_adapter;
     walk.url_ops = verify_url_adapter_engine_ops();
-    walk.fixed = verify_world_fixed(world);
     walk.started_ns = clock_monotonic();
 
     if (!verify_walk_run(&prepared, prepared.expanded, &walk, &error) || walk.cancelled) {
@@ -250,9 +250,6 @@ static struct cli_outcome verify_lib_run_with_prepared(
     walk.elapsed_ms = (clock_monotonic() - walk.started_ns) / 1000000;
 
     struct json properties = json_array((struct json_list){});
-    struct slice property_error = {};
-    bool properties_complete =
-        verify_properties_receipt(&prepared, &walk, &properties, &property_error);
     bool has_streams = false;
     if (prepared.map->sources && prepared.map->sources->manifest.some) {
         const struct manifest *manifest = &prepared.map->sources->manifest.value;
@@ -265,6 +262,20 @@ static struct cli_outcome verify_lib_run_with_prepared(
             PUSH(&properties.array,
                  verify_authored_check(test, supplied_answers, prepared.plan, prepared.map,
                                        prepared.collection, authored_streams, &authored_file));
+    if (walk.unanswered.count) {
+        qsort(walk.unanswered.at, walk.unanswered.count, sizeof *walk.unanswered.at,
+              verify_slice_compare);
+        struct slice reason = format(
+            "the walk runs no native code, so it left the calls to {} waiting for an answer",
+            verify_join_slices(&walk.unanswered, TEXT(", ")));
+        struct slice detail = has_streams
+            ? TEXT("tests in app.test.contract cover the replies: `answer events` for streams and `answer call` for single replies. Run the app on its platform to check the native code")
+            : TEXT("tests in app.test.contract cover the replies with `answer call`. Run the app on its platform to check the native code");
+        PUSH(&properties.array, verify_claim_not_proven(TEXT("native-calls"), reason, detail));
+    }
+    struct slice property_error = {};
+    bool properties_complete =
+        verify_properties_receipt(&prepared, &walk, &properties, &property_error);
 
     struct verify_report report = verify_termination_report(&prepared);
     struct slice_list fixed = walk.fixed;
@@ -284,30 +295,30 @@ static struct cli_outcome verify_lib_run_with_prepared(
         .panic = &panic,
         .request_witnesses = request_witnesses.at,
         .request_witness_count = request_witnesses.count,
-        .app_calls_checked = queries_has_app_sources(prepared.plan),
+        .app_calls_checked = calls,
     };
     struct json claims =
         verify_v4_claims_from_facts(&prepared, &walk, &report, &fixed, &varied, &fact_inputs);
-    struct json symmetry = verify_symmetry_report_json(&prepared, &walk);
     struct slice_list world_lines = {};
     PUSH(&world_lines,
          TEXT("the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace"));
     PUSH(&world_lines,
-         TEXT("HTTP failure and result-ordering observations come from the walk's release replays"));
+         TEXT("HTTP is withheld in the main walk; separate worlds inject failures and late, duplicate and newer-first HTTP replies"));
     PUSH(&world_lines, prepared.plan->timers.count
                            ? TEXT("the walk may take the next engine deadline when the plan declares timers")
                            : TEXT("time does not move"));
     PUSH(&world_lines,
-         TEXT("hostless input eligibility and focus structure only; visual pixel occlusion requires a rendered-pixel or painted ID-pass oracle"));
+         TEXT("hostless input eligibility and focus structure only (monospace measurer; visual pixel occlusion requires rendered-pixel or painted ID-pass oracle)"));
     if (has_streams)
         PUSH(&world_lines,
-             TEXT("the generated walk omits event-stream deliveries; authored tests use the selected development stream fixtures"));
-    EACH (line, verify_world_fixed(world))
-        PUSH(&world_lines, *line);
-    verify_lib_scene_advisories(prepared.expanded, &world_lines);
-    const verify_protocol_model_list no_models = {};
-    verify_lib_protocol_coverage(&properties, prepared.plan, prepared.file, &world_lines,
-                                 options ? &options->modeled_protocols : &no_models);
+             TEXT("the generated walk omits stream events. Authored tests deliver the schedules in `answer events`"));
+    if (calls) {
+        PUSH(&world_lines, TEXT("each app call is answered by the app's carrier once per source and arguments, and that answer is kept"));
+        PUSH(&world_lines, TEXT("the app-call failure world withholds carrier replies from the selected release batch onward and delivers one protocol failure"));
+        PUSH(&world_lines, TEXT("the app-call ordering world holds selected calls for late, duplicate and newer-first delivery and tries one same-identity root pair across an engine restore"));
+    }
+    if (walk.orbit_scope.length)
+        PUSH(&world_lines, walk.orbit_scope);
     struct verify_lowering_report lowering =
         verify_lowering_validate(prepared.file, prepared.expanded, prepared.plan);
     if (lowering.mismatches.count) {
@@ -328,16 +339,18 @@ static struct cli_outcome verify_lib_run_with_prepared(
         PUSH(&world_lines, TEXT("VM lowering validated (contract-validate-vm-lowering)"));
     }
 
-    struct json extensions = json_object();
-    json_set(&extensions, TEXT("symmetry"), symmetry);
+    verify_lib_scene_advisories(prepared.expanded, &world_lines);
+    const verify_protocol_model_list no_models = {};
+    verify_lib_protocol_coverage(&properties, prepared.plan, prepared.file, &world_lines,
+                                 options ? &options->modeled_protocols : &no_models);
     struct verify_api_bridge_result bridge =
         verify_api_receipt_bridge(verify_app_name(&prepared), world_lines, claims, properties,
-                                  properties_complete, property_error, extensions);
+                                  properties_complete, property_error, json_null());
     if (!bridge.ok) {
         verify_world_drop(world);
         return verify_lib_refusal(bridge.error);
     }
-    struct slice text = verify_render_text(&prepared, bridge.json, &fixed, &varied);
+    struct slice text = verify_api_receipt_text(&bridge.receipt);
     struct cli_outcome outcome = cli_outcome_new(bridge.json, text);
     verify_world_drop(world);
     return outcome;

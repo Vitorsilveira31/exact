@@ -129,10 +129,10 @@ static void verify_walk_orbit_scope(const struct verify_app *app,
             put(&entities, TEXT(", "));
         put_format(&entities, "Id<{}>", app->symmetry.report.entities[i]);
     }
-    PUSH(&walk->fixed,
-         format("bounded; symmetric in {} up to k={}, <= {} stored ids; assumes runner equivariance under Id<T> renaming",
-                built(&entities), (uint64_t)summary->max_k,
-                (uint64_t)summary->max_stored));
+    walk->orbit_scope = format(
+        "bounded; symmetric in {} up to k={}, <= {} stored ids; assumes runner equivariance under Id<T> renaming",
+        built(&entities), (uint64_t)summary->max_k, (uint64_t)summary->max_stored);
+    PUSH(&walk->fixed, walk->orbit_scope);
 }
 
 static bool verify_walk_fork(struct verify_child_journal *journal, struct verify_app *app,
@@ -470,7 +470,19 @@ static bool verify_walk_run(struct verify_app *app, const struct expanded *expan
         }
     }
     verify_world_merge_unanswered(world, &walk->unanswered);
+    walk->fixed = verify_world_fixed(world);
+    if (walk->merge_kind == 1)
+        PUSH(&walk->fixed, TEXT("process statics fixed across walk; read-only door journal (`Interim.turns`) excluded"));
     verify_walk_orbit_scope(app, &orbit_summary, walk);
+    if (app->plan->timers.count) {
+        struct slice_list fixed = {};
+        EACH (item, walk->fixed)
+            if (!slice_is(*item, "time"))
+                PUSH(&fixed, *item);
+        PUSH(&fixed, TEXT("the clock moves only to the next deadline"));
+        walk->fixed = fixed;
+        PUSH(&walk->varied, TEXT("advance to the next engine deadline for declared timers"));
+    }
 finish:
     verify_child_journal_close(&journal);
     return ok;
