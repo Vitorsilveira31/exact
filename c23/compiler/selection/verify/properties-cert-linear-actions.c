@@ -79,6 +79,42 @@ static bool act_preserves_integer_state(const struct ast_component *component,st
         if(!act_preserves_integer_state_stmts(action->body,name)) return false;
     return true;
 }
+static bool act_definitely_string(const struct expr *e);
+static bool act_numeric_or_unknown(const struct expr *e) {
+    if(e->kind==EXPR_TYPED) {
+        if(e->typed.type.kind==TYPE_EXPR_NAMED)
+            return slice_equal(e->typed.type.named.name,TEXT("number"));
+        return false;
+    }
+    if(e->kind==EXPR_BINARY&&e->binary.op==BIN_OP_ADD
+       &&(act_definitely_string(e->binary.left)||act_definitely_string(e->binary.right)))
+        return false;
+    switch(e->kind) {
+    case EXPR_STR: case EXPR_TEMPLATE: case EXPR_BOOL: case EXPR_NONE: case EXPR_LIST:
+    case EXPR_SOME: case EXPR_ENUM_VARIANT:
+        return false;
+    default:
+        return true;
+    }
+}
+static bool act_definitely_string(const struct expr *e) {
+    if(e->kind==EXPR_TYPED)
+        return e->typed.type.kind==TYPE_EXPR_NAMED
+            &&slice_equal(e->typed.type.named.name,TEXT("string"));
+    if(e->kind==EXPR_STR||e->kind==EXPR_TEMPLATE) return true;
+    return e->kind==EXPR_BINARY&&e->binary.op==BIN_OP_ADD
+        &&(act_definitely_string(e->binary.left)||act_definitely_string(e->binary.right));
+}
+static bool act_proves_finite_numeric(const struct expr *e) {
+    if(e->kind==EXPR_TYPED)
+        return e->typed.type.kind==TYPE_EXPR_NAMED
+            &&slice_equal(e->typed.type.named.name,TEXT("number"))
+            &&act_proves_finite_numeric(e->typed.value);
+    if(e->kind==EXPR_NUMBER) return isfinite(e->number.value);
+    if(e->kind==EXPR_UNARY&&e->unary.op==UN_OP_NEG)
+        return act_proves_finite_numeric(e->unary.operand);
+    return false;
+}
 static void copy_terms(struct property_cert_term_list *to,struct property_cert_term_list from){*to=(struct property_cert_term_list){};EACH(x,from)PUSH(to,*x);}
 static struct property_cert_linear_state act_copy(const struct property_cert_linear_state *in) {
     struct property_cert_linear_state out=*in;
@@ -169,6 +205,10 @@ bool properties_cert_linear_pre_state(const struct ast_component *component,cons
                 struct property_cert_term_list terms={};PUSH(&terms,((struct property_cert_term){name,1}));
                 PUSH(&state->domains,((struct property_cert_domain){name,true,true,false,0,0}));
                 value=(struct property_cert_linear_value){.kind=PROPERTY_CERT_LINEAR_INT,.integer={terms,0}};
+            } else if(act_numeric_or_unknown(&binding->expr)) {
+                bool finite=act_proves_finite_numeric(&binding->expr)
+                    &&act_preserves_integer_state(component,binding->name);
+                PUSH(&state->domains,((struct property_cert_domain){name,finite,false,false,0,0}));
             }
         }
         act_bind(&state->slots,binding->name,value);

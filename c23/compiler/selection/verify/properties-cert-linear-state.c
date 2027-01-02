@@ -321,8 +321,15 @@ static bool linear_assume_cmp(struct property_cert_linear_state *s,enum bin_op o
         }
     }
     if(a.kind==PROPERTY_CERT_LINEAR_SYM&&b.kind==PROPERTY_CERT_LINEAR_SYM) {
-        PUSH(op==BIN_OP_EQ?&s->eqs:&s->neqs,((struct property_cert_eq){a.symbol,b.symbol}));
-        return true;
+        if(op==BIN_OP_EQ) {
+            PUSH(&s->eqs,((struct property_cert_eq){a.symbol,b.symbol}));
+            return true;
+        }
+        if(op==BIN_OP_NE) {
+            PUSH(&s->neqs,((struct property_cert_eq){a.symbol,b.symbol}));
+            return true;
+        }
+        return linear_fail(error,TEXT("ordered symbolic comparison"));
     }
     if(a.kind==PROPERTY_CERT_LINEAR_BOOL&&b.kind==PROPERTY_CERT_LINEAR_BOOL) {
         if(!a.boolean.variable.length&&!b.boolean.variable.length) {
