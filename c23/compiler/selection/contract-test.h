@@ -45,6 +45,7 @@ struct contract_test {
     const struct syntax_span *active;
     bool report;
     bool before_data;
+    bool burst;
     bool unknown;
 };
 
@@ -95,8 +96,10 @@ bool contract_test_drag(struct contract_test *t, const struct test_steps_step *s
 bool contract_test_fetch_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
 bool contract_test_fetch_pump(struct contract_test *t, struct api_work_data_capability_list work,
                               bool *changed, struct slice *error);
-bool contract_test_script_fetch(struct contract_test *t, struct api_work_data_capability work,
-                                struct api_reply *reply, bool *matched, struct slice *error);
+void contract_test_script_fetch(struct contract_test *t, struct api_work_data_capability work,
+                                struct api_reply *reply, bool *matched, bool *held);
+bool contract_test_script_release(struct contract_test *t, const struct data_capability *cap,
+                                  const struct api_reply *reply, struct slice *error);
 void contract_test_fetch_stream(struct contract_test *t, struct api_work_data_capability request);
 void contract_test_fetch_input(struct contract_test *t);
 bool contract_test_fetch_finish(struct contract_test *t, struct slice *error);

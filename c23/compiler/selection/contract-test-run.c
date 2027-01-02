@@ -28,9 +28,12 @@ static bool pump(struct contract_test *t, struct slice *error) {
 #endif
         struct api_work_data_capability_list work = core_engine_core_engine_take_work(t->engine);
         bool changed = false;
-        TRY(contract_test_collection_pump(t, &changed, error));
+        if (!t->burst)
+            TRY(contract_test_collection_pump(t, &changed, error));
         TRY(contract_test_fetch_pump(t, work, &changed, error));
         TRY(contract_test_call_pump(t, &changed, error));
+        if (t->burst)
+            return true;
         TRY(contract_test_stream_turn(t, &changed, error));
         if (!changed)
             return true;
@@ -293,17 +296,29 @@ static bool send_step(struct contract_test *t, const struct test_steps_step *ste
     return true;
 }
 
+static bool burst(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
+    contract_test_fetch_input(t);
+    t->before_data = true;
+    t->burst = true;
+    const struct syntax_span *outer = t->active;
+    EACH (input, step->burst.steps) {
+        t->active = BOX(test_steps_step_span(input));
+        if (!slice_in(TEST_STEPS_STEP_KINDS.at[input->kind], "Tap", "TapRefusal", "Type",
+                      "TypeRefusal", "Key", "Clipboard"))
+            return unsupported(input, error);
+        TRY(contract_test_tree(t, input, error));
+        TRY(pump(t, error));
+    }
+    t->active = outer;
+    t->before_data = false;
+    t->burst = false;
+    return true;
+}
+
 static bool run_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error) {
     switch (step->kind) {
     case TEST_STEPS_STEP_BURST:
-        EACH (input, step->burst.steps) {
-            if (!slice_in(TEST_STEPS_STEP_KINDS.at[input->kind], "Tap", "TapRefusal", "Type",
-                          "TypeRefusal", "Key", "Clipboard"))
-                return unsupported(input, error);
-            if (!run_step(t, input, error))
-                return false;
-        }
-        return true;
+        return burst(t, step, error);
     case TEST_STEPS_STEP_EMIT:
         return emit_step(t, step, error);
     case TEST_STEPS_STEP_RELEASE_EMIT:
