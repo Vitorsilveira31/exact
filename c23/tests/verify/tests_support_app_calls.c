@@ -55,45 +55,18 @@ static bool tests_support_app_calls_write(struct slice path, struct slice conten
 
 static bool tests_support_app_calls_fixture(struct slice app, struct slice fixture,
                                             struct slice checkout) {
-    struct slice source_path = path_join(
-        path_join(path_join(checkout, TEXT("session/verify/tests/apps")), fixture),
-        TEXT("app.contract"));
-    struct slice source = {};
+    struct slice apps = path_join(checkout, TEXT("session/verify/tests/apps"));
+    struct slice source_path = path_join(path_join(apps, fixture), TEXT("app.contract"));
+    struct slice source = {}, manifest = {}, module = {};
     struct file_error io = {};
-    if (!file_read_text(source_path, &source, &io))
+    if (!file_read_text(source_path, &source, &io)
+        || !file_read_text(path_join(apps, TEXT("call-data/Cargo.toml")), &manifest, &io)
+        || !file_read_text(path_join(apps, TEXT("call-data/src/lib.rs")), &module, &io))
         return false;
     if (!directory_make_all(path_join(app, TEXT("data/src")), &io))
         return false;
     struct slice seam = path_join(checkout, TEXT("data/seam"));
-    struct slice manifest = format(
-        "[package]\n"
-        "name = \"verify-app-calls-fixture\"\n"
-        "version = \"0.0.0\"\n"
-        "edition = \"2021\"\n"
-        "publish = false\n"
-        "\n"
-        "[dependencies]\n"
-        "exact-data-seam = { path = \"{}\" }\n"
-        "\n"
-        "[workspace]\n",
-        seam);
-    static const struct slice module = TEXT(
-        "use exact_data_seam::{DataError, DataSource, Value};\n"
-        "\n"
-        "pub struct Data;\n"
-        "\n"
-        "impl DataSource for Data {\n"
-        "    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {\n"
-        "        match (source, args) {\n"
-        "            (\"load\", []) => Ok(Value::record(vec![Value::from(\"Loaded\")])),\n"
-        "            (\"load\", [name]) if name.as_str().is_some() => {\n"
-        "                Ok(Value::record(vec![name.clone()]))\n"
-        "            }\n"
-        "            (\"load\", _) => Err(DataError::BadArguments(source.into())),\n"
-        "            _ => Err(DataError::UnknownSource(source.into())),\n"
-        "        }\n"
-        "    }\n"
-        "}\n");
+    manifest = slice_replace(manifest, TEXT("\"../../../../../data/seam\""), json_print(json_text(seam)));
     return tests_support_app_calls_write(path_join(app, TEXT("app.contract")), source)
            && tests_support_app_calls_write(path_join(app, TEXT("data/Cargo.toml")), manifest)
            && tests_support_app_calls_write(path_join(app, TEXT("data/src/lib.rs")), module);
@@ -192,6 +165,8 @@ static struct cli_outcome tests_support_app_calls_run(struct slice app, struct s
     struct json args = OBJECT({TEXT("depth"), json_u64(depth)});
     if (!verify_run_hostless_cancellable_with_options(app, &args, &options, &out, nullptr))
         return (struct cli_outcome){};
+    if (out.findings.count && out.result.kind != JSON_OBJECT)
+        print_error(format("{}: {}\n", app, json_print(out.findings.at[0])));
     return out;
 }
 
@@ -521,11 +496,24 @@ static bool tests_support_app_calls_session_restore(struct slice app) {
 }
 
 static bool tests_support_app_calls_scenario(struct slice checkout, struct slice temp) {
-    return tests_support_app_calls_failure_world(checkout, temp)
-           && tests_support_app_calls_seeded_failure_boundary(checkout, temp)
-           && tests_support_app_calls_ordering(checkout, temp)
-           && tests_support_app_calls_seeded_duplicate_boundary(checkout, temp)
-           && tests_support_app_calls_all_releases(checkout, temp);
+    static const struct {
+        const char *name;
+        bool (*run)(struct slice, struct slice);
+    } cases[] = {
+        {"failure presentation", tests_support_app_calls_failure_world},
+        {"seeded failure", tests_support_app_calls_seeded_failure_boundary},
+        {"reply ordering", tests_support_app_calls_ordering},
+        {"duplicate reply", tests_support_app_calls_seeded_duplicate_boundary},
+        {"live releases", tests_support_app_calls_all_releases},
+    };
+    bool ok = true;
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        if (!cases[i].run(checkout, temp)) {
+            fprintf(stderr, "app calls: %s failed\n", cases[i].name);
+            ok = false;
+        }
+    }
+    return ok;
 }
 
 bool verify_test_tests_support_app_calls(void) {
