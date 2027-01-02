@@ -269,7 +269,8 @@ bool web_rust_data(struct plan *plan, const struct source_map *map, const struct
             continue;
         struct rust_answer_refusal failure = {.source = source};
         struct slice *digest = build->recording ? &build->recording->app_data_wasm_sha256 : nullptr;
-        if (fixed_rust_answers(plan, manifest, directory, package, digest, &failure))
+        if (admitted(plan, &failure)
+            && fixed_rust_answers(plan, manifest, directory, package, digest, &failure))
             return true;
         struct json range = declaration(plan, map, directory, failure.source, build->check_session != nullptr);
         *error = format("App source {}: {}", failure.source, failure.detail);
