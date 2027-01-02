@@ -518,6 +518,39 @@ static bool session_verify_src_authored_tests_script_http(void) {
            && ok && authored_script_url(app);
 }
 
+static bool authored_send_order(void) {
+    struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/defer_send_tests.rs"));
+    struct slice source, app, test;
+    struct file_error io = {};
+    if (!file_read_text(path, &source, &io)
+        || !authored_rust_fixture(source, TEXT("fn seeded_release_preserves_send_order_and_cancellation("), &app)
+        || !authored_rust_fixture(source, app, &test))
+        return false;
+    static const struct {
+        const char *mode, *last;
+        uint32_t held;
+    } cases[] = {{"parallel", "B", 2}, {"queue", "C", 1}, {"", "B", 1}};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        struct slice mode = slice_of(cases[i].mode);
+        struct slice steps = format("{}  expect state result == \"{}\"\n", test, slice_of(cases[i].last));
+        struct session_verify_src_authored_tests_fixture fixture = {};
+        if (!session_verify_src_authored_tests_fixture(slice_replace(app, TEXT("parallel"), mode), steps, &fixture))
+            return false;
+        struct contract_test_result row = {};
+        struct json counts = OBJECT({TEXT("7"), OBJECT({TEXT("result"), json_u64(cases[i].held)})});
+        struct slice_list inputs = TEXTS(TEXT("open /"), TEXT("press send"), TEXT("press send"));
+        if (mode.length)
+            PUSH(&inputs, TEXT("deliver 1 called"));
+        PUSH(&inputs, TEXT("deliver 2 called"));
+        bool ok = session_verify_src_authored_tests_run(&fixture, 0, &row)
+                  && !row.unknown.length && !row.failures.count && !row.assertions.count
+                  && json_equal(row.held_sends, counts) && slice_list_equal(row.inputs, inputs);
+        if (!session_verify_src_authored_tests_remove(fixture.root) || !ok)
+            return false;
+    }
+    return true;
+}
+
 static bool authored_burst_replies(void) {
     struct slice path = path_join(root_checkout(), TEXT("session/src/test_driver_tests/burst_tests.rs"));
     struct slice source, app, tests;
@@ -1045,6 +1078,7 @@ bool verify_test_session_verify_src_authored_tests(void) {
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_script_http);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_script_http_deferrals);
     RUN_AUTHORED_CASE(authored_burst_replies);
+    RUN_AUTHORED_CASE(authored_send_order);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_launch_get_body_forms);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_voice_fixture_records_mapped_tap);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_deferred_reply_fixtures);

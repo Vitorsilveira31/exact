@@ -57,12 +57,37 @@ bool contract_test_data_turn(struct contract_test *t, struct slice *error) {
     return pump(t, error);
 }
 
+static struct slice declared_slot(struct slice target) {
+    struct slice name, suffix;
+    return slice_split_once(target, TEXT("#"), &name, &suffix) ? name : target;
+}
+
+static void record_held_sends(struct contract_test *t) {
+    if (!t->report || !t->held_sends.count)
+        return;
+    struct json counts = json_object();
+    EACH (reply, t->held_sends) {
+        if (!core_engine_core_engine_accepts_reply(t->engine, &reply->work.capability))
+            continue;
+        struct slice slot = declared_slot(reply->work.target);
+        struct json *count = json_get(&counts, slot);
+        if (count)
+            count->whole++;
+        else
+            json_set(&counts, slot, json_u64(1));
+    }
+    if (counts.object.count)
+        json_set(&t->result->held_sends, format("{}", t->active->line), counts);
+}
+
 static bool clock_settle(struct contract_test *t, struct slice *error) {
     for (uint32_t round = 0; round <= 16; round++) {
         TRY(contract_test_data_turn(t, error));
         struct deadline_option next = core_engine_core_engine_deadline(t->engine);
-        if (!next.some || next.value.at_ms > next.value.now_ms + 1.0)
+        if (!next.some || next.value.at_ms > next.value.now_ms + 1.0) {
+            record_held_sends(t);
             return true;
+        }
         if (round == 16) {
             *error = TEXT("After 16 rounds of `clock settle`, work is still due within 1 ms. Use `clock +N` to advance explicitly.");
             return false;
@@ -225,11 +250,6 @@ static bool release_emit_step(struct contract_test *t, const struct test_steps_s
 #else
     return unsupported(step, error);
 #endif
-}
-
-static struct slice declared_slot(struct slice target) {
-    struct slice name, suffix;
-    return slice_split_once(target, TEXT("#"), &name, &suffix) ? name : target;
 }
 
 bool contract_test_send_reply(struct contract_test *t, struct test_send_reply answer, bool releasing,

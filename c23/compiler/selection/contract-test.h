@@ -54,6 +54,7 @@ struct contract_test_result {
     struct slice_list inputs, unusable, handler_actions;
     struct bool_list skipped_actions;
     struct json_list injected;
+    struct json held_sends;
     struct api_work_data_capability *injected_work;
     uint32_t carrier_asks;
     struct slice checkpoint;
