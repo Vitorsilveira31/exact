@@ -101,6 +101,29 @@ def copy_app(source: Path, destination: Path) -> Path:
     return destination
 
 
+def copy_fixture(source: Path, isolated_root: Path) -> Path:
+    destination = isolated_root / "apps" / source.name
+    if not any((source / path).is_file() for path in ("Cargo.toml", "data/Cargo.toml")):
+        return copy_app(source, destination)
+
+    import tomllib
+
+    destination.parent.mkdir(parents=True)
+    for filename in ("Cargo.toml", "Cargo.lock"):
+        shutil.copy2(ROOT / filename, isolated_root / filename)
+    with (ROOT / "Cargo.toml").open("rb") as manifest:
+        members = tomllib.load(manifest)["workspace"]["members"]
+    for member in members:
+        path = Path(member)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError(f"invalid workspace member: {member}")
+        top = Path(*path.parts[:2]) if path.parts[0] == "apps" else Path(path.parts[0])
+        link = isolated_root / top
+        if link != destination and not link.is_symlink():
+            link.symlink_to(ROOT / top, target_is_directory=True)
+    return copy_app(source, destination)
+
+
 def invoke(binary: Path, app: Path, args: list[str], env: dict[str, str],
            timeout: int) -> dict:
     started = time.monotonic()
@@ -308,8 +331,8 @@ def run_case(case: dict, rust_bin: Path, c_bin: Path,
     json_mode = "--json" in case["args"]
     try:
         source = app_source(case["app"])
-        rust_app = copy_app(source, case_dir / "rust" / source.name)
-        c_app = copy_app(source, case_dir / "c" / source.name)
+        rust_app = copy_fixture(source, case_dir / "rust")
+        c_app = copy_fixture(source, case_dir / "c")
         rust = run_owned(rust_bin, rust_app, case["args"], rust_env, timeout)
         c = run_owned(c_bin, c_app, case["args"], c_env, timeout)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
@@ -381,9 +404,14 @@ def main() -> int:
 
     rust_env = os.environ.copy()
     for key in ("EXACT_SESSION_BINARY", "EXACT_TOOLCHAIN_ROOT", "EXACT_VERIFY_TEST_BINARY",
-                "EXACT_SESSION_TEST_PREBUILT", "EXACT_VERIFY_SEED"):
+                "EXACT_SESSION_TEST_PREBUILT", "EXACT_VERIFY_SEED", "EXACT_WEB_BAKE"):
         rust_env.pop(key, None)
     c_env = rust_env.copy()
+    if helper := os.environ.get("EXACT_WEB_BAKE"):
+        try:
+            rust_env["EXACT_WEB_BAKE"] = str(executable(helper, "Rust web bake"))
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     c_env["EXACT_TOOLCHAIN_ROOT"] = str(toolchain_root)
     report = args.report or ROOT / "c23/build/verify-conformance/report.json"
     report = report.expanduser().resolve()
