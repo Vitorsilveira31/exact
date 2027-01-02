@@ -302,8 +302,13 @@ The CLI comparison reuses the `exact-session-verify` Rust integration harness ag
 both binaries. Without `TEST_HARNESS`, it locates the harness with Cargo using
 offline, locked mode; this may compile the test harness but does not build or
 run the Rust `exact` executable. Set `TEST_HARNESS` to reuse a prebuilt
-harness without invoking Cargo. `VERIFY_CASE` is an exact full test name for
-the CLI comparison and a fixture label for `compare-verify`.
+harness. If the Rust CLI comes from another checkout, set `RUST_CHECKOUT`
+to that checkout and use a harness built there. Both CLIs must build the
+fixture carriers against the same `data/seam` as the harness.
+
+`VERIFY_CASE` selects a fixture label for `compare-verify` or an exact test
+name for `compare-verify-cli`, including an ignored test. Set `VERIFY_HOURLY=1`
+to include all ignored CLI tests in a full run.
 
 Debug fault cases require the local C compiler build and a debug Rust CLI
 and harness. The runner links two instrumented translation units against the

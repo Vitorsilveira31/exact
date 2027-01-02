@@ -135,8 +135,9 @@ static struct verify_result_fault verify_single_arrive(
                 effects = true;
         if (verdict_delivered(verdict) || effects || after.key != before.key)
             return (struct verify_result_fault){
-                2, format("retired reply changed the state for ticket {} ({})", ticket,
-                          slice_of(session_verdict_name(verdict)))};
+                2, format("{} reply changed the state for ticket {} ({})",
+                          capability.info.ticket == ticket ? TEXT("retired") : TEXT("duplicate"),
+                          ticket, slice_of(session_verdict_name(verdict)))};
         bool retired_verdict = verdict == VERDICT_CANCELLED || verdict == VERDICT_CONSUMED
                                || verdict == VERDICT_UNKNOWN_CAPABILITY
                                || verdict == VERDICT_WRONG_SESSION

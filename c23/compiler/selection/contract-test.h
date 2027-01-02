@@ -14,9 +14,9 @@ struct contract_test_held_emit {
 LIST(contract_test_held_emits, struct contract_test_held_emit);
 
 struct test_send_reply {
-    struct data_capability capability;
+    struct api_work_data_capability work;
     struct api_reply reply;
-    struct slice target, failure;
+    struct slice failure;
     bool arranged, injected;
 };
 LIST(test_send_replies, struct test_send_reply);
@@ -52,6 +52,7 @@ struct contract_test_result {
     struct slice_list inputs, unusable, handler_actions;
     struct bool_list skipped_actions;
     struct json_list injected;
+    struct api_work_data_capability *injected_work;
     uint32_t carrier_asks;
     struct slice checkpoint;
     bool report;

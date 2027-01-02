@@ -231,25 +231,28 @@ static struct slice declared_slot(struct slice target) {
 
 bool contract_test_send_reply(struct contract_test *t, struct test_send_reply answer, bool releasing,
                               struct slice *error) {
-    if (!core_engine_core_engine_accepts_reply(t->engine, &answer.capability))
+    const struct api_work_data_capability *work = &answer.work;
+    if (!core_engine_core_engine_accepts_reply(t->engine, &work->capability))
         return true;
-    uint64_t ticket = answer.capability.info.ticket;
-    if (slice_set_has(t->deferred_sends, declared_slot(answer.target))) {
+    uint64_t ticket = work->capability.info.ticket;
+    if (slice_set_has(t->deferred_sends, declared_slot(work->target))) {
         EACH (held, t->held_sends)
-            if (held->capability.info.ticket == ticket)
+            if (held->work.capability.info.ticket == ticket)
                 return true;
         PUSH(&t->held_sends, answer);
         return true;
     }
     uint32_t first = t->engine->log.turns.count;
-    enum verdict result = core_engine_core_engine_deliver(t->engine, &answer.capability, answer.reply);
-    contract_test_observe_delivery(t, answer.target, result, answer.arranged);
+    enum verdict result = core_engine_core_engine_deliver(t->engine, &work->capability, answer.reply);
+    contract_test_observe_delivery(t, work->target, result, answer.arranged);
     if (!verdict_delivered(result) && result != VERDICT_DELAYED) {
         *error = releasing ? format("Could not release the reply to request {} ({})", ticket,
                                     session_verdict_debug(result))
                            : format("the door refused the test reply: {}", session_verdict_debug(result));
         return false;
     }
+    if (answer.injected && t->result->injected_work)
+        *t->result->injected_work = *work;
     if (answer.reply.kind == API_REPLY_CALLED)
         contract_test_called(t, first, ticket, &answer.reply, answer.failure, answer.injected);
     else
@@ -282,7 +285,7 @@ static bool send_step(struct contract_test *t, const struct test_steps_step *ste
     }
     struct test_send_replies ready = TAKE(&t->held_sends);
     EACH (reply, ready) {
-        if (slice_equal(declared_slot(reply->target), slot))
+        if (slice_equal(declared_slot(reply->work.target), slot))
             TRY(contract_test_send_reply(t, *reply, true, error));
         else
             PUSH(&t->held_sends, *reply);

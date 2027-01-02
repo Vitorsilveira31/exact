@@ -7,7 +7,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-
 import verify_mutations
 
 
@@ -94,23 +93,24 @@ def test_names(output):
     return [line[:-6] for line in output.splitlines() if line.endswith(": test")]
 
 
-def run_suite(harness, binary, label, names, temporary, checkout, case):
-    if not names:
-        return {}, True
-    root = Path(temporary)
-    root.mkdir(parents=True, exist_ok=True)
+def harness_env(checkout, cwd, temporary, label):
     env = clean_env()
-    env["TMPDIR"] = str(root)
-    env["EXACT_VERIFY_TEST_BINARY"] = str(binary)
+    temporary.mkdir(parents=True, exist_ok=True)
+    env["TMPDIR"] = str(temporary)
+    env["CARGO_MANIFEST_DIR"] = str(cwd)
     if label == "C":
         env["EXACT_TOOLCHAIN_ROOT"] = str(checkout)
-    selection = [case, "--exact"] if case else [
-        arg for name in verify_mutations.SEEDS for arg in ("--skip", name)
-    ]
+    return env
+
+
+def run_suite(harness, binary, label, names, cwd, env, selection):
+    if not names:
+        return {}, True
+    env["EXACT_VERIFY_TEST_BINARY"] = str(binary)
     result = run(
         [str(harness), *selection, "--format", "pretty", "--color", "never"],
         env,
-        checkout / "session" / "verify",
+        cwd,
     )
     statuses = {}
     for name in names:
@@ -148,6 +148,8 @@ def main():
     parser.add_argument("RUST_EXACT")
     parser.add_argument("C_EXACT")
     parser.add_argument("--harness")
+    parser.add_argument("--rust-checkout", type=Path)
+    parser.add_argument("--hourly", action="store_true")
     parser.add_argument("--case")
     args = parser.parse_args()
     rust = absolute_executable(args.RUST_EXACT, "Rust exact")
@@ -160,12 +162,15 @@ def main():
     parent = "/tmp" if sys.platform == "darwin" else None
     with tempfile.TemporaryDirectory(prefix="ev-", dir=parent) as temporary:
         checkout = Path(__file__).resolve().parents[2]
+        rust_checkout = (args.rust_checkout or checkout).resolve()
+        cwd = rust_checkout / "session" / "verify"
+        if not (cwd / "tests" / "cli.rs").is_file():
+            fail(f"missing Verify CLI tests in {rust_checkout}")
         harness = (
             absolute_executable(args.harness, "test harness")
             if args.harness
-            else cargo_harness(checkout)
+            else cargo_harness(rust_checkout)
         )
-        cwd = checkout / "session" / "verify"
         root = Path(temporary)
         env = clean_env()
         env["TMPDIR"] = str(root)
@@ -185,11 +190,16 @@ def main():
         selected = [case] if case else names
         ordinary = [name for name in selected if name not in verify_mutations.SEEDS]
         seeded = [name for name in selected if name in verify_mutations.SEEDS]
+        selection = [case, "--exact"] if case else [
+            arg for name in verify_mutations.SEEDS for arg in ("--skip", name)
+        ]
+        if args.hourly or case:
+            selection.append("--include-ignored")
         rust_status, rust_ok = run_suite(
-            harness, rust, "Rust", ordinary, root / "rust", checkout, case
+            harness, rust, "Rust", ordinary, cwd, harness_env(checkout, cwd, root / "rust", "Rust"), selection
         )
         c_status, c_ok = run_suite(
-            harness, c_binary, "C", ordinary, root / "c", checkout, case
+            harness, c_binary, "C", ordinary, cwd, harness_env(checkout, cwd, root / "c", "C"), selection
         )
         if seeded:
             compiler = checkout / "c23/build/ported/compiler"
@@ -199,10 +209,11 @@ def main():
                 c_status.update(dict.fromkeys(seeded, "blocked"))
             else:
                 mutated = verify_mutations.build(checkout, root / "overlay")
-                rust_status.update(verify_mutations.run_seeded(
-                    harness, rust, "Rust", seeded, root / "rs", checkout, clean_env()))
-                c_status.update(verify_mutations.run_seeded(
-                    harness, mutated, "C", seeded, root / "cs", checkout, clean_env()))
+                for label, binary, statuses in (("Rust", rust, rust_status), ("C", mutated, c_status)):
+                    folder = root / f"{label.lower()}-seed"
+                    env = harness_env(checkout, cwd, folder, label)
+                    statuses.update(verify_mutations.run_seeded(
+                        harness, binary, label, seeded, folder, cwd, env))
 
         totals = {"same/pass": 0, "diverge": 0, "both fail": 0, "ignored": 0, "blocked": 0}
         print("test | Rust | C | comparison")

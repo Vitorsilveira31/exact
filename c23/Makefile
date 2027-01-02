@@ -397,6 +397,8 @@ compare-verify-cli:
 	@test -n "$(RUST_EXACT)" || { echo "set RUST_EXACT to the prebuilt Rust exact executable" >&2; exit 2; }
 	python3 -B tests/verify_cli.py \
 		"$(abspath $(RUST_EXACT))" "$(abspath $(C_EXACT))" \
+		$(if $(RUST_CHECKOUT),--rust-checkout "$(abspath $(RUST_CHECKOUT))") \
+		$(if $(filter 1,$(VERIFY_HOURLY)),--hourly) \
 		$(if $(TEST_HARNESS),--harness "$(abspath $(TEST_HARNESS))") \
 		$(if $(VERIFY_CASE),--case "$(VERIFY_CASE)")
 

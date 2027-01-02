@@ -116,9 +116,6 @@ def instrument(selection):
             if (other->ticket < request->ticket) request = other;
     }
     struct data_capability capability = request->capability;""")
-    edit(verify, "results.c", 'format("retired reply changed the state for ticket {} ({})", ticket,',
-         'format("{} reply changed the state for ticket {} ({})", '
-         'redirect ? TEXT("duplicate") : TEXT("retired"), ticket,')
 
 
 def build(checkout, temporary):
@@ -149,12 +146,9 @@ def shadow(harness, binary, root):
     return staged
 
 
-def run_seeded(harness, binary, label, names, root, checkout, env):
+def run_seeded(harness, binary, label, names, root, cwd, env):
     staged = shadow(harness, binary, root)
-    env["TMPDIR"] = str(root)
     env["EXACT_SESSION_TEST_PREBUILT"] = "1"
-    if label == "C":
-        env["EXACT_TOOLCHAIN_ROOT"] = str(checkout)
     statuses = {}
     for index, name in enumerate(names):
         log = root / f"activation-{index}"
@@ -162,7 +156,7 @@ def run_seeded(harness, binary, label, names, root, checkout, env):
             env["VERIFY_MUTATION_LOG"] = str(log)
         command = [str(staged), name, "--exact", "--include-ignored", "--format", "pretty",
                    "--color", "never"]
-        result = subprocess.run(command, cwd=checkout / "session" / "verify", env=env,
+        result = subprocess.run(command, cwd=cwd, env=env,
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         passed = not result.returncode and f"test {name} ... ok" in result.stdout.splitlines()
         if label == "C":

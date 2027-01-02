@@ -187,7 +187,8 @@ verify_failure_fixture(struct verify_app *app,
         return verify_failure_app_call_unknown(
             TEXT("the private fixture adapter does not reconstruct the app's selected event streams"));
 
-    struct contract_test_result outcome = {.report = true, .withhold_http = true};
+    struct api_work_data_capability hit = {};
+    struct contract_test_result outcome = {.report = true, .withhold_http = true, .injected_work = &hit};
     struct syntax_span span = {};
     if (!contract_test_run(app->plan, app->map, app->collection, (struct slice){}, &file, test,
                            &outcome, &span, &error))
@@ -205,6 +206,10 @@ verify_failure_fixture(struct verify_app *app,
     error = verify_failure_injection_error(&outcome.injected.at[0], candidate);
     if (error.length)
         return verify_failure_app_call_unknown(error);
+    struct verify_work work = {.target = hit.target, .method = hit.method, .url = hit.url,
+                               .headers = hit.headers, .body_bytes = hit.body, .forced = hit.forced};
+    if (hit.capability.info.ticket != candidate->work.ticket || !verify_same_request(&work, &candidate->work))
+        return verify_failure_app_call_unknown(TEXT("the fixture failed a different release"));
 
     struct slice expected_assertion =
         format("expected tree to have {:?}", witness);

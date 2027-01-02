@@ -178,13 +178,15 @@ static bool respond(struct contract_test *t, struct test_response response, bool
     if (response.served) {
         uint32_t first = t->engine->log.turns.count;
         TRY(contract_test_served_deliver(t, cap->info.ticket, &response.reply, error));
+        if (t->result->injected_work)
+            *t->result->injected_work = *request;
         contract_test_injected(t, first, cap->info.ticket, &response.reply, failure);
         return true;
     }
     bool arranged = response.reply.kind == API_REPLY_FAILED
                     || (response.reply.kind == API_REPLY_RESPONSE
                         && (response.reply.response.status < 200 || response.reply.response.status >= 300));
-    struct test_send_reply ready = {*cap, response.reply, request->target, failure, arranged, true};
+    struct test_send_reply ready = {*request, response.reply, failure, arranged, true};
     return contract_test_send_reply(t, ready, releasing, error);
 }
 
