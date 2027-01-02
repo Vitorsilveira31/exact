@@ -1,7 +1,9 @@
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #if TARGET_OS_OSX
+#define wide mac_types_wide
 #include <JavaScriptCore/JavaScript.h>
+#undef wide
 #include <dlfcn.h>
 #endif
 #endif

@@ -1,6 +1,3 @@
-// Regression case for session/verify/tests/script_secrets.rs.
-// Requires a hostless TypeScript compiler and Script runtime; the current C23
-// Verify provider refuses app.ts until that runtime is available.
 #include "../../compiler/selection/cli-verify.h"
 
 #include <stdio.h>

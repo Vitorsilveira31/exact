@@ -55,7 +55,10 @@ static bool tests_script_http_requests(const char *script, struct slice views,
         format("{}{}", slice_of(tests_script_http_contract_prefix), views);
     bool fixture_ok =
         tests_script_http_write_file(root, "app.contract", contract)
-        && tests_script_http_write_file(root, "app.ts", slice_of(script));
+        && tests_script_http_write_file(
+            root, "app.ts",
+            format("export const grants = \"net.fetch https://api.example.test\\nfs.read app:/tmp\";\n{}",
+                   slice_of(script)));
     bool cli_ok = false;
     if (fixture_ok) {
         struct cli_session_params params = {
