@@ -88,6 +88,8 @@ struct session_book_entry {
     struct data_capability capability;
     struct capability_info info;
     struct session_seen seen;
+    uint64_t dispatch;
+    struct api_reply *saved;
 };
 LIST(session_book_list, struct session_book_entry);
 

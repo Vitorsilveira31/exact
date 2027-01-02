@@ -129,4 +129,8 @@ struct process_result {
 };
 // Runs a program and waits for its end. False when it cannot start.
 bool process_run(const struct process *process, struct process_result *out, struct file_error *error);
+#ifndef _WIN32
+bool process_run_cancellable(const struct process *process, struct process_result *out,
+                             struct file_error *error, void *token, bool (*cancelled)(void *));
+#endif
 #endif

@@ -80,15 +80,12 @@ static bool failure_session_work_matches(const struct json *work,
     const struct json *body = json_get(work, TEXT("body"));
     const struct json *headers = json_get(work, TEXT("headers"));
     const struct json *forced = json_get(work, TEXT("forced"));
-    const struct json *cacheable = json_get(work, TEXT("cacheable"));
     if (!cli_session_member_u64(wire_capability, TEXT("ticket"), &ticket)
         || ticket != candidate->work.ticket || !target || target->kind != JSON_STRING
         || !slice_equal(target->string, candidate->work.target) || !method
         || method->kind != JSON_STRING || !slice_equal(method->string, candidate->work.method)
         || !url || url->kind != JSON_STRING || !slice_equal(url->string, candidate->work.url)
         || !forced || forced->kind != JSON_BOOL || forced->boolean != candidate->work.forced
-        || !cacheable || cacheable->kind != JSON_BOOL
-        || cacheable->boolean != candidate->work.cacheable
         || !failure_session_bytes_equal(body, &candidate->work.body_bytes)
         || !failure_session_headers_equal(headers, &candidate->work.headers))
         return false;

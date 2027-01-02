@@ -232,7 +232,9 @@ static struct cli_outcome verify_lib_run_with_prepared(
     } else if (!verify_prepare(app, token, offline_images, &prepared, &error)) {
         if (verify_cancelled(&(struct verify_app){.token = token}))
             return verify_lib_refusal(TEXT("the walk was cancelled"));
-        return verify_lib_refusal(error);
+        struct json_list findings = {};
+        PUSH(&findings, cli_session_explained(&SESSION_NO_APP, error));
+        return cli_outcome_refused(findings);
     }
     struct ast_file authored_file = {};
     struct slice authored_streams = TEXT("");

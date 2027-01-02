@@ -449,7 +449,8 @@ build/verify-regressions: build/verify-regressions.o $(VERIFY_PROVIDER_OBJECTS) 
 	../session/verify/tests/apps/catchall/app.contract \
 	../contract/cli/tests/fixtures/termination/widget.txt \
 	../contract/cli/tests/fixtures/termination/widget.json \
-	../contract/cli/tests/fixtures/termination/activity.txt | build
+	../contract/cli/tests/fixtures/termination/activity.txt \
+	../contract/tests/reference/host/apple/tests/ExactKitTests/SnapshotFixtures/activity-envelope.json | build
 	$(HOSTCC) $(CFLAGS) build/verify-regressions.o $(VERIFY_PROVIDER_OBJECTS) build/ported/compiler/libexact.a \
 		$(VERIFY_REGRESSION_LIBS) -o $@
 

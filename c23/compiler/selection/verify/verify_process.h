@@ -9,6 +9,9 @@
 struct process_context;
 struct process_context *verify_process_open(struct slice app, struct slice checkout,
                                             struct slice *error);
+struct process_context *verify_process_open_cancellable(struct slice app, struct slice checkout,
+                                                        struct slice *error, void *token,
+                                                        bool (*cancelled)(void *));
 struct api_reply verify_process_call(struct process_context *context, struct slice source,
                                      struct u8_list args);
 void verify_process_close(struct process_context *context);

@@ -22,6 +22,10 @@ void session_state_checkpoint_parts(struct session_state *state, uint64_t n, uin
 void session_state_step_between(uint64_t *count, uint64_t *digest,
                                 const struct session_between *entry);
 struct session_book_entry *session_state_book_find(struct session_state *state, uint64_t ticket);
+void session_state_take_asked(struct session_state *state, struct session_seen_list *work);
+bool session_state_outstanding(const struct session_state *state, uint64_t ticket);
+enum verdict session_state_answer(struct session_state *state, struct capability_info capability,
+                                  struct api_reply reply);
 bool session_state_ticket_remove(struct u64_list *list, uint64_t ticket);
 static inline bool session_state_book_is_call(const struct session_book_entry *entry) {
     return slice_is(entry->seen.method, "call");

@@ -14,6 +14,8 @@ enum verify_carrier_event {
 };
 
 struct verify_process_transport;
+void verify_process_transport_set_cancel(struct verify_process_transport *process, void *context,
+                                         bool (*cancelled)(void *));
 
 // executable is one argv word. arguments are exact argv words; no shell is involved.
 // stdin/stdout are piped and stderr is inherited, like Rust's Carrier::start.

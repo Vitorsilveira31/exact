@@ -1,4 +1,5 @@
 #include "../../plan/format.h"
+#include "../../plan-analysis/activity.h"
 #include "snapshot-preview.inc"
 #include "snapshot-watch.inc"
 #include "snapshot-placements.inc"
@@ -326,10 +327,23 @@ static void verify_snapshot_entries(const struct verify_app *app, struct verify_
         struct plan plan = {};
         struct source_map map = {};
         struct slice kind = entry->refresh.length ? TEXT("widget") : TEXT("activity");
-        if (verify_snapshot_render(app, *entry, &plan, &map, &error))
-            verify_termination_entry(report, app, kind, entry->kind, TEXT("app.contract"), &plan, &map);
-        else
+        if (!verify_snapshot_render(app, *entry, &plan, &map, &error)) {
             PUSH(&report->refused, format("{} `{}`: {}", kind, entry->kind, error));
+            continue;
+        }
+        if (!entry->refresh.length) {
+            struct slice digest = slice_repeat(TEXT("0"), 64);
+            uint64_t bytes = activity_payload_bytes(entry->kind, digest, digest, &entry->preview);
+            if (bytes > ACTIVITY_PAYLOAD_LIMIT) {
+                PUSH(&report->refused,
+                     format("{}:0:0 [snapshot-activity-size] activity {} preview: attributes and state "
+                            "budget {} bytes (conservative JSON bound); the limit is {} bytes; shorten the state",
+                            path_join(app->app, TEXT("app.contract")), entry->kind, bytes,
+                            ACTIVITY_PAYLOAD_LIMIT));
+                continue;
+            }
+        }
+        verify_termination_entry(report, app, kind, entry->kind, TEXT("app.contract"), &plan, &map);
     }
     if (watch.some) {
         struct plan plan = {};

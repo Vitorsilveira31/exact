@@ -2,6 +2,7 @@
 #include "session_verify_tests_verify_termination_entries.h"
 
 #include "../../compiler/base/file.h"
+#include "../../compiler/plan-analysis/activity.h"
 #include "../../compiler/selection/verify/served.h"
 
 #include <stdio.h>
@@ -93,6 +94,38 @@ static bool session_verify_tests_verify_termination_case(const char *kind,
     return ok;
 }
 
+static bool activity_envelope_cases(void) {
+    struct slice source, why = {};
+    struct file_error io = {};
+    struct json fixture = {};
+    if (!file_read_text(TEXT("contract/tests/reference/host/apple/tests/ExactKitTests/"
+                             "SnapshotFixtures/activity-envelope.json"), &source, &io)
+        || !json_parse(source, &fixture, &why))
+        return false;
+    struct json attributes = json_member(&fixture, TEXT("attributes"));
+    struct json cases = json_member(&fixture, TEXT("cases"));
+    struct json kind = json_member(&attributes, TEXT("kind"));
+    struct json generation = json_member(&attributes, TEXT("generation"));
+    struct json shape = json_member(&attributes, TEXT("shape"));
+    if (cases.kind != JSON_ARRAY || !cases.array.count
+        || kind.kind != JSON_STRING || generation.kind != JSON_STRING || shape.kind != JSON_STRING)
+        return false;
+    EACH (item, cases.array) {
+        const struct json *state = json_get(item, TEXT("state"));
+        uint64_t expected;
+        struct json budget = json_member(item, TEXT("budget"));
+        if (!state || !json_is_u64(&budget, &expected))
+            return false;
+        uint64_t actual = activity_payload_bytes(kind.string, generation.string, shape.string, state);
+        if (actual != expected) {
+            print_error(format("{}: activity preview uses {} bytes, expected {}\n",
+                               json_print(json_member(item, TEXT("name"))), actual, expected));
+            return false;
+        }
+    }
+    return true;
+}
+
 bool verify_test_session_verify_tests_verify_termination_entries(void) {
     struct u8_list widget_source = {}, widget_manifest = {}, activity_source = {};
     struct file_error error = {};
@@ -115,5 +148,5 @@ bool verify_test_session_verify_tests_verify_termination_entries(void) {
     bool activity = session_verify_tests_verify_termination_case(
         "activity", text_of_bytes(activity_source), activity_manifest, TEXT("snapshot_state"),
         TEXT("items.join"), TEXT("items.slice(0, 1).join"), (struct slice){}, (struct slice){});
-    return widget && activity;
+    return widget && activity && activity_envelope_cases();
 }

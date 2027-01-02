@@ -30,6 +30,8 @@ struct verify_process_transport {
     int input;
     int output;
     bool reaped;
+    void *cancel_context;
+    bool (*cancelled)(void *);
     uint8_t *line;
     size_t line_count;
     size_t line_room;
@@ -120,7 +122,36 @@ static bool request_line(struct verify_process_transport *p, uint64_t key,
     return append(&p->line, &p->line_count, &p->line_room, close, sizeof close - 1);
 }
 
-static bool write_all_until(int fd, const uint8_t *bytes, size_t count, uint64_t deadline) {
+void verify_process_transport_set_cancel(struct verify_process_transport *p, void *context,
+                                         bool (*cancelled)(void *)) {
+    p->cancel_context = context;
+    p->cancelled = cancelled;
+}
+
+static bool ready_until(struct verify_process_transport *p, int fd, short events, uint64_t deadline) {
+    struct pollfd watch = {.fd = fd, .events = events};
+    for (;;) {
+        if (p->cancelled && p->cancelled(p->cancel_context)) {
+            errno = ECANCELED;
+            return false;
+        }
+        uint64_t now = monotonic_ms();
+        if (now >= deadline) {
+            errno = ETIMEDOUT;
+            return false;
+        }
+        uint64_t limit = p->cancelled ? 50 : INT32_MAX;
+        int ready = poll(&watch, 1, (int)(deadline - now > limit ? limit : deadline - now));
+        if (ready > 0)
+            return true;
+        if (ready < 0 && errno != EINTR)
+            return false;
+    }
+}
+
+static bool write_all_until(struct verify_process_transport *p, uint64_t deadline) {
+    const uint8_t *bytes = p->line;
+    size_t count = p->line_count;
     sigset_t block, previous, pending;
     sigemptyset(&block);
     sigaddset(&block, SIGPIPE);
@@ -128,25 +159,23 @@ static bool write_all_until(int fd, const uint8_t *bytes, size_t count, uint64_t
     bool already_pending = sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE);
     bool ok = true;
     while (count) {
-        uint64_t now = monotonic_ms();
-        if (now >= deadline) { errno = ETIMEDOUT; ok = false; break; }
-        uint64_t remaining = deadline - now;
-        struct pollfd watch = {.fd = fd, .events = POLLOUT};
-        int ready = poll(&watch, 1, remaining > INT32_MAX ? INT32_MAX : (int)remaining);
-        if (ready < 0 && errno == EINTR) continue;
-        if (ready <= 0) { if (ready == 0) errno = ETIMEDOUT; ok = false; break; }
-        ssize_t n = write(fd, bytes, count);
+        if (!ready_until(p, p->input, POLLOUT, deadline)) {
+            ok = false;
+            break;
+        }
+        ssize_t n = write(p->input, bytes, count);
         if (n > 0) {
             bytes += (size_t)n;
             count -= (size_t)n;
-        } else if (n < 0 && errno == EINTR) {
+        } else if (n < 0 && (errno == EINTR || errno == EAGAIN)) {
             continue;
         } else {
             ok = false;
             break;
         }
     }
-    if (!already_pending && !ok && errno == EPIPE) {
+    int saved = errno;
+    if (!already_pending && !ok && saved == EPIPE) {
         sigset_t pending;
         if (sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE)) {
             int signal_number = 0;
@@ -154,6 +183,7 @@ static bool write_all_until(int fd, const uint8_t *bytes, size_t count, uint64_t
         }
     }
     (void)pthread_sigmask(SIG_SETMASK, &previous, NULL);
+    errno = saved;
     return ok;
 }
 
@@ -237,13 +267,7 @@ static uint64_t monotonic_ms(void) {
 static bool read_line(struct verify_process_transport *p, uint64_t deadline, bool *ended) {
     p->line_count = 0;
     for (;;) {
-        uint64_t now = monotonic_ms();
-        if (now >= deadline) return false;
-        uint64_t remaining = deadline - now;
-        struct pollfd watch = {.fd = p->output, .events = POLLIN | POLLHUP};
-        int ready = poll(&watch, 1, remaining > INT32_MAX ? INT32_MAX : (int)remaining);
-        if (ready < 0 && errno == EINTR) continue;
-        if (ready <= 0) return false;
+        if (!ready_until(p, p->output, POLLIN | POLLHUP, deadline)) return false;
         uint8_t c;
         ssize_t got = read(p->output, &c, 1);
         if (got == 0) { *ended = true; return false; }
@@ -296,7 +320,8 @@ enum verify_carrier_event verify_process_transport_ask(
     }
     uint64_t start = monotonic_ms();
     uint64_t deadline = timeout_ms > UINT64_MAX - start ? UINT64_MAX : start + timeout_ms;
-    if (!write_all_until(p->input, p->line, p->line_count, deadline)) {
+    if (!write_all_until(p, deadline)) {
+        if (errno == ECANCELED) return VERIFY_CARRIER_CANCELLED;
         if (errno == ETIMEDOUT) {
             if (error) *error = "no answer within 30 s";
             return VERIFY_CARRIER_TIMEOUT;
@@ -311,6 +336,7 @@ enum verify_carrier_event verify_process_transport_ask(
                 if (error) *error = "its output closed";
                 return VERIFY_CARRIER_ENDED;
             }
+            if (errno == ECANCELED) return VERIFY_CARRIER_CANCELLED;
             if (error) *error = "no answer within 30 s";
             return VERIFY_CARRIER_TIMEOUT;
         }

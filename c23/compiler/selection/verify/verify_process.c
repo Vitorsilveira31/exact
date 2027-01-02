@@ -9,6 +9,9 @@
 
 struct process_context {
     struct verify_process_transport *process;
+    struct slice executable;
+    void *token;
+    bool (*cancelled)(void *);
     uint64_t key;
     bool ready;
     struct verify_world_heard pending;
@@ -109,6 +112,19 @@ static enum verify_carrier_event process_call(struct process_context *context, u
     return VERIFY_CARRIER_ANSWERED;
 }
 
+static bool start_transport(struct process_context *context, struct slice *error) {
+    const char *spawn_error = nullptr;
+    context->process = verify_process_transport_spawn(slice_c(context->executable), nullptr, 0,
+                                                       &spawn_error);
+    if (!context->process) {
+        *error = slice_copy(slice_of(spawn_error ? spawn_error : "the carrier did not start"));
+        free((void *)spawn_error);
+        return false;
+    }
+    verify_process_transport_set_cancel(context->process, context->token, context->cancelled);
+    return true;
+}
+
 struct api_reply verify_process_call(struct process_context *context, struct slice source,
                                      struct u8_list args) {
     if (context->key == UINT64_MAX)
@@ -116,8 +132,14 @@ struct api_reply verify_process_call(struct process_context *context, struct sli
     uint64_t key = ++context->key;
     struct api_reply reply = {};
     struct slice why = {};
+    if (!context->process && !start_transport(context, &why))
+        return failure(source, why);
     enum verify_carrier_event event = process_call(context, key, source, args, &reply, &why);
-    return event == VERIFY_CARRIER_ANSWERED ? reply : failure(source, why);
+    if (event == VERIFY_CARRIER_ANSWERED)
+        return reply;
+    reply = failure(source, why);
+    verify_process_close(context);
+    return reply;
 }
 
 static struct api_reply answer(void *opaque, struct slice source, struct u8_list args) {
@@ -207,32 +229,38 @@ static void destroy(void *opaque) {
     verify_process_close(opaque);
 }
 
-static struct process_context *start_process(struct slice executable, struct slice *error) {
+static struct process_context *start_process(struct slice executable, struct slice *error,
+                                             void *token, bool (*cancelled)(void *)) {
     if (!executable.length || memchr(executable.at, '\0', executable.length)) {
         *error = TEXT("invalid carrier executable path");
         return nullptr;
     }
-    const char *spawn_error = NULL;
-    struct verify_process_transport *process =
-        verify_process_transport_spawn(slice_c(executable), nullptr, 0, &spawn_error);
-    if (process == NULL) {
-        *error = format("{}", slice_of(spawn_error ? spawn_error : "the carrier did not start"));
-        free((void *)spawn_error);
-        return NULL;
-    }
     struct process_context *context = NEW(struct process_context);
-    context->process = process;
-    return context;
+    context->executable = executable;
+    context->token = token;
+    context->cancelled = cancelled;
+    return start_transport(context, error) ? context : nullptr;
 }
 
-struct process_context *verify_process_open(struct slice app, struct slice checkout,
-                                            struct slice *error) {
-    struct verify_carrier_build_result built = verify_carrier_built_for_app(app, checkout);
+struct process_context *verify_process_open_cancellable(struct slice app, struct slice checkout,
+                                                        struct slice *error, void *token,
+                                                        bool (*cancelled)(void *)) {
+    struct verify_carrier_build_result built =
+        verify_carrier_built_for_app_cancellable(app, checkout, token, cancelled);
     if (built.kind != VERIFY_CARRIER_BUILT) {
         *error = built.refusal.length ? built.refusal : TEXT("the app carrier did not build");
         return nullptr;
     }
-    return start_process(built.executable, error);
+    if (cancelled && cancelled(token)) {
+        *error = TEXT("cancelled");
+        return nullptr;
+    }
+    return start_process(built.executable, error, token, cancelled);
+}
+
+struct process_context *verify_process_open(struct slice app, struct slice checkout,
+                                            struct slice *error) {
+    return verify_process_open_cancellable(app, checkout, error, nullptr, nullptr);
 }
 
 struct verify_world_process_prepared verify_world_process_prepare(struct slice app,
@@ -250,7 +278,7 @@ struct verify_world_process_prepared verify_world_process_prepare(struct slice a
         };
 
     struct slice error = {};
-    struct process_context *context = start_process(built.executable, &error);
+    struct process_context *context = start_process(built.executable, &error, nullptr, nullptr);
     if (!context)
         return (struct verify_world_process_prepared){
             .kind = VERIFY_WORLD_PROCESS_START_REFUSED,

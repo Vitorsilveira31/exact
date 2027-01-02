@@ -1,6 +1,7 @@
 // session/src/serve.rs and the `--session` entry of session/src/lib.rs
 #include "session-serve.h"
 #include "session-connection.h"
+#include "session-carried.h"
 #include "session-startup.h"
 #include "session-hosts.h"
 #include "session-handles.h"
@@ -370,6 +371,7 @@ static int serve(struct slice app, struct slice dir, bool deferred, bool replay)
     print(TEXT("ready\n"));
     fflush(stdout);
     struct session_waiting_list waiting = {};
+    struct session_carrier *carrier = nullptr;
     bool closed = false;
     bool engine_used = !deferred;
     while (!closed) {
@@ -393,6 +395,10 @@ static int serve(struct slice app, struct slice dir, bool deferred, bool replay)
                         : channel_receive_for(inbox, &message, timeout_ns);
         uint64_t host_sent_before = hosts->sent;
         if (got == CHANNEL_OK) {
+            if (message.kind == SESSION_MSG_CARRIED) {
+                session_carrier_deliver(state, message.carried);
+                goto after_reply;
+            }
             if (message.kind == SESSION_MSG_CLOSE) {
                 struct slice checkpoint = engine_used ? current_checkpoint(state) : (struct slice){};
                 struct json_list ended = {};
@@ -589,17 +595,20 @@ static int serve(struct slice app, struct slice dir, bool deferred, bool replay)
         }
     after_reply:
         {
+        session_carrier_dispatch(&carrier, state, inbox_sender);
         bool handle_completed = session_handles_poll(handles);
         expire_handles_if_needed(handles, state, handle_completed);
-        if (hosts->sent != host_sent_before) {
+        if (hosts->sent != host_sent_before || got == CHANNEL_OK) {
             int64_t recheck = monotonic_ns();
             for (uint32_t i = 0; i < waiting.count; i++)
-                if (waiting.at[i].host.length)
+                if (!waiting.at[i].host.length || hosts->sent != host_sent_before)
                     waiting.at[i].next_ns = recheck;
         }
         check_waiting(&waiting, state, hosts);
         }
     }
+    session_carrier_close(carrier);
+    channel_receiver_drain_drop(inbox, session_discard_message);
     session_handles_close(handles);
     if (hosts->held.count) {
         struct json_list ended = {};

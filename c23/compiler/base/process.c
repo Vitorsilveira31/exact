@@ -251,7 +251,7 @@ struct capture {
 
 // Moves the input to the child, and the captured output back, until every stream is finished.
 static bool exchange(const struct streams *s, struct slice input, bool has_input,
-                     struct capture captures[2]) {
+                     struct capture captures[2], void *token, bool (*cancelled)(void *)) {
     uint32_t written = 0;
     bool input_open = has_input && s->parent[0] >= 0;
     if (!has_input) close_if_open(s->parent[0]);
@@ -269,7 +269,16 @@ static bool exchange(const struct streams *s, struct slice input, bool has_input
             indexes[count++] = i + 1;
         }
         if (count == 0) return true;
-        if (poll(fds, count, -1) < 0 && errno != EINTR) return false;
+        if (cancelled && cancelled(token)) {
+            if (input_open) close(s->parent[0]);
+            errno = ECANCELED;
+            return false;
+        }
+        if (poll(fds, count, cancelled ? 50 : -1) < 0) {
+            if (errno == EINTR) continue;
+            if (input_open) close(s->parent[0]);
+            return false;
+        }
         for (uint32_t k = 0; k < count; k++) {
             if (!fds[k].revents) continue;
             if (indexes[k] == 0) {
@@ -316,8 +325,10 @@ static int read_report(int fd) {
 
 // Runs a program and waits for its end. The standard streams that are captured are read at the same
 // time as the input is written, so no pipe fills up and blocks.
-bool process_run(const struct process *process, struct process_result *out, struct file_error *error) {
+bool process_run_cancellable(const struct process *process, struct process_result *out,
+                             struct file_error *error, void *token, bool (*cancelled)(void *)) {
     *out = (struct process_result){};
+    if (cancelled && cancelled(token)) return fail(ECANCELED, error);
     if (process->words.count == 0) return fail(ENOENT, error);
     if (has_nul(process->directory)) return fail_nul(error);
     for (uint32_t i = 0; i < process->words.count; i++)
@@ -334,10 +345,15 @@ bool process_run(const struct process *process, struct process_result *out, stru
     const char *directory = process->directory.length ? terminated(process->directory) : nullptr;
     struct sigaction ignore = {}, previous_pipe;
     ignore.sa_handler = SIG_IGN;
-    sigaction(SIGPIPE, &ignore, &previous_pipe);
+    if (has_input) sigaction(SIGPIPE, &ignore, &previous_pipe);
     pid_t child = fork();
     if (child == 0) {
         close(report[0]);
+        if (cancelled && setpgid(0, 0) < 0) {
+            int code = errno;
+            write(report[1], &code, sizeof code);
+            _exit(127);
+        }
         run_child(directory, &s, report[1], argv);
     }
     close(report[1]);
@@ -348,21 +364,42 @@ bool process_run(const struct process *process, struct process_result *out, stru
         close(report[0]);
         for (int i = 0; i < 3; i++)
             close_if_open(s.parent[i]);
-        sigaction(SIGPIPE, &previous_pipe, nullptr);
+        if (has_input) sigaction(SIGPIPE, &previous_pipe, nullptr);
         return fail(code, error);
     }
     int failed = read_report(report[0]);
     struct capture captures[2] = {{s.parent[1], {}}, {s.parent[2], {}}};
-    bool exchanged = exchange(&s, process->input.value, has_input, captures);
-    int status = 0;
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+    bool exchanged = exchange(&s, process->input.value, has_input, captures, token, cancelled);
+    int io_error = exchanged ? 0 : errno;
+    if (!exchanged) {
+        close_if_open(captures[0].fd);
+        close_if_open(captures[1].fd);
     }
-    sigaction(SIGPIPE, &previous_pipe, nullptr);
+    int status = 0;
+    for (;;) {
+        if (cancelled && (io_error || cancelled(token))) {
+            if (!io_error) io_error = ECANCELED;
+            if (!failed) (void)kill(-child, SIGKILL);
+            cancelled = nullptr;
+        }
+        pid_t waited = waitpid(child, &status, cancelled ? WNOHANG : 0);
+        if (waited == child) break;
+        if (waited < 0 && errno != EINTR) {
+            if (!io_error) io_error = errno;
+            break;
+        }
+        if (!waited) pause_for(10000000);
+    }
+    if (has_input) sigaction(SIGPIPE, &previous_pipe, nullptr);
     if (failed) return fail(failed, error);
-    if (!exchanged) return fail(errno, error);
+    if (io_error) return fail(io_error, error);
     out->code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     out->output = text_of_bytes(captures[0].bytes);
     out->errors = text_of_bytes(captures[1].bytes);
     return true;
+}
+
+bool process_run(const struct process *process, struct process_result *out, struct file_error *error) {
+    return process_run_cancellable(process, out, error, nullptr, nullptr);
 }
 #endif
