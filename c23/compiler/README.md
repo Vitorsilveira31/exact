@@ -282,7 +282,7 @@ the prebuilt Rust executable; `C_EXACT` defaults to
 either `exact` executable.
 
 ```sh
-make -C c23 compare-verify RUST_EXACT=/absolute/path/to/exact
+make -C c23 compare-verify RUST_EXACT=/absolute/path/to/exact VERIFY_JOBS=3
 make -C c23 compare-verify RUST_EXACT=/absolute/path/to/exact \
   VERIFY_CASE=hello/json
 make -C c23 compare-verify-cli RUST_EXACT=/absolute/path/to/exact \
@@ -293,6 +293,9 @@ make -C c23 compare-verify-cli RUST_EXACT=/absolute/path/to/exact \
 and writes its JSON report under `c23/build/verify-conformance/`. It keeps
 the raw output and compares exit codes, stdout and stderr after accounting
 for elapsed times, periodic progress messages and replay checkpoint IDs.
+`VERIFY_JOBS` sets the number of cases to run at once (default: one).
+Each case runs Rust and C in sequence and removes its private copies when
+both finish. The report keeps the original case order.
 Fixtures with Cargo manifests require Python 3.11 or newer. Both copies get
 private workspace manifests and lockfiles, with links to the other crates.
 Set `EXACT_WEB_BAKE` to the absolute path of the Rust helper if it is installed

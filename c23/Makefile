@@ -391,6 +391,7 @@ compare-verify:
 		--rust-bin "$(abspath $(RUST_EXACT))" \
 		--c-bin "$(abspath $(C_EXACT))" \
 		--toolchain-root "$(abspath $(if $(EXACT_TOOLCHAIN_ROOT),$(EXACT_TOOLCHAIN_ROOT),..))" \
+		$(if $(VERIFY_JOBS),--jobs "$(VERIFY_JOBS)") \
 		$(if $(VERIFY_CASE),--case "$(VERIFY_CASE)")
 
 compare-verify-cli:

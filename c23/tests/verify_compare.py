@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import difflib
 import hashlib
 import json
@@ -326,8 +327,7 @@ def compare_runs(rust: dict, c: dict, json_mode: bool) -> tuple[str, dict]:
 
 def run_case(case: dict, rust_bin: Path, c_bin: Path,
              rust_env: dict[str, str], c_env: dict[str, str],
-             artifact_root: Path, index: int, timeout: int) -> dict:
-    case_dir = artifact_root / f"{index:02d}-{case['label'].replace('/', '-')}"
+             case_dir: Path, timeout: int) -> dict:
     json_mode = "--json" in case["args"]
     try:
         source = app_source(case["app"])
@@ -371,7 +371,11 @@ def main() -> int:
                         help="JSON report path (default: c23/build/verify-conformance/report.json)")
     parser.add_argument("--timeout", type=int, default=TIMEOUT_SECONDS,
                         help="per-invocation timeout in seconds")
+    parser.add_argument("-j", "--jobs", type=int, default=1,
+                        help="number of independent fixture pairs to compare concurrently")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be greater than zero")
     if args.timeout <= 0:
         parser.error("--timeout must be greater than zero")
 
@@ -421,14 +425,13 @@ def main() -> int:
     report.parent.mkdir(parents=True, exist_ok=True)
     selected_cases = [case for case in cases if case["label"] in set(selected)]
 
+    def compare_case(case: dict) -> dict:
+        with tempfile.TemporaryDirectory(prefix="exact-verify-compare-") as temporary:
+            return run_case(case, rust_bin, c_bin, rust_env, c_env, Path(temporary), args.timeout)
+
     results = []
-    with tempfile.TemporaryDirectory(prefix="exact-verify-compare-") as temporary:
-        artifact_root = Path(temporary)
-        for index, case in enumerate(selected_cases, 1):
-            result = run_case(
-                case, rust_bin, c_bin, rust_env, c_env, artifact_root, index,
-                args.timeout,
-            )
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        for result in pool.map(compare_case, selected_cases):
             results.append(result)
             print(f"{result['status'].upper():9} {result['label']}", flush=True)
 
