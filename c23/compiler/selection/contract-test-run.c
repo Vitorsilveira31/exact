@@ -5,6 +5,7 @@
 #include "contract-test-calls.h"
 #include "script-module.h"
 #include "assets.h"
+#include "../base/file.h"
 #include "../core-engine/development-state.h"
 #include "../core-engine/development-views.h"
 #include "../core-engine/development-viewport.h"
@@ -84,7 +85,8 @@ static bool clock_settle(struct contract_test *t, struct slice *error) {
     for (uint32_t round = 0; round <= 16; round++) {
         TRY(contract_test_data_turn(t, error));
         struct deadline_option next = core_engine_core_engine_deadline(t->engine);
-        if (!next.some || next.value.at_ms > next.value.now_ms + 1.0) {
+        double at = contract_test_stream_due(t, next.some ? next.value.at_ms : INFINITY);
+        if (!isfinite(at) || at > t->now + 1.0) {
             record_held_sends(t);
             return true;
         }
@@ -92,14 +94,38 @@ static bool clock_settle(struct contract_test *t, struct slice *error) {
             *error = TEXT("After 16 rounds of `clock settle`, work is still due within 1 ms. Use `clock +N` to advance explicitly.");
             return false;
         }
-        double by_ms = next.value.at_ms - next.value.now_ms;
-        if (by_ms < 0.0)
-            by_ms = 0.0;
-        TRY(post(t, (struct api_event){.kind = API_EVENT_CLOCK,
-                                       .clock.by_ms = {true, by_ms}},
-                error));
-        t->now = next.value.now_ms + by_ms;
+        TRY(contract_test_advance(t, fmax(0.0, at - t->now), error));
     }
+    return true;
+}
+
+static bool clock_to(struct contract_test *t, double at, struct slice *error) {
+    TRY(post(t, (struct api_event){.kind = API_EVENT_CLOCK, .clock.by_ms = {true, at - t->now}},
+             error));
+    t->now = at;
+    return pump(t, error);
+}
+
+// Fixed slices keep the journal replayable. Stream events land at the end of a slice.
+static bool contract_test_advance_real(struct contract_test *t, double by, struct slice *error) {
+    const double longest_ms = 86400000.0;
+    const double slice_ms = 50.0;
+    if (by > longest_ms) {
+        *error = format("the test's real wait of {} ms is over {} ms", by, (uint64_t)longest_ms);
+        return false;
+    }
+    int64_t started = clock_monotonic();
+    double passed = 0.0;
+    do {
+        double slice = fmin(slice_ms, by - passed);
+        int64_t due = (int64_t)((passed + slice) * 1000000.0) - (clock_monotonic() - started);
+        if (due > 0)
+            pause_for(due);
+        TRY(contract_test_data_turn(t, error));
+        TRY(clock_to(t, t->now + slice, error));
+        contract_test_observe_refusals(t);
+        passed += slice;
+    } while (passed < by);
     return true;
 }
 
@@ -112,11 +138,17 @@ static bool clock_step(struct contract_test *t, struct slice arg, struct slice *
         return contract_test_data_turn(t, error);
     struct slice milliseconds;
     double by;
-    if (!slice_strip_prefix(arg, TEXT("+"), &milliseconds) || slice_starts(milliseconds, TEXT("+"))
-        || slice_starts(milliseconds, TEXT("-")) || !slice_f64(milliseconds, &by) || !isfinite(t->now + by)) {
+    bool real = slice_strip_suffix(arg, TEXT(" real"), &milliseconds);
+    if (!real)
+        milliseconds = arg;
+    if (!slice_strip_prefix(milliseconds, TEXT("+"), &milliseconds)
+        || slice_starts(milliseconds, TEXT("+")) || slice_starts(milliseconds, TEXT("-"))
+        || !slice_f64(milliseconds, &by) || !isfinite(t->now + by)) {
         *error = format("Unsupported test clock step {:?}", arg);
         return false;
     }
+    if (real)
+        return contract_test_advance_real(t, by, error);
     return contract_test_advance(t, by, error);
 }
 
@@ -128,11 +160,7 @@ bool contract_test_advance(struct contract_test *t, double by, struct slice *err
     }
     TRY(contract_test_data_turn(t, error));
     do {
-        double at = contract_test_stream_due(t, end);
-        TRY(post(t, (struct api_event){.kind = API_EVENT_CLOCK, .clock.by_ms = {true, at - t->now}},
-                 error));
-        t->now = at;
-        TRY(pump(t, error));
+        TRY(clock_to(t, contract_test_stream_due(t, end), error));
     } while (t->now < end);
     return true;
 }
