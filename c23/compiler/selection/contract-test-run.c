@@ -360,8 +360,6 @@ static bool start_test(struct contract_test *t, const struct test_boot *boot, st
     struct syntax_span opening = *span;
     bool reload = t->engine != nullptr;
     if (reload) {
-        if (t->script)
-            script_module_close(t->script);
         if (t->collection)
             t->collection->ticket = 0;
         contract_test_record(t, result);
@@ -502,8 +500,6 @@ bool contract_test_run(struct plan *plan, struct source_map *map, const struct c
     struct contract_test t = {.plan = boot.plan, .map = map, .report = result->report, .result = result,
                               .active = span, .collection = collection};
     bool ok = run_steps(&t, &boot, parts.second, result, span, error);
-    if (t.script)
-        script_module_close(t.script);
     contract_test_call_finish(&t);
     contract_test_record(&t, result);
     return ok;

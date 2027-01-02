@@ -48,15 +48,11 @@ bool script_module_compile(struct script_module *module, struct slice app, const
 
 bool script_module_call(struct script_module *module, struct slice source, struct u8_list args,
                         struct api_reply *reply, struct slice *error) {
-    if (!module->runtime)
-        TRY(script_js_open(module->program, &module->runtime, error));
     struct json arguments = {}, result = {};
     TRY(script_arguments(module->plan, source, args, &arguments, error));
-    TRY(script_js_call(module->runtime, source, &arguments, &result, error));
-    return script_reply(module->plan, source, &result, reply, error);
-}
-
-void script_module_close(struct script_module *module) {
-    script_js_close(module->runtime);
-    module->runtime = nullptr;
+    struct script_js *runtime = nullptr;
+    TRY(script_js_open(module->program, &runtime, error));
+    bool ok = script_js_call(runtime, source, &arguments, &result, error);
+    script_js_close(runtime);
+    return ok && script_reply(module->plan, source, &result, reply, error);
 }

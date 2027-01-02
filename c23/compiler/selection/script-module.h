@@ -6,7 +6,6 @@
 struct script_module {
     const struct plan *plan;
     struct slice program;
-    struct script_js *runtime;
     struct slice_list sources;
 };
 
@@ -14,5 +13,4 @@ bool script_module_compile(struct script_module *module, struct slice app, const
                            struct slice *error);
 bool script_module_call(struct script_module *module, struct slice source, struct u8_list args,
                         struct api_reply *reply, struct slice *error);
-void script_module_close(struct script_module *module);
 #endif

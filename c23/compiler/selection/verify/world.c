@@ -46,8 +46,6 @@ struct verify_world *verify_world_script(struct script_module *module) {
 
 void verify_world_drop(struct verify_world *world) {
     if (world == NULL) return;
-    if (world->script)
-        script_module_close(world->script);
     if (world->has_carrier && world->carrier.destroy)
         world->carrier.destroy(world->carrier.context);
     world->has_carrier = false;
