@@ -1,0 +1,131 @@
+// contract/certify/src/vc.rs; caller owns all values in its session arena.
+#include "properties-cert-linear-actions.h"
+
+static bool act_eq(struct slice a,struct slice b){return slice_equal(a,b);}
+static bool act_fail(struct slice *error,struct slice text){if(error)*error=text;return false;}
+static bool act_const_int(const struct expr *e,__int128 *out) {
+    if(e->kind==EXPR_NUMBER&&isfinite(e->number.value)&&trunc(e->number.value)==e->number.value
+       &&fabs(e->number.value)<=9007199254740991.0){*out=(__int128)e->number.value;return true;}
+    if(e->kind==EXPR_TYPED)return act_const_int(e->typed.value,out);
+    if(e->kind==EXPR_UNARY&&e->unary.op==UN_OP_NEG) {
+        __int128 value;if(!act_const_int(e->unary.operand,&value))return false;
+        return !__builtin_sub_overflow((__int128)0,value,out);
+    }
+    return false;
+}
+static void copy_terms(struct property_cert_term_list *to,struct property_cert_term_list from){*to=(struct property_cert_term_list){};EACH(x,from)PUSH(to,*x);}
+static struct property_cert_linear_state act_copy(const struct property_cert_linear_state *in) {
+    struct property_cert_linear_state out=*in;
+    out.domains=(struct property_cert_domain_list){};
+    EACH(x,in->domains)PUSH(&out.domains,*x);
+    out.ineqs=(struct property_cert_ineq_list){};
+    EACH(x,in->ineqs){struct property_cert_ineq y=*x;copy_terms(&y.terms,x->terms);PUSH(&out.ineqs,y);}
+    out.bools=(struct property_cert_bool_list){};EACH(x,in->bools)PUSH(&out.bools,*x);
+    out.eqs=(struct property_cert_eq_list){};EACH(x,in->eqs)PUSH(&out.eqs,*x);
+    out.neqs=(struct property_cert_eq_list){};EACH(x,in->neqs)PUSH(&out.neqs,*x);
+    out.safe_checks=(struct property_cert_arith_list){};EACH(x,in->safe_checks)PUSH(&out.safe_checks,*x);
+    out.slots=(struct property_cert_linear_binding_list){};EACH(x,in->slots)PUSH(&out.slots,*x);
+    return out;
+}
+static void act_remove_slot(struct property_cert_linear_binding_list *slots,struct slice name) {
+    for(uint32_t i=0;i<slots->count;i++)if(act_eq(slots->at[i].name,name)){REMOVE(slots,i,1);return;}
+}
+static bool act_block(const struct property_cert_linear_state *initial,struct stmt_list stmts,
+                      const struct property_cert_linear_env *old,struct property_cert_linear_budget *budget,
+                      property_cert_linear_hook hook,void *context,
+                      struct property_cert_linear_state_list *result,struct slice *error) {
+    struct property_cert_linear_state_list states={};PUSH(&states,act_copy(initial));
+    EACH(stmt,stmts) {
+        budget->visited++;
+        if(!budget->remaining)return act_fail(error,TEXT("step budget exhausted"));
+        budget->remaining--;
+        struct property_cert_linear_state_list next={};
+        EACH(state,states) {
+            struct property_cert_linear_state st=act_copy(state);
+            if(stmt->kind==STMT_ASSIGN||stmt->kind==STMT_LET) {
+                struct slice name=stmt->kind==STMT_ASSIGN?stmt->assign.target:stmt->let.name;
+                const struct expr *expr=stmt->kind==STMT_ASSIGN?&stmt->assign.expr:&stmt->let.expr;
+                struct property_cert_linear_value value;
+                if(!properties_cert_linear_eval(&st,expr,old,budget,&value,error))return false;
+                bool exists=false;EACH(slot,st.slots)exists|=act_eq(slot->name,name);
+                if(!exists&&stmt->kind==STMT_ASSIGN)return act_fail(error,format("unknown slot `{}`",name));
+                PUSH(&st.slots,((struct property_cert_linear_binding){name,value}));
+                if(exists) {for(uint32_t i=0;i+1<st.slots.count;i++)if(act_eq(st.slots.at[i].name,name)){st.slots.at[i]=st.slots.at[st.slots.count-1];st.slots.count--;break;}}
+                PUSH(&next,st);
+            } else if(stmt->kind==STMT_IF) {
+                for(unsigned arm=0;arm<2;arm++) {
+                    struct property_cert_linear_state branch=act_copy(&st);
+                    if(!properties_cert_linear_assume(&branch,&stmt->if_.cond,old,arm!=0,budget,error))return false;
+                    struct property_cert_linear_state_list branch_out={};
+                    if(!act_block(&branch,arm?stmt->if_.otherwise:stmt->if_.then,old,budget,hook,context,&branch_out,error))return false;
+                    EXTEND(&next,branch_out);
+                }
+            } else if(stmt->kind==STMT_SEND) {
+                act_remove_slot(&st.slots,stmt->send.target);PUSH(&next,st);
+            } else if(stmt->kind==STMT_COMMAND||stmt->kind==STMT_CALL) {
+                struct slice name=stmt->kind==STMT_COMMAND?stmt->command.name:stmt->call.action;
+                struct expr_list args=stmt->kind==STMT_COMMAND?stmt->command.args:stmt->call.args;
+                if(!hook||!hook(context,&st,name,args,budget))return act_fail(error,TEXT("requires undischarged"));
+                if(stmt->kind==STMT_CALL) {
+                    struct property_cert_linear_state_list called={};
+                    if(!act_block(&st,stmt->call.body,old,budget,hook,context,&called,error))return false;
+                    EXTEND(&next,called);
+                } else PUSH(&next,st);
+            } else if(stmt->kind==STMT_REFRESH||stmt->kind==STMT_MORE||stmt->kind==STMT_RETRY) PUSH(&next,st);
+            else return act_fail(error,TEXT("match outside linear fragment"));
+        }
+        states=next;
+    }
+    *result=states;return true;
+}
+bool properties_cert_linear_exec(const struct property_cert_linear_state *state,struct stmt_list stmts,
+                                 const struct property_cert_linear_env *old,
+                                 struct property_cert_linear_budget *budget,
+                                 property_cert_linear_hook hook,void *context,
+                                 struct property_cert_linear_state_list *out,struct slice *error) {
+    return act_block(state,stmts,old,budget,hook,context,out,error);
+}
+bool properties_cert_linear_pre_state(const struct ast_component *component,const struct ast_action *action,
+                                      struct slice_list capabilities,
+                                      struct property_cert_linear_state *state,
+                                      struct property_cert_linear_env *old,struct slice *error) {
+    *state=(struct property_cert_linear_state){};*old=(struct property_cert_linear_env){};
+    EACH(binding,component->states) {
+        struct slice name=format("pre_{}",binding->name);
+        struct property_cert_linear_value value={.kind=PROPERTY_CERT_LINEAR_SYM,.symbol=binding->name};
+        if(binding->expr.kind==EXPR_BOOL)
+            value=(struct property_cert_linear_value){.kind=PROPERTY_CERT_LINEAR_BOOL,
+                .boolean={.variable=name,.polarity=true}};
+        else {
+            __int128 literal;
+            if(act_const_int(&binding->expr,&literal)) {
+                struct property_cert_term_list terms={};PUSH(&terms,((struct property_cert_term){name,1}));
+                PUSH(&state->domains,((struct property_cert_domain){name,true,true,false,0,0}));
+                value=(struct property_cert_linear_value){.kind=PROPERTY_CERT_LINEAR_INT,.integer={terms,0}};
+            }
+        }
+        PUSH(&state->slots,((struct property_cert_linear_binding){binding->name,value}));
+        PUSH(&old->values,((struct property_cert_linear_binding){binding->name,value}));
+    }
+    EACH(param,action->params) {
+        struct slice name=param->name;
+        bool cap=(name.length&&name.at[0]=='@')||slice_starts(name,TEXT("capture_"));
+        EACH(candidate,capabilities)cap|=act_eq(*candidate,name);
+        bool bool_type=param->ty.some&&param->ty.value.kind==TYPE_EXPR_NAMED
+            &&act_eq(param->ty.value.named.name,TEXT("bool"));
+        bool named_type=param->ty.some&&param->ty.value.kind==TYPE_EXPR_NAMED;
+        bool number_type=!named_type||act_eq(param->ty.value.named.name,TEXT("number"));
+        struct property_cert_linear_value value;
+        if(bool_type)value=(struct property_cert_linear_value){.kind=PROPERTY_CERT_LINEAR_BOOL,
+            .boolean={.variable=name,.polarity=true}};
+        else if(!number_type)value=(struct property_cert_linear_value){.kind=PROPERTY_CERT_LINEAR_SYM,.symbol=name};
+        else {
+            PUSH(&state->domains,((struct property_cert_domain){name,param->ty.some&&!cap,false,false,0,0}));
+            struct property_cert_term_list terms={};PUSH(&terms,((struct property_cert_term){name,1}));
+            value=(struct property_cert_linear_value){.kind=PROPERTY_CERT_LINEAR_INT,.integer={terms,0}};
+        }
+        PUSH(&state->slots,((struct property_cert_linear_binding){name,value}));
+        PUSH(&old->values,((struct property_cert_linear_binding){name,value}));
+    }
+    (void)error;return true;
+}

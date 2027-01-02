@@ -33,7 +33,22 @@ COMPILER_ADMISSION := $(addprefix $(DIR)/core-plan/,lib.o lib-2.o support-2.o tr
 $(COMPILER_ADMISSION): EXTRA_FLAGS += -DEXACT_COMPILER=1
 # Draw workers and their platform endpoints are linked into the runtime.
 SOURCES := $(filter-out core-engine/draw%.c,$(SOURCES))
-SOURCES += $(wildcard selection/*.c web/*.c ../vendor/brotli/common/*.c ../vendor/brotli/enc/*.c)
+# These verifier files are translation-unit fragments included by cli-verify.c.
+# Keep independently compilable verifier modules in the wildcard; compiling a
+# fragment as an object either lacks its private owner types or duplicates them.
+VERIFY_FRAGMENTS := selection/verify/call_failures.c selection/verify/call_ordering.c \
+                    selection/verify/facts.c selection/verify/failure_replay.c \
+                    selection/verify/lib.c selection/verify/replay.c \
+                    selection/verify/requests.c selection/verify/results.c \
+                    selection/verify/scene_checks.c selection/verify/served.c \
+                    selection/verify/walk.c selection/verify/walk_actions.c \
+                    selection/verify/walk_drive.c selection/verify/walk.inc \
+                    selection/verify/world.c selection/verify/key.c \
+                    selection/verify/properties.c
+SOURCES += $(filter-out $(VERIFY_FRAGMENTS),$(wildcard selection/*.c selection/verify/*.c \
+           selection/verify/api/*.c)) \
+           $(wildcard web/*.c ../vendor/brotli/common/*.c ../vendor/brotli/enc/*.c)
+SOURCES += core-engine/verify-engine-image-nodes.c
 SOURCES += apple/inset-readers.c surface/shader-keys.c surface/assets/bundle.c surface/assets/model.c
 SOURCES += $(wildcard macos/*.c)
 ifeq ($(shell uname -s),Darwin)
