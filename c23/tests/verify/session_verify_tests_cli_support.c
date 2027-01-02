@@ -23,26 +23,11 @@ bool session_verify_tests_cli_write_file(struct slice app, struct slice name,
 }
 
 static bool session_verify_tests_cli_remove_path(struct slice path) {
-    DIR *dir = opendir(slice_c(path));
-    if (!dir)
-        return unlink(slice_c(path)) == 0 || rmdir(slice_c(path)) == 0;
-    bool ok = true;
-    struct dirent *entry;
-    while ((entry = readdir(dir))) {
-        if (slice_is(slice_of(entry->d_name), ".") || slice_is(slice_of(entry->d_name), ".."))
-            continue;
-        struct slice child = path_join(path, slice_of(entry->d_name));
-        struct stat info = {};
-        if (lstat(slice_c(child), &info) != 0) {
-            ok = false;
-        } else if (S_ISDIR(info.st_mode)) {
-            ok = session_verify_tests_cli_remove_path(child) && ok;
-        } else {
-            ok = unlink(slice_c(child)) == 0 && ok;
-        }
-    }
-    ok = closedir(dir) == 0 && ok;
-    return rmdir(slice_c(path)) == 0 && ok;
+    struct file_error error = {};
+    if (directory_remove_all(path, &error))
+        return true;
+    print_error(format("removing CLI fixture {}: {}\n", path, error.text));
+    return false;
 }
 
 bool session_verify_tests_cli_remove(struct slice app) {

@@ -283,8 +283,13 @@ static int verify_regressions_manual(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-    if (argc >= 4 && slice_is(slice_of(argv[1]), "--session"))
-        return session_serve_main(slice_of(argv[2]), slice_of(argv[3]), true);
+    if (argc >= 4 && slice_is(slice_of(argv[1]), "--session")) {
+        struct slice mode = argc >= 5 ? slice_of(argv[4]) : (struct slice){};
+        if (slice_is(mode, "verify-replay"))
+            return session_serve_replay(slice_of(argv[2]), slice_of(argv[3]));
+        return session_serve_main(slice_of(argv[2]), slice_of(argv[3]),
+                                  slice_in(mode, "web", "verify", "ios"));
+    }
     int manual = verify_regressions_manual(argc, argv);
     if (manual >= 0)
         return manual;
