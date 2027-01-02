@@ -3,6 +3,7 @@
 #include "contract-test-record.h"
 #include "contract-test-streams.h"
 #include "script-module.h"
+#include "script-values.h"
 #include "script-worker.h"
 #include "verify/verify_process.h"
 #include "../base/file.h"
@@ -34,13 +35,44 @@ struct script_run {
     struct api_reply response;
 };
 
+struct actor_call {
+    uint64_t id, epoch;
+    struct api_call_data_capability call;
+};
+LIST(actor_calls, struct actor_call);
+
+struct actor_request {
+    uint64_t id, vm_id, cause_id;
+    struct api_work_data_capability cause;
+    bool *any_refused;
+};
+LIST(actor_requests, struct actor_request);
+
+struct script_job {
+    uint64_t request;
+    union {
+        struct api_call_data_capability call;
+        struct api_reply reply;
+    };
+};
+LIST(script_jobs, struct script_job);
+
+struct contract_test_actor {
+    struct script_js *runtime;
+    struct slice_list sources;
+    struct actor_calls calls;
+    struct actor_requests requests;
+    uint64_t next_call, next_request, epoch;
+};
+
 struct test_calls {
     struct script_run active;
-    struct api_call_data_capability_list waiting;
+    struct script_jobs waiting;
     struct process_context *process;
     struct call_rules rules;
     struct call_deferrals deferred;
     struct test_send_replies opening;
+    struct contract_test_actor actor;
 };
 
 static struct slice account_default(struct slice name) {
@@ -302,6 +334,23 @@ bool contract_test_call_step(struct contract_test *t, const struct test_steps_st
     return true;
 }
 
+void contract_test_retire_actor_reply(struct contract_test *t, struct test_send_reply *answer) {
+    if (!answer->actor || !t->engine
+        || answer->actor_epoch == core_engine_core_engine_navigation_epoch(t->engine))
+        return;
+    answer->actor = false;
+    answer->actor_epoch = 0;
+    answer->reply = (struct api_reply){
+        .kind = API_REPLY_CALLED,
+        .called.error = {
+            .kind = API_CALL_FAILURE_KIND_UNAVAILABLE,
+            .message = format("{}: [js:retired]", answer->work.url),
+        },
+    };
+    answer->failure = call_kind(API_CALL_FAILURE_KIND_UNAVAILABLE);
+    answer->arranged = false;
+}
+
 static bool inject(struct contract_test *t, struct test_send_reply answer, struct slice *error) {
     if (!core_engine_core_engine_accepts_reply(t->engine, &answer.work.capability))
         return true;
@@ -330,7 +379,15 @@ static bool load_carrier(struct contract_test *t, struct slice *error) {
         return t->calls->process != nullptr;
     }
     t->script = NEW(struct script_module);
-    return script_module_compile(t->script, app, t->plan, error);
+    TRY(script_module_compile(t->script, app, t->plan, error));
+    if (t->map->sources->manifest.some) {
+        struct contract_test_actor *actor = &t->calls->actor;
+        struct slice_list sources = manifest_data_actor(&t->map->sources->manifest.value);
+        EACH (name, sources)
+            PUSH(&actor->sources, planned(t->plan, *name));
+        actor->epoch = core_engine_core_engine_navigation_epoch(t->engine);
+    }
+    return true;
 }
 
 static void stop_script(struct script_run *run) {
@@ -368,7 +425,7 @@ static bool advance_script(struct contract_test *t, struct slice *error) {
         if (done)
             break;
         bool matched, held;
-        contract_test_script_fetch(t, work, &run->response, &matched, &held);
+        contract_test_script_fetch(t, work, 0, &run->response, &matched, &held);
         resume = &run->response;
         if (matched) {
             run->last_refused = resume->kind == API_REPLY_FAILED
@@ -397,6 +454,209 @@ static bool advance_script(struct contract_test *t, struct slice *error) {
     return inject(t, answer, error);
 }
 
+static struct actor_call *actor_call_get(struct contract_test_actor *actor, uint64_t id) {
+    EACH (call, actor->calls)
+        if (call->id == id)
+            return call;
+    return nullptr;
+}
+
+static struct actor_request *actor_request_get(struct contract_test_actor *actor, uint64_t id) {
+    EACH (request, actor->requests)
+        if (request->id == id)
+            return request;
+    return nullptr;
+}
+
+static bool actor_refused(const struct api_reply *reply) {
+    if (reply->kind == API_REPLY_FAILED)
+        return true;
+    return reply->kind == API_REPLY_RESPONSE
+           && (reply->response.status < 200 || reply->response.status >= 300);
+}
+
+static struct slice actor_result_error(const struct json *result) {
+    struct json ok = json_member(result, TEXT("ok"));
+    struct json message = json_member(result, TEXT("message"));
+    return ok.kind == JSON_BOOL && !ok.boolean && message.kind == JSON_STRING
+               ? message.string : (struct slice){};
+}
+
+static void actor_end(struct contract_test_actor *actor) {
+    script_js_close(actor->runtime);
+    actor->runtime = nullptr;
+    actor->calls.count = 0;
+    actor->requests.count = 0;
+}
+
+static bool actor_result(struct contract_test *t, const struct script_actor_result *result, bool arranged,
+                         struct slice *error) {
+    struct contract_test_actor *actor = &t->calls->actor;
+    struct actor_call *saved = actor_call_get(actor, result->id);
+    if (!saved)
+        return true;
+    struct api_call_data_capability call = saved->call;
+    uint64_t epoch = saved->epoch;
+    uint32_t index = (uint32_t)(saved - actor->calls.at);
+    REMOVE(&actor->calls, index, 1);
+    struct test_send_reply answer = call_answer(&call);
+    if (result->unsettled) {
+        answer.reply = (struct api_reply){
+            .kind = API_REPLY_CALLED,
+            .called.error = {
+                .kind = API_CALL_FAILURE_KIND_UNAVAILABLE,
+                .message = format("[js:unsettled-microtask] {}: unsettled microtask or pending promise: "
+                                  "export `{}` returned an unsettled Promise", call.source, call.source),
+            },
+        };
+    } else {
+        TRY(script_reply(t->plan, call.source, &result->result, &answer.reply, error));
+    }
+    answer.actor = true;
+    answer.actor_epoch = epoch;
+    answer.arranged = arranged;
+    if (!answer.reply.called.ok) {
+        answer.failure = call_kind(answer.reply.called.error.kind);
+        t->failed_script_target = call.target;
+        t->failed_script_message = answer.reply.called.error.message;
+    } else if (slice_equal(t->failed_script_target, call.target)) {
+        t->failed_script_message = (struct slice){};
+    }
+    if (t->before_data || t->burst) {
+        PUSH(&t->calls->opening, answer);
+        return true;
+    }
+    return inject(t, answer, error);
+}
+
+static bool actor_turn(struct contract_test *t, uint64_t cause_id, struct api_work_data_capability cause,
+                       bool cause_refused, bool previous_refused, struct script_actor_turn turn,
+                       struct slice *error) {
+    struct contract_test_actor *actor = &t->calls->actor;
+    struct slice origin_error = {};
+    if (previous_refused)
+        EACH (result, turn.results)
+            if (result->id == cause_id) {
+                origin_error = actor_result_error(&result->result);
+                break;
+            }
+    EACH (result, turn.results) {
+        struct slice thrown = actor_result_error(&result->result);
+        bool arranged = cause_refused
+                        || (origin_error.length && slice_equal(thrown, origin_error));
+        TRY(actor_result(t, result, arranged, error));
+    }
+    // A rejection without a ticket explains a missing request. Only delivered failures
+    // enter the engine's failure watch.
+    EACH (fault, turn.faults) {
+        t->failed_script_target = TEXT("dataActor");
+        t->failed_script_message = *fault;
+    }
+    // Sibling requests can settle the same promise in a different turn.
+    bool *any_refused = turn.requests.count ? BOX(false) : nullptr;
+    EACH (request, turn.requests) {
+        uint64_t global = ++actor->next_request;
+        if (!global)
+            global = ++actor->next_request;
+        struct actor_request saved = {
+            .id = global, .vm_id = request->id, .cause_id = cause_id,
+            .cause = cause, .any_refused = any_refused,
+        };
+        PUSH(&actor->requests, saved);
+        struct api_work_data_capability work = {
+            .capability = cause.capability,
+            .target = cause.target,
+            .method = request->method,
+            .url = request->url,
+            .headers = request->headers,
+            .body = request->body,
+        };
+        struct api_reply reply = {};
+        bool matched, held;
+        contract_test_script_fetch(t, work, global, &reply, &matched, &held);
+        if (!held)
+            contract_test_script_actor_release(t, global, &reply);
+    }
+    return true;
+}
+
+static bool actor_call_start(struct contract_test *t, const struct api_call_data_capability *call,
+                             struct slice *error) {
+    struct contract_test_actor *actor = &t->calls->actor;
+    if (!actor->runtime)
+        TRY(script_js_actor_open(t->script->program, &t->script->grants, &actor->runtime, error));
+    uint64_t id = ++actor->next_call;
+    if (!id)
+        id = ++actor->next_call;
+    PUSH(&actor->calls, ((struct actor_call){
+        .id = id, .epoch = core_engine_core_engine_navigation_epoch(t->engine), .call = *call,
+    }));
+    struct json args = {};
+    TRY(script_arguments(t->script->plan, call->source, call->args, &args, error));
+    struct script_actor_turn turn = {};
+    if (!script_js_actor_call(actor->runtime, id, call->source, &args, &turn, error))
+        return false;
+    return actor_turn(t, id, call_answer(call).work, false, false, turn, error);
+}
+
+bool contract_test_actor_waiting(struct contract_test *t, uint64_t request) {
+    return t->calls && actor_request_get(&t->calls->actor, request);
+}
+
+void contract_test_script_actor_release(struct contract_test *t, uint64_t request,
+                                        const struct api_reply *reply) {
+    if (contract_test_actor_waiting(t, request))
+        PUSH(&t->calls->waiting, {.request = request, .reply = *reply});
+}
+
+static bool actor_follow_navigation(struct contract_test *t, struct slice *error) {
+    struct test_calls *calls = t->calls;
+    struct contract_test_actor *actor = &calls->actor;
+    uint64_t epoch = core_engine_core_engine_navigation_epoch(t->engine);
+    if (!actor->sources.count || epoch == actor->epoch)
+        return true;
+    EACH (saved, actor->calls) {
+        struct test_send_reply answer = call_answer(&saved->call);
+        answer.actor = true;
+        answer.actor_epoch = saved->epoch;
+        contract_test_retire_actor_reply(t, &answer);
+        TRY(inject(t, answer, error));
+    }
+    for (uint32_t i = 0; i < calls->waiting.count;) {
+        struct script_job job = calls->waiting.at[i];
+        if (!job.request && !slice_list_has(actor->sources, job.call.source)) {
+            i++;
+            continue;
+        }
+        REMOVE(&calls->waiting, i, 1);
+        if (job.request)
+            continue;
+        struct test_send_reply answer = call_answer(&job.call);
+        answer.actor = true;
+        answer.actor_epoch = actor->epoch;
+        contract_test_retire_actor_reply(t, &answer);
+        TRY(inject(t, answer, error));
+    }
+    actor_end(actor);
+    actor->epoch = epoch;
+    return true;
+}
+
+static bool actor_resume(struct contract_test *t, struct script_job job, struct slice *error) {
+    struct contract_test_actor *actor = &t->calls->actor;
+    struct actor_request *request = actor_request_get(actor, job.request);
+    if (!request)
+        return true;
+    struct actor_request saved = *request;
+    REMOVE(&actor->requests, (uint32_t)(request - actor->requests.at), 1);
+    bool previous = *saved.any_refused;
+    bool refused = actor_refused(&job.reply);
+    *saved.any_refused |= refused;
+    struct script_actor_turn turn = {};
+    TRY(script_js_actor_answer(actor->runtime, saved.vm_id, &job.reply, &turn, error));
+    return actor_turn(t, saved.cause_id, saved.cause, refused, previous, turn, error);
+}
+
 static bool run_scripts(struct contract_test *t, bool *changed, struct slice *error) {
     struct test_calls *c = t->calls;
     struct script_run *run = &c->active;
@@ -406,14 +666,27 @@ static bool run_scripts(struct contract_test *t, bool *changed, struct slice *er
         *changed = true;
         TRY(advance_script(t, error));
     }
+    uint32_t turns = 0;
     while (!run->worker && c->waiting.count) {
-        run->call = c->waiting.at[0];
+        TRY(actor_follow_navigation(t, error));
+        if (!c->waiting.count)
+            break;
+        if (turns++ == 65536) {
+            *error = TEXT("The dataActor's requests did not settle");
+            return false;
+        }
+        struct script_job job = c->waiting.at[0];
         REMOVE(&c->waiting, 0, 1);
-        if (!core_engine_core_engine_accepts_reply(t->engine, &run->call.capability))
-            continue;
         *changed = true;
-        TRY(script_worker_start(&run->worker, t->script, &run->call, error));
-        TRY(advance_script(t, error));
+        if (job.request) {
+            TRY(actor_resume(t, job, error));
+        } else if (slice_list_has(c->actor.sources, job.call.source)) {
+            TRY(actor_call_start(t, &job.call, error));
+        } else if (core_engine_core_engine_accepts_reply(t->engine, &job.call.capability)) {
+            run->call = job.call;
+            TRY(script_worker_start(&run->worker, t->script, &run->call, error));
+            TRY(advance_script(t, error));
+        }
     }
     return true;
 }
@@ -445,7 +718,7 @@ static bool answer_call(struct contract_test *t, const struct api_call_data_capa
             if (c->process) {
                 answer.reply = verify_process_call(c->process, call->source, call->args);
             } else if (!t->result->withhold_http) {
-                PUSH(&c->waiting, api_call_data_capability_clone(call));
+                PUSH(&c->waiting, {.call = api_call_data_capability_clone(call)});
                 return true;
             } else {
                 bool one_shot = call->capability.info.kind.kind == PROTOCOL_KIND_ONE_SHOT;
@@ -479,6 +752,8 @@ bool contract_test_call_pump(struct contract_test *t, bool *changed, struct slic
         EACH (answer, ready)
             TRY(inject(t, *answer, error));
     }
+    if (t->calls)
+        TRY(actor_follow_navigation(t, error));
     struct api_call_data_capability_list issued = core_engine_core_engine_take_test_calls(t->engine);
     *changed |= issued.count != 0;
     EACH (call, issued) {
@@ -493,6 +768,7 @@ bool contract_test_call_pump(struct contract_test *t, bool *changed, struct slic
 void contract_test_call_reload(struct contract_test *t) {
     t->failed_script_message = (struct slice){};
     if (t->calls) {
+        actor_end(&t->calls->actor);
         stop_script(&t->calls->active);
         t->calls->waiting.count = 0;
         verify_process_close(t->calls->process);
@@ -507,6 +783,7 @@ void contract_test_call_reload(struct contract_test *t) {
 void contract_test_call_finish(struct contract_test *t) {
     if (!t->calls)
         return;
+    actor_end(&t->calls->actor);
     stop_script(&t->calls->active);
     verify_process_close(t->calls->process);
     EACH (rule, t->calls->rules)

@@ -8,6 +8,7 @@ bool session_startup_create(void *context, struct core_engine_core_engine **out,
                             struct slice *error);
 bool session_replay_create(void *context, struct core_engine_core_engine **out,
                            struct slice *error);
+bool session_admit_hostless_calls(const struct source_map *map, struct slice *error);
 struct session_model_options {
     bool verify, offline_images, accounts;
 };

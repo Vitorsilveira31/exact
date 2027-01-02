@@ -243,6 +243,12 @@ static struct cli_outcome verify_lib_run_with_prepared(
                               &authored_streams, &authored_present, &error))
         return verify_lib_refusal(error);
 
+    bool calls = queries_has_app_sources(prepared.plan);
+    if (calls && !(options && options->answers) && !session_admit_hostless_calls(prepared.map, &error)) {
+        struct json_list findings = {};
+        PUSH(&findings, cli_session_explained(&SESSION_NO_APP, error));
+        return cli_outcome_refused(findings);
+    }
     struct verify_world_provider_options provider_options = {
         .app = prepared.app,
         .checkout = options && options->checkout.length ? options->checkout : root_checkout(),
@@ -269,7 +275,6 @@ static struct cli_outcome verify_lib_run_with_prepared(
         verify_world_drop(world);
         return verify_lib_refusal(error);
     }
-    bool calls = queries_has_app_sources(prepared.plan);
     bool supplied_answers = calls && provider_kind == VERIFY_WORLD_PROVIDER_ANSWERS;
     struct verify_url_adapter url_adapter = {
         .app = &prepared,

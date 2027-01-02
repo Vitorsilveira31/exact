@@ -293,6 +293,7 @@ bool contract_test_send_reply(struct contract_test *t, struct test_send_reply an
         PUSH(&t->held_sends, answer);
         return true;
     }
+    contract_test_retire_actor_reply(t, &answer);
     uint32_t first = t->engine->log.turns.count;
     enum verdict result = core_engine_core_engine_deliver(t->engine, &work->capability, answer.reply);
     contract_test_observe_delivery(t, work->target, result, answer.arranged);

@@ -1,5 +1,6 @@
 // session/src/test_faults.rs, test_driver/fetch.rs and state/replies.rs
 #include "contract-test-record.h"
+#include "contract-test-calls.h"
 #include "contract-test-collection-served.h"
 #include "contract-test-request.h"
 #include "../model/verdict.h"
@@ -23,6 +24,7 @@ struct test_response {
     struct api_reply reply;
     bool served;
     bool script;
+    uint64_t actor_request;
 };
 LIST(test_responses, struct test_response);
 
@@ -152,6 +154,8 @@ static bool arm(struct contract_test_fetch *f, const struct test_steps_step *ste
 }
 
 static bool accepts(struct contract_test *t, const struct test_response *response) {
+    if (response->actor_request)
+        return contract_test_actor_waiting(t, response->actor_request);
     const struct data_capability *cap = &t->fetch->issued.at[response->request].capability;
     return response->served ? t->collection->served->ticket == cap->info.ticket
                             : core_engine_core_engine_accepts_reply(t->engine, cap);
@@ -179,6 +183,10 @@ static bool respond(struct contract_test *t, struct test_response response, bool
     if (!releasing && hold_response(t->fetch, response)) {
         if (!response.script && !response.served)
             contract_test_record_hit(t, request, &response.reply);
+        return true;
+    }
+    if (response.actor_request) {
+        contract_test_script_actor_release(t, response.actor_request, &response.reply);
         return true;
     }
     if (response.script)
@@ -293,7 +301,8 @@ static struct slice missing_reply(const struct api_work_data_capability *request
 }
 
 void contract_test_script_fetch(struct contract_test *t, struct api_work_data_capability work,
-                                struct api_reply *reply, bool *matched, bool *held) {
+                                uint64_t actor_request, struct api_reply *reply,
+                                bool *matched, bool *held) {
     *matched = false;
     *held = false;
     if (!t->fetch)
@@ -323,8 +332,9 @@ void contract_test_script_fetch(struct contract_test *t, struct api_work_data_ca
     }
     *matched = true;
     contract_test_record_hit(t, &work, reply);
-    struct test_response response = {.request = f->issued.count - 1, .reply = *reply, .script = true};
-    if (t->before_data) {
+    struct test_response response = {.request = f->issued.count - 1, .reply = *reply, .script = true,
+                                     .actor_request = actor_request};
+    if (t->before_data || (actor_request && t->burst)) {
         PUSH(&f->opening, response);
         *held = true;
     } else {

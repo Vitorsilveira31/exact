@@ -10,12 +10,26 @@
 
 #include "script-js.h"
 #include "session-wire.h"
+#include "../api/api.h"
 #include "../base/file.h"
 #include "../base/outside.h"
 
 #if defined(__APPLE__) && TARGET_OS_OSX
 
 typedef void (*set_limit_fn)(JSContextGroupRef, double, bool (*)(JSContextRef, void *), void *);
+typedef void (*set_rejection_fn)(JSGlobalContextRef, JSObjectRef, JSValueRef *);
+
+struct actor_waiting_request {
+    uint64_t id;
+    JSObjectRef resolve, reject;
+};
+LIST(actor_waiting_request_list, struct actor_waiting_request);
+
+struct actor_waiting_call {
+    uint64_t id;
+    JSObjectRef read;
+};
+LIST(actor_waiting_call_list, struct actor_waiting_call);
 
 struct kept_text {
     struct slice name, literal, escaped;
@@ -30,7 +44,13 @@ struct script_js {
     const struct script_fetch *fetch;
     struct slice fetch_error;
     struct kept_text_list kept;
-    bool active, one_shot, withheld;
+    struct actor_waiting_request_list waiting_requests;
+    struct actor_waiting_call_list waiting_calls;
+    struct script_actor_turn *actor_turn;
+    struct slice_list faults;
+    uint64_t dropped_faults;
+    uint64_t next_request;
+    bool active, one_shot, withheld, actor;
 };
 
 static void remember_text(struct script_js *self, struct slice name, struct slice text) {
@@ -93,6 +113,54 @@ static struct slice one_line(struct slice message) {
     return built(&out);
 }
 
+static JSValueRef rejection_report(JSContextRef context, JSObjectRef function, JSObjectRef,
+                                   size_t count, const JSValueRef args[], JSValueRef *) {
+    struct script_js *self = JSObjectGetPrivate(function);
+    if (!self || !self->actor || count != 1 || !JSValueIsString(context, args[0]))
+        return JSValueMakeUndefined(context);
+    if (self->faults.count >= 64) {
+        self->dropped_faults++;
+        return JSValueMakeUndefined(context);
+    }
+    JSValueRef exception = nullptr;
+    JSStringRef raw = JSValueToStringCopy(context, args[0], &exception);
+    if (!raw || exception) {
+        if (raw)
+            JSStringRelease(raw);
+        return JSValueMakeUndefined(context);
+    }
+    size_t length = JSStringGetLength(raw);
+    const JSChar *characters = JSStringGetCharactersPtr(raw);
+    struct builder text = {};
+    for (size_t i = 0; characters && i < length && i < 512; i++) {
+        uint32_t code_point = characters[i];
+        if (code_point >= 0xd800 && code_point <= 0xdbff && i + 1 < length
+            && characters[i + 1] >= 0xdc00 && characters[i + 1] <= 0xdfff) {
+            code_point = 0x10000 + ((code_point - 0xd800) << 10) + (characters[++i] - 0xdc00);
+        } else if (code_point >= 0xd800 && code_point <= 0xdfff)
+            code_point = 0xfffd;
+        put_code_point(&text, code_point);
+    }
+    JSStringRelease(raw);
+    struct json value = json_text(built(&text));
+    struct slice message = disclosed(self, &value).length
+                               ? TEXT("JavaScript promise rejection withheld") : one_line(value.string);
+    uint32_t end = 0;
+    while (end < message.length) {
+        uint32_t next = end;
+        next_code_point(message, &next);
+        if (next > 512)
+            break;
+        end = next;
+    }
+    if (end < message.length)
+        message = slice_range(message, 0, end);
+    if (!message.length)
+        message = TEXT("JavaScript promise rejected");
+    PUSH(&self->faults, message);
+    return JSValueMakeUndefined(context);
+}
+
 static bool stop_execution(JSContextRef, void *) {
     return true;
 }
@@ -116,6 +184,12 @@ static struct slice value_text(JSContextRef context, JSValueRef value) {
 void script_js_close(struct script_js *self) {
     if (!self)
         return;
+    EACH (request, self->waiting_requests) {
+        JSValueUnprotect(self->context, request->resolve);
+        JSValueUnprotect(self->context, request->reject);
+    }
+    EACH (call, self->waiting_calls)
+        JSValueUnprotect(self->context, call->read);
     if (self->invoke)
         JSValueUnprotect(self->context, self->invoke);
     JSGlobalContextRelease(self->context);
@@ -127,6 +201,51 @@ static JSValueRef js_json(JSContextRef context, struct json value) {
     JSValueRef result = JSValueMakeFromJSONString(context, text);
     JSStringRelease(text);
     return result;
+}
+
+static bool js_bytes(JSContextRef context, JSValueRef value, struct u8_list *out);
+
+static struct json http_response_json(uint16_t status, struct slice_slice_pair_list headers,
+                                      struct u8_list body) {
+    struct json received = json_object();
+    struct slice_list cookies = {};
+    EACH (header, headers) {
+        struct slice name = slice_ascii_lower(header->first);
+        if (slice_is(name, "set-cookie"))
+            PUSH(&cookies, header->second);
+        struct json *prior = json_get(&received, name);
+        struct slice value = prior ? format("{}, {}", prior->string, header->second) : header->second;
+        json_set(&received, name, json_text(value));
+    }
+    return OBJECT({TEXT("status"), json_u64(status)},
+                  {TEXT("headers"), received},
+                  {TEXT("setCookies"), json_texts(cookies)},
+                  {TEXT("body"), session_json_bytes(body)});
+}
+
+static bool script_http_request_parts(JSContextRef context, JSValueRef pairs, JSValueRef data,
+                                      struct slice_slice_pair_list *headers, struct u8_list *body,
+                                      struct slice *error) {
+    struct json fields = {};
+    if (!json_parse(value_text(context, pairs), &fields, error) || fields.kind != JSON_ARRAY) {
+        *error = TEXT("invalid HTTP headers");
+        return false;
+    }
+    EACH (pair, fields.array) {
+        if (pair->kind != JSON_ARRAY || pair->array.count != 2
+            || pair->array.at[0].kind != JSON_STRING || pair->array.at[1].kind != JSON_STRING) {
+            *error = TEXT("invalid HTTP header");
+            return false;
+        }
+        PUSH(headers, {pair->array.at[0].string, pair->array.at[1].string});
+    }
+    if (JSValueIsString(context, data))
+        *body = bytes_of_text(value_text(context, data));
+    else if (!js_bytes(context, data, body)) {
+        *error = TEXT("invalid HTTP body");
+        return false;
+    }
+    return true;
 }
 
 static JSValueRef refusal(JSContextRef context, struct slice message, struct slice code,
@@ -167,22 +286,11 @@ static bool js_bytes(JSContextRef context, JSValueRef value, struct u8_list *out
 static JSValueRef script_request(struct script_js *self, struct slice method, struct slice url,
                                  JSValueRef pairs, JSValueRef data) {
     JSContextRef context = self->context;
-    struct json fields = {};
     struct slice why = {};
     struct slice_slice_pair_list headers = {};
-    if (!json_parse(value_text(context, pairs), &fields, &why) || fields.kind != JSON_ARRAY)
-        return refusal(context, TEXT("invalid HTTP headers"), TEXT(""), TEXT(""), TEXT(""));
-    EACH (pair, fields.array) {
-        if (pair->kind != JSON_ARRAY || pair->array.count != 2
-            || pair->array.at[0].kind != JSON_STRING || pair->array.at[1].kind != JSON_STRING)
-            return refusal(context, TEXT("invalid HTTP header"), TEXT(""), TEXT(""), TEXT(""));
-        PUSH(&headers, {pair->array.at[0].string, pair->array.at[1].string});
-    }
     struct u8_list body = {};
-    if (JSValueIsString(context, data))
-        body = bytes_of_text(value_text(context, data));
-    else if (!js_bytes(context, data, &body))
-        return refusal(context, TEXT("invalid HTTP body"), TEXT(""), TEXT(""), TEXT(""));
+    if (!script_http_request_parts(context, pairs, data, &headers, &body, &why))
+        return refusal(context, why, TEXT(""), TEXT(""), TEXT(""));
     struct api_reply reply = {};
     if (!self->fetch->request(self->fetch->context, method, url, headers, body, &reply, &why)) {
         if (!self->fetch_error.length)
@@ -195,20 +303,99 @@ static JSValueRef script_request(struct script_js *self, struct slice method, st
         self->fetch_error = TEXT("Expected an HTTP response from the fixture");
         return refusal(context, self->fetch_error, TEXT(""), TEXT(""), TEXT(""));
     }
-    struct json received = json_object();
-    struct slice_list cookies = {};
-    EACH (header, reply.response.headers) {
-        struct slice name = slice_ascii_lower(header->first);
-        if (slice_is(name, "set-cookie"))
-            PUSH(&cookies, header->second);
-        struct json *prior = json_get(&received, name);
-        struct slice value = prior ? format("{}, {}", prior->string, header->second) : header->second;
-        json_set(&received, name, json_text(value));
+    return js_json(context, http_response_json(reply.response.status, reply.response.headers, reply.response.body));
+}
+
+static JSValueRef script_actor_request(struct script_js *self, struct slice method, struct slice url,
+                                       JSValueRef pairs, JSValueRef data) {
+    JSContextRef context = self->context;
+    struct slice why = {};
+    struct slice_slice_pair_list headers = {};
+    struct u8_list body = {};
+    if (!script_http_request_parts(context, pairs, data, &headers, &body, &why))
+        return refusal(context, why, TEXT(""), TEXT(""), TEXT(""));
+    if (self->waiting_requests.count >= 8)
+        return refusal(context, TEXT("dataActor has 8 requests out. Await one before starting another"),
+                       TEXT(""), TEXT(""), TEXT(""));
+    uint64_t id = ++self->next_request;
+    if (!id)
+        id = ++self->next_request;
+    JSObjectRef resolve = nullptr, reject = nullptr;
+    JSValueRef exception = nullptr;
+    JSObjectRef promise = JSObjectMakeDeferredPromise(context, &resolve, &reject, &exception);
+    if (!promise || exception)
+        return refusal(context, TEXT("Could not create an HTTP promise"), TEXT(""), TEXT(""), TEXT(""));
+    JSValueProtect(context, resolve);
+    JSValueProtect(context, reject);
+    PUSH(&self->waiting_requests, {id, resolve, reject});
+    PUSH(&self->actor_turn->requests, {id, method, url, headers, body});
+    return promise;
+}
+
+static struct actor_waiting_request *actor_request_by_id(struct script_js *self, uint64_t id) {
+    EACH (request, self->waiting_requests)
+        if (request->id == id)
+            return request;
+    return nullptr;
+}
+
+static bool read_result(struct script_js *self, JSValueRef answer, struct json *result, struct slice *error) {
+    TRY(json_parse(value_text(self->context, answer), result, error));
+    if (self->kept.count) {
+        struct slice name = disclosed(self, result);
+        if (name.length) {
+            struct json ok = json_member(result, TEXT("ok"));
+            struct slice boundary = ok.kind == JSON_BOOL && ok.boolean
+                                        ? TEXT("the answer") : TEXT("a failure detail");
+            struct slice detail = format("{} holds part of the kept secret `{}`, so it was not delivered",
+                                         boundary, name);
+            *result = OBJECT({TEXT("ok"), json_bool(false)}, {TEXT("message"), json_text(detail)});
+        }
     }
-    return js_json(context, OBJECT({TEXT("status"), json_u64(reply.response.status)},
-                                   {TEXT("headers"), received},
-                                   {TEXT("setCookies"), json_texts(cookies)},
-                                   {TEXT("body"), session_json_bytes(reply.response.body)}));
+    struct json *message = json_get(result, TEXT("message"));
+    if (message && message->kind == JSON_STRING)
+        message->string = one_line(message->string);
+    return true;
+}
+
+static bool actor_poll(struct script_js *self, struct script_actor_turn *turn, struct slice *error) {
+    JSContextRef context = self->context;
+    struct actor_waiting_call_list *pending = &self->waiting_calls;
+    while (pending->count) {
+        struct script_actor_result result = {};
+        uint32_t i = 0;
+        for (; i < pending->count; i++) {
+            JSValueRef exception = nullptr;
+            JSValueRef answer = JSObjectCallAsFunction(context, pending->at[i].read, nullptr, 0, nullptr,
+                                                      &exception);
+            if (exception || !answer) {
+                *error = exception ? value_text(context, exception) : TEXT("app.ts did not return a result");
+                return false;
+            }
+            if (JSValueIsUndefined(context, answer))
+                continue;
+            TRY(read_result(self, answer, &result.result, error));
+            break;
+        }
+        if (i == pending->count) {
+            if (self->waiting_requests.count)
+                break;
+            i = 0;
+            result.unsettled = true;
+        }
+        result.id = pending->at[i].id;
+        PUSH(&turn->results, result);
+        JSValueUnprotect(context, pending->at[i].read);
+        // The actor fills each vacated promise slot from the tail before scanning again.
+        pending->at[i] = pending->at[--pending->count];
+    }
+    // The first turn also reports rejections raised while loading the module.
+    turn->faults = TAKE(&self->faults);
+    if (self->dropped_faults) {
+        PUSH(&turn->faults, format("{} actor diagnostics dropped", self->dropped_faults));
+        self->dropped_faults = 0;
+    }
+    return true;
 }
 
 static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRef,
@@ -226,7 +413,9 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
     }
     struct slice target = value_text(context, args[1]);
     if (slice_is(operation, "fetch")) {
-        if (!self->active || !self->one_shot)
+        if (self->actor && !self->active)
+            return refusal(context, TEXT("Call fetch inside the actor source"), TEXT(""), TEXT(""), TEXT(""));
+        if (!self->active || (!self->actor && !self->one_shot))
             return capability_denied(context, TEXT("net.fetch"), outside);
         if (count == 2)
             return JSValueMakeBoolean(context, true);
@@ -243,7 +432,7 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
                 return refusal(context, invalid.value, TEXT(""), TEXT(""), TEXT(""));
             if (!grant_set_permits(&self->grants->allowed, &read))
                 return capability_denied(context, TEXT("fs.read"), outside);
-            if (self->fetch)
+            if (self->actor || self->fetch)
                 return refusal(context, format("exactBodyFrom: {}: `exact open` and `exact test` have no app files "
                                                "to send. Try the rest of the function here, and the upload in the app",
                                                path),
@@ -269,6 +458,8 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
             }
             return capability_denied(context, TEXT("net.fetch"), outside);
         }
+        if (count == 5 && self->actor)
+            return script_actor_request(self, http_method_as_str(method.value), url.text, args[3], args[4]);
         if (count == 5 && self->fetch)
             return script_request(self, http_method_as_str(method.value), url.text, args[3], args[4]);
         self->withheld = true;
@@ -299,21 +490,92 @@ static JSValueRef permits(JSContextRef context, JSObjectRef function, JSObjectRe
     return JSValueMakeBoolean(context, true);
 }
 
-bool script_js_open(struct slice program, const struct script_grants *grants, struct script_js **out,
-                    struct slice *error) {
+static bool script_js_open_internal(struct slice program, const struct script_grants *grants, bool actor,
+                                    struct script_js **out, struct slice *error) {
     *out = nullptr;
+    if (actor && grants->presence.count) {
+        *error = TEXT("This host cannot load `exact:secrets`. Rebuild for a host that keeps secrets.");
+        return false;
+    }
     set_limit_fn limit = (set_limit_fn)dlsym(RTLD_DEFAULT, "JSContextGroupSetExecutionTimeLimit");
     if (!limit) {
         *error = TEXT("JavaScriptCore cannot bound execution of app.ts on this host");
         return false;
     }
+    set_rejection_fn set_rejection =
+        actor ? (set_rejection_fn)dlsym(RTLD_DEFAULT, "JSGlobalContextSetUnhandledRejectionCallback") : nullptr;
+    if (actor && !set_rejection) {
+        *error = TEXT("JavaScriptCore cannot capture unhandled promise rejections for dataActor on this host");
+        return false;
+    }
     struct script_js *self = NEW(struct script_js);
-    *self = (struct script_js){.grants = grants};
+    *self = (struct script_js){.grants = grants, .actor = actor};
     self->group = JSContextGroupCreate();
     self->context = JSGlobalContextCreateInGroup(self->group, nullptr);
     limit(self->group, 1.0, stop_execution, nullptr);
+    if (actor) {
+        JSClassDefinition definition = kJSClassDefinitionEmpty;
+        definition.callAsFunction = rejection_report;
+        JSClassRef cls = JSClassCreate(&definition);
+        JSObjectRef report = JSObjectMake(self->context, cls, self);
+        JSClassRelease(cls);
+        JSStringRef source = js_string(TEXT(
+            "(report => {"
+            " const getOwn = Object.getOwnPropertyDescriptor;"
+            " const prototype = Object.getPrototypeOf;"
+            " const names = new Map([Error, TypeError, RangeError, ReferenceError, SyntaxError,"
+            "   EvalError, URIError, AggregateError].map(type => [type.prototype, type.name]));"
+            " const errorName = names.get.bind(names);"
+            " const take = Function.prototype.call.bind(String.prototype.slice);"
+            " return function (promise, reason) {"
+            "  let message = 'JavaScript promise rejected';"
+            "  if (typeof reason === 'string') message = reason;"
+            "  else if (reason !== null && (typeof reason === 'object' || typeof reason === 'function')) {"
+            "   try {"
+            "    const descriptor = getOwn(reason, 'message');"
+            "    const data = descriptor && getOwn(descriptor, 'value');"
+            "    if (data && typeof data.value === 'string') {"
+            "     const name = errorName(prototype(reason));"
+            "     const text = take(data.value, 0, 512);"
+            "     message = name ? (text ? name + ': ' + text : name) : text;"
+            "    }"
+            "   } catch {}"
+            "  }"
+            "  report(take(message, 0, 512));"
+            " };"
+            "})"));
+        JSValueRef callback_error = nullptr;
+        JSValueRef factory_value =
+            JSEvaluateScript(self->context, source, nullptr, nullptr, 1, &callback_error);
+        JSStringRelease(source);
+        if (callback_error || !factory_value || !JSValueIsObject(self->context, factory_value)) {
+            *error = callback_error ? value_text(self->context, callback_error)
+                                    : TEXT("Could not create the promise rejection callback");
+            script_js_close(self);
+            return false;
+        }
+        JSObjectRef factory = JSValueToObject(self->context, factory_value, nullptr);
+        JSValueRef callback_args[] = {report};
+        JSValueRef callback = JSObjectCallAsFunction(self->context, factory, nullptr, 1, callback_args,
+                                                     &callback_error);
+        if (callback_error || !callback || !JSValueIsObject(self->context, callback)) {
+            *error = callback_error ? value_text(self->context, callback_error)
+                                    : TEXT("Could not create the promise rejection callback");
+            script_js_close(self);
+            return false;
+        }
+        JSValueProtect(self->context, callback);
+        set_rejection(self->context, JSValueToObject(self->context, callback, nullptr), &callback_error);
+        JSValueUnprotect(self->context, callback);
+        if (callback_error) {
+            *error = value_text(self->context, callback_error);
+            script_js_close(self);
+            return false;
+        }
+    }
     struct builder script = {};
     put_format(&script, "((load) => (check) => {{\nconst codeLimit = {};\n", MAX_CALL_FAILURE_CODE_BYTES);
+    put(&script, actor ? TEXT("const actor = true;\n") : TEXT("const actor = false;\n"));
     put(&script, TEXT(
         "const secrets = new Map();\n"
         "const stringify = JSON.stringify;\n"
@@ -344,6 +606,7 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "function admit(...args) {\n"
         "  const failure = check(...args);\n"
         "  if (failure === true) return;\n"
+        "  if (actor && failure && typeof failure.then === 'function') return failure;\n"
         "  if (hasOwn(failure, 'status')) return failure;\n"
         "  const error = new TypeError(failure.message);\n"
         "  if (failure.code) error.code = failure.code;\n"
@@ -357,7 +620,21 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "}\n"
         "const transport = new Set(['connection','content-length','expect','host','keep-alive',\n"
         "                           'te','trailer','transfer-encoding','upgrade']);\n"
+        "function transformHttpResponse(reply, request) {\n"
+        "  if (actor && reply && typeof reply.then === 'function')\n"
+        "    return reply.then(value => transformHttpResponse(value, request), message => { throw new TypeError(message); });\n"
+        "  if (!reply) return new Promise(() => {});\n"
+        "  const bytes = new Uint8Array(reply.body);\n"
+        "  if (request === null || typeof request !== 'object') return new TextDecoder().decode(bytes);\n"
+        "  reply.body = bytes.buffer;\n"
+        "  freeze(Object.setPrototypeOf(reply.headers, null));\n"
+        "  freeze(reply.setCookies);\n"
+        "  return freeze(reply);\n"
+        "}\n"
         "const __exact_http = Object.freeze({ fetch(url, request, text) {\n"
+        "  if (actor && typeof url !== 'string') throw new TypeError('fetch requires a URL');\n"
+        "  if (actor && (request === null || typeof request !== 'object'))\n"
+        "    throw new TypeError('Use await fetch(url, {method, headers, body}) in dataActor');\n"
         "  if (typeof url !== 'string') throw new TypeError('http.fetch(url, method?) requires a URL');\n"
         "  const options = request !== null && typeof request === 'object' ? request : {\n"
         "    method: typeof request === 'string' ? request : 'GET',\n"
@@ -400,13 +677,7 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
         "    : new Uint8Array(body);\n"
         "  const reply = file === undefined ? admit('fetch', url, method, stringify(pairs), raw)\n"
         "                                   : admit('fetch', url, method, path);\n"
-        "  if (!reply) return new Promise(() => {});\n"
-        "  const bytes = new Uint8Array(reply.body);\n"
-        "  if (request === null || typeof request !== 'object') return new TextDecoder().decode(bytes);\n"
-        "  reply.body = bytes.buffer;\n"
-        "  freeze(Object.setPrototypeOf(reply.headers, null));\n"
-        "  freeze(reply.setCookies);\n"
-        "  return freeze(reply);\n"
+        "  return transformHttpResponse(reply, request);\n"
         "}});\n"
         "const __exact_secrets = Object.freeze({\n"
         "  async read(name) {\n"
@@ -476,19 +747,32 @@ bool script_js_open(struct slice program, const struct script_grants *grants, st
     return true;
 }
 
-bool script_js_call(struct script_js *self, struct slice source, bool one_shot,
-                    const struct script_fetch *fetch, const struct json *arguments,
-                    struct json *result, struct slice *error) {
-    JSContextRef context = self->context;
+bool script_js_open(struct slice program, const struct script_grants *grants, struct script_js **out,
+                    struct slice *error) {
+    return script_js_open_internal(program, grants, false, out, error);
+}
+
+static bool call_arguments(JSContextRef context, struct slice source, const struct json *arguments,
+                           JSValueRef args[2], struct slice *error) {
     JSStringRef name = js_string(source);
     JSStringRef encoded = js_string(json_print(*arguments));
-    JSValueRef args[] = {JSValueMakeString(context, name), JSValueMakeFromJSONString(context, encoded)};
+    args[0] = JSValueMakeString(context, name);
+    args[1] = JSValueMakeFromJSONString(context, encoded);
     JSStringRelease(encoded);
     JSStringRelease(name);
     if (!args[1] || !JSValueIsArray(context, args[1])) {
         *error = TEXT("Expected an argument list for app.ts");
         return false;
     }
+    return true;
+}
+
+bool script_js_call(struct script_js *self, struct slice source, bool one_shot,
+                    const struct script_fetch *fetch, const struct json *arguments,
+                    struct json *result, struct slice *error) {
+    JSContextRef context = self->context;
+    JSValueRef args[2];
+    TRY(call_arguments(context, source, arguments, args, error));
     JSValueRef exception = nullptr;
     self->one_shot = one_shot;
     self->fetch = fetch;
@@ -515,22 +799,87 @@ bool script_js_call(struct script_js *self, struct slice source, bool one_shot,
         *error = format("app.ts export {} did not settle without host I/O", source);
         return false;
     }
-    TRY(json_parse(value_text(context, answer), result, error));
-    if (self->kept.count) {
-        struct slice name = disclosed(self, result);
-        if (name.length) {
-            struct json ok = json_member(result, TEXT("ok"));
-            struct slice boundary = ok.kind == JSON_BOOL && ok.boolean
-                                        ? TEXT("the answer") : TEXT("a failure detail");
-            struct slice detail = format("{} holds part of the kept secret `{}`, so it was not delivered",
-                                         boundary, name);
-            *result = OBJECT({TEXT("ok"), json_bool(false)}, {TEXT("message"), json_text(detail)});
-        }
+    return read_result(self, answer, result, error);
+}
+
+bool script_js_actor_open(struct slice program, const struct script_grants *grants, struct script_js **out,
+                          struct slice *error) {
+    return script_js_open_internal(program, grants, true, out, error);
+}
+
+bool script_js_actor_call(struct script_js *self, uint64_t id, struct slice source,
+                          const struct json *arguments, struct script_actor_turn *turn, struct slice *error) {
+    *turn = (struct script_actor_turn){};
+    if (!self || !self->actor) {
+        *error = TEXT("Expected a dataActor JavaScript context");
+        return false;
     }
-    struct json *message = json_get(result, TEXT("message"));
-    if (message && message->kind == JSON_STRING)
-        message->string = one_line(message->string);
-    return true;
+    JSContextRef context = self->context;
+    JSValueRef args[2];
+    TRY(call_arguments(context, source, arguments, args, error));
+    JSValueRef exception = nullptr;
+    self->active = true;
+    self->actor_turn = turn;
+    JSValueRef read = JSObjectCallAsFunction(context, self->invoke, nullptr, 2, args, &exception);
+    if (exception || !read || !JSValueIsObject(context, read)) {
+        self->active = false;
+        self->actor_turn = nullptr;
+        *error = exception ? value_text(context, exception) : TEXT("app.ts did not return a result");
+        return false;
+    }
+    JSObjectRef getter = JSValueToObject(context, read, nullptr);
+    JSValueProtect(context, getter);
+    PUSH(&self->waiting_calls, {id, getter});
+    bool ok = actor_poll(self, turn, error);
+    self->active = false;
+    self->actor_turn = nullptr;
+    return ok;
+}
+
+bool script_js_actor_answer(struct script_js *self, uint64_t id, const struct api_reply *reply,
+                            struct script_actor_turn *turn, struct slice *error) {
+    *turn = (struct script_actor_turn){};
+    if (!self || !self->actor) {
+        *error = TEXT("Expected a dataActor JavaScript context");
+        return false;
+    }
+    struct actor_waiting_request *request = actor_request_by_id(self, id);
+    if (!request) {
+        *error = format("Unknown dataActor request {}", id);
+        return false;
+    }
+    JSContextRef context = self->context;
+    JSObjectRef settle = request->resolve;
+    JSValueRef value;
+    if (reply->kind == API_REPLY_FAILED) {
+        settle = request->reject;
+        JSStringRef text = js_string(reply->failed.message);
+        value = JSValueMakeString(context, text);
+        JSStringRelease(text);
+    } else if (reply->kind == API_REPLY_RESPONSE) {
+        value = js_json(context,
+                        http_response_json(reply->response.status, reply->response.headers, reply->response.body));
+    } else {
+        *error = TEXT("Expected an HTTP response or failure for a dataActor request");
+        return false;
+    }
+    uint32_t index = (uint32_t)(request - self->waiting_requests.at);
+    JSObjectRef resolve = request->resolve, reject = request->reject;
+    REMOVE(&self->waiting_requests, index, 1);
+    self->active = true;
+    self->actor_turn = turn;
+    JSValueRef exception = nullptr;
+    JSObjectCallAsFunction(context, settle, nullptr, 1, &value, &exception);
+    JSValueUnprotect(context, resolve);
+    JSValueUnprotect(context, reject);
+    bool ok = actor_poll(self, turn, error);
+    self->active = false;
+    self->actor_turn = nullptr;
+    if (exception) {
+        *error = value_text(context, exception);
+        return false;
+    }
+    return ok;
 }
 #else
 bool script_js_open(struct slice, const struct script_grants *, struct script_js **out, struct slice *error) {
@@ -541,6 +890,24 @@ bool script_js_open(struct slice, const struct script_grants *, struct script_js
 
 bool script_js_call(struct script_js *, struct slice, bool, const struct script_fetch *,
                     const struct json *, struct json *, struct slice *error) {
+    *error = TEXT("Hostless app.ts execution requires JavaScriptCore on macOS");
+    return false;
+}
+
+bool script_js_actor_open(struct slice, const struct script_grants *, struct script_js **out, struct slice *error) {
+    *out = nullptr;
+    *error = TEXT("Hostless app.ts execution requires JavaScriptCore on macOS");
+    return false;
+}
+
+bool script_js_actor_call(struct script_js *, uint64_t, struct slice, const struct json *,
+                          struct script_actor_turn *, struct slice *error) {
+    *error = TEXT("Hostless app.ts execution requires JavaScriptCore on macOS");
+    return false;
+}
+
+bool script_js_actor_answer(struct script_js *, uint64_t, const struct api_reply *,
+                            struct script_actor_turn *, struct slice *error) {
     *error = TEXT("Hostless app.ts execution requires JavaScriptCore on macOS");
     return false;
 }
