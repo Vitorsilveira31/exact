@@ -480,6 +480,8 @@ static bool session_verify_tests_footprints_and_certify_negative_controls(void) 
         struct syntax_error syntax = {};
         if (!parser_parse_source(source, 0, &file, &syntax)
             || !file.components.count || !file.components.at[0].properties.count) {
+            fprintf(stderr, "unsupported-operation case failed to parse: `%s`\n",
+                    unsupported[i].expression);
             ok = false;
             break;
         }
@@ -488,24 +490,34 @@ static bool session_verify_tests_footprints_and_certify_negative_controls(void) 
             (struct slice_list){});
         ok = verdict.kind == PROPERTY_CERT_LINEAR_UNKNOWN
              && slice_contains(verdict.reason, slice_of(unsupported[i].reason));
+        if (!ok)
+            fprintf(stderr, "unsupported-operation case `%s` did not report `%s`\n",
+                    unsupported[i].expression, unsupported[i].reason);
     }
 
-    static const char capture[] =
-        "component CaptureCheck:\n"
-        "  state out: number = 0\n"
-        "  after \"run\" \"capture reflexivity\":\n"
-        "    expect capture_x <= capture_x\n"
-        "  action run(capture_x: number):\n"
-        "    out = 1\n"
-        "  view:\n"
-        "    text `${out}`\n";
-    struct ast_file capture_file = {};
-    struct syntax_error syntax = {};
-    if (ok && (!parser_parse_source(slice_of(capture), 0, &capture_file, &syntax)
-               || !capture_file.components.count
-               || !capture_file.components.at[0].properties.count))
-        ok = false;
-    if (ok) {
+    static const char *capture_predicates[] = {"capture_x <= capture_x",
+                                               "capture_x == capture_x"};
+    for (size_t i = 0; ok && i < sizeof capture_predicates / sizeof capture_predicates[0]; i++) {
+        struct slice capture = format(
+            "component CaptureCheck:\n"
+            "  state out: number = 0\n"
+            "  after \"run\" \"capture reflexivity\":\n"
+            "    expect {}\n"
+            "  action run(capture_x: number):\n"
+            "    out = 1\n"
+            "  view:\n"
+            "    text `${out}`\n",
+            slice_of(capture_predicates[i]));
+        struct ast_file capture_file = {};
+        struct syntax_error syntax = {};
+        if (!parser_parse_source(capture, 0, &capture_file, &syntax)
+            || !capture_file.components.count
+            || !capture_file.components.at[0].properties.count) {
+            fprintf(stderr, "capture negative control parse failed for `%s`\n",
+                    capture_predicates[i]);
+            ok = false;
+            break;
+        }
         struct slice_list captures = {};
         PUSH(&captures, TEXT("capture_x"));
         struct property_cert_linear_verdict verdict = properties_cert_linear_certify_property(
@@ -514,6 +526,9 @@ static bool session_verify_tests_footprints_and_certify_negative_controls(void) 
         ok = verdict.kind == PROPERTY_CERT_LINEAR_UNKNOWN
              && (slice_contains(verdict.reason, TEXT("finiteness"))
                  || slice_contains(verdict.reason, TEXT("NaN")));
+        if (!ok)
+            fprintf(stderr, "capture negative control failed for `%s`: %.*s\n",
+                    capture_predicates[i], (int)verdict.reason.length, verdict.reason.at);
     }
     arena_end(arena);
     return ok;
@@ -865,75 +880,105 @@ static bool session_verify_tests_footprints_and_certify_q7_measurement(void) {
     struct arena *arena = arena_begin();
     size_t checked = 0, exhaustive = 0, unknown = 0;
     const size_t false_count = 0;
-    for (size_t i = 0; i < sizeof population / sizeof population[0]; i++) {
-        struct slice app_name = slice_of(population[i].app);
-        struct slice app_root = path_join(cli_cwd(), format("apps/{}", app_name));
+    struct {
+        struct slice name;
+        struct ast_file file;
+        struct expanded expanded;
+        struct property_program_footprints footprints;
+    } apps[4] = {};
+    static const char *app_names[] = {"hello", "notes", "caltrain", "navigation-forms"};
+    for (size_t i = 0; i < sizeof apps / sizeof apps[0]; i++) {
+        apps[i].name = slice_of(app_names[i]);
+        struct slice app_root = path_join(cli_cwd(), format("apps/{}", apps[i].name));
         struct slice entry = path_join(app_root, TEXT("app.contract"));
         struct slice source = {};
         struct file_error read_error = {};
         if (!file_read_text(entry, &source, &read_error)) {
+            fprintf(stderr, "Q7 load failed for app %s: could not read app.contract\n",
+                    app_names[i]);
             arena_end(arena);
             return false;
         }
         struct ast_file_sources_sources_pair loaded = {};
         struct compile_error_list load_errors = {};
         if (!sources_load(entry, source, app_root, &loaded, &load_errors)) {
+            fprintf(stderr, "Q7 load failed for app %s: sources_load rejected app.contract\n",
+                    app_names[i]);
             arena_end(arena);
             return false;
         }
         struct expanded_syntax_error_list_pair expansion =
             inline_expand_checked_for_verification(&loaded.first);
         if (expansion.second.count) {
+            fprintf(stderr, "Q7 load failed for app %s: inline expansion reported %u errors\n",
+                    app_names[i], expansion.second.count);
             arena_end(arena);
             return false;
         }
-        struct ast_file file = loaded.first;
-        struct expanded expanded = expansion.first;
-        struct ast_component *component = nullptr;
+        apps[i].file = loaded.first;
+        apps[i].expanded = expansion.first;
+        if (!properties_cert_compute_footprints(&apps[i].file, &apps[i].expanded,
+                                                &apps[i].footprints)) {
+            fprintf(stderr, "Q7 footprint computation failed for app %s\n", app_names[i]);
+            arena_end(arena);
+            return false;
+        }
+    }
+    for (size_t i = 0; i < sizeof population / sizeof population[0]; i++) {
+        struct slice app_name = slice_of(population[i].app);
+        struct ast_file *file = nullptr;
+        struct property_program_footprints *footprints = nullptr;
+        for (size_t j = 0; j < sizeof apps / sizeof apps[0]; j++)
+            if (slice_is(apps[j].name, population[i].app)) {
+                file = &apps[j].file;
+                footprints = &apps[j].footprints;
+                break;
+            }
+        if (!file || !footprints) {
+            fprintf(stderr, "Q7 case %zu (%s) has no loaded app\n", i, population[i].app);
+            arena_end(arena);
+            return false;
+        }
         struct slice component_name = slice_is(app_name, "hello") ? TEXT("Hello")
                                       : slice_is(app_name, "notes") ? TEXT("Notes")
                                       : slice_is(app_name, "caltrain") ? TEXT("Caltrain")
                                                                         : TEXT("Inventory");
-        EACH(candidate, file.components)
-            if (slice_equal(candidate->name, component_name)) component = candidate;
-        if (!component) {
+        bool component_found = false;
+        EACH(candidate, file->components)
+            if (slice_equal(candidate->name, component_name)) component_found = true;
+        if (!component_found) {
+            fprintf(stderr, "Q7 case %zu (%s) component %.*s is missing\n", i,
+                    population[i].app, (int)component_name.length, component_name.at);
             arena_end(arena);
             return false;
         }
-        struct slice property_source =
-            format("component Probe:\n  state probe = 0\n  {}\n  view:\n    text \"probe\"\n",
-                   slice_of(population[i].property));
+        struct slice property_source = slice_of(population[i].property);
         struct ast_file property_file = {};
         struct syntax_error syntax = {};
         if (!parser_parse_source(property_source, 0, &property_file, &syntax)
-            || !property_file.components.count || !property_file.components.at[0].properties.count) {
+            || property_file.properties.count != 1
+            || !property_file.properties.at[0].lines.count) {
+            fprintf(stderr, "Q7 case %zu (%s) property parse failed: %s\n", i,
+                    population[i].app, population[i].property);
             arena_end(arena);
             return false;
         }
-        struct property_decl property = property_file.components.at[0].properties.at[0];
-        PUSH(&component->properties, property);
-
-        const struct property_decl *added = &component->properties.at[component->properties.count - 1];
-        if (added->lines.at[0].form.kind == PROPERTY_FORM_ONLY_WRITES) {
-            struct property_program_footprints footprints = {};
-            if (!properties_cert_compute_footprints(&file, &expanded, &footprints)) {
-                arena_end(arena);
-                return false;
-            }
-            struct slice action = added->kind.kind == PROPERTY_KIND_AFTER ? added->kind.after
-                                                                           : (struct slice){};
+        struct property_decl property = property_file.properties.at[0];
+        if (property.lines.at[0].form.kind == PROPERTY_FORM_ONLY_WRITES) {
+            struct slice action = property.kind.kind == PROPERTY_KIND_AFTER ? property.kind.after
+                                                                             : (struct slice){};
             struct property_only_writes_result frame = properties_cert_check_only_writes(
-                &footprints, added->kind, action, added->lines.at[0].form.only_writes);
+                footprints, property.kind, action, property.lines.at[0].form.only_writes);
             if (frame.checked)
                 checked++;
             else
                 unknown++;
-            continue;
-        }
-        if (population[i].walk_exhausted)
+        } else if (property.lines.at[0].form.kind == PROPERTY_FORM_EXPR
+                   && population[i].walk_exhausted) {
             exhaustive++;
-        else
+        } else {
             unknown++;
+        }
     }
     fprintf(stderr,
             "Q7 baseline across 4 in-tree apps (N=%zu): checked=%zu, exhaustive=%zu, "
@@ -943,6 +988,11 @@ static bool session_verify_tests_footprints_and_certify_q7_measurement(void) {
                         == sizeof population / sizeof population[0]
                     && unknown > checked + false_count
                     && unknown > checked + exhaustive + false_count;
+    if (!measured)
+        fprintf(stderr,
+                "Q7 measurement failed: expected N=%zu and unknown to exceed checked+false "
+                "and checked+exhaustive+false\n",
+                sizeof population / sizeof population[0]);
     arena_end(arena);
     return measured;
 }

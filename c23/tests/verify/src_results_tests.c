@@ -96,6 +96,18 @@ static bool src_results_contains(const struct json *claim, const char *verdict,
            && text && text->kind == JSON_STRING && slice_contains(text->string, slice_of(detail));
 }
 
+static bool src_results_diagnose(const char *case_name, const struct json *claim) {
+    const struct json *verdict = claim ? json_get(claim, TEXT("verdict")) : nullptr;
+    const struct json *detail = claim ? json_get(claim, TEXT("detail")) : nullptr;
+    fprintf(stderr, "results %s failed", case_name);
+    if (verdict && verdict->kind == JSON_STRING)
+        fprintf(stderr, ": verdict=%.*s", (int)verdict->string.length, verdict->string.at);
+    if (detail && detail->kind == JSON_STRING)
+        fprintf(stderr, ": detail=%.*s", (int)detail->string.length, detail->string.at);
+    fputc('\n', stderr);
+    return false;
+}
+
 static struct slice src_results_request_app(uint32_t requests) {
     struct builder source = {};
     put(&source, TEXT("type Item = {\n  title: string,\n}\n"
@@ -126,23 +138,31 @@ static struct slice src_results_call_app(uint32_t calls) {
 static bool src_results_request_size(uint32_t requests) {
     struct json claim = {};
     if (!src_results_run(src_results_request_app(requests), 1, false, nullptr, &claim))
-        return false;
+        return src_results_diagnose("HTTP arrival setup", &claim);
     struct slice expected =
         format("{} late schedules, {} duplicate deliveries, {} newer-first pairs",
                (uint64_t)requests, (uint64_t)requests, (uint64_t)(requests - 1));
-    return src_results_contains(&claim, "held", slice_c(expected));
+    return src_results_contains(&claim, "held", slice_c(expected))
+               ? true
+               : src_results_diagnose("HTTP arrival counts", &claim);
 }
 
 static bool src_results_call_size(uint32_t calls) {
     struct src_results_answers answers = {};
     struct json claim = {};
     if (!src_results_run(src_results_call_app(calls), 1, true, &answers, &claim))
-        return false;
+        return src_results_diagnose("native app-call setup", &claim);
     struct slice expected =
         format("{} app-call schedules, {} late, {} duplicate, {} newer-first",
                (uint64_t)calls, (uint64_t)calls, (uint64_t)calls, (uint64_t)(calls - 1));
-    return src_results_contains(&claim, "held", slice_c(expected))
-           && answers.calls == calls;
+    if (!src_results_contains(&claim, "held", slice_c(expected)))
+        return src_results_diagnose("native app-call counts", &claim);
+    if (answers.calls != calls) {
+        fprintf(stderr, "results native app-call answers: expected %u, got %u\n", calls,
+                answers.calls);
+        return false;
+    }
+    return true;
 }
 
 static bool src_results_reuses_same_call_answer(void) {
@@ -159,9 +179,16 @@ static bool src_results_reuses_same_call_answer(void) {
         "    column:\n"
         "      text first.title\n"
         "      text second.title\n");
-    return src_results_run(source, 1, true, &answers, &claim)
-           && src_results_contains(&claim, "held", "2 app-call schedules")
-           && answers.calls == 1;
+    if (!src_results_run(source, 1, true, &answers, &claim))
+        return src_results_diagnose("reused native app-call setup", &claim);
+    if (!src_results_contains(&claim, "held", "2 app-call schedules"))
+        return src_results_diagnose("reused native app-call result", &claim);
+    if (answers.calls != 1) {
+        fprintf(stderr, "results reused native app-call answers: expected 1, got %u\n",
+                answers.calls);
+        return false;
+    }
+    return true;
 }
 
 static bool src_results_dependent_press(uint32_t depth, struct slice controls,
@@ -185,11 +212,13 @@ static bool src_results_dependent_press(uint32_t depth, struct slice controls,
     struct json claim = {};
     if (!src_results_run(built(&source), depth, true, &answers, &claim)
         || !src_results_contains(&claim, "unknown", reason))
-        return false;
+        return src_results_diagnose("dependent native app-call press", &claim);
     const struct json *detail = json_get(&claim, TEXT("detail"));
-    return detail && detail->kind == JSON_STRING
-           && slice_contains(detail->string,
-                             TEXT("unresolved newer-first pairs by target: item (1)"));
+    if (!detail || detail->kind != JSON_STRING
+        || !slice_contains(detail->string,
+                           TEXT("unresolved newer-first pairs by target: item (1)")))
+        return src_results_diagnose("dependent native app-call ordering gap", &claim);
+    return true;
 }
 
 static bool src_results_retired_capability_is_refused(void) {
@@ -266,6 +295,8 @@ static bool src_results_retired_capability_is_refused(void) {
     verify_world_drop(world);
     unlink(slice_c(file));
     rmdir(root);
+    if (!ok)
+        fprintf(stderr, "results retired native app-call capability was not refused\n");
     return ok;
 }
 
@@ -341,6 +372,10 @@ static bool src_results_seed_extra_request_arrival(uint32_t requests) {
         }
     }
     ok = ok && schedule.count == requests * 4 - 1 && schedule.count != schedule.expected;
+    if (!ok)
+        fprintf(stderr, "results seeded extra HTTP arrival failed: requests=%u arrivals=%u "
+                        "expected-seed-count=%u\n",
+                requests, schedule.count, schedule.expected);
     verify_world_drop(world);
     unlink(slice_c(file));
     rmdir(root);
@@ -459,32 +494,46 @@ static bool src_results_seed_extra_app_call_arrival(uint32_t calls) {
     verify_world_drop(world);
     unlink(slice_c(file));
     rmdir(root);
-    return ok && issued.count == calls && answers.calls == calls
-           && schedule.count == calls * 4 - 1 && schedule.count != schedule.expected;
+    ok = ok && issued.count == calls && answers.calls == calls
+         && schedule.count == calls * 4 - 1 && schedule.count != schedule.expected;
+    if (!ok)
+        fprintf(stderr,
+                "results seeded extra native app-call arrival failed: calls=%u issued=%u "
+                "answers=%u arrivals=%u expected-seed-count=%u\n",
+                calls, issued.count, answers.calls, schedule.count, schedule.expected);
+    return ok;
 }
 
 bool verify_test_session_verify_src_results_tests(void) {
     if (!src_results_request_size(1) || !src_results_request_size(8)
         || !src_results_call_size(1) || !src_results_call_size(8)
-        || !src_results_reuses_same_call_answer())
+        || !src_results_reuses_same_call_answer()) {
+        fprintf(stderr, "results HTTP/native arrival law failed\n");
         return false;
+    }
     if (!src_results_dependent_press(
             2, TEXT("      if item.title == \"Loaded\" && page == \"first\":\n"
                     "        button \"Next\" press=advance\n"),
-            "was not accepted"))
+            "was not accepted")) {
+        fprintf(stderr, "results dependent accepted press failed\n");
         return false;
+    }
     if (!src_results_dependent_press(
             2, TEXT("      if page == \"first\":\n"
                     "        button \"Next\" press=advance\n"),
-            "did not release the same call"))
+            "did not release the same call")) {
+        fprintf(stderr, "results press releasing the same native call failed\n");
         return false;
+    }
     if (!src_results_dependent_press(
             3, TEXT("      if item.title == \"Loaded\" && !ready:\n"
                     "        button \"Reveal\" press=reveal\n"
                     "      if ready && page == \"first\":\n"
                     "        button \"Next\" press=advance\n"),
-            "the replay diverged"))
+            "the replay diverged")) {
+        fprintf(stderr, "results dependent replay press failed\n");
         return false;
+    }
     if (!src_results_retired_capability_is_refused())
         return false;
     for (uint32_t count_i = 0; count_i < 2; count_i++) {

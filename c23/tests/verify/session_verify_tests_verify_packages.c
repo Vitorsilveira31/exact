@@ -1,5 +1,6 @@
 // session/verify/tests/verify.rs: package scope and native calls with no answer.
 #include "session_verify_tests_verify_packages.h"
+#include "session_verify_tests_cli_support.h"
 
 #include "../../compiler/base/file.h"
 #include "../../compiler/selection/verify/served.h"
@@ -22,26 +23,6 @@ static bool session_verify_tests_verify_packages_has_world(const struct cli_outc
         if (line->kind == JSON_STRING && slice_contains(line->string, text))
             return true;
     return false;
-}
-
-static bool session_verify_tests_verify_packages_claim_is(const struct cli_outcome *out,
-                                                          struct slice fact,
-                                                          struct slice verdict) {
-    const struct json *claims = json_get(&out->result, TEXT("claims"));
-    if (!claims || claims->kind != JSON_ARRAY)
-        return false;
-    const struct json *found = nullptr;
-    for (uint32_t i = 0; i < claims->array.count; i++) {
-        const struct json *claim = &claims->array.at[i];
-        const struct json *name = json_get(claim, TEXT("fact"));
-        if (name && name->kind == JSON_STRING && slice_equal(name->string, fact)) {
-            if (found)
-                return false;
-            found = claim;
-        }
-    }
-    const struct json *actual = found ? json_get(found, TEXT("verdict")) : nullptr;
-    return actual && actual->kind == JSON_STRING && slice_equal(actual->string, verdict);
 }
 
 static bool session_verify_tests_verify_packages_cleanup(struct slice root) {
@@ -77,8 +58,12 @@ static bool session_verify_tests_verify_packages_open(struct slice *app) {
         return false;
     *app = slice_of(root);
     struct file_error error = {};
-    return directory_make_all(path_join(*app, TEXT("modules/desk")), &error)
-           && directory_make_all(path_join(*app, TEXT("node_modules/meter")), &error);
+    if (directory_make_all(path_join(*app, TEXT("modules/desk")), &error)
+        && directory_make_all(path_join(*app, TEXT("node_modules/meter")), &error))
+        return true;
+    session_verify_tests_verify_packages_cleanup(*app);
+    *app = (struct slice){};
+    return false;
 }
 
 static bool session_verify_tests_verify_packages_no_result_call(void) {
@@ -114,18 +99,17 @@ static bool session_verify_tests_verify_packages_no_result_call(void) {
     bool ran = wrote && verify_run_hostless(app, &args, &out);
     bool checked = ran && out.findings.count == 0
                    && json_get(&out.result, TEXT("claims")) != nullptr;
-    struct json claims = json_member(&out.result, TEXT("claims"));
-    bool requests = false;
-    if (claims.kind == JSON_ARRAY)
-        EACH (claim, claims.array) {
-            struct json fact = json_member(claim, TEXT("fact"));
-            struct json verdict = json_member(claim, TEXT("verdict"));
-            struct slice text = json_print(*claim);
-            if (fact.kind == JSON_STRING && slice_is(fact.string, "requests"))
-                requests = verdict.kind == JSON_STRING && slice_is(verdict.string, "held")
-                           && slice_contains(text, TEXT("no app can show as failed"));
-        }
-    return session_verify_tests_verify_packages_cleanup(app) && checked && requests;
+    const struct json *claim = session_verify_tests_cli_claim(&out, TEXT("requests"));
+    bool requests = claim && session_verify_tests_cli_is(json_get(claim, TEXT("verdict")), TEXT("held"))
+                    && session_verify_tests_cli_contains(json_get(claim, TEXT("detail")),
+                                                         TEXT("which no app can show as failed: 1"));
+    bool cleaned = session_verify_tests_verify_packages_cleanup(app);
+    if (!checked)
+        fputs("verify packages: no-result case did not produce a clean receipt with claims\n",
+              stderr);
+    if (!requests)
+        fputs("verify packages: expected one call without a result\n", stderr);
+    return cleaned && checked && requests;
 }
 
 static bool session_verify_tests_verify_packages_schema_scope(void) {
@@ -164,8 +148,7 @@ static bool session_verify_tests_verify_packages_schema_scope(void) {
     bool shape_ok = shape_ran && !shape.findings.count
                     && session_verify_tests_verify_packages_has_world(
                         &shape, TEXT("interface `meter` declares names"))
-                    && !session_verify_tests_verify_packages_claim_is(
-                        &shape, TEXT("protocol-coverage"), TEXT("not-proven"));
+                    && !session_verify_tests_cli_claim(&shape, TEXT("protocol-coverage"));
 
     static const struct slice call_source =
         TEXT("use Reading, inspect from \"meter\"\n"
@@ -180,8 +163,16 @@ static bool session_verify_tests_verify_packages_schema_scope(void) {
     struct cli_outcome call = {};
     bool call_ran = replaced && verify_run_hostless(app, &args, &call);
     struct slice refusal = json_print(json_array(call.findings));
-    bool call_ok = call_ran && slice_contains(refusal, TEXT("call to `inspect` from `meter`"));
-    return session_verify_tests_verify_packages_cleanup(app) && shape_ok && call_ok;
+    bool call_ok = call_ran
+                   && slice_contains(refusal, TEXT("call to `inspect` from `meter`"));
+    bool cleaned = session_verify_tests_verify_packages_cleanup(app);
+    if (!shape_ok)
+        fputs("verify packages: schema shape was not kept in scope without protocol coverage\n",
+              stderr);
+    if (!call_ok)
+        fputs("verify packages: schema operation did not require a provider before walking\n",
+              stderr);
+    return cleaned && shape_ok && call_ok;
 }
 
 static bool session_verify_tests_verify_packages_component_scope(void) {
@@ -202,7 +193,8 @@ static bool session_verify_tests_verify_packages_component_scope(void) {
              "  view:\n"
              "    desk-dial level=2 width=100 height=100\n");
     static const struct slice unused =
-        TEXT("component App:\n"
+        TEXT("use ask from \"local/desk\"\n"
+             "component App:\n"
              "  view:\n"
              "    text \"Ready\"\n");
     bool wrote = session_verify_tests_verify_packages_write(
@@ -226,7 +218,12 @@ static bool session_verify_tests_verify_packages_component_scope(void) {
                          &unused_out, TEXT("interface `local/desk` declares names"))
                      && !session_verify_tests_verify_packages_has_world(
                          &unused_out, TEXT("not modeled: native module `local/desk`"));
-    return session_verify_tests_verify_packages_cleanup(app) && used_ok && unused_ok;
+    bool cleaned = session_verify_tests_verify_packages_cleanup(app);
+    if (!used_ok)
+        fputs("verify packages: used component package was not modeled as native\n", stderr);
+    if (!unused_ok)
+        fputs("verify packages: unused component package was not left as schema-only\n", stderr);
+    return cleaned && used_ok && unused_ok;
 }
 
 bool verify_test_session_verify_tests_verify_packages(void) {

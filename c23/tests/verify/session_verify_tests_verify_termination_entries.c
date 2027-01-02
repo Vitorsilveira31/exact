@@ -81,13 +81,15 @@ static bool session_verify_tests_verify_termination_case(const char *kind,
     struct json detail = json_member(&fixed, TEXT("detail"));
     bool closed = fixed_count == 1 && fixed_verdict.kind == JSON_STRING
                   && slice_is(fixed_verdict.string, "held")
-                  && detail.kind == JSON_STRING && slice_contains(detail.string, slice_of(kind));
+                  && detail.kind == JSON_STRING
+                  && slice_contains(detail.string, format("1 {}", slice_of(kind)));
 
     bool removed = unlink(slice_c(contract)) == 0 && unlink(slice_c(app_json)) == 0
                    && rmdir(root) == 0;
     bool ok = ran && open && repaired_run && closed && removed;
     if (!ok)
-        fprintf(stderr, "verify termination entry %s failed\n", kind);
+        print_error(format("verify termination entry {}: {} / {}\n", slice_of(kind),
+                           json_print(original), json_print(fixed)));
     return ok;
 }
 

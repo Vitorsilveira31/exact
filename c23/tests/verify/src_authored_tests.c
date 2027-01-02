@@ -351,6 +351,8 @@ static bool session_verify_src_authored_tests_unavailable_targets_are_false(void
     for (uint32_t i = 0; ok && i < fixture.file.tests.count; i++) {
         struct json claim = session_verify_src_authored_tests_claim(&fixture, i);
         ok = slice_is(json_member(&claim, TEXT("verdict")).string, "false");
+        if (!ok)
+            fprintf(stderr, "unavailable target %u: %s\n", i, slice_c(json_print(claim)));
     }
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
@@ -417,6 +419,8 @@ static bool session_verify_src_authored_tests_touch_reads_character(void) {
         return false;
     struct json claim = session_verify_src_authored_tests_claim(&fixture, 0);
     bool ok = slice_is(json_member(&claim, TEXT("verdict")).string, "held");
+    if (!ok)
+        fprintf(stderr, "touch character: %s\n", slice_c(json_print(claim)));
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
@@ -605,6 +609,10 @@ static bool session_verify_src_authored_tests_deferred_reply_fixtures(void) {
                     : TEXT("held");
             struct json verdict = json_member(&claim, TEXT("verdict"));
             ok = verdict.kind == JSON_STRING && slice_equal(verdict.string, expected);
+            if (!ok)
+                fprintf(stderr, "deferred reply fixture %s test %s: expected %s, got %s\n",
+                        slice_c(cases[i]), slice_c(name), slice_c(expected),
+                        slice_c(json_print(claim)));
         }
         session_verify_src_authored_tests_fixture_drop(&fixture);
         if (!ok)
@@ -668,6 +676,9 @@ static bool session_verify_src_authored_tests_later_unmodeled_input_keeps_failur
               && slice_is(json_member(&open, TEXT("verdict")).string, "unknown")
               && open_obligation.kind == JSON_STRING
               && slice_contains(open_obligation.string, TEXT("drag"));
+    if (!ok)
+        fprintf(stderr, "later unmodeled input: closed=%s open=%s\n",
+                slice_c(closed_text), slice_c(json_print(open)));
     session_verify_src_authored_tests_fixture_drop(&fixture);
     return ok;
 }
