@@ -441,6 +441,15 @@ static bool session_verify_tests_exact_state_lossy_slot(void) {
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }
 
+static bool session_verify_tests_exact_state_property_is(
+    const struct json *property, struct slice verdict, const struct json *inputs) {
+    const struct json *actual_verdict = property ? json_get(property, TEXT("verdict")) : nullptr;
+    const struct json *counterexample = property ? json_get(property, TEXT("counterexample")) : nullptr;
+    const struct json *actual_inputs = counterexample ? json_get(counterexample, TEXT("inputs")) : nullptr;
+    return actual_verdict && json_equal(*actual_verdict, json_text(verdict))
+           && (!inputs || (actual_inputs && json_equal(*actual_inputs, *inputs)));
+}
+
 static bool session_verify_tests_exact_state_after_properties(void) {
     static const char source[] =
         "component Toggle:\n"
@@ -452,21 +461,28 @@ static bool session_verify_tests_exact_state_after_properties(void) {
         "  action flip:\n"
         "    on = !on\n"
         "  view:\n"
-        "    button \"Flip\" press=flip testId=\"flip\"\n";
+        "    column:\n"
+        "      text (on ? \"on\" : \"off\")\n"
+        "      button \"Flip\" press=flip testId=\"flip\"\n";
     struct session_verify_tests_exact_state_app app = {};
     if (!session_verify_tests_exact_state_open(source, &app))
         return false;
-    struct cli_outcome result =
-        session_verify_tests_exact_state_run(&app, 2, 32, TEXT("exact-state"));
-    const struct json *properties = json_get(&result.result, TEXT("properties"));
-    bool ok = !result.findings.count && properties && properties->kind == JSON_ARRAY
-              && properties->array.count == 2;
-    if (ok)
-        for (uint32_t i = 0; i < properties->array.count; i++) {
-            const struct json *verdict = json_get(&properties->array.at[i], TEXT("verdict"));
-            if (!verdict || verdict->kind != JSON_STRING || !slice_is(verdict->string, "false"))
-                ok = false;
-        }
+    static const struct slice merges[] = {
+        TEXT("path"), TEXT("key"), TEXT("exact-state"),
+    };
+    struct json expected_inputs =
+        json_texts(TEXTS(TEXT("open /"), TEXT("press flip"), TEXT("press flip")));
+    bool ok = true;
+    for (uint32_t m = 0; ok && m < sizeof merges / sizeof merges[0]; m++) {
+        struct cli_outcome result =
+            session_verify_tests_exact_state_run(&app, 2, 32, merges[m]);
+        const struct json *properties = json_get(&result.result, TEXT("properties"));
+        ok = !result.findings.count && properties && properties->kind == JSON_ARRAY
+             && properties->array.count == 2;
+        for (uint32_t i = 0; ok && i < properties->array.count; i++)
+            ok = session_verify_tests_exact_state_property_is(
+                &properties->array.at[i], TEXT("false"), &expected_inputs);
+    }
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }
 
@@ -522,16 +538,11 @@ static bool session_verify_tests_exact_state_timer_reaches_after(void) {
         ok ? session_verify_tests_exact_state_run(&app, 1, 16, TEXT("key"))
            : (struct cli_outcome){};
     const struct json *properties = json_get(&result.result, TEXT("properties"));
-    if (!result.findings.count && properties && properties->kind == JSON_ARRAY
-        && properties->array.count) {
-        const struct json *counterexample =
-            json_get(&properties->array.at[0], TEXT("counterexample"));
-        const struct json *inputs = counterexample ? json_get(counterexample, TEXT("inputs")) : nullptr;
-        struct slice rendered = json_print(inputs ? *inputs : json_null());
-        ok = slice_contains(rendered, TEXT("clock +10"));
-    } else {
-        ok = false;
-    }
+    struct json expected_inputs = json_texts(TEXTS(TEXT("open /"), TEXT("clock +10")));
+    ok = ok && !result.findings.count && properties && properties->kind == JSON_ARRAY
+         && properties->array.count == 1
+         && session_verify_tests_exact_state_property_is(
+             &properties->array.at[0], TEXT("false"), &expected_inputs);
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }
 
@@ -588,30 +599,23 @@ static bool session_verify_tests_exact_state_budget_keeps_destination(void) {
     struct session_verify_tests_exact_state_app app = {};
     if (!session_verify_tests_exact_state_open(source, &app))
         return false;
-    struct cli_outcome cut =
-        session_verify_tests_exact_state_run(&app, 1, 1, TEXT("exact-state"));
-    const struct json *cut_walk =
-        session_verify_tests_exact_state_walk(&cut, TEXT("controls"));
-    const struct json *cut_count = cut_walk ? json_get(cut_walk, TEXT("cut")) : nullptr;
-    const struct json *cut_properties = json_get(&cut.result, TEXT("properties"));
-    bool ok = !cut.findings.count && cut_count && cut_count->kind == JSON_UNSIGNED
-              && cut_count->whole == 1 && cut_properties && cut_properties->kind == JSON_ARRAY
-              && cut_properties->array.count == 1;
-    if (ok) {
-        const struct json *verdict = json_get(&cut_properties->array.at[0], TEXT("verdict"));
-        ok = verdict && verdict->kind == JSON_STRING && slice_is(verdict->string, "unknown");
-    }
-    struct cli_outcome kept =
-        session_verify_tests_exact_state_run(&app, 1, 2, TEXT("exact-state"));
-    const struct json *kept_properties = json_get(&kept.result, TEXT("properties"));
-    if (kept_properties && kept_properties->kind == JSON_ARRAY && kept_properties->array.count) {
-        const struct json *counterexample =
-            json_get(&kept_properties->array.at[0], TEXT("counterexample"));
-        const struct json *inputs = counterexample ? json_get(counterexample, TEXT("inputs")) : nullptr;
-        struct slice rendered = json_print(inputs ? *inputs : json_null());
-        ok = ok && !kept.findings.count && slice_contains(rendered, TEXT("press second"));
-    } else {
-        ok = false;
+    static const struct slice merges[] = {TEXT("key"), TEXT("exact-state")};
+    struct json expected_inputs = json_texts(TEXTS(TEXT("open /"), TEXT("press second")));
+    bool ok = true;
+    for (uint32_t m = 0; ok && m < sizeof merges / sizeof merges[0]; m++) {
+        for (uint32_t budget = 1; ok && budget <= 2; budget++) {
+            struct cli_outcome run = session_verify_tests_exact_state_run(&app, 1, budget, merges[m]);
+            const struct json *walk = session_verify_tests_exact_state_walk(&run, TEXT("controls"));
+            struct json properties = json_member(&run.result, TEXT("properties"));
+            bool cut = budget == 1;
+            ok = !run.findings.count && walk
+                 && json_equal(json_member(walk, TEXT("states")), json_u64(budget))
+                 && json_equal(json_member(walk, TEXT("cut")), json_u64(cut ? 1 : 0))
+                 && properties.kind == JSON_ARRAY && properties.array.count == 1
+                 && session_verify_tests_exact_state_property_is(
+                     &properties.array.at[0], cut ? TEXT("unknown") : TEXT("false"),
+                     cut ? nullptr : &expected_inputs);
+        }
     }
     return session_verify_tests_exact_state_remove_tree(app.directory) && ok;
 }

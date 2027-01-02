@@ -2,6 +2,8 @@
 #include "tests_support_app_calls.h"
 
 #include "tests_apps_call_data_src_lib.h"
+#include "../../compiler/selection/session-carried.h"
+#include "../../compiler/selection/session-startup.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -249,6 +251,8 @@ static bool tests_support_app_calls_seeded_failure_boundary(struct slice checkou
            && tests_support_app_calls_has(detail->string, "no active failure presentation");
 }
 
+static bool tests_support_app_calls_session_restore(struct slice app);
+
 static bool tests_support_app_calls_ordering(struct slice checkout, struct slice temp) {
     struct slice once_app = path_join(temp, TEXT("once"));
     struct slice stale_app = path_join(temp, TEXT("stale"));
@@ -273,6 +277,10 @@ static bool tests_support_app_calls_ordering(struct slice checkout, struct slice
            && tests_support_app_calls_has(two_detail->string, "1 restore pairs");
     if (!receipts)
         return false;
+    if (!tests_support_app_calls_session_restore(once_app)) {
+        fputs("restoring pending and answered session calls failed\n", stderr);
+        return false;
+    }
 
     struct verify_app prepared = {};
     struct slice error = {};
@@ -387,6 +395,131 @@ static bool tests_support_app_calls_all_releases(struct slice checkout, struct s
                "9 app-call failure outcomes delivered for 3 live app-call releases");
 }
 
+static bool tests_support_app_calls_session_shows(struct session_state *state,
+                                                  struct slice test_id,
+                                                  struct slice expected) {
+    struct json until = OBJECT(
+        {TEXT("shows"), OBJECT({TEXT("test_id"), json_text(test_id)},
+                               {TEXT("text"), json_text(expected)})});
+    struct slice seen = {};
+    bool met = false;
+    return session_state_holds(state, &until, &seen, &met) && met;
+}
+
+static bool tests_support_app_calls_session_find(struct session_state *state,
+                                                 struct slice test_id, uint32_t *node) {
+    struct json question = OBJECT({TEXT("Find"), OBJECT({TEXT("test_id"), json_text(test_id)})});
+    struct json op = OBJECT({TEXT("sync"), question});
+    struct json answer = {};
+    struct session_refused refused = {};
+    if (!session_state_handle(state, &op, &answer, &refused) || refused.refused)
+        return false;
+    const struct json *answered = json_get(&answer, TEXT("answered"));
+    const struct json *found = answered ? json_get(answered, TEXT("Node")) : nullptr;
+    uint64_t value = 0;
+    if (!found || !json_is_u64(found, &value) || value > UINT32_MAX)
+        return false;
+    *node = (uint32_t)value;
+    return true;
+}
+
+static bool tests_support_app_calls_session_press(struct session_state *state,
+                                                  struct slice test_id) {
+    uint32_t node = 0;
+    if (!tests_support_app_calls_session_find(state, test_id, &node))
+        return false;
+    struct api_event event = {.kind = API_EVENT_PRESS, .press = {.node = node}};
+    struct json op = OBJECT({TEXT("input"), session_json_event(&event)});
+    struct json answer = {};
+    struct session_refused refused = {};
+    return session_state_handle(state, &op, &answer, &refused) && !refused.refused
+           && json_equal(json_member(&answer, TEXT("verdict")), session_json_verdict(VERDICT_ACCEPTED));
+}
+
+static bool tests_support_app_calls_session_restore(struct slice app) {
+    struct session_engine_factory factory = session_startup_factory(app);
+    struct core_engine_core_engine *engine = nullptr;
+    struct slice error = {};
+    if (!factory.create(factory.context, &engine, &error))
+        return false;
+    struct session_state *state = session_state_new(engine, &factory, app, TEXT("restore"), app);
+    struct channel_sender *inbox_sender = nullptr;
+    struct channel_receiver *inbox = nullptr;
+    if (!channel_open(sizeof(struct session_message), SIZE_MAX, &inbox_sender, &inbox)) {
+        core_engine_core_engine_drop(state->engine);
+        return false;
+    }
+
+    struct session_carrier *carrier = nullptr;
+    struct session_message held[3] = {};
+    uint32_t received = 0;
+    struct json answer = {};
+    struct session_refused refused = {};
+    struct json open = OBJECT({TEXT("open"), json_text(TEXT("/"))});
+    bool ok = session_state_handle(state, &open, &answer, &refused) && !refused.refused;
+    struct json opened = json_member(&answer, TEXT("opened"));
+    ok = ok && json_get(&opened, TEXT("Ok")) && state->outstanding.count == 2;
+    struct slice checkpoint = ok ? session_state_checkpoint(state) : (struct slice){};
+    uint64_t initial_turns = session_state_turns(state);
+    struct json reopen = OBJECT({TEXT("reopen"), json_text(checkpoint)});
+    if (ok) {
+        session_carrier_dispatch(&carrier, state, inbox_sender);
+        ok = session_state_handle(state, &reopen, &answer, &refused) && !refused.refused;
+    }
+    if (ok) {
+        session_carrier_dispatch(&carrier, state, inbox_sender);
+        ok = tests_support_app_calls_session_press(state, TEXT("replace"));
+    }
+    if (ok)
+        session_carrier_dispatch(&carrier, state, inbox_sender);
+    while (ok && received < 3) {
+        ok = channel_receive_for(inbox, &held[received], 30000000000LL) == CHANNEL_OK;
+        if (ok)
+            ok = held[received++].kind == SESSION_MSG_CARRIED;
+    }
+    // The replacement retired the first call. Its reply must remain available to the checkpoint.
+    uint64_t before_originals = session_state_turns(state);
+    for (uint32_t i = 2; ok && i > 0; i--) {
+        session_carrier_deliver(state, held[i - 1].carried);
+        held[i - 1].carried = nullptr;
+    }
+    ok = ok && before_originals == initial_turns + 1
+         && session_state_turns(state) == before_originals + 1
+         && tests_support_app_calls_session_shows(state, TEXT("other"), TEXT("Other"))
+         && !tests_support_app_calls_session_shows(state, TEXT("item"), TEXT("First"));
+    if (ok)
+        ok = session_state_handle(state, &reopen, &answer, &refused) && !refused.refused;
+    if (ok) {
+        session_carrier_dispatch(&carrier, state, inbox_sender);
+        ok = !state->outstanding.count && session_state_turns(state) == initial_turns + 2
+             && tests_support_app_calls_session_shows(state, TEXT("item"), TEXT("First"))
+             && tests_support_app_calls_session_shows(state, TEXT("other"), TEXT("Other"));
+    }
+    struct slice settled_checkpoint = ok ? session_state_checkpoint(state) : (struct slice){};
+    uint64_t settled_turns = session_state_turns(state);
+    if (ok) {
+        session_carrier_deliver(state, held[2].carried);
+        held[2].carried = nullptr;
+        ok = session_state_turns(state) == settled_turns
+             && slice_equal(session_state_checkpoint(state), settled_checkpoint);
+    }
+
+    session_carrier_close(carrier);
+    struct session_message extra = {};
+    while (channel_try_receive(inbox, &extra) == CHANNEL_OK) {
+        session_discard_message(&extra);
+        ok = false;
+    }
+    for (uint32_t i = 0; i < received; i++) {
+        if (held[i].kind != SESSION_MSG_CARRIED || held[i].carried)
+            session_discard_message(&held[i]);
+    }
+    channel_sender_drop(inbox_sender);
+    channel_receiver_drop(inbox);
+    core_engine_core_engine_drop(state->engine);
+    return ok;
+}
+
 static bool tests_support_app_calls_scenario(struct slice checkout, struct slice temp) {
     return tests_support_app_calls_failure_world(checkout, temp)
            && tests_support_app_calls_seeded_failure_boundary(checkout, temp)
@@ -405,6 +538,5 @@ bool verify_test_tests_support_app_calls(void) {
     if (!root)
         return false;
     bool ok = tests_support_app_calls_scenario(checkout, slice_of(root));
-    (void)tests_support_app_calls_remove(slice_of(root));
-    return ok;
+    return tests_support_app_calls_remove(slice_of(root)) && ok;
 }
