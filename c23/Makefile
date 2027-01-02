@@ -395,13 +395,19 @@ VERIFY_REGRESSION_LIBS += -framework ImageIO -framework CoreGraphics -framework 
 	-lobjc -lcompression
 endif
 
-test-verify-regressions: build/contract build/verify-regressions
-	cd .. && EXACT_VERIFY_TEST_BINARY="$(CURDIR)/build/contract" c23/build/verify-regressions
+VERIFY_CLI := build/ported/compiler/exact-c
+.PHONY: force-verify-compiler
+$(VERIFY_CLI): force-verify-compiler
+	$(MAKE) -C compiler PLATFORM=compiler OUT=../build/ported ../$@
+
+test-verify-regressions: build/verify-regressions
+	cd .. && EXACT_TOOLCHAIN_ROOT="$$PWD" EXACT_VERIFY_TEST_BINARY="$(CURDIR)/$(VERIFY_CLI)" \
+		c23/build/verify-regressions
 
 VERIFY_REGRESSION_TEST_SOURCES := $(wildcard tests/verify/*.c tests/verify/*.h)
+VERIFY_OBJECTS := build/verify-exact-state.o build/verify-support-outlet.o build/verify-enum-properties.o
 
-build/verify-regressions: build/verify-exact-state.o build/verify-support-outlet.o \
-	build/verify-enum-properties.o tests/verify_regressions.c tests/verify_regressions.h \
+build/verify-regressions: $(VERIFY_CLI) $(VERIFY_OBJECTS) tests/verify_regressions.c tests/verify_regressions.h \
 	$(VERIFY_REGRESSION_TEST_SOURCES) \
 	compiler/modules/modules.h compiler/selection/cli-verify.h \
 	compiler/base/flags.h \
@@ -454,29 +460,31 @@ build/verify-regressions: build/verify-exact-state.o build/verify-support-outlet
 	../contract/cli/tests/fixtures/termination/widget.txt \
 	../contract/cli/tests/fixtures/termination/widget.json \
 	../contract/cli/tests/fixtures/termination/activity.txt | build
-	$(MAKE) -C compiler ../build/ported/compiler/libexact.a
 	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) tests/verify_regressions.c \
-		build/verify-exact-state.o build/verify-support-outlet.o \
-		build/verify-enum-properties.o build/ported/compiler/libexact.a \
+		$(VERIFY_OBJECTS) build/ported/compiler/libexact.a \
 		$(VERIFY_REGRESSION_LIBS) -o $@
 
 build/verify-exact-state.o: tests/verify/session_verify_tests_exact_state.c \
 	tests/verify/session_verify_tests_exact_state.h tests/verify/src_canonical.h \
 	compiler/selection/cli-verify.c compiler/selection/cli-verify-exact-state.h \
 	compiler/selection/verify/canonical.h | build
-	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) \
+	$(CC_LAUNCHER) $(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) -MMD -MP \
 		-Dcli_verify_run=cli_verify_run_exact_state -c $< -o $@
 
 build/verify-support-outlet.o: tests/verify/session_verify_tests_support_outlet.c \
 	tests/verify/session_verify_tests_support_outlet.h \
 	compiler/selection/cli-verify.c | build
-	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) \
+	$(CC_LAUNCHER) $(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) -MMD -MP \
 		-Dcli_verify_run=cli_verify_run_support_outlet -c $< -o $@
 
 build/verify-enum-properties.o: tests/verify/tests_support_enum_properties.c \
 	tests/verify/tests_support_enum_properties.h compiler/selection/cli-verify.c | build
-	$(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) \
+	$(CC_LAUNCHER) $(HOSTCC) $(CFLAGS) $(VERIFY_REGRESSION_FLAGS) -MMD -MP \
 		-Dcli_verify_run=cli_verify_run_enum_properties -c $< -o $@
+
+# These objects include the verifier implementation and its generated plan headers.
+$(VERIFY_OBJECTS): | $(VERIFY_CLI)
+-include $(VERIFY_OBJECTS:.o=.d)
 
 test-corpus: build/contract oracle.h test-sends.h test-clock.h
 	HOSTCC="$(HOSTCC)" CFLAGS="$(CFLAGS) -O0" python3 tests/corpus.py build/contract $(if $(RUST_EXACT),--rust "$(RUST_EXACT)")

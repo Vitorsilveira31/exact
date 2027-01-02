@@ -24,11 +24,6 @@ endif
 ifeq ($(PLATFORM),compiler)
 FLAGS += -DEXACT_IOS=1 -DCORE_ENGINE_DEVELOPMENT=1 -DCORE_ENGINE_EVENT_STREAMS=1 -DCORE_ENGINE_APP_MODULES=1 \
          -DCORE_PLAN_APP_MODULES=1 -DCORE_REGIONS_APP_MODULES=1
-# The revision the Rust build embeds (cli/build.rs) so provenance and feedback name the same source.
-SOURCE_REVISION := $(shell git -C ../.. rev-parse HEAD 2>/dev/null)
-ifneq ($(SOURCE_REVISION),)
-FLAGS += -DEXACT_SOURCE_REVISION="\"$(SOURCE_REVISION)\""
-endif
 COMPILER_ADMISSION := $(addprefix $(DIR)/core-plan/,lib.o lib-2.o support-2.o translate.o)
 $(COMPILER_ADMISSION): EXTRA_FLAGS += -DEXACT_COMPILER=1
 # Draw workers and their platform endpoints are linked into the runtime.
@@ -145,6 +140,18 @@ all: $(LIB)
 ifeq ($(PLATFORM),compiler)
 all: $(DIR)/exact-c
 include web/reader.mk web/motion.mk web/surface.mk
+# Keep the revision out of the shared flags so a commit only invalidates its readers.
+SOURCE_REVISION := $(shell git -C ../.. rev-parse --verify HEAD 2>/dev/null)
+REVISION_OBJECTS := $(addprefix $(DIR)/,selection/cli-feedback.o selection/cli-why.o web/receipt.o)
+$(REVISION_OBJECTS): $(DIR)/source-revision
+ifneq ($(SOURCE_REVISION),)
+$(REVISION_OBJECTS): EXTRA_FLAGS += -DEXACT_SOURCE_REVISION="\"$(SOURCE_REVISION)\""
+endif
+$(DIR)/source-revision: force
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(SOURCE_REVISION)' > $@.new
+	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
+
 $(DIR)/exact-c: $(DIR)/main.o $(LIB)
 	@set -e; binary="$@.tmp.$$$$"; \
 	    $(CC) $(LDFLAGS) $^ $(GC) $(LDLIBS) -lcurl -lm -o "$$binary"; \
@@ -215,7 +222,7 @@ vpath engine/%.c ..
 vpath vendor/%.c ..
 $(DIR)/%.o: %.c
 	@mkdir -p $(@D)
-	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(EXTRA_FLAGS) -MMD -MP -c $< -o $@
+	$(CC_LAUNCHER) $(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(EXTRA_FLAGS) -MMD -MP -c $< -o $@
 
 $(LIB): $(OBJECTS) Makefile
 	@set -e; archive="$@.tmp.$$$$"; \
