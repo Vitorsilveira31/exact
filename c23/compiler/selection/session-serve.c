@@ -281,7 +281,7 @@ static bool ensure_session_engine(struct session_state **state,
     return true;
 }
 
-int session_serve_main(struct slice app, struct slice dir, bool deferred) {
+static int serve(struct slice app, struct slice dir, bool deferred, bool replay) {
     struct arena *arena = arena_begin();
     (void)arena;
     struct slice error = {};
@@ -329,6 +329,8 @@ int session_serve_main(struct slice app, struct slice dir, bool deferred) {
     app = canonical_app;
     struct session_engine_factory *factory = NEW(struct session_engine_factory);
     *factory = session_startup_factory(app);
+    if (replay)
+        factory->create = session_replay_create;
     struct core_engine_core_engine *engine = nullptr;
     if (!deferred && !factory->create(factory->context, &engine, &error)) {
         print(format("refused: {}\n", error));
@@ -602,4 +604,12 @@ int session_serve_main(struct slice app, struct slice dir, bool deferred) {
         session_hosts_close_all(hosts, &ended);
     }
     return 0;
+}
+
+int session_serve_main(struct slice app, struct slice dir, bool deferred) {
+    return serve(app, dir, deferred, false);
+}
+
+int session_serve_replay(struct slice app, struct slice dir) {
+    return serve(app, dir, true, true);
 }

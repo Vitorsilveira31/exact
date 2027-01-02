@@ -142,26 +142,14 @@ static bool replay_observe_member_f32(const struct json *object, struct slice na
     return true;
 }
 
-static bool replay_observe_member_slice(const struct json *object, struct slice name,
-                                        struct slice *out) {
-    return replay_observe_string(json_get(object, name), out);
+static bool replay_observe_range(const struct json *row, struct slice start, struct slice length,
+                                 uint32_t limit, uint32_t *offset, uint32_t *count) {
+    return replay_observe_member_u32(row, start, offset)
+           && replay_observe_member_u32(row, length, count)
+           && *offset <= limit && *count <= limit - *offset;
 }
 
-static bool replay_observe_revision_text(struct scene_revision *revision, struct slice text,
-                                         uint32_t *offset, uint32_t *count) {
-    struct slice bytes = {(const char *)revision->utf8.at, revision->utf8.count};
-    uint32_t found = slice_find(bytes, text, 0);
-    if (found == NONE || text.length > UINT32_MAX)
-        return false;
-    *offset = found;
-    *count = (uint32_t)text.length;
-    return true;
-}
-
-// The server's replay_scene projection follows the serde Revision spelling and carries the
-// exact rows needed by Snapshot::project: header, nodes/children, texts, labels, roles, entries,
-// removals, utf8 and replaces. Strings retain their Rust wire values and are re-offset into the
-// revision's utf8 table; a missing or malformed field is an unknown observation.
+// Child and string ranges refer to shared tables. Their offsets are independent of row order.
 static bool replay_observe_decode_revision(const struct json *wire, struct scene_revision *out,
                                            struct slice *error) {
     *out = (struct scene_revision){};
@@ -187,8 +175,7 @@ static bool replay_observe_decode_revision(const struct json *wire, struct scene
     const struct json *entries = json_get(wire, TEXT("entries"));
     const struct json *removals = json_get(wire, TEXT("removals"));
     const struct json *replaces = json_get(wire, TEXT("replaces"));
-    const struct json *arrays[] = {utf8, children, nodes, texts, labels, roles,
-                                   entries, removals, replaces};
+    const struct json *arrays[] = {utf8, children, nodes, texts, labels, roles, entries, removals};
     for (uint32_t i = 0; i < sizeof arrays / sizeof arrays[0]; i++)
         if (!arrays[i] || arrays[i]->kind != JSON_ARRAY) {
             *error = TEXT("take_revision omitted a required serde Revision row array");
@@ -213,13 +200,10 @@ static bool replay_observe_decode_revision(const struct json *wire, struct scene
         return false;
     }
 
-    uint32_t child_at = out->header.roots;
     for (uint32_t i = 0; i < nodes->array.count; i++) {
         const struct json *row = &nodes->array.at[i];
-        const struct json *row_children = json_get(row, TEXT("children"));
         struct scene_node node = {};
-        if (!row_children || row_children->kind != JSON_ARRAY
-            || !replay_observe_member_u32(row, TEXT("node"), &node.node)
+        if (!replay_observe_member_u32(row, TEXT("node"), &node.node)
             || !replay_observe_member_u32(row, TEXT("generation"), &node.generation)
             || !replay_observe_member_u32(row, TEXT("kind"), &node.kind)
             || !replay_observe_member_u32(row, TEXT("flags"), &node.flags)
@@ -227,36 +211,20 @@ static bool replay_observe_decode_revision(const struct json *wire, struct scene
             || !replay_observe_member_f32(row, TEXT("y"), &node.y)
             || !replay_observe_member_f32(row, TEXT("width"), &node.width)
             || !replay_observe_member_f32(row, TEXT("height"), &node.height)
-            || row_children->array.count > UINT32_MAX - child_at
-            || child_at + row_children->array.count > out->children.count) {
+            || !replay_observe_range(row, TEXT("children_offset"), TEXT("children_count"),
+                                     out->children.count, &node.children_offset, &node.children_count)) {
             *error = TEXT("take_revision contained an invalid node row");
             return false;
         }
-        node.children_offset = child_at;
-        node.children_count = row_children->array.count;
-        for (uint32_t j = 0; j < row_children->array.count; j++) {
-            uint64_t child = 0;
-            if (!replay_observe_u64(&row_children->array.at[j], &child)
-                || child > UINT32_MAX || child != out->children.at[child_at + j]) {
-                *error = TEXT("take_revision node children disagree with its children table");
-                return false;
-            }
-        }
-        child_at += node.children_count;
         PUSH(&out->nodes, node);
-    }
-    if (child_at != out->children.count) {
-        *error = TEXT("take_revision children table has unclaimed node children");
-        return false;
     }
 
     for (uint32_t i = 0; i < texts->array.count; i++) {
         const struct json *row = &texts->array.at[i];
         struct scene_text text = {};
-        struct slice value = {};
         if (!replay_observe_member_u32(row, TEXT("node"), &text.node)
-            || !replay_observe_member_slice(row, TEXT("text"), &value)
-            || !replay_observe_revision_text(out, value, &text.text_offset, &text.text_count)) {
+            || !replay_observe_range(row, TEXT("text_offset"), TEXT("text_count"),
+                                     out->utf8.count, &text.text_offset, &text.text_count)) {
             *error = TEXT("take_revision contained an invalid text row or utf8 reference");
             return false;
         }
@@ -271,10 +239,9 @@ static bool replay_observe_decode_revision(const struct json *wire, struct scene
     for (uint32_t i = 0; i < labels->array.count; i++) {
         const struct json *row = &labels->array.at[i];
         struct scene_label label = {};
-        struct slice value = {};
         if (!replay_observe_member_u32(row, TEXT("node"), &label.node)
-            || !replay_observe_member_slice(row, TEXT("label"), &value)
-            || !replay_observe_revision_text(out, value, &label.label_offset, &label.label_count)) {
+            || !replay_observe_range(row, TEXT("label_offset"), TEXT("label_count"),
+                                     out->utf8.count, &label.label_offset, &label.label_count)) {
             *error = TEXT("take_revision contained an invalid label row or utf8 reference");
             return false;
         }
@@ -295,14 +262,13 @@ static bool replay_observe_decode_revision(const struct json *wire, struct scene
     for (uint32_t i = 0; i < entries->array.count; i++) {
         const struct json *row = &entries->array.at[i];
         struct scene_entry entry = {};
-        struct slice url = {};
         if (!replay_observe_u64(json_get(row, TEXT("visit")), &entry.visit)
             || !replay_observe_member_u32(row, TEXT("node"), &entry.node)
             || !replay_observe_member_u32(row, TEXT("outlet"), &entry.outlet)
             || !replay_observe_member_u32(row, TEXT("order"), &entry.order)
             || !replay_observe_member_u32(row, TEXT("presentation"), &entry.presentation)
-            || !replay_observe_member_slice(row, TEXT("url"), &url)
-            || !replay_observe_revision_text(out, url, &entry.url_offset, &entry.url_count)
+            || !replay_observe_range(row, TEXT("url_offset"), TEXT("url_count"),
+                                     out->utf8.count, &entry.url_offset, &entry.url_count)
             || !replay_observe_member_u32(row, TEXT("route"), &entry.route)
             || !replay_observe_member_u32(row, TEXT("modal_group"), &entry.modal_group)
             || !replay_observe_member_u32(row, TEXT("column"), &entry.column)
@@ -328,7 +294,11 @@ static bool replay_observe_decode_revision(const struct json *wire, struct scene
         }
         PUSH(&out->removals, removal);
     }
-    for (uint32_t i = 0; i < replaces->array.count; i++) {
+    if (replaces && replaces->kind != JSON_ARRAY) {
+        *error = TEXT("take_revision replaces is not an array");
+        return false;
+    }
+    for (uint32_t i = 0; replaces && i < replaces->array.count; i++) {
         const struct json *row = &replaces->array.at[i];
         struct replace replace = {};
         if (!replay_observe_member_u32(row, TEXT("node"), &replace.node)
@@ -389,7 +359,7 @@ static bool replay_observe_revision(struct session_client *client,
             replay_observe_unknown(data, why);
             return true;
         }
-        struct slice verdict = cli_session_member_text(&resized, TEXT("verdict"));
+        struct slice verdict = resized.kind == JSON_STRING ? resized.string : (struct slice){};
         if (!slice_is(verdict, "Accepted") && !slice_is(verdict, "Idle")) {
             replay_observe_unknown(data, format("default viewport resize was {}", verdict));
             return true;

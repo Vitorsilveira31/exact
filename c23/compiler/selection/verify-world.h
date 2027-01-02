@@ -5,6 +5,7 @@
 #include "../core-engine/core-engine.h"
 
 struct verify_world;
+struct script_module;
 struct verify_release;
 struct verify_settle_opts;
 struct verify_collection_engine;
@@ -43,6 +44,7 @@ struct verify_world_carrier {
 // Copies the descriptor. Ownership of its context transfers to the world; destroy is called
 // exactly once by verify_world_drop when supplied.
 struct verify_world *verify_world_new(const struct verify_world_carrier *carrier);
+struct verify_world *verify_world_script(struct script_module *module);
 void verify_world_drop(struct verify_world *world);
 void verify_world_account_set(struct verify_world *world, struct slice source,
                               struct api_reply reply);

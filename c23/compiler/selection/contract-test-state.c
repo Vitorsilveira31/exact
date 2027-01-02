@@ -1,5 +1,6 @@
 // session/src/test_value.rs
 #include "contract-test.h"
+#include "../base/file.h"
 
 static bool refuse(struct slice *error, struct slice why) {
     *error = why;
@@ -301,4 +302,66 @@ bool contract_test_state(struct contract_test *t, const struct test_steps_step *
         return true;
     *error = format("{} {}: {}", sent ? TEXT("sent") : TEXT("state"), path, *error);
     return false;
+}
+
+bool contract_test_until(struct contract_test *t, struct slice arg, struct slice *error) {
+    struct slice rest, path, condition, encoded, bound;
+    if (!slice_strip_prefix(arg, TEXT("until state "), &rest))
+        return refuse(error, TEXT("`clock until` takes `state <path> == <literal> within <ms>`"));
+    if (!slice_split_once(rest, TEXT(" == "), &path, &condition))
+        return refuse(error, TEXT("`clock until` takes `state <path> == <literal> within <ms>`"));
+    if (!slice_rsplit_once(condition, TEXT(" within "), &encoded, &bound))
+        return refuse(error, TEXT("missing `within <ms>`"));
+    uint64_t within_ms;
+    if (!slice_u64(bound, &within_ms) || within_ms < 1 || within_ms > 3600000)
+        return refuse(error, TEXT("`within` takes positive whole milliseconds up to an hour"));
+
+    struct json json;
+    struct slice parse_error;
+    if (!json_parse(encoded, &json, &parse_error))
+        return refuse(error, TEXT("`clock until state` needs a scalar literal"));
+    struct plan_value expected = {};
+    switch (json.kind) {
+    case JSON_NULL:
+        expected.kind = PLAN_VALUE_OPTION;
+        break;
+    case JSON_BOOL:
+        expected = (struct plan_value){.kind = PLAN_VALUE_BOOL, .bool_ = json.boolean};
+        break;
+    case JSON_UNSIGNED:
+    case JSON_SIGNED:
+    case JSON_DOUBLE:
+        if (!json_is_f64(&json, &expected.number) || !isfinite(expected.number))
+            return refuse(error, TEXT("expected a finite number"));
+        expected.kind = PLAN_VALUE_NUMBER;
+        break;
+    case JSON_STRING:
+        expected = plan_value_str(json.string);
+        break;
+    default:
+        return refuse(error, TEXT("`clock until state` needs a scalar literal"));
+    }
+
+    struct plan_value observed;
+    struct slice why;
+    if (resolve(t, path, false, &observed, &why) && matches(&observed, &expected))
+        return true;
+
+    int64_t started = clock_monotonic();
+    int64_t duration = (int64_t)within_ms * 1000000;
+    int64_t deadline = started > INT64_MAX - duration ? INT64_MAX : started + duration;
+    if (t->before_data) {
+        TRY(contract_test_data_turn(t, error));
+        if (resolve(t, path, false, &observed, &why) && matches(&observed, &expected))
+            return true;
+    }
+    for (int64_t remaining = deadline - clock_monotonic(); remaining > 0;
+         remaining = deadline - clock_monotonic())
+        pause_for(remaining);
+
+    bool read = resolve(t, path, false, &observed, &why);
+    if (read && matches(&observed, &expected))
+        return true;
+    struct slice last = read ? describe(&observed, true) : why;
+    return refuse(error, format("clock {}: not within the bound; last seen: {}", arg, last));
 }

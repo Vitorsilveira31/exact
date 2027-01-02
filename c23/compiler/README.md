@@ -273,3 +273,41 @@ targets package and verify apps without launching them. Runtime behaviour
 requires a separate test on the target platform.
 
 The C mobile builds cover apps that run without `.ibc` bytecode.
+
+## Verify comparisons
+
+Run either opt-in comparison from the workspace root. `RUST_EXACT` must name
+the prebuilt Rust executable; `C_EXACT` defaults to
+`c23/build/ported/compiler/exact-c`. The comparison targets do not build
+either `exact` executable.
+
+```sh
+make -C c23 compare-verify RUST_EXACT=/absolute/path/to/exact
+make -C c23 compare-verify RUST_EXACT=/absolute/path/to/exact \
+  VERIFY_CASE=hello/json
+make -C c23 compare-verify-cli RUST_EXACT=/absolute/path/to/exact \
+  VERIFY_CASE=a_handle_answers_at_once_and_wait_takes_the_receipt
+```
+
+`compare-verify` compares `exact verify` results on isolated fixture copies
+and writes its JSON report under `c23/build/verify-conformance/`. It keeps
+the raw output and compares exit codes, stdout and stderr after accounting
+for elapsed times, periodic progress messages and replay checkpoint IDs.
+Fixtures with Cargo manifests require Python 3.11 or newer. Both copies get
+private workspace manifests and lockfiles, with links to the other crates.
+Set `EXACT_WEB_BAKE` to the absolute path of the Rust helper if it is installed
+outside the Rust executable's directory. Only Rust receives this setting.
+
+The CLI comparison reuses the `exact-session-verify` Rust integration harness against
+both binaries. Without `TEST_HARNESS`, it locates the harness with Cargo using
+offline, locked mode; this may compile the test harness but does not build or
+run the Rust `exact` executable. Set `TEST_HARNESS` to reuse a prebuilt
+harness without invoking Cargo. `VERIFY_CASE` is an exact full test name for
+the CLI comparison and a fixture label for `compare-verify`.
+
+The CLI report shows each test's Rust and C status. `same/pass` means both
+passed; `diverge` means their statuses differ; `both fail` means both failed;
+`ignored` means both were ignored. `blocked` marks a case the C runner cannot
+exercise, not a pass. The full suite reports blocked cases and fails; a
+selected unblocked case is not affected by blocked cases outside the
+selection.

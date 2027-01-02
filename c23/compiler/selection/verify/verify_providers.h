@@ -10,6 +10,7 @@
 enum verify_world_provider_kind : uint8_t {
     VERIFY_WORLD_PROVIDER_NONE,
     VERIFY_WORLD_PROVIDER_ANSWERS,
+    VERIFY_WORLD_PROVIDER_SCRIPT,
     VERIFY_WORLD_PROVIDER_PROCESS,
     VERIFY_WORLD_PROVIDER_PROCESS_MODULE_ABSENT,
     VERIFY_WORLD_PROVIDER_PROCESS_BUILD_REFUSED,
@@ -30,8 +31,6 @@ struct verify_world_provider_options {
     struct slice checkout;
 };
 
-// Selects the provider in Rust's order and creates a session-owned World.
-// A selected TypeScript module or an absent/failed Process provider is a refusal.
 bool verify_world_provider_new(const struct verify_world_provider_options *options,
                                struct verify_world **out,
                                enum verify_world_provider_kind *kind,

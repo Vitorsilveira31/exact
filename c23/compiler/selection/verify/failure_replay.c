@@ -17,6 +17,7 @@ verify_failure_candidate_request_witnesses(const struct verify_request_checks *c
                              .candidate_index = i,
                              .inputs = candidate->replay_inputs,
                              .checkpoint = candidate->replay_checkpoint,
+                             .test_contract = candidate->test_contract,
                          }));
     }
     return witnesses;
@@ -160,18 +161,18 @@ verify_failure_candidate_reproduce(struct verify_app *app,
             VERIFY_FAILURE_REPLAY_VIOLATION,
             TEXT("the fresh engine did not reproduce the saved post-failure state")};
 
-    if (candidate->call)
-        return verify_failure_app_call_fixture(app, candidate, engine, witness.value);
+    struct verify_failure_replay_result fixture =
+        verify_failure_fixture(app, candidate, engine, witness.value);
+    if (candidate->call || fixture.status != VERIFY_FAILURE_REPLAYED)
+        return fixture;
 
     struct verify_failure_session_evidence evidence = {};
     struct verify_failure_replay_result result =
         verify_failure_session_replay(app->app, candidate, witness.value, reply, &evidence);
     if (result.status != VERIFY_FAILURE_REPLAYED)
         return result;
-    result.checkpoint = evidence.checkpoint;
-    result.screen = evidence.screen;
-    result.record = evidence.record;
-    return result;
+    fixture.screen = evidence.screen;
+    return fixture;
 }
 
 static void verify_failure_candidate_admit(struct verify_app *app,
@@ -179,7 +180,7 @@ static void verify_failure_candidate_admit(struct verify_app *app,
                                            uint32_t target_index, struct slice target,
                                            const struct verify_input_list *path, uint64_t base,
                                            uint64_t key, bool call, int failure_kind,
-                                           const struct verify_work *work, struct slice *gap) {
+                                           const struct verify_work *work) {
     verify_failure_candidate_add(checks, target_kind, target_index, target, path, base, key, call,
                                  failure_kind, work);
     const struct verify_candidate *candidate = &checks->candidates.at[checks->candidates.count - 1];
@@ -191,7 +192,8 @@ static void verify_failure_candidate_admit(struct verify_app *app,
         saved->replay_checkpoint = result.checkpoint;
         saved->replay_screen = result.screen;
         saved->replay_record = result.record;
+        saved->test_contract = result.test_contract;
+    } else {
+        PUSH(&checks->gaps, ((struct verify_replay_gap){result.why, candidate->work.target}));
     }
-    if (result.status != VERIFY_FAILURE_REPLAYED && !gap->length)
-        *gap = format("{}: {}", verify_failure_candidate_detail(candidate), result.why);
 }

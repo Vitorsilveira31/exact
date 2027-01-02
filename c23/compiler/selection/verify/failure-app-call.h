@@ -6,10 +6,10 @@
 
 struct verify_app;
 
-// Runs the authored `fail call` fixture. The caller must first verify the
+// Runs the authored failure fixture. The caller must first verify the
 // candidate's base, release identity, and post-failure key in a fresh engine.
 static struct verify_failure_replay_result
-verify_failure_app_call_fixture(struct verify_app *app,
+verify_failure_fixture(struct verify_app *app,
                                 const struct verify_candidate *candidate,
                                 struct core_engine_core_engine *engine,
                                 struct slice witness);

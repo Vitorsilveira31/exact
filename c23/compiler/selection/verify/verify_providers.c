@@ -4,6 +4,7 @@
 #include "../../base/file.h"
 #include "../../core-plan/core-plan.h"
 #include "verify_process.h"
+#include "../script-module.h"
 
 static bool verify_provider_is_file(struct slice path, bool *out, struct slice *error) {
     struct file_information information = {};
@@ -71,18 +72,13 @@ bool verify_world_provider_new(const struct verify_world_provider_options *optio
         return false;
     }
 
-    // Rust selects Module::TypeScript only when app.ts exists and no data crate
-    // takes ownership of app-source calls. C23 has no hostless Script runner yet.
     if (has_app_ts && !has_data_crate) {
-        struct slice source = {};
-        struct file_error io = {};
-        if (!file_read_text(app_ts, &source, &io)) {
-            *error = format("read app.ts: {}", io.text);
-            return false;
-        }
         *kind = VERIFY_WORLD_PROVIDER_SCRIPT_UNAVAILABLE;
-        *error = TEXT("app.ts selects the desktop TypeScript worker, but C23 has no hostless .ibc compiler or Script runtime");
-        return false;
+        struct script_module *module = NEW(struct script_module);
+        TRY(script_module_compile(module, options->app, options->plan, error));
+        *out = verify_world_script(module);
+        *kind = VERIFY_WORLD_PROVIDER_SCRIPT;
+        return true;
     }
 
     // A prepared callback transport remains injectable. Otherwise, build the

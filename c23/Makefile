@@ -187,7 +187,7 @@ build/exact-windows.exe: desktop/windows.c desktop/windows-http.h desktop/window
 APPS = hello duo-lab caltrain shop sheet files fieldbook sdui-demo player chat local-chat notes web-fixture surface-terminal live-video reading-room form-check sentry koma navigation-forms frame badge stocktake apple-gestures studio forma-starter apple-alerts apple-appearance apple-fields apple-images \
        apple-list apple-navigation apple-tabs apple-text apple-vectors \
        process-identity product-tabs surface-meter tier2-text
-.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-verify-regressions
+.PHONY: test test-linux test-web test-compiler test-corpus test-linux-persist test-verify-regressions compare-verify compare-verify-cli
 
 .PHONY: test-android-images
 test-android-images: build/contract
@@ -382,6 +382,23 @@ test-compiler: build/contract test-android-images test-account-model test-native
 	build/contract ../semantics/corpus/views/labelled-controls.contract > build/labels/app.h
 	$(HOSTCC) $(CFLAGS) -I. -Ibuild/labels exact.c tests/labels.c -o build/labels/check -lm
 	build/labels/check
+
+C_EXACT ?= build/ported/compiler/exact-c
+
+compare-verify:
+	@test -n "$(RUST_EXACT)" || { echo "set RUST_EXACT to the prebuilt Rust exact executable" >&2; exit 2; }
+	python3 -B tests/verify_compare.py \
+		--rust-bin "$(abspath $(RUST_EXACT))" \
+		--c-bin "$(abspath $(C_EXACT))" \
+		--toolchain-root "$(abspath $(if $(EXACT_TOOLCHAIN_ROOT),$(EXACT_TOOLCHAIN_ROOT),..))" \
+		$(if $(VERIFY_CASE),--case "$(VERIFY_CASE)")
+
+compare-verify-cli:
+	@test -n "$(RUST_EXACT)" || { echo "set RUST_EXACT to the prebuilt Rust exact executable" >&2; exit 2; }
+	python3 -B tests/verify_cli.py \
+		"$(abspath $(RUST_EXACT))" "$(abspath $(C_EXACT))" \
+		$(if $(TEST_HARNESS),--harness "$(abspath $(TEST_HARNESS))") \
+		$(if $(VERIFY_CASE),--case "$(VERIFY_CASE)")
 
 VERIFY_REGRESSION_FLAGS = -ffp-contract=off -Ibuild/ported -Ivendor/brotli/include \
 	-DEXACT_NATIVE=1 -DEXACT_COLLECTED=1 -DCONTRACT_TS_IMPORTS=1 \

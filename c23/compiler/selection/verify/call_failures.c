@@ -150,7 +150,7 @@ static void verify_calls_failures_check(struct verify_app *app, struct verify_wa
             verify_failure_candidate_admit(
                 app, checks, (int)release_target.kind, (uint32_t)release_target.index,
                 verify_target_name(app->plan, release_target), path, observed->key, after.key,
-                true, kind, &failed_work, &checks->app_gap);
+                true, kind, &failed_work);
         }
     }
 }

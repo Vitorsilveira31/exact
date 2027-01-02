@@ -39,6 +39,12 @@ static struct plan_value_option theme_resolve_full(const struct plan *p, struct 
     return (struct plan_value_option){true, theme_value(token.value, number)};
 }
 
+struct plan_value theme_themed_full(const struct plan *p, struct u32_list order,
+                                    struct properties_field field, struct plan_value v) {
+    struct plan_value_option resolved = theme_resolve_full(p, order, field, &v);
+    return resolved.some ? resolved.value : v;
+}
+
 // theme.rs:59-75, with FULL = true
 struct session_theme session_theme_open_true(const struct plan *p) {
     struct u32_list order = {};

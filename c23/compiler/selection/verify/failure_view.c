@@ -71,7 +71,7 @@ static bool failure_view_guard_code(const struct plan *plan, struct plan_code co
                            : target.kind == VERIFY_FAILURE_TARGET_MUTATION
                                ? OPCODE_FAILED_MUTATION
                                : OPCODE_FAILED_RESOURCE;
-    if (decoded.at[0].value.op != expected || !decoded.at[0].value.args.at[0])
+    if (decoded.at[0].value.op != expected)
         return false;
     return verify_failure_target_guards(target, decoded.at[0].value.op,
                                         decoded.at[0].value.args.at[0])

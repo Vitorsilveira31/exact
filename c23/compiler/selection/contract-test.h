@@ -25,7 +25,11 @@ struct contract_test {
     struct contract_test_viewport *viewport;
     struct test_record *record;
     struct test_calls *calls;
+    struct script_module *script;
     struct contract_test_held_emits held_emits;
+    struct slice_list pending_failures;
+    struct slice_set refused_sends;
+    uint32_t failure_turn;
     struct contract_test_result *result;
     const struct syntax_span *active;
     bool report;
@@ -38,6 +42,7 @@ struct contract_test_result {
     struct slice_list inputs, unusable, handler_actions;
     struct bool_list skipped_actions;
     struct json_list injected;
+    uint32_t carrier_asks;
     struct slice checkpoint;
     bool report;
     struct slice unknown;
@@ -53,6 +58,8 @@ bool contract_test_preference_step(struct contract_test *t, const struct test_st
 bool contract_test_viewport_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
 bool contract_test_layout_prepare(struct contract_test *t, struct core_plan_links *links,
                                   struct unlaid_list *unlaid, struct slice *error);
+bool session_model_admit(const struct plan *plan, const struct source_map *map,
+                         struct core_plan_links links, struct slice *reason, struct slice *error);
 struct slice contract_test_host_requirement(const struct test_decl *test, struct syntax_span *span);
 bool contract_test_verify_load(struct slice app, const struct plan *plan, const struct source_map *map,
                                struct ast_file *out, struct slice *streams, bool *present,
@@ -65,6 +72,8 @@ int contract_test_cli(int argc, char **argv);
 struct scene_metrics contract_test_measure(void *, const struct text_measure_request *request);
 bool contract_test_layout(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
 bool contract_test_state(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
+bool contract_test_until(struct contract_test *t, struct slice arg, struct slice *error);
+bool contract_test_data_turn(struct contract_test *t, struct slice *error);
 bool contract_test_tree(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
 bool contract_test_fetch_step(struct contract_test *t, const struct test_steps_step *step, struct slice *error);
 bool contract_test_fetch_pump(struct contract_test *t, struct api_work_data_capability_list work,

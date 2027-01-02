@@ -3,6 +3,7 @@
 #include "contract-test-record.h"
 #include "contract-test-collection.h"
 #include "contract-test-calls.h"
+#include "script-module.h"
 #include "assets.h"
 #include "../core-engine/development-state.h"
 #include "../core-engine/development-views.h"
@@ -47,10 +48,14 @@ static bool post(struct contract_test *t, struct api_event event, struct slice *
     return false;
 }
 
+bool contract_test_data_turn(struct contract_test *t, struct slice *error) {
+    t->before_data = false;
+    return pump(t, error);
+}
+
 static bool clock_settle(struct contract_test *t, struct slice *error) {
     for (uint32_t round = 0; round <= 16; round++) {
-        t->before_data = false;
-        TRY(pump(t, error));
+        TRY(contract_test_data_turn(t, error));
         struct deadline_option next = core_engine_core_engine_deadline(t->engine);
         if (!next.some || next.value.at_ms > next.value.now_ms + 1.0)
             return true;
@@ -70,12 +75,12 @@ static bool clock_settle(struct contract_test *t, struct slice *error) {
 }
 
 static bool clock_step(struct contract_test *t, struct slice arg, struct slice *error) {
+    if (slice_starts(arg, TEXT("until ")))
+        return contract_test_until(t, arg, error);
     if (slice_is(arg, "settle"))
         return clock_settle(t, error);
-    if (slice_is(arg, "data")) {
-        t->before_data = false;
-        return pump(t, error);
-    }
+    if (slice_is(arg, "data"))
+        return contract_test_data_turn(t, error);
     struct slice milliseconds;
     double by;
     if (!slice_strip_prefix(arg, TEXT("+"), &milliseconds) || slice_starts(milliseconds, TEXT("+"))
@@ -84,8 +89,7 @@ static bool clock_step(struct contract_test *t, struct slice arg, struct slice *
         return false;
     }
     double end = t->now + by;
-    t->before_data = false;
-    TRY(pump(t, error));
+    TRY(contract_test_data_turn(t, error));
     do {
         double at = contract_test_stream_due(t, end);
         TRY(post(t, (struct api_event){.kind = API_EVENT_CLOCK, .clock.by_ms = {true, at - t->now}},
@@ -242,6 +246,19 @@ static bool run_step(struct contract_test *t, const struct test_steps_step *step
     case TEST_STEPS_STEP_EXPECT_REQUEST:
     case TEST_STEPS_STEP_EXPECT_NO_REQUESTS:
         return contract_test_fetch_step(t, step, error);
+    case TEST_STEPS_STEP_EXPECT_NO_FAILURES:
+        contract_test_observe_refusals(t);
+        EACH (failure, t->pending_failures)
+            emit_failure(t, step, format("expected no failures, but {}", *failure));
+        t->pending_failures.count = 0;
+        t->result->unusable.count = 0;
+        return true;
+    case TEST_STEPS_STEP_EXPECT_REFUSAL:
+        contract_test_observe_refusals(t);
+        if (!slice_set_remove(&t->refused_sends, step->expect_refusal.target))
+            return emit_failure(t, step, format("expected a new refused send for {:?}",
+                                                step->expect_refusal.target));
+        return true;
     case TEST_STEPS_STEP_RESIZE:
     case TEST_STEPS_STEP_ROTATE:
     case TEST_STEPS_STEP_FOLD:
@@ -322,6 +339,8 @@ static bool assertion(const struct test_steps_step *step) {
     case TEST_STEPS_STEP_EXPECT_FETCH:
     case TEST_STEPS_STEP_EXPECT_REQUEST:
     case TEST_STEPS_STEP_EXPECT_NO_REQUESTS:
+    case TEST_STEPS_STEP_EXPECT_NO_FAILURES:
+    case TEST_STEPS_STEP_EXPECT_REFUSAL:
         return true;
     default:
         return false;

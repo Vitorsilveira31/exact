@@ -1152,6 +1152,8 @@ int cli_builtin_run(int argc, char **argv) {
                 .argv = parsed.request.argv,
             };
             outcome = cli_session_run(&params);
+            if (slice_is(op_verb, "wait"))
+                cli_verify_replay_next(&outcome);
         } else if (slice_is(op_verb, "verify")) {
             struct cli_session_params params = {
                 .cwd = cli_cwd(),

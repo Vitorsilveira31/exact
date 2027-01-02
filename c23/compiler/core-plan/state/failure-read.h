@@ -4,6 +4,8 @@
 #include "../core-plan.h"
 
 bool state_session_pending_more(struct state_session *self, struct slice name);
+struct failure_target_slice_pair_option state_session_target_failure(struct state_session *self,
+                                                                    struct slice name);
 bool state_session_failure_read_target(struct state_session *self, const struct slot_id *slots,
                                        uint32_t count, struct size_option resource,
                                        struct size_option mutation, bool *out, struct slice *error);

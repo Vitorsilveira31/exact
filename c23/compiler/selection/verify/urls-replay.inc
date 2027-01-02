@@ -73,7 +73,7 @@ static bool verify_url_replay_send(struct session_client *client,
                                 OBJECT({TEXT("input"), session_json_event(&event)}),
                                 TEXT("verdict"), &answer, error))
         return false;
-    struct slice name = cli_session_member_text(&answer, TEXT("verdict"));
+    struct slice name = answer.kind == JSON_STRING ? answer.string : (struct slice){};
     enum verdict verdict = VERDICT_ENDED;
     if (!name.length || !session_verdict_read(name, &verdict)) {
         *error = format("fresh session returned no recognized input verdict: {}",
@@ -265,11 +265,8 @@ static bool verify_url_replay_history(struct session_client *client,
 }
 
 static struct slice verify_url_replay_temp_root(struct slice *error) {
-    const char *base = getenv("TMPDIR");
-    if (!base || !base[0])
-        base = "/private/var/folders/lv/yb0mhhc97tscxysvkpf58r580000gn/T/opencode";
-    struct slice pattern = format("{}/exact-verify-urls-XXXXXX", slice_of(base));
-    char *made = mkdtemp((char *)pattern.at);
+    struct slice pattern = format("{}/exact-verify-urls-XXXXXX", directory_temporary());
+    char *made = mkdtemp(slice_c(pattern));
     if (!made) {
         *error = format("cannot create fresh URL replay directory: {}", strerror(errno));
         return (struct slice){};
@@ -286,6 +283,7 @@ static void verify_url_replay_remove_root(struct slice root) {
 static bool verify_url_replay_fresh_session(struct verify_app *app,
                                             const struct verify_input_list *path,
                                             struct u64_option *actual_key,
+                                            struct slice_list *recorded_inputs,
                                             struct slice *checkpoint, struct slice *error) {
     *actual_key = (struct u64_option){};
     struct slice root = verify_url_replay_temp_root(error);
@@ -297,7 +295,7 @@ static bool verify_url_replay_fresh_session(struct verify_app *app,
         return false;
     }
     struct json diagnostic = {};
-    if (!cli_session_start_process(app->app, dir, TEXT("verify"), &diagnostic)) {
+    if (!cli_session_start_process(app->app, dir, TEXT("verify-replay"), &diagnostic)) {
         *error = format("cannot start independent URL replay session: {}", json_print(diagnostic));
         verify_url_replay_remove_root(root);
         return false;
@@ -315,9 +313,8 @@ static bool verify_url_replay_fresh_session(struct verify_app *app,
             break;
         }
     }
-    struct slice_list recorded_inputs = {};
     if (ok)
-        ok = verify_url_replay_history(&client, path, checkpoint, &recorded_inputs, error);
+        ok = verify_url_replay_history(&client, path, checkpoint, recorded_inputs, error);
     if (ok) {
         struct verify_url_session_observation observed = {};
         ok = verify_url_session_observe(&client, app, &observed, error);
@@ -354,7 +351,8 @@ static bool verify_url_replay_independently(struct verify_url_adapter *adapter,
         *error = TEXT("fresh session replay has no inputs");
         return false;
     }
-    if (!verify_url_replay_fresh_session(adapter->app, path, actual_key, checkpoint, error))
+    if (!verify_url_replay_fresh_session(adapter->app, path, actual_key, &adapter->recorded,
+                                         checkpoint, error))
         return false;
     *actual_inputs = verify_url_adapter_pack(path);
     if (!actual_key->some) {
