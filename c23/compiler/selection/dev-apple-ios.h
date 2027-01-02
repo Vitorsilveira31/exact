@@ -4,7 +4,7 @@
 #include "cli-session.h"
 
 struct dev_apple_ios_product {
-    struct slice bundle, executable;
+    struct slice bundle, executable, identifier;
 };
 
 bool dev_apple_build_ios(const struct cli_session_params *params, uint64_t generation,

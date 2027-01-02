@@ -262,6 +262,20 @@ static bool apple_process(struct slice_list words, struct slice directory,
     return false;
 }
 
+static bool apple_sign_simulator(struct slice bundle, struct slice directory,
+                                 struct slice *error) {
+    struct slice_list words =
+        TEXTS(TEXT("/usr/bin/codesign"), TEXT("--force"), TEXT("--sign"), TEXT("-"));
+    PUSH(&words, bundle);
+    struct process_result result = {};
+    if (!apple_process(words, directory, &result, error))
+        return false;
+    if (result.code != 0)
+        return apple_refuse(error, format("ad-hoc sign iOS development bundle `{}`: {}",
+                                          bundle, result.errors));
+    return true;
+}
+
 static bool apple_simulator(const struct cli_session_params *params, struct slice *udid,
                             struct slice *error) {
 #if !defined(__APPLE__)
@@ -436,6 +450,43 @@ bool dev_apple_session_start(struct dev_apple_session *session, struct slice *er
     if (slice_equal(session->platform, TEXT("ios"))) {
         if (!dev_apple_build_ios(&session->params, session->generation, &session->ios_product, error))
             return false;
+        if (apple_flag(&session->params, TEXT("--once")))
+            return true;
+        if (!session->simulator.length
+            && !apple_simulator(&session->params, &session->simulator, error))
+            return false;
+        if (!apple_sign_simulator(session->ios_product.bundle, session->params.cwd, error))
+            return false;
+        struct slice_list boot = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("boot"));
+        PUSH(&boot, session->simulator);
+        struct process_result result = {};
+        if (!apple_process(boot, session->params.cwd, &result, error))
+            return false;
+        struct slice_list wait = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("bootstatus"));
+        PUSH(&wait, session->simulator);
+        PUSH(&wait, TEXT("-b"));
+        if (!apple_process(wait, session->params.cwd, &result, error))
+            return false;
+        if (result.code != 0)
+            return apple_refuse(error, format("wait for iOS Simulator {} to boot: {}",
+                                              session->simulator, result.errors));
+        struct slice_list install = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("install"));
+        PUSH(&install, session->simulator);
+        PUSH(&install, session->ios_product.bundle);
+        if (!apple_process(install, session->params.cwd, &result, error))
+            return false;
+        if (result.code != 0)
+            return apple_refuse(error, format("install iOS development bundle on Simulator {}: {}",
+                                               session->simulator, result.errors));
+        struct slice_list launch = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("launch"));
+        PUSH(&launch, session->simulator);
+        PUSH(&launch, session->ios_product.identifier);
+        if (!apple_process(launch, session->params.cwd, &result, error))
+            return false;
+        if (result.code != 0)
+            return apple_refuse(error, format("launch iOS development app {} on Simulator {}: {}",
+                                               session->ios_product.identifier, session->simulator,
+                                               result.errors));
         session->started = true;
         return true;
     }
@@ -458,13 +509,48 @@ bool dev_apple_session_reload(struct dev_apple_session *session, struct slice *e
     if (session->ended)
         return apple_refuse(error, TEXT("Apple development session is closed."));
     if (slice_equal(session->platform, TEXT("ios"))) {
+        if (!session->started)
+            return apple_refuse(error, TEXT("start the iOS development app before reloading it."));
         struct dev_apple_ios_product next = {};
         uint64_t next_generation = session->generation + 1;
         if (!dev_apple_build_ios(&session->params, next_generation, &next, error))
             return false;
+        if (!apple_sign_simulator(next.bundle, session->params.cwd, error))
+            goto discard;
+        struct process_result result = {};
+        struct slice_list install = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("install"));
+        PUSH(&install, session->simulator);
+        PUSH(&install, next.bundle);
+        if (!apple_process(install, session->params.cwd, &result, error))
+            goto discard;
+        if (result.code != 0) {
+            apple_refuse(error, format("install reloaded iOS bundle on Simulator {}: {}",
+                                       session->simulator, result.errors));
+            goto discard;
+        }
+        struct slice_list launch =
+            TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("launch"),
+                  TEXT("--terminate-running-process"));
+        PUSH(&launch, session->simulator);
+        PUSH(&launch, next.identifier);
+        if (!apple_process(launch, session->params.cwd, &result, error))
+            goto discard;
+        if (result.code != 0) {
+            apple_refuse(error, format("launch reloaded iOS app on Simulator {}: {}",
+                                       session->simulator, result.errors));
+            goto discard;
+        }
         session->generation = next_generation;
         session->ios_product = next;
         return true;
+
+    discard: {
+        struct file_error cleanup = {};
+        if (!directory_remove_all(next.bundle, &cleanup))
+            *error = format("{}; cannot remove failed staged iOS reload `{}`: {}",
+                            *error, next.bundle, cleanup.text);
+        return false;
+    }
     }
     struct dev_apple_macos_product prior = session->product;
     struct dev_apple_macos_product next = {};
@@ -530,6 +616,19 @@ bool dev_apple_session_end(struct dev_apple_session *session, struct slice *erro
     if (!session || !error)
         return false;
     *error = (struct slice){};
+    if (session->ended)
+        return true;
+    if (session->started && slice_equal(session->platform, TEXT("ios"))) {
+        struct slice_list stop = TEXTS(TEXT("xcrun"), TEXT("simctl"), TEXT("terminate"));
+        PUSH(&stop, session->simulator);
+        PUSH(&stop, session->ios_product.identifier);
+        struct process_result result = {};
+        if (!apple_process(stop, session->params.cwd, &result, error))
+            return false;
+        if (result.code != 0)
+            return apple_refuse(error, format("stop iOS development app on Simulator {}: {}",
+                                               session->simulator, result.errors));
+    }
     if (session->process.owned) {
         struct file_error io = {};
         if (!dev_desktop_process_terminate(&session->process, &io))
