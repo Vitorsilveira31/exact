@@ -106,6 +106,11 @@ struct json verify_authored_check(const struct test_decl *test, bool supplied_an
     if (supplied_answers)
         return authored_unknown(test, TEXT("the walk's supplied app answers cannot start a fresh test session"));
 
+    struct syntax_span requirement_span = {};
+    struct slice requirement = contract_test_host_requirement(test, &requirement_span);
+    if (requirement.length)
+        return authored_unknown(test, requirement);
+
     int64_t started = clock_monotonic();
     struct contract_test_result first = {.report = true};
     struct syntax_span span = {};

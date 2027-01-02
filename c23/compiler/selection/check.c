@@ -626,7 +626,7 @@ int check_contract(int argc, char **argv) {
         status = check_source(options.host, file, source, options.strict, &findings, &holes, nullptr,
                               nullptr);
         if (!options.host.length)
-            check_configured(file, source, &findings, &status);
+            check_configured(check_configured_hosts(file), file, source, &findings, &status);
     }
     uint32_t count = 0;
     EACH (item, findings) {

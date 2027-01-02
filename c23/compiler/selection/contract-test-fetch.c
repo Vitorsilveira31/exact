@@ -178,6 +178,10 @@ static bool respond(struct contract_test *t, struct test_response response, bool
         TRY(contract_test_served_deliver(t, cap->info.ticket, &response.reply, error));
     } else {
         enum verdict result = core_engine_core_engine_deliver(t->engine, cap, response.reply);
+        bool arranged = response.reply.kind == API_REPLY_FAILED
+                        || (response.reply.kind == API_REPLY_RESPONSE
+                            && (response.reply.response.status < 200 || response.reply.response.status >= 300));
+        contract_test_observe_delivery(t, request->target, result, arranged);
         if (!verdict_delivered(result) && result != VERDICT_DELAYED) {
             *error = releasing ? format("Could not release the reply to request {} ({})", cap->info.ticket,
                                         session_verdict_debug(result))
@@ -260,6 +264,7 @@ static bool observe(struct contract_test *t, const struct api_work_data_capabili
                                   .failed = {.kind = API_FAILURE_KIND_REFUSED, .message = why}};
         uint32_t first = t->engine->log.turns.count;
         enum verdict verdict = core_engine_core_engine_deliver(t->engine, &request->capability, reply);
+        contract_test_observe_delivery(t, request->target, verdict, true);
         if (!verdict_delivered(verdict) && verdict != VERDICT_DELAYED) {
             *error = format("the door refused the test reply: {}", session_verdict_debug(verdict));
             return false;

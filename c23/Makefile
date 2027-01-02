@@ -409,7 +409,7 @@ VERIFY_REGRESSION_FLAGS = -ffp-contract=off -Ibuild/ported -Ivendor/brotli/inclu
 VERIFY_REGRESSION_LIBS = -lcurl -lm
 ifeq ($(shell uname -s),Darwin)
 VERIFY_REGRESSION_LIBS += -framework ImageIO -framework CoreGraphics -framework CoreFoundation \
-	-lobjc -lcompression
+	-framework JavaScriptCore -lobjc -lcompression
 endif
 
 test-verify-regressions: build/contract build/verify-regressions

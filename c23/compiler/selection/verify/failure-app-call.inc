@@ -78,20 +78,19 @@ static struct slice verify_failure_app_call_input_line(const struct verify_input
     return (struct slice){};
 }
 
-static struct slice verify_failure_app_call_source(const struct verify_candidate *candidate,
+static struct slice verify_failure_fixture_source(const struct verify_candidate *candidate,
                                                    struct core_engine_core_engine *engine,
                                                    struct slice witness, struct slice *error) {
     if (!candidate->path.count) {
         *error = TEXT("the failure candidate has no triggering input");
         return (struct slice){};
     }
-    if (!slice_is(candidate->work.method, "call")) {
+    if (candidate->call && !slice_is(candidate->work.method, "call")) {
         *error = TEXT("the app-call candidate does not retain call work");
         return (struct slice){};
     }
-    struct slice fail_word = verify_failure_app_call_word(candidate->failure_kind);
-    if (!fail_word.length) {
-        *error = TEXT("the candidate has an unknown app-call failure kind");
+    if (candidate->failure_kind < 0 || candidate->failure_kind >= (candidate->call ? 3 : 5)) {
+        *error = TEXT("the candidate has an unknown failure kind");
         return (struct slice){};
     }
 
@@ -107,16 +106,23 @@ static struct slice verify_failure_app_call_source(const struct verify_candidate
     steps.count--;
 
     struct builder source = {};
-    put(&source, TEXT("test \"the failed app call is presented\"\n  before data\n"));
+    put(&source, TEXT("test \"the failed request is presented\"\n  before data\n"));
     EACH (step, steps)
         put_format(&source, "  {}\n", *step);
 
     if (steps.count == 1)
         put(&source, TEXT("  clock settle\n"));
 
-    put_format(&source, "  fail call {} as {} times 1\n  {}\n",
-               json_print(json_text(candidate->work.url)), fail_word, trigger);
-    put(&source, TEXT("  clock data\n  expect tree has "));
+    put_format(&source, "  fail {} {}", candidate->call ? TEXT("call") : TEXT("fetch"),
+               json_print(json_text(candidate->work.url)));
+    if (candidate->call)
+        put_format(&source, " as {}", verify_failure_app_call_word(candidate->failure_kind));
+    else if (candidate->failure_kind != API_FAILURE_KIND_NETWORK)
+        put_format(&source, " as {}", slice_ascii_lower(slice_of(verify_failure_name(candidate->failure_kind))));
+    put_format(&source, " times 1\n  {}\n", trigger);
+    if (candidate->call)
+        put(&source, TEXT("  clock data\n"));
+    put(&source, TEXT("  expect tree has "));
     put(&source, json_print(json_text(witness)));
     put_byte(&source, '\n');
     return built(&source);
@@ -128,32 +134,36 @@ verify_failure_app_call_unknown(struct slice why) {
                                                   .why = why};
 }
 
-static bool verify_failure_app_call_injection_matches(const struct json *injected,
-                                                      const struct verify_candidate *candidate,
-                                                      struct slice expected_kind) {
+static bool verify_failure_injection_matches(const struct json *injected,
+                                             const struct verify_candidate *candidate) {
     uint64_t ticket = 0;
     const struct json *wire_ticket = json_get(injected, TEXT("ticket"));
     const struct json *reply = json_get(injected, TEXT("reply"));
     const struct json *called = reply ? json_get(reply, TEXT("Called")) : nullptr;
-    const struct json *failure = called ? json_get(called, TEXT("Err")) : nullptr;
+    const struct json *failure = candidate->call
+        ? (called ? json_get(called, TEXT("Err")) : nullptr)
+        : (reply ? json_get(reply, TEXT("Failed")) : nullptr);
     const struct json *kind = failure ? json_get(failure, TEXT("kind")) : nullptr;
     const struct json *message = failure ? json_get(failure, TEXT("message")) : nullptr;
-    return wire_ticket && wire_ticket->kind == JSON_UNSIGNED
-           && (ticket = wire_ticket->whole) == candidate->work.ticket
+    struct slice expected_kind = slice_of(candidate->call
+        ? verify_call_failure_name(candidate->failure_kind)
+        : verify_failure_name(candidate->failure_kind));
+    struct slice expected_message = candidate->call
+        ? verify_call_failure_reply(candidate->failure_kind, candidate->work.url).called.error.message
+        : verify_failure_reply(candidate->failure_kind, candidate->work.url).failed.message;
+    return wire_ticket && json_is_u64(wire_ticket, &ticket) && ticket == candidate->work.ticket
            && kind && kind->kind == JSON_STRING && slice_equal(kind->string, expected_kind)
            && message && message->kind == JSON_STRING
-           && slice_equal(message->string,
-                          format("{}: the verification world returned {}", candidate->work.url,
-                                 expected_kind));
+           && slice_equal(message->string, expected_message);
 }
 
 static struct verify_failure_replay_result
-verify_failure_app_call_fixture(struct verify_app *app,
+verify_failure_fixture(struct verify_app *app,
                                 const struct verify_candidate *candidate,
                                 struct core_engine_core_engine *engine,
                                 struct slice witness) {
     struct slice error = {};
-    struct slice source = verify_failure_app_call_source(candidate, engine, witness, &error);
+    struct slice source = verify_failure_fixture_source(candidate, engine, witness, &error);
     if (!source.length)
         return verify_failure_app_call_unknown(error);
 
@@ -161,15 +171,15 @@ verify_failure_app_call_fixture(struct verify_app *app,
     struct syntax_error syntax = {};
     if (!parser_parse(source, &file, &syntax))
         return verify_failure_app_call_unknown(
-            format("the generated app-call failure test did not parse: [{}] {}",
+            format("the generated failure test did not parse: [{}] {}",
                    syntax.id, syntax.message));
     if (file.tests.count != 1)
         return verify_failure_app_call_unknown(
-            format("the generated app-call failure test parsed {} tests", file.tests.count));
+            format("the generated failure test parsed {} tests", file.tests.count));
     struct test_decl *test = &file.tests.at[0];
     if (!contract_test_check_calls(app->plan, test->steps, &error))
         return verify_failure_app_call_unknown(
-            format("the app-call fixture was not admitted: {}", error));
+            format("the failure fixture was not admitted: {}", error));
     if (app->plan->module_events.count)
         return verify_failure_app_call_unknown(
             TEXT("the private fixture adapter does not reconstruct the app's selected event streams"));
@@ -179,19 +189,17 @@ verify_failure_app_call_fixture(struct verify_app *app,
     if (!contract_test_run(app->plan, app->map, app->collection, (struct slice){}, &file, test,
                            &outcome, &span, &error))
         return verify_failure_app_call_unknown(
-            format("the authored app-call failure fixture did not run: {}", error));
+            format("the authored failure fixture did not run: {}", error));
     if (outcome.unknown.length)
         return verify_failure_app_call_unknown(outcome.unknown);
     if (outcome.failures.count)
         return verify_failure_app_call_unknown(
-            format("the app-call fixture did not settle cleanly: {}",
+            format("the failure fixture did not settle cleanly: {}",
                    outcome.failures.at[0].second));
     if (outcome.injected.count != 1
-        || !verify_failure_app_call_injection_matches(&outcome.injected.at[0], candidate,
-                                                      verify_failure_app_call_word(
-                                                          candidate->failure_kind)))
+        || !verify_failure_injection_matches(&outcome.injected.at[0], candidate))
         return verify_failure_app_call_unknown(
-            TEXT("the fixture did not inject exactly the candidate call failure and ticket"));
+            TEXT("the fixture did not inject exactly the candidate failure and ticket"));
 
     struct slice expected_assertion =
         format("expected tree to have {:?}", witness);
@@ -216,6 +224,7 @@ verify_failure_app_call_fixture(struct verify_app *app,
     return (struct verify_failure_replay_result){
         .status = VERIFY_FAILURE_REPLAYED,
         .checkpoint = outcome.checkpoint,
+        .test_contract = source,
         .inputs = inputs,
         .screen = OBJECT({TEXT("witness"), json_text(witness)},
                          {TEXT("present"), json_bool(false)}),

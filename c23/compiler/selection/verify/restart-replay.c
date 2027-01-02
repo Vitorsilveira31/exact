@@ -127,7 +127,7 @@ bool verify_restart_replay(struct slice app, struct slice older_url, struct slic
         return false;
     }
     struct json diagnostic = {};
-    if (!cli_session_start_process(app, dir, TEXT("verify"), &diagnostic)) {
+    if (!cli_session_start_process(app, dir, TEXT("verify-replay"), &diagnostic)) {
         out->error = format("could not start a fresh verification session: {}",
                             json_print(diagnostic));
         restart_remove_tree(root);

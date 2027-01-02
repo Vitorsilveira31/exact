@@ -18,6 +18,7 @@ struct verify_candidate {
     struct slice replay_checkpoint;
     struct json replay_screen;
     struct json replay_record;
+    struct slice test_contract;
 };
 LIST(verify_candidate_list, struct verify_candidate);
 
@@ -34,6 +35,7 @@ struct verify_failure_replay_result {
     struct slice_list inputs;
     struct json screen;
     struct json record;
+    struct slice test_contract;
 };
 
 static struct verify_failure_replay_result

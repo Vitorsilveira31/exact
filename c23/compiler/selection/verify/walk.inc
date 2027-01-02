@@ -22,6 +22,8 @@ struct verify_app {
     struct verify_symmetry_inputs symmetry;
     void *token;
     bool offline_images;
+    bool unsupported;
+    struct core_plan_links *model;
     bool exact_state;
     verify_walk_engine_factory engine_factory;
     void *engine_factory_context;
@@ -113,30 +115,18 @@ static bool compile_verify_app(void *context, struct compile_cx *cx, struct port
     return true;
 }
 
-static bool prepare_verify_links(const struct plan *plan, const struct source_map *map,
-                                 bool offline_images, struct core_plan_links *links,
-                                 struct slice *error) {
-    struct json manifest = map->sources && map->sources->manifest.some
-                               ? map->sources->manifest.value.json
-                               : json_object();
-    struct slice writer = {};
-    if (!select_clipboard_writer(plan, manifest, &writer, error)) {
-        *error = format("the app refused: {}", *error);
-        return false;
-    }
-    struct core_plan_links built =
-        development_dynamic_window(METRICS_COLUMN_WEB, !offline_images);
-    built.property_mask = (built.property_mask & ~TABS) | panels_tabs(plan);
-    if (!offline_images)
-        built.property_mask |= IMAGES | IMAGE_ERRORS;
-    built = core_plan_links_with_clipboard_writer(built, slice_is(writer, "1"));
-    built = core_plan_links_with_wakelock(built, true);
-    built = core_plan_links_with_orientationlock(built, true);
-    struct native_tables *native = allocate(sizeof *native);
-    *native = NATIVE_TABLES_PREVIEW;
-    native->unpainted = true;
-    built.native = native;
-    *links = built;
+static bool verify_select_model(struct verify_app *self, const struct plan *plan,
+                                struct slice *error) {
+    if (self->model)
+        return true;
+    struct session_model_options options = {
+        .verify = true,
+        .offline_images = self->offline_images,
+        .accounts = self->collection && self->collection->plan.account.some,
+    };
+    struct core_plan_links links = {};
+    TRY(session_model_links(plan, self->map, options, &links, &self->unsupported, error));
+    self->model = BOX(links);
     return true;
 }
 
@@ -149,16 +139,14 @@ static bool verify_make_engine_default(struct verify_app *self,
     *collection_out = nullptr;
     if (self->collection) {
         struct verify_collection_engine *collection = nullptr;
-        if (!verify_collection_engine_new(self->collection, self->app, self->offline_images,
-                                          &collection, error))
+        if (!verify_collection_engine_new(self, &collection, error))
             return false;
         *collection_out = collection;
         *out = collection->engine;
         return true;
     }
-    struct core_plan_links links = {};
-    if (!prepare_verify_links(self->plan, self->map, self->offline_images, &links, error))
-        return false;
+    TRY(verify_select_model(self, self->plan, error));
+    struct core_plan_links links = *self->model;
     struct api_viewport viewport = {390, 844, 17};
     struct styled_platform platform = {
         .measure = contract_test_measure,
@@ -848,4 +836,5 @@ struct verify_walk {
 // Rust does rather than guessing which component instance ran an action.
 #include "verify-walk-exact.inc"
 
+static struct slice verify_url_adapter_pack(const struct verify_input_list *path);
 #include "walk.c"

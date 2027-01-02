@@ -679,6 +679,37 @@ static void ignored_declarations(const struct contract_test *t, struct slice key
     PUSH(out, ignored);
 }
 
+bool session_model_admit(const struct plan *plan, const struct source_map *map,
+                         struct core_plan_links links, struct slice *reason, struct slice *error) {
+    *reason = (struct slice){};
+    struct vm_admission admission = {};
+    struct code_scan scan = {};
+    struct admission_places places = {.plan = plan};
+    TRY(admission_support_inspect_selected((struct plan_view){.plan = plan}, lookup, &links,
+                                           core_plan_links_admission_host(links), &scan, links,
+                                           record_site, &places, &admission, error));
+    if (!admission.missing.count)
+        return true;
+    struct contract_test t = {.plan = plan, .map = map};
+    struct slice_list names = {};
+    EACH (entry, admission.missing) {
+        struct slice_set written = {};
+        EACH (site, places.sites)
+            if (slice_equal(site->key, entry->key))
+                slice_set_add(&written, site->written);
+        if (!written.count)
+            slice_set_add(&written, entry->key);
+        EACH (name, written) {
+            struct unlaid_list items = {};
+            ignored_declarations(&t, entry->key, *name, places.sites, &items);
+            EACH (item, items)
+                PUSH(&names, item->text);
+        }
+    }
+    *reason = format("{}.", slice_join(names, TEXT(", ")));
+    return true;
+}
+
 static void ignored_boxes(const struct contract_test *t, struct slice key, struct located_keys sites,
                           struct unlaid_list *out) {
     struct generated_style_id_option style = key_style(key);

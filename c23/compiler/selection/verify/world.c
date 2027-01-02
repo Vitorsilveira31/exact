@@ -1,6 +1,7 @@
 // session/verify/src/world.rs
 // Include in cli-verify.c after verify/walk.inc; settlement uses its release records.
 #include "../verify-world.h"
+#include "../script-module.h"
 
 struct verify_world_cache_entry {
     struct slice source, target;
@@ -21,6 +22,8 @@ struct verify_world {
     struct verify_world_account_list accounts;
     struct verify_world_cache_entry_list kept;
     struct verify_world_carrier carrier;
+    struct script_module *script;
+    struct slice script_error;
     bool has_carrier;
     uint64_t process_key;
 };
@@ -32,6 +35,12 @@ struct verify_world *verify_world_new(const struct verify_world_carrier *carrier
         world->carrier = *carrier;
         world->has_carrier = true;
     }
+    return world;
+}
+
+struct verify_world *verify_world_script(struct script_module *module) {
+    struct verify_world *world = verify_world_new(nullptr);
+    world->script = module;
     return world;
 }
 
@@ -134,8 +143,8 @@ static bool verify_world_answer(struct verify_world *world,
         return true;
     }
 
-    bool has_target = carrier && carrier->reads_target
-                      && carrier->reads_target(carrier->context);
+    bool has_target = world->script || (carrier && carrier->reads_target
+                                        && carrier->reads_target(carrier->context));
     for (uint32_t i = 0; i < world->kept.count; i++) {
         struct verify_world_cache_entry *entry = &world->kept.at[i];
         if (verify_world_answer_key_equal(entry, call->source, call->args, has_target,
@@ -147,18 +156,25 @@ static bool verify_world_answer(struct verify_world *world,
         }
     }
 
-    if (!carrier) {
+    if (!carrier && !world->script) {
         verify_slice_list_add_unique(&world->unanswered, call->source);
         *error = format("the app called `{}`, and this world answers no call", call->source);
         return false;
     }
-    if (!carrier->issued && !carrier->answer && !(carrier->ask && carrier->receive)) {
+    if (carrier && !carrier->issued && !carrier->answer && !(carrier->ask && carrier->receive)) {
         *error = TEXT("carrier has no call-answer handler");
         return false;
     }
 
     bool answered;
-    if (carrier->issued) {
+    if (world->script) {
+        if (world->script_error.length
+            || !script_module_call(world->script, call->source, call->args, out, &world->script_error)) {
+            *error = world->script_error;
+            return false;
+        }
+        answered = true;
+    } else if (carrier->issued) {
         answered = carrier->issued(carrier->context, &call->capability, call->target,
                                    call->source, call->args, out);
     } else if (carrier->answer) {
@@ -296,6 +312,9 @@ bool verify_world_settle(struct verify_world *world,
                         } else {
                             verify_u64_add_unique(&released->calls.withheld, ticket);
                         }
+                    } else if (world->script_error.length) {
+                        *error = world->script_error;
+                        return false;
                     } else {
                         // A world without an answer leaves the call pending; it is evidence,
                         // not a failure of the walk itself.
@@ -324,7 +343,7 @@ struct slice_list verify_world_fixed(const struct verify_world *world) {
     PUSH(&fixed, TEXT("scroll positions short of an end"));
     PUSH(&fixed, TEXT("time"));
     PUSH(&fixed, TEXT("HTTP answers (none arrives)"));
-    if (world->has_carrier)
+    if (world->has_carrier || world->script)
         PUSH(&fixed, format("app call answers ({} asked once of the carrier and reused)",
                             (uint64_t)world->kept.count));
     return fixed;

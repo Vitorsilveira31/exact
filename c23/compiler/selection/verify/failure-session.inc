@@ -82,7 +82,7 @@ static bool failure_session_input(struct session_client *client,
                               OBJECT({TEXT("input"), session_json_event(&event)}),
                               TEXT("verdict"), &posted, error))
         return false;
-    struct slice verdict_name = cli_session_member_text(&posted, TEXT("verdict"));
+    struct slice verdict_name = posted.kind == JSON_STRING ? posted.string : (struct slice){};
     enum verdict verdict = VERDICT_ENDED;
     if (!verdict_name.length || !session_verdict_read(verdict_name, &verdict)) {
         *error = format("Input returned no recognized verdict: {}", json_print(posted));
@@ -317,7 +317,7 @@ verify_failure_session_replay(struct slice app, const struct verify_candidate *c
             format("could not locate the fresh session directory: {}", error)};
     }
     struct json diagnostic = {};
-    if (!cli_session_start_process(app, dir, TEXT("verify"), &diagnostic)) {
+    if (!cli_session_start_process(app, dir, TEXT("verify-replay"), &diagnostic)) {
         failure_session_remove_tree(root);
         return (struct verify_failure_replay_result){
             VERIFY_FAILURE_REPLAY_UNKNOWN,

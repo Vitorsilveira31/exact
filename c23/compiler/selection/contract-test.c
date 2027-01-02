@@ -286,10 +286,6 @@ static bool run_file(struct suite *suite, struct slice name, struct slice path, 
     struct source_map *map = !compiled ? nullptr : collection ? &collection->map : &compiled->ordinary.second;
     struct slice streams = {};
     if (compiled) {
-        if (queries_has_app_sources(plan)) {
-            *error = TEXT("A Contract test with an app source needs a host");
-            return false;
-        }
         *span = (struct syntax_span){};
         TRY(contract_test_check_calls(plan, file.launch, error));
         EACH (test, file.tests)
@@ -334,7 +330,8 @@ static bool run_file(struct suite *suite, struct slice name, struct slice path, 
         }
         struct json row = OBJECT({TEXT("file"), json_text(name)}, {TEXT("name"), json_text(test->name)},
                                  {TEXT("failures"), json_array(failures)}, {TEXT("inputs"), json_texts(result.inputs)},
-                                 {TEXT("injected"), json_array(result.injected)}, {TEXT("carrier_asks"), json_u64(0)},
+                                 {TEXT("injected"), json_array(result.injected)},
+                                 {TEXT("carrier_asks"), json_u64(result.carrier_asks)},
                                  {TEXT("checkpoint"), result.checkpoint.length ? json_text(result.checkpoint) : json_null()});
         if (result.unknown.length) {
             suite->unknown++;

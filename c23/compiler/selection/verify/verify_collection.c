@@ -1,22 +1,22 @@
-// session/verify/src/lib.rs and session/test-driver/src/collection.rs
 #include "verify_collection.h"
 #include "../../core-engine/development-state.h"
 #include "../../core-plan/admit.h"
 
-// Included in the verifier translation unit after prepare_verify_links and
-// contract_test_measure. The in-memory fixture is isolated to this replay.
-bool verify_collection_engine_new(const struct compiled_collection *source, struct slice app,
-                                  bool offline_images, struct verify_collection_engine **out,
+bool verify_collection_engine_new(struct verify_app *replay, struct verify_collection_engine **out,
                                   struct slice *error) {
-    if (!source || !out || !error) {
+    if (!replay || !replay->collection || !out || !error) {
         if (error)
             *error = TEXT("missing collection source, output, or error destination");
         return false;
     }
     *out = nullptr;
+    const struct compiled_collection *source = replay->collection;
+    struct slice app = replay->app;
     struct plan *plan = nullptr;
     struct test_collection *collection = nullptr;
     TRY(contract_test_collection_prepare(source, &collection, &plan, error));
+    TRY(verify_select_model(replay, plan, error));
+    struct core_plan_links links = *replay->model;
 
     struct verify_collection_engine *made = NEW(struct verify_collection_engine);
     *made = (struct verify_collection_engine){
@@ -33,13 +33,6 @@ bool verify_collection_engine_new(const struct compiled_collection *source, stru
         .map = map,
     };
 
-    struct core_plan_links links = {};
-    TRY(prepare_verify_links(plan, map, offline_images, &links, error));
-    if (source->plan.account.some && links.data) {
-        struct source_links *account_links = NEW(struct source_links);
-        *account_links = source_links_with_accounts(links.data);
-        links.data = account_links;
-    }
     struct api_viewport viewport = {390, 844, 17};
     struct styled_platform platform = {
         .measure = contract_test_measure,
@@ -83,10 +76,9 @@ bool verify_collection_engine_open(struct verify_collection_engine *self, struct
         *error = model_refusal_text(&refusal);
         return false;
     }
-    TRY(contract_test_collection_open(&self->test, error));
-    TRY(verify_collection_engine_pump(self, error));
     self->opened = true;
-    return true;
+    TRY(contract_test_collection_open(&self->test, error));
+    return verify_collection_engine_pump(self, error);
 }
 
 bool verify_collection_engine_pump(struct verify_collection_engine *self, struct slice *error) {
@@ -95,7 +87,10 @@ bool verify_collection_engine_pump(struct verify_collection_engine *self, struct
             *error = TEXT("missing collection fixture or error destination");
         return false;
     }
-    // This drains the synchronous in-memory fixture only; it is not a writer inbox or timeout.
+    if (!self->opened) {
+        *error = TEXT("the collection replay must be opened before it can settle");
+        return false;
+    }
     for (uint32_t turn = 0; turn < 65536; turn++) {
         bool changed = false;
         if (!contract_test_collection_pump(&self->test, &changed, error))
