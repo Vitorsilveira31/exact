@@ -520,17 +520,26 @@ static bool authored_http_streams(void) {
     return true;
 }
 
-static bool authored_script_fixture(struct session_verify_src_authored_tests_fixture *fixture,
-                                    struct slice app, struct slice script, struct slice grants, struct slice tests) {
+static bool authored_script_manifest(struct session_verify_src_authored_tests_fixture *fixture,
+                                     struct slice app, struct slice script, struct slice grants,
+                                     struct slice tests, struct slice manifest) {
     fixture->root = session_verify_src_authored_tests_temp();
     struct slice module = grants.length
         ? format("export const grants = {};\n{}", json_print(json_text(grants)), script)
         : script;
     return fixture->root.length
+           && (!manifest.length || session_verify_src_authored_tests_write(path_join(fixture->root, TEXT("app.json")), manifest))
            && session_verify_src_authored_tests_write(path_join(fixture->root, TEXT("app.contract")), app)
            && session_verify_src_authored_tests_write(path_join(fixture->root, TEXT("app.ts")), module)
            && session_verify_src_authored_tests_write(path_join(fixture->root, TEXT("app.test.contract")), tests)
            && session_verify_src_authored_tests_load(fixture);
+}
+
+#include "tests_script_actor.c"
+
+static bool authored_script_fixture(struct session_verify_src_authored_tests_fixture *fixture,
+                                    struct slice app, struct slice script, struct slice grants, struct slice tests) {
+    return authored_script_manifest(fixture, app, script, grants, tests, (struct slice){});
 }
 
 static bool authored_script_load(struct session_verify_src_authored_tests_fixture *fixture,
@@ -1468,6 +1477,7 @@ bool verify_test_session_verify_src_authored_tests(void) {
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_body_from_engine);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_count_from_engine);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_script_http);
+    RUN_AUTHORED_CASE(authored_script_actor);
     RUN_AUTHORED_CASE(authored_script_listener);
     RUN_AUTHORED_CASE(authored_script_upload);
     RUN_AUTHORED_CASE(session_verify_src_authored_tests_script_http_deferrals);

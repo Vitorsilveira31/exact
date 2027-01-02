@@ -120,6 +120,16 @@ bool session_model_links(const struct plan *plan, const struct source_map *map,
     return false;
 }
 
+// A checkpoint cannot restore a session actor's JavaScript heap.
+bool session_admit_hostless_calls(const struct source_map *map, struct slice *error) {
+    if (!map->sources || !map->sources->manifest.some
+        || !manifest_data_actor(&map->sources->manifest.value).count)
+        return true;
+    *error = TEXT("app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`, "
+                  "or build the app with `exact build ios --sdk simulator` or `exact build macos`.");
+    return false;
+}
+
 static bool create_engine(void *context, bool replay, struct core_engine_core_engine **out,
                           struct slice *error) {
     struct slice app = *(const struct slice *)context;
@@ -139,6 +149,7 @@ static bool create_engine(void *context, bool replay, struct core_engine_core_en
     *plan = compiled.ordinary.first;
     struct source_map *map = NEW(struct source_map);
     *map = compiled.ordinary.second;
+    TRY(session_admit_hostless_calls(map, error));
     struct core_plan_links links = {};
     bool unsupported;
     struct session_model_options options = {.verify = replay};
