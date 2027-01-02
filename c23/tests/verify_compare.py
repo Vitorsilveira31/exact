@@ -33,6 +33,9 @@ WALK_TIME = re.compile(
     r"\d+(?= ms; from )"
 )
 RECEIPT_TIME = re.compile(r"(?m)^(\S+ \(exit \d+\) · exact \S+ · )\d+(?= ms\nreceipt: )")
+PROGRESS_TIME = re.compile(
+    r"(?m)^exact verify: [0-9a-f]{8}/verify-\d+ still running \(\d+ s\)\n"
+)
 STARTUP_FAILURE = re.compile(
     r"(?:failed|unable|could not|cannot|error)\s+(?:to\s+)?"
     r"(?:start(?:ing|up)?|launch(?:ing)?|initializ(?:e|ing)|"
@@ -269,12 +272,12 @@ def compare_runs(rust: dict, c: dict, json_mode: bool) -> tuple[str, dict]:
         left = {
             "exit": rust["exit"],
             "stdout": normalized_output(rust["stdout"], rust_ids, json_mode),
-            "stderr": normalized_output(rust["stderr"], rust_ids, False),
+            "stderr": normalized_output(PROGRESS_TIME.sub("", rust["stderr"]), rust_ids, False),
         }
         right = {
             "exit": c["exit"],
             "stdout": normalized_output(c["stdout"], c_ids, json_mode),
-            "stderr": normalized_output(c["stderr"], c_ids, False),
+            "stderr": normalized_output(PROGRESS_TIME.sub("", c["stderr"]), c_ids, False),
         }
     except ValueError as error:
         return "blocked", {"blocked": {"json": str(error)}}

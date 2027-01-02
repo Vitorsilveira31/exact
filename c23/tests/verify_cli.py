@@ -171,11 +171,8 @@ def main():
     if os.path.samefile(rust, c_binary):
         fail("Rust and C binaries must be distinct paths")
 
-    # The session socket and its terminating NUL must fit in macOS's 104-byte sun_path.
-    parent = tempfile.gettempdir()
-    socket = Path(parent) / "ev-XXXXXXXX" / "rust" / "exact-sock-0000000000000000"
-    if sys.platform == "darwin" and len(os.fsencode(socket)) >= 104:
-        parent = "/tmp"
+    # Nested session directories under macOS's per-user TMPDIR can exceed sun_path.
+    parent = "/tmp" if sys.platform == "darwin" else None
     with tempfile.TemporaryDirectory(prefix="ev-", dir=parent) as temporary:
         checkout = Path(__file__).resolve().parents[2]
         harness = (

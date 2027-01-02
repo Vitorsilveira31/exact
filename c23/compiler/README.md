@@ -286,7 +286,10 @@ make -C c23 compare-verify-cli RUST_EXACT=/absolute/path/to/exact \
 ```
 
 `compare-verify` compares `exact verify` results on isolated fixture copies
-and writes its JSON report under `c23/build/verify-conformance/`. The CLI
+and writes its JSON report under `c23/build/verify-conformance/`. It keeps
+the raw output and compares exit codes, stdout and stderr after accounting
+for elapsed times, periodic progress messages and replay checkpoint IDs.
+The CLI
 comparison reuses the `exact-session-verify` Rust integration harness against
 both binaries. Without `TEST_HARNESS`, it locates the harness with Cargo using
 offline, locked mode; this may compile the test harness but does not build or
