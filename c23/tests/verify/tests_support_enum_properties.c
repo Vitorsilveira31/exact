@@ -80,9 +80,14 @@ bool verify_test_tests_support_enum_properties(void) {
               && tests_support_enum_properties_write(test_file, properties_source);
     struct cli_outcome outcome = {};
     if (ok) {
-        struct cli_session_params params = {.cwd = app};
+        struct cli_session_params params = {
+            .cwd = app,
+            .args = OBJECT({TEXT("depth"), json_u64(3)}),
+        };
         outcome = verify_fixture_run(&params);
         ok = outcome.result.kind == JSON_OBJECT;
+        if (!ok)
+            print_error(format("enum-property verify: {}\n", json_print(json_array(outcome.findings))));
     }
 
     const struct json *properties =
@@ -100,6 +105,12 @@ bool verify_test_tests_support_enum_properties(void) {
              && slice_equal(verdict->string, TEXT("unknown"))
              && obligation && obligation->kind == JSON_STRING
              && slice_contains(obligation->string, TEXT("an enum value"));
+        if (!ok) {
+            struct slice printed = claim ? json_print(*claim) : TEXT("<claim missing>");
+            fprintf(stderr, "enum property `%.*s` did not remain unknown: %.*s\n",
+                    (int)unknown_names[i].length, unknown_names[i].at,
+                    (int)printed.length, printed.at);
+        }
     }
     if (ok) {
         const struct json *claim =
@@ -107,6 +118,11 @@ bool verify_test_tests_support_enum_properties(void) {
         const struct json *verdict = claim ? json_get(claim, TEXT("verdict")) : nullptr;
         ok = verdict && verdict->kind == JSON_STRING
              && slice_equal(verdict->string, TEXT("held"));
+        if (!ok) {
+            struct slice printed = claim ? json_print(*claim) : TEXT("<claim missing>");
+            fprintf(stderr, "enum property `toggle changes the mode` was not held: %.*s\n",
+                    (int)printed.length, printed.at);
+        }
     }
 
     unlink(slice_c(test_file));

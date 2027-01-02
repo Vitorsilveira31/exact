@@ -823,26 +823,36 @@ static bool session_verify_src_authored_tests_supplied_answers_are_unknown(void)
 }
 
 bool verify_test_session_verify_src_authored_tests(void) {
-    return session_verify_src_authored_tests_timer_native_edit_is_unknown()
-           && session_verify_src_authored_tests_enter_key_forms()
-           && session_verify_src_authored_tests_request_assertions()
-           && session_verify_src_authored_tests_request_body_semantics()
-           && session_verify_src_authored_tests_bodiless_and_null()
-           && session_verify_src_authored_tests_missing_method_is_refused()
-           && session_verify_src_authored_tests_burst_key_needs_handler()
-           && session_verify_src_authored_tests_burst_replays_stale_focus()
-           && session_verify_src_authored_tests_emit_from_original_fixture()
-           && session_verify_src_authored_tests_deferred_emit_fixture()
-           && session_verify_src_authored_tests_deferred_emit_reload()
-           && session_verify_src_authored_tests_unavailable_targets_are_false()
-           && session_verify_src_authored_tests_wired_control_refusals()
-           && session_verify_src_authored_tests_touch_reads_character()
-           && session_verify_src_authored_tests_request_from_notes_tap()
-           && session_verify_src_authored_tests_request_body_from_engine()
-           && session_verify_src_authored_tests_request_count_from_engine()
-           && session_verify_src_authored_tests_launch_get_body_forms()
-           && session_verify_src_authored_tests_voice_fixture_records_mapped_tap()
-           && session_verify_src_authored_tests_deferred_reply_fixtures()
-           && session_verify_src_authored_tests_later_unmodeled_input_keeps_failure()
-           && session_verify_src_authored_tests_supplied_answers_are_unknown();
+    bool ok = true;
+#define RUN_AUTHORED_CASE(test) \
+    do { \
+        if (!(test)()) { \
+            fprintf(stderr, "authored test failed: %s\n", #test); \
+            ok = false; \
+        } \
+    } while (0)
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_timer_native_edit_is_unknown);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_enter_key_forms);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_assertions);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_body_semantics);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_bodiless_and_null);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_missing_method_is_refused);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_burst_key_needs_handler);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_burst_replays_stale_focus);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_emit_from_original_fixture);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_deferred_emit_fixture);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_deferred_emit_reload);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_unavailable_targets_are_false);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_wired_control_refusals);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_touch_reads_character);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_from_notes_tap);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_body_from_engine);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_request_count_from_engine);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_launch_get_body_forms);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_voice_fixture_records_mapped_tap);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_deferred_reply_fixtures);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_later_unmodeled_input_keeps_failure);
+    RUN_AUTHORED_CASE(session_verify_src_authored_tests_supplied_answers_are_unknown);
+#undef RUN_AUTHORED_CASE
+    return ok;
 }
